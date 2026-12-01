@@ -33,8 +33,9 @@ inline bool attributeDodge(const DamageInput& input, Fixed draw)
 {
     if (input.hit->hitMust != 0)
         return false;
-    const Fixed dodge    = input.target->value(13) + input.target->extended(109);
-    const Fixed accuracy = input.attacker->value(14) + input.attacker->extended(111);
+    const Fixed dodge = input.target->value(StatId::Dodge) + input.target->extended(conf::battle::BuffStat::AddDodge);
+    const Fixed accuracy =
+        input.attacker->value(StatId::Hit) + input.attacker->extended(conf::battle::BuffStat::AddHit);
     const Fixed rate     = std::clamp((dodge - accuracy) / "100"_fx, "0"_fx, "0.5"_fx);
     return rate * "100"_fx >= draw;
 }
@@ -44,9 +45,10 @@ inline Fixed calculateDamage(const DamageInput& input, Fixed critDraw, Fixed flo
     const StatsComponent& attack = *input.attacker;
     const StatsComponent& target = *input.target;
     const auto& hit     = *input.hit;
-    const bool physical = hit.hurtType == 0 || (hit.hurtType == 2 && attack.value(5) >= attack.value(7));
-    Fixed atk           = attack.value(physical ? 5 : 7);
-    Fixed def           = target.value(physical ? 6 : 8);
+    const bool physical =
+        hit.hurtType == 0 || (hit.hurtType == 2 && attack.value(StatId::Atk) >= attack.value(StatId::Matk));
+    Fixed atk = attack.value(physical ? StatId::Atk : StatId::Matk);
+    Fixed def = target.value(physical ? StatId::Def : StatId::Mdef);
     if (input.pvp && hit.hurtType != 3)
     {
         atk = atk.floor();
@@ -56,17 +58,21 @@ inline Fixed calculateDamage(const DamageInput& input, Fixed critDraw, Fixed flo
     Fixed hurt          = input.standardHurt * rate;
     hurt *= (input.pvp ? hit.pvpHurtRate : hit.hurtRate) * ("1"_fx + input.addition);
     const Fixed critRate =
-        std::clamp((attack.value(9) + attack.extended(102) - target.value(10) - target.extended(103)) / "100"_fx,
+        std::clamp((attack.value(StatId::Crit) + attack.extended(conf::battle::BuffStat::AddCrit) -
+                    target.value(StatId::CritResist) - target.extended(conf::battle::BuffStat::AvoidCrit)) /
+                       "100"_fx,
                    "0.01"_fx, "1"_fx) *
         "100"_fx;
     const Fixed critMultiplier = std::clamp(
-        "1.5"_fx + (attack.value(11) + attack.extended(112) - target.value(12) - target.extended(113)) / "100"_fx,
+        "1.5"_fx + (attack.value(StatId::CritDamage) + attack.extended(conf::battle::BuffStat::AddCritHurt) -
+                    target.value(StatId::CritDamageResist) - target.extended(conf::battle::BuffStat::AddCritHurtDef)) /
+                       "100"_fx,
         "1.5"_fx, "2.5"_fx);
     critical = critRate >= critDraw;
     if (critical)
         hurt = critMultiplier * hurt;
-    hurt *= "1"_fx + attack.extended(100);
-    hurt *= "1"_fx - target.extended(101);
+    hurt *= "1"_fx + attack.extended(conf::battle::BuffStat::AddHurt);
+    hurt *= "1"_fx - target.extended(conf::battle::BuffStat::AvoidHurt);
     hurt = hurt * ("0.02"_fx * floatDraw + "99"_fx) / "100"_fx;
     return std::max(hurt, "0"_fx).floor();
 }

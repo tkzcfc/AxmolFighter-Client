@@ -7,9 +7,6 @@
 
 namespace mugen::sim
 {
-// 锁血下限在 StatsComponent.mods 中使用的内部属性号（不在 BuffStat 枚举里）。
-int32_t constexpr kHpLockStat = 300;
-
 // 一次准入或触发携带的上下文。施加者为空时视为接收者自身。
 struct BuffContext
 {

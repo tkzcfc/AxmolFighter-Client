@@ -97,7 +97,7 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     {
         const auto& ownerStats = ecs.get<StatsComponent>(request.owner);
         for (size_t i = 0; i < stats.base.size(); ++i)
-            stats.base[i] = ownerStats.value(static_cast<int32_t>(i)) *
+            stats.base[i] = ownerStats.value(static_cast<StatId>(i)) *
                               (i < row->attributeRate.size() ? row->attributeRate[i] : Fixed::fromInt(1));
     }
     ecs.add(entity, stats);

@@ -104,6 +104,7 @@ enum class BuffStat : int32_t
     AddCrit = 102,
     AvoidCrit = 103,
     AddMaxHp = 106,
+    DragonDrop = 108,  // 额外药品掉落概率。
     AddDodge = 109,
     AddHit = 111,
     AddCritHurt = 112,
@@ -121,9 +122,10 @@ enum class BuffStat : int32_t
     HealingScale = 208,
     ComboExpScale = 209,
     ArtifactCdRate = 210,
+    HpLock = 300,  // 生命值不可低于的下限。
 };
 
-// 状态标记。1–8 与 ExtraState 同值。
+// Buff 可查询或修改的状态标记。
 enum class BuffFlag : int32_t
 {
     None = 0,
@@ -877,7 +879,5 @@ static_assert(static_cast<int32_t>(TriggerPoint::AfterRoleSkillAction) ==
 static_assert(static_cast<int32_t>(TriggerPoint::BehaviorStateStart) ==
               static_cast<int32_t>(BFEvent::BehaviorStateStart));
 static_assert(static_cast<int32_t>(TriggerPoint::BehaviorStateEnd) == static_cast<int32_t>(BFEvent::BehaviorStateEnd));
-static_assert(static_cast<int32_t>(BuffFlag::Durance) == static_cast<int32_t>(ExtraState::Durance));
-static_assert(static_cast<int32_t>(BuffFlag::Frozen) == static_cast<int32_t>(ExtraState::Frozen));
 static_assert(static_cast<int32_t>(BuffStat::BaseDamage) == 15);
 }  // namespace mugen::conf::battle

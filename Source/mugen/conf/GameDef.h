@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -84,6 +85,19 @@ enum class ExtraState : int32_t
     Stealth    = 7, // 实体处于隐身状态。
     Frozen     = 8, // 实体处于冻结状态。
 };
+// ExtraState 从 1 开始连续编号，转换为数组下标时减一。
+inline constexpr std::size_t kExtraStateCount = static_cast<std::size_t>(ExtraState::Frozen);
+static_assert(static_cast<int32_t>(ExtraState::Durance) == 1);
+static_assert(kExtraStateCount == 8);
+// 返回 ExtraState 对应的零基数组下标。
+constexpr int32_t extraStateIndex(ExtraState state)
+{
+    return static_cast<int32_t>(state) - static_cast<int32_t>(ExtraState::Durance);
+}
+static_assert(extraStateIndex(ExtraState::Durance) == 0 && extraStateIndex(ExtraState::Palsy) == 1 &&
+              extraStateIndex(ExtraState::Stun) == 2 && extraStateIndex(ExtraState::Silence) == 3 &&
+              extraStateIndex(ExtraState::SuperArmor) == 4 && extraStateIndex(ExtraState::Invincible) == 5 &&
+              extraStateIndex(ExtraState::Stealth) == 6 && extraStateIndex(ExtraState::Frozen) == 7);
 
 // 战斗流程中可触发的事件类型。
 enum class BFEvent : int32_t

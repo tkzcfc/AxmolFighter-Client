@@ -136,7 +136,7 @@ TEST_CASE("buff op HpLock clamps applyDelta")
     op.value = constVal(Fixed::fromInt(4000));
     def.persistent.push_back(op);
     h.admit(h.add(def));
-    CHECK(statSum(h.world, h.self, kHpLockStat) == Fixed::fromInt(4000));
+    CHECK(statSum(h.world, h.self, static_cast<int32_t>(conf::battle::BuffStat::HpLock)) == Fixed::fromInt(4000));
     health::rules::applyDelta(h.world, h.self, Fixed::fromInt(-9000), HpCause::Hit, h.self);
     CHECK(h.world.ecs().get<HealthComponent>(h.self).hp == Fixed::fromInt(4000));
 }

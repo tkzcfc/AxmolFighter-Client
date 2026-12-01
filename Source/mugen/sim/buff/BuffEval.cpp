@@ -58,7 +58,7 @@ Fixed baseMaxHp(World& world, Entity entity)
 {
     if (!world.ecs().has<StatsComponent>(entity))
         return {};
-    return world.ecs().get<StatsComponent>(entity).base[4];
+    return world.ecs().get<StatsComponent>(entity).base[static_cast<size_t>(StatId::Hp)];
 }
 
 // 池中属于这些 buffType 的实例数。
@@ -150,7 +150,8 @@ bool flagOn(World& world, Entity entity, BuffFlag flag)
         return world.ecs().has<StatusFlagsComponent>(entity) && world.ecs().get<StatusFlagsComponent>(entity).noCrystal > 0;
     if (!world.ecs().has<StatusFlagsComponent>(entity))
         return false;
-    return world.ecs().get<StatusFlagsComponent>(entity).active(static_cast<mugen::ExtraState>(flag));
+    const auto state = extraStateForBuffFlag(flag);
+    return state && world.ecs().get<StatusFlagsComponent>(entity).active(*state);
 }
 
 // 当前施法技能。
@@ -325,7 +326,7 @@ Fixed evalValue(Exec& exec, const ValueExpr& expr)
     {
         Fixed bonus{};
         if (expr.a != Fixed{} && world.ecs().has<StatsComponent>(self))
-            bonus = (world.ecs().get<StatsComponent>(self).finalStat(static_cast<int32_t>(BuffStat::MoveScaleX)) -
+            bonus = (world.ecs().get<StatsComponent>(self).finalStat(BuffStat::MoveScaleX) -
                      Fixed::fromInt(1)) /
                     expr.a * expr.b;
         return std::clamp(bonus, Fixed{}, expr.c);
@@ -433,7 +434,7 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
     case PredKind::Motion:
     {
         const auto scale = world.ecs().has<StatsComponent>(who)
-                               ? world.ecs().get<StatsComponent>(who).finalStat(static_cast<int32_t>(BuffStat::MoveScaleX))
+                               ? world.ecs().get<StatsComponent>(who).finalStat(BuffStat::MoveScaleX)
                                : Fixed::fromInt(1);
         const bool air = world.ecs().has<TransformComponent>(who) && world.ecs().get<TransformComponent>(who).position.y > Fixed{};
         switch (static_cast<MotionCheck>(pred.subKind))

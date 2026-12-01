@@ -165,9 +165,9 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
     if (room.pvp)
         room.maxRevives = 0;
     if (const auto* stage = conf::Config::instance().find<conf::StageConfig>(stageId))
-        if (config.battleRuleType == 1)
+        if (static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Clear)
             room.limitSeconds = Fixed::fromInt(stage->openTime);
-    if (config.battleRuleType == 3)
+    if (static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Survive)
         room.limitSeconds = Fixed::fromInt(at(config.battleRuleParam, 0, 0));
 
     // 定位已出生的玩家（PVP 按阵营分左右两队，非 PVP 按 actorPosX/Z，朝向 actorVectorX），并应用出生 Buff。
@@ -389,10 +389,14 @@ void drop(World& world, Entity entity)
         return;
     // 掉落概率与抛射速度使用原始随机流（对齐旧实现 RoomDirector::drop，不参与 DrawPolicy）。
     auto& random = ecs.singleton<RngState>().random;
-    // 属性掉落（扩展属性 108，移植旧实现 drop 的 bonus 药品）。
+    // 扩展掉落率决定额外药品掉落。
     if (const auto* stats = ecs.tryGet<StatsComponent>(entity))
-        if (stats->extend[8] > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < stats->extend[8])
+    {
+        // TODO(P4): 保留只读原始属性槽的语义，掉落规则统一时再处理属性修正与药品选择。
+        const Fixed dropRate = stats->extend[extendedStatIndex(conf::battle::BuffStat::DragonDrop)];
+        if (dropRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < dropRate)
             pushGoods(world, 6, transform);
+    }
     if (roleType >= EntityRoleType::kMonster && roleType <= EntityRoleType::kBoss)
     {
         if (data.hpRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < data.hpRate)

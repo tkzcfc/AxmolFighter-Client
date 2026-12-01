@@ -56,7 +56,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         {
             (void)slot;
             auto& stats    = world.ecs().get<StatsComponent>(hero);
-            stats.base[4] *= setup.pvpHpScale;
+            stats.base[static_cast<size_t>(StatId::Hp)] *= setup.pvpHpScale;
             auto& health   = world.ecs().get<HealthComponent>(hero);
             health.maxHp   = stats.maxHp();
             health.hp      = health.maxHp;

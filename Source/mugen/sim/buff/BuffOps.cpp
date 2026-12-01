@@ -343,8 +343,8 @@ void syncMoveScale(World& world, Entity entity)
     if (world.ecs().has<StatsComponent>(entity))
     {
         const auto& stats = world.ecs().get<StatsComponent>(entity);
-        x = stats.finalStat(static_cast<int32_t>(BuffStat::MoveScaleX));
-        z = stats.finalStat(static_cast<int32_t>(BuffStat::MoveScaleZ));
+        x = stats.finalStat(BuffStat::MoveScaleX);
+        z = stats.finalStat(BuffStat::MoveScaleZ);
     }
     scale = {x, Fixed::fromInt(1), z};
 }
@@ -453,7 +453,7 @@ void execOp(Exec& exec, const BuffOp& op)
         }
         break;
     case BuffOpKind::HpLock:
-        putStat(world, self, kHpLockStat, value, serial, true);
+        putStat(world, self, static_cast<int32_t>(BuffStat::HpLock), value, serial, true);
         break;
     case BuffOpKind::Shield:
         if (world.ecs().has<HealthComponent>(self))
@@ -639,17 +639,25 @@ void execOp(Exec& exec, const BuffOp& op)
             break;
         }
         eachCdSkill(world, self, op, inst->boundSkill, [&](SkillRuntime& skill) {
-            if (op.cdMode == CdMode::Reset)
+            switch (op.cdMode)
             {
+            case CdMode::Reset:
                 skill.cd     = {};
                 skill.timing = false;
-            }
-            else if (op.cdMode == CdMode::SetRatio)
+                break;
+            case CdMode::SetRatio:
                 skill.cd = skill.coldMaxTime * value;
-            else if (op.cdMode == CdMode::Add)
+                break;
+            case CdMode::Add:
                 skill.cd += value * Fixed::fromInt(1000);
-            else if (op.cdMode == CdMode::Reduce)
+                break;
+            case CdMode::Reduce:
                 skill.cd = std::max(Fixed{}, skill.cd - value * Fixed::fromInt(1000));
+                break;
+            case CdMode::None:
+            case CdMode::PerSlot:
+                break;
+            }
         });
         break;
     }

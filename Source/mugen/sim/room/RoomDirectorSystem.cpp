@@ -355,7 +355,8 @@ void runRoomDirector(World& world)
         triggerKo(world, room);
         return;
     }
-    if (!room.ko && room.haveBoss && room.roomType != 0 && room.battleRuleType < 2)
+    const auto battleRule = static_cast<mugen::EnumBattleRule>(room.battleRuleType);
+    if (!room.ko && room.haveBoss && room.roomType != 0 && battleRule < mugen::EnumBattleRule::Defense)
     {
         bool bossAlive = false;
         world.ecs().each<IdentityComponent, HealthComponent>(
@@ -434,16 +435,17 @@ void runRoomDirector(World& world)
     if (!waveSpawned && !world.ecs().singleton<SlowMotion>().ko.active)
     {
         bool pass          = !enemiesAlive(world);
-        const int32_t rule = room.battleRuleType;
-        if (rule == 2 && pass && room.wave < static_cast<int32_t>(room.config.battleRuleParam.size()))
+        const auto rule = static_cast<mugen::EnumBattleRule>(room.battleRuleType);
+        if (rule == mugen::EnumBattleRule::Defense && pass &&
+            room.wave < static_cast<int32_t>(room.config.battleRuleParam.size()))
         {
             pass = false;
             if (room.waveTimerMs == Fixed{})
                 room.waveTimerMs = Fixed::fromInt(2000);
         }
-        if (rule == 3)
+        if (rule == mugen::EnumBattleRule::Survive)
             pass = pass || room.gameSeconds >= room.limitSeconds;
-        if (rule == 1 && room.limitSeconds > Fixed{} && room.gameSeconds > room.limitSeconds)
+        if (rule == mugen::EnumBattleRule::Clear && room.limitSeconds > Fixed{} && room.gameSeconds > room.limitSeconds)
             expectState(room, mugen::RoomState::FightFailure);
         else if (pass)
             expectState(room, mugen::RoomState::FightVictory);

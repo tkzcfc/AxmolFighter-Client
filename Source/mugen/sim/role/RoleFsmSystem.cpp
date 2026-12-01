@@ -36,7 +36,7 @@ bool isRigidity(const HitStateComponent& hit, const conf::battle::RoleDef* role)
 // 硬直/倒地时长修正（AddFloorTime = 扩展属性 115）。
 Fixed floorTimeScale(World& world, Entity entity)
 {
-    return Fixed::fromInt(1) + world.ecs().get<StatsComponent>(entity).finalStat(115);
+    return Fixed::fromInt(1) + world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::AddFloorTime);
 }
 // 读取硬直：浮空值耗尽且未死时逐次扣除疲劳。
 Fixed getStiffTime(HitStateComponent& hit, const conf::battle::RoleDef* role, bool dead)

@@ -475,7 +475,7 @@ BattleRoomView readBattleRoom(const World& world, Entity localPlayer)
     view.state        = room.state;
     view.pendingEmpty = room.pending.empty();
     view.wave         = room.wave;
-    view.totalWaves   = room.config.battleRuleType == 2
+    view.totalWaves   = room.config.battleRuleType == static_cast<int32_t>(mugen::EnumBattleRule::Defense)
                             ? static_cast<int32_t>(room.config.battleRuleParam.size())
                             : (room.config.monsterIds.empty() ? 0 : 1);
     view.usedRevives  = room.usedRevives;

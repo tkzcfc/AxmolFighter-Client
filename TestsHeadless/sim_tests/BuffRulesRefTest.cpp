@@ -452,7 +452,7 @@ void checkStatLatch(int32_t ruleId, const char* name)
         }
         else if (op.kind == BuffOpKind::HpLock)
         {
-            CHECK(statSum(h.world, h.self, kHpLockStat) != Fixed{});
+            CHECK(statSum(h.world, h.self, static_cast<int32_t>(conf::battle::BuffStat::HpLock)) != Fixed{});
             ++checked;
         }
     }
@@ -961,10 +961,10 @@ TEST_CASE("buff rule BuffSummonDummy AvoidHurt HpLock SummonLink")
     activate(h, def->id);
     REQUIRE(findBuff(h.world, h.self, def->id) != nullptr);
     CHECK(statSum(h.world, h.self, static_cast<int32_t>(BuffStat::AvoidHurt)) != Fixed{});
-    CHECK(statSum(h.world, h.self, kHpLockStat) != Fixed{});
+    CHECK(statSum(h.world, h.self, static_cast<int32_t>(conf::battle::BuffStat::HpLock)) != Fixed{});
     h.remove(def->id);
     CHECK(statSum(h.world, h.self, static_cast<int32_t>(BuffStat::AvoidHurt)) == Fixed{});
-    CHECK(statSum(h.world, h.self, kHpLockStat) == Fixed{});
+    CHECK(statSum(h.world, h.self, static_cast<int32_t>(conf::battle::BuffStat::HpLock)) == Fixed{});
 }
 
 TEST_CASE("buff rule BuffDummyDeathRattle OnSummonDeath Apply")

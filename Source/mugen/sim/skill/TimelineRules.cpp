@@ -476,8 +476,9 @@ bool advanceClip(World& world, Entity entity)
     ClipCommon row;
     if (!loadClip(world, entity, timeline.clipId, effect, row))
         return true;
-    const Fixed actionScale = world.ecs().has<StatsComponent>(entity) ? world.ecs().get<StatsComponent>(entity).finalStat(202)
-                                                                    : Fixed::fromInt(1);
+    const Fixed actionScale = world.ecs().has<StatsComponent>(entity)
+                                  ? world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::ActionScale)
+                                  : Fixed::fromInt(1);
     const Fixed dtMs     = world.ecs().singleton<WorldClock>().dtMs * actionScale;
     const Fixed interval = clipInterval(row.rate);
     if (!timeline.animationEnd && row.loops != "-1"_fx && Fixed::fromInt(motion.completedLoops) >= row.loops)

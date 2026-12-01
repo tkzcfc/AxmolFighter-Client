@@ -179,8 +179,7 @@ TEST_CASE("combo meter: ComboExpScale multiplies effect comboExp")
     mod.stat  = static_cast<int32_t>(conf::battle::BuffStat::ComboExpScale);
     mod.value = Fixed::fromInt(1);
     world.ecs().get<StatsComponent>(attacker).mods.push_back(mod);
-    CHECK(world.ecs().get<StatsComponent>(attacker).finalStat(
-              static_cast<int32_t>(conf::battle::BuffStat::ComboExpScale)) == Fixed::fromInt(2));
+    CHECK(world.ecs().get<StatsComponent>(attacker).finalStat(conf::battle::BuffStat::ComboExpScale) == Fixed::fromInt(2));
 
     conf::battle::EffectDef row;
     row.comboExp = "10"_fx;

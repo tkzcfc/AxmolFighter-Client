@@ -31,6 +31,6 @@ Fixed standardHurt(const World& world, Entity attacker)
     if (!row)
         return {};
     const auto stat = hero ? StatId::Atk : StatId::BaseDamage;
-    return stats->value(static_cast<int32_t>(stat)) + Fixed::fromInt(hero ? row->hurt : row->monsterHurt);
+    return stats->value(stat) + Fixed::fromInt(hero ? row->hurt : row->monsterHurt);
 }
 }  // namespace mugen::sim::combat::rules

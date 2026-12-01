@@ -36,11 +36,6 @@ inline constexpr Fixed kHitFloorScaleTime = "1"_fx;
 inline constexpr Fixed kGetUpScaleTime = "1"_fx;
 // 每毫秒基础被动魔力回复。
 inline constexpr Fixed kMpIncreaseBasicValue = "0.005"_fx;
-// 各职业额外被动魔力回复。
-inline constexpr Fixed kMpIncreaseValueRole1 = "0"_fx;  // 职业一额外回复。
-inline constexpr Fixed kMpIncreaseValueRole2 = "0"_fx;  // 职业二额外回复。
-inline constexpr Fixed kMpIncreaseValueRole3 = "0"_fx;  // 职业三额外回复。
-inline constexpr Fixed kMpIncreaseValueRole4 = "0"_fx;  // 职业四额外回复。
 // 按受伤百分比获得的怒气值。
 inline constexpr Fixed kCrazyFromHurtValue = "15"_fx;
 // 每毫秒基础怒气衰减。
@@ -50,26 +45,14 @@ inline constexpr Fixed kCrazyDecayValueRole1 = "0"_fx;  // 职业一额外衰减
 inline constexpr Fixed kCrazyDecayValueRole2 = "0"_fx;  // 职业二额外衰减。
 inline constexpr Fixed kCrazyDecayValueRole3 = "0"_fx;  // 职业三额外衰减。
 inline constexpr Fixed kCrazyDecayValueRole4 = "0"_fx;  // 职业四额外衰减。
-// 连携技能的魔力消耗倍率。
-inline constexpr Fixed kLinkSkillMpRate = "0.8"_fx;
 // 附加冷却时间倍率。
 inline constexpr Fixed kColdTimeSale = "1"_fx;
-// 跑步行为的打断优先级。
-inline constexpr int32_t kRunSorder = 30;
-// 技能等级伤害的默认附加值。
-inline constexpr Fixed kSkillHurtDefaultAddition = "0"_fx;
 // 敌方起身无敌效果 id。
 inline constexpr int32_t kRoleEnemyWakeBuffId = -1;
 // 角色起身无敌效果 id。
 inline constexpr int32_t kRoleHeroWakeBuffId = 201;
 // 角色死亡延迟毫秒数。
 inline constexpr int32_t kRoleDeathTime = 0;
-// 重新选择目标的间隔秒数。
-inline constexpr int32_t kChangeTargetTime = 10;
-// 摇杆指令等待间隔秒数。
-inline constexpr Fixed kJoystickWaitTime = "0.35"_fx;
-// 房间状态内部切换持续帧数。
-inline constexpr int32_t kRoomStateInternal = 30;
 // 受击保护的生命阈值比例。
 inline constexpr Fixed kHitProtectHpScale = "0.45"_fx;
 // 受击保护清理间隔毫秒数。

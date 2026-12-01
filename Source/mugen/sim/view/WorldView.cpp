@@ -353,7 +353,7 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
             view.timeMs     = motion->timeMs;
             view.actionScale = motion->rate;
             if (ecs.has<StatsComponent>(entity))
-                view.actionScale *= ecs.get<StatsComponent>(entity).finalStat(202);
+                view.actionScale *= ecs.get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::ActionScale);
         }
         if (const auto* pause = ecs.tryGet<PauseComponent>(entity); pause && pause->paused)
             view.actionScale = {};

@@ -246,11 +246,11 @@ SkillCost skillCost(World& world, Entity entity, const SkillBookComponent& book,
             buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
             mpFactor += mod.value;
     if (world.ecs().has<StatsComponent>(entity))
-        mpFactor *= world.ecs().get<StatsComponent>(entity).finalStat(205);
+        mpFactor *= world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::MpCostScale);
 
     Fixed epFactor = Fixed::fromInt(1);
     if (world.ecs().has<StatsComponent>(entity))
-        epFactor = world.ecs().get<StatsComponent>(entity).finalStat(206);
+        epFactor = world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::EpCostScale);
     return {Fixed::fromInt(def.costMp) * mpFactor, Fixed::fromInt(def.costEp) * epFactor};
 }
 

@@ -26,7 +26,7 @@ void runAnimation(World& world)
         if (!motion.playing || motion.motionName.empty())
             return;
         const Fixed actionScale = world.ecs().has<StatsComponent>(entity)
-                                      ? world.ecs().get<StatsComponent>(entity).finalStat(202)
+                                      ? world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::ActionScale)
                                       : Fixed::fromInt(1);
         MotionPlayer player;
         if (!motion.motionFile.empty() &&

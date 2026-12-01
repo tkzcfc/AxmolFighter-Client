@@ -69,7 +69,8 @@ void applyDelta(World& world, Entity entity, Fixed delta, HpCause cause, Entity 
         world.ecs().get<StatusFlagsComponent>(entity).noHeal > 0)
         return;
     if (delta > Fixed{} && cause == HpCause::Heal && world.ecs().has<StatsComponent>(entity))
-        delta *= Fixed::fromInt(1) + world.ecs().get<StatsComponent>(entity).finalStat(208);
+        delta *= Fixed::fromInt(1) +
+                 world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::HealingScale);
     if (delta < Fixed{} && !ignoreShield && health.shield > Fixed{})
     {
         const Fixed absorb = std::min(health.shield, -delta);
@@ -97,7 +98,7 @@ void applyDelta(World& world, Entity entity, Fixed delta, HpCause cause, Entity 
     const Fixed before = health.hp;
     Fixed floor{};
     if (world.ecs().has<StatsComponent>(entity))
-        floor = std::max(Fixed{}, world.ecs().get<StatsComponent>(entity).finalStat(300));
+        floor = std::max(Fixed{}, world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::HpLock));
     Fixed hi = health.maxHp;
     if (hi < floor)
         hi = floor;

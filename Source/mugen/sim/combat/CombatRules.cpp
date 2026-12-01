@@ -65,7 +65,7 @@ void addComboFromHit(World& world, const HitContext& ctx)
         return;
     const Fixed paramExp =
         ecs.has<StatsComponent>(owner)
-            ? ecs.get<StatsComponent>(owner).finalStat(static_cast<int32_t>(conf::battle::BuffStat::ComboExpScale))
+            ? ecs.get<StatsComponent>(owner).finalStat(conf::battle::BuffStat::ComboExpScale)
             : Fixed::fromInt(1);
     const Fixed rawExp = ctx.effectRow->comboExp * paramExp;
     ++meter->count;
@@ -304,7 +304,8 @@ void requestHitReaction(World& world, const HitContext& ctx)
     ecs.get<TransformComponent>(ctx.target).towardX = facing;
     ecs.get<TransformComponent>(ctx.target).vectorX = Fixed::fromInt(facing);
     // 硬直 = stiff_time × (1 + AddFloorTime)；倒地中不重置硬直，角色覆盖 hitStiffTime 时用它。
-    const Fixed floorScale = Fixed::fromInt(1) + ecs.get<StatsComponent>(ctx.target).finalStat(115);
+    const Fixed floorScale =
+        Fixed::fromInt(1) + ecs.get<StatsComponent>(ctx.target).finalStat(conf::battle::BuffStat::AddFloorTime);
     if (hitState.stiffTime == Fixed{} || roleState.state != RoleStateId::HitFloor)
         hitState.stiffTime = Fixed::fromInt(ctx.hit->stiffTime) * floorScale;
     if (roleRow && roleRow->hitStiffTime != -1)
@@ -372,7 +373,7 @@ void recoverEp(World& world, Entity entity, Fixed value)
         return;
     const Fixed scale =
         ecs.has<StatsComponent>(entity)
-            ? ecs.get<StatsComponent>(entity).finalStat(static_cast<int32_t>(conf::battle::BuffStat::EpRecoveryScale))
+            ? ecs.get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::EpRecoveryScale)
             : Fixed::fromInt(1);
     auto& health = ecs.get<HealthComponent>(entity);
     health.ep    = std::clamp(health.ep + value * scale, Fixed{}, health.maxEp);

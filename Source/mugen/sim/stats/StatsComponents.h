@@ -1,6 +1,7 @@
 #pragma once
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/math/Fixed.h"
+#include "mugen/conf/battle/BuffDef.h"
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -29,6 +30,11 @@ enum class StatId : int32_t
 };
 // 基础属性数量。
 inline constexpr int32_t kBaseStatCount = 16;
+// 扩展属性在存储数组中的零基下标。
+constexpr size_t extendedStatIndex(conf::battle::BuffStat stat)
+{
+    return static_cast<size_t>(static_cast<int32_t>(stat) - static_cast<int32_t>(conf::battle::BuffStat::AddHurt));
+}
 // 一条属性修正，按来源实例撤销。
 struct StatMod
 {
@@ -52,26 +58,34 @@ struct StatsComponent
     // 扩展属性（下标 = 扩展属性 id - 100）。
     std::array<Fixed, kBaseStatCount> extend{};
     // 基础属性、叠加值与修正之和。
-    Fixed value(int32_t index) const
+    Fixed value(StatId stat) const
     {
+        const int32_t index = static_cast<int32_t>(stat);
         return base[static_cast<size_t>(index)] + overlay[static_cast<size_t>(index)] + sumMods(index);
     }
     // 扩展属性与叠加修正之和。
-    Fixed extended(int32_t id) const { return extend[static_cast<size_t>(id - 100)] + sumMods(id); }
-    // 生命上限（基础生命 + 扩展属性 106 + 两侧修正）。
-    Fixed maxHp() const { return value(4) + extended(106); }
-    // 倍率类基础为 1，治疗效率与锁血为基础 0，其余走基础槽。
-    Fixed finalStat(int32_t stat) const
+    Fixed extended(conf::battle::BuffStat stat) const
     {
-        if (stat >= 0 && stat < kBaseStatCount)
-            return value(stat);
-        if (stat >= 100 && stat < 116)
+        const int32_t id = static_cast<int32_t>(stat);
+        return extend[extendedStatIndex(stat)] + sumMods(id);
+    }
+    // 生命上限由基础生命和扩展生命组成。
+    Fixed maxHp() const { return value(StatId::Hp) + extended(conf::battle::BuffStat::AddMaxHp); }
+    // 倍率类基础为 1，治疗效率与锁血为基础 0，其余走基础槽。
+    Fixed finalStat(conf::battle::BuffStat stat) const
+    {
+        const int32_t id = static_cast<int32_t>(stat);
+        if (id >= static_cast<int32_t>(StatId::SourceForce) && id <= static_cast<int32_t>(StatId::BaseDamage))
+            return value(static_cast<StatId>(id));
+        if (id >= static_cast<int32_t>(conf::battle::BuffStat::AddHurt) &&
+            id <= static_cast<int32_t>(conf::battle::BuffStat::AddFloorTime))
             return extended(stat);
-        if (stat == 208 || stat == 300)
-            return sumMods(stat);
-        if (stat >= 200 && stat <= 210)
-            return Fixed::fromInt(1) + sumMods(stat);
-        return sumMods(stat);
+        if (stat == conf::battle::BuffStat::HealingScale || stat == conf::battle::BuffStat::HpLock)
+            return sumMods(id);
+        if (id >= static_cast<int32_t>(conf::battle::BuffStat::MoveScaleX) &&
+            id <= static_cast<int32_t>(conf::battle::BuffStat::ArtifactCdRate))
+            return Fixed::fromInt(1) + sumMods(id);
+        return sumMods(id);
     }
     // 同一属性号的修正之和。
     Fixed sumMods(int32_t stat) const

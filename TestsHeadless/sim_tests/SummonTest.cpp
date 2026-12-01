@@ -206,7 +206,7 @@ TEST_CASE("summon attack standard hurt resolves through its final root owner")
     heroStats.base[5]  = Fixed::fromInt(1234);
     const auto* heroHurtRow = conf::Config::instance().find<conf::SkillHurtConfig>(heroIdentity.level);
     REQUIRE(heroHurtRow != nullptr);
-    const Fixed expected = heroStats.value(5) + Fixed::fromInt(heroHurtRow->hurt);
+    const Fixed expected = heroStats.value(StatId::Atk) + Fixed::fromInt(heroHurtRow->hurt);
 
     const int32_t summonRoleId = pickSummonRoleId();
     REQUIRE(summonRoleId != 0);
@@ -275,8 +275,7 @@ TEST_CASE("summon attack standard hurt resolves through its final root owner")
     auto& targetStats = world.ecs().get<StatsComponent>(hero);
     targetStats.mods.clear();
     targetStats.base[static_cast<size_t>(StatId::Def)] = "100"_fx;
-    const Fixed currentStandard = targetStats.value(static_cast<int32_t>(StatId::Atk)) +
-                                  Fixed::fromInt(heroHurtRow->hurt);
+    const Fixed currentStandard = targetStats.value(StatId::Atk) + Fixed::fromInt(heroHurtRow->hurt);
     DrawPolicy policy;
     world.setDrawPolicy(&policy);
     conf::battle::HitDef hit;

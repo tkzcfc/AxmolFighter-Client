@@ -36,8 +36,9 @@ void runVitalsTick(World& world)
     world.ecs().each<HealthComponent, RoleStateComponent>([&](Entity entity, HealthComponent& health, RoleStateComponent& state) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;
-        const Fixed scale = world.ecs().has<StatsComponent>(entity) ? world.ecs().get<StatsComponent>(entity).finalStat(203)
-                                                           : Fixed::fromInt(1);
+        const Fixed scale = world.ecs().has<StatsComponent>(entity)
+                                ? world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::MpRecoveryScale)
+                                : Fixed::fromInt(1);
         health.mp = std::min(health.maxMp, health.mp + dtMs * conf::kMpIncreaseBasicValue * scale);
         // 跑动同时带站立位，状态位不会恰好等于 Run，连续移动秒数保持为 0。
         state.movedSec =
