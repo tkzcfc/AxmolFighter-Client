@@ -112,7 +112,7 @@ void runDeath(World& world)
             if (state.state != RoleStateId::Death)
                 return;
             // 玩家槽位实体（英雄）死亡后不回收：留在 Death 状态交给房间导演做复活/失败判定
-            // （对齐旧实现 roleType != 1 时不结束死亡体；旧实现先销毁英雄再判定会误判 victory，此处不照抄）。
+            // （对齐旧实现中非英雄死亡实体不结束死亡体；先销毁英雄再判定会误判 victory，此处不照抄）。
             if (identity.playerSlot.has_value())
                 return;
             const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(identity.configId);

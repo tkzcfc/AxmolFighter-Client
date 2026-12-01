@@ -261,7 +261,8 @@ TEST_CASE("effect hitTarget All damages enemies and admits buffAllId to allies")
     TableGuard<HitDef> hits;
 
     const auto& selfIdentity = h.world.ecs().get<IdentityComponent>(h.self);
-    const Entity ally = spawnActor(h.world, 1, selfIdentity.camp, selfIdentity.hostileMask);
+    const Entity ally = spawnActor(h.world, 1, static_cast<int32_t>(selfIdentity.camp),
+                                   static_cast<int32_t>(selfIdentity.hostileMask));
 
     BuffDef allyBuff = makeBuff(nextBuffId());
     BuffDef enemyBuff = makeBuff(nextBuffId());

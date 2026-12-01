@@ -3,6 +3,7 @@
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
 #include "mugen/core/math/FixedVec3.h"
+#include "mugen/conf/GameDef.h"
 #include "mugen/sim/WorldSetup.h"
 
 #include <cstdint>
@@ -68,9 +69,9 @@ struct EntityRoleInfoView
     // 角色配置标识。
     int32_t roleId = 0;
     // 角色类型。
-    int32_t roleType = 0;
+    EntityRoleType roleType = EntityRoleType::kNone;
     // 阵营。
-    int32_t camp = 0;
+    EntityCamp camp = EntityCamp::Neutral;
 };
 
 // 城镇角色移动只读摘要。

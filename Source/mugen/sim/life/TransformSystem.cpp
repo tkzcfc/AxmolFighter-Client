@@ -65,7 +65,7 @@ void runTransform(World& world)
         spawn.vectorX      = oldTransform.vectorX;
         spawn.vectorZ      = oldTransform.vectorZ;
         spawn.level        = oldId.level;
-        spawn.camp         = oldId.camp;
+        spawn.camp         = static_cast<int32_t>(oldId.camp);
         spawn.isAi         = !oldId.playerSlot.has_value();
         if (oldId.playerSlot)
         {

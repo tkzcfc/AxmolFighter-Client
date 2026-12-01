@@ -156,7 +156,7 @@ void LocalBattleMode::onUpdate(float delta)
             if (std::holds_alternative<HurtNumber>(event.payload))
             {
                 const auto info = mugen::sim::view::readEntityRoleInfo(m_world, event.entity);
-                if (info.valid && info.roleType != static_cast<int32_t>(mugen::EntityRoleType::kHero))
+                if (info.valid && info.roleType != mugen::EntityRoleType::kHero)
                     m_lastHurtTarget = event.entity;
             }
             else if (std::holds_alternative<Victory>(event.payload))

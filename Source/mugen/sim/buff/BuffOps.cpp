@@ -58,7 +58,7 @@ void visualCue(World& world, Entity entity, VisualKind kind, int32_t on)
 // 阵营关系。
 bool hostile(const IdentityComponent& self, const IdentityComponent& other)
 {
-    return (static_cast<uint32_t>(self.hostileMask) & static_cast<uint32_t>(other.camp)) != 0;
+    return hasAny(self.hostileMask, other.camp);
 }
 
 bool sameCamp(const IdentityComponent& self, const IdentityComponent& other)
@@ -106,12 +106,12 @@ std::vector<Entity> selectTargets(Exec& exec, int32_t selector)
                 out.push_back(entity);
             break;
         case 6:
-            if (identity.roleType == static_cast<int32_t>(mugen::EntityRoleType::kBoss))
+            if (identity.roleType == mugen::EntityRoleType::kBoss)
                 out.push_back(entity);
             break;
         case 7:
-            if (identity.roleType == static_cast<int32_t>(mugen::EntityRoleType::kMonster) ||
-                identity.roleType == static_cast<int32_t>(mugen::EntityRoleType::kElite))
+            if (identity.roleType == mugen::EntityRoleType::kMonster ||
+                identity.roleType == mugen::EntityRoleType::kElite)
                 out.push_back(entity);
             break;
         case 8:

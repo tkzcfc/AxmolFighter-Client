@@ -73,7 +73,7 @@ TEST_CASE("combat hitType -1 records hit count but deals no damage or hit reacti
     IdentityComponent effectIdn;
     effectIdn.kind     = SpawnKind::Effect;
     effectIdn.configId = kEffectId;
-    effectIdn.camp     = 8;
+    effectIdn.camp     = EntityCamp::Enemy;
     world.ecs().add(effect, effectIdn);
     EffectInfoComponent info;
     info.configId = kEffectId;

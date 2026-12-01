@@ -60,9 +60,9 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     IdentityComponent identity;
     identity.kind        = SpawnKind::Role;
     identity.configId    = request.configId;
-    identity.camp        = request.camp != 0 ? request.camp : row->monsterCamps;
+    identity.camp        = static_cast<EntityCamp>(request.camp != 0 ? request.camp : row->monsterCamps);
     identity.hostileMask = role::rules::hostileMask(identity.camp);
-    identity.roleType    = row->roleType;
+    identity.roleType    = static_cast<EntityRoleType>(row->roleType);
     identity.level       = request.level;
     identity.aiDifficulty = request.aiDifficulty;
     if (request.hasPlayerSlot)
@@ -92,7 +92,7 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
 
     StatsComponent stats;
     stats.base = role::rules::loadAttributes(*row, request.level);
-    if (row->roleType == static_cast<int32_t>(EntityRoleType::kSummon) && request.owner.value != 0 &&
+    if (identity.roleType == EntityRoleType::kSummon && request.owner.value != 0 &&
         ecs.has<StatsComponent>(request.owner))
     {
         const auto& ownerStats = ecs.get<StatsComponent>(request.owner);
@@ -201,9 +201,9 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     identity.kind        = SpawnKind::Effect;
     identity.configId    = request.configId;
     // 特效自身身份固定为中立阵营（camp=1、hostileMask=30），敌对过滤在碰撞阶段解析至最终主人。
-    identity.camp        = 1;
-    identity.hostileMask = 30;
-    identity.roleType    = 0;
+    identity.camp        = EntityCamp::Neutral;
+    identity.hostileMask = kHostileToNeutral;
+    identity.roleType    = EntityRoleType::kNone;
     identity.owner       = request.owner;
     identity.born        = {world.frame(), stage};
     identity.ordinal     = ecs.singleton<SpawnRegistry>().next(request.configId);

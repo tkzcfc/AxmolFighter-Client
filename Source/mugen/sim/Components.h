@@ -16,6 +16,7 @@
 #include "mugen/sim/Events.h"
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/GameDef.h"
 #include <optional>
 #include <tuple>
 
@@ -38,11 +39,11 @@ struct IdentityComponent
     // 配置标识。
     int32_t configId = 0;
     // 所属阵营位。
-    int32_t camp = 2;
+    EntityCamp camp = EntityCamp::Our;
     // 可敌对阵营的位掩码。
-    int32_t hostileMask = 0;
+    EntityCamp hostileMask = kNoCamp;
     // 角色类型标识。
-    int32_t roleType = 1;
+    EntityRoleType roleType = EntityRoleType::kHero;
     // 角色等级。
     int32_t level = 1;
     // AI 难度等级（1-based；玩家与无 AI 实体为 1）。

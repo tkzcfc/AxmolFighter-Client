@@ -74,8 +74,7 @@ void collectRoleDebug(const World& world, std::vector<RoleDebugView>& out)
     ecs.each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
         if (hidden(ecs, entity))
             return;
-        const bool summon = ecs.has<SummonComponent>(entity) ||
-                            identity.roleType == static_cast<int32_t>(EntityRoleType::kSummon);
+        const bool summon = ecs.has<SummonComponent>(entity) || identity.roleType == EntityRoleType::kSummon;
         if (identity.kind != SpawnKind::Role && !summon)
             return;
         const auto* state     = ecs.tryGet<RoleStateComponent>(entity);

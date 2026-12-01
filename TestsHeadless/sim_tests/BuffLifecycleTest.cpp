@@ -293,7 +293,7 @@ TEST_CASE("buff snapshot round trip keeps instances and hash")
     CHECK(restored.hash() == h.world.hash());
     Entity restoredSelf;
     restored.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
-        if (identity.roleType == 1)
+        if (identity.roleType == EntityRoleType::kHero)
             restoredSelf = entity;
     });
     REQUIRE(restoredSelf.value != 0);

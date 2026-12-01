@@ -82,9 +82,8 @@ void HurtNumber::consume(const sim::PresentationEvent& event, sim::World& world)
         const auto info = sim::view::readEntityRoleInfo(world, event.entity);
         if (info.valid)
         {
-            const bool enemyCamp = info.camp == static_cast<int32_t>(EntityCamp::Enemy) ||
-                                   info.camp == static_cast<int32_t>(EntityCamp::EnemyFriend);
-            if (info.roleType == static_cast<int32_t>(EntityRoleType::kHero) && !enemyCamp)
+            const bool enemyCamp = info.camp == EntityCamp::Enemy || info.camp == EntityCamp::EnemyFriend;
+            if (info.roleType == EntityRoleType::kHero && !enemyCamp)
                 face = Face::kHero;
         }
     }

@@ -85,7 +85,8 @@ void addComboFromHit(World& world, const HitContext& ctx)
              ecs.get<StatusFlagsComponent>(ctx.target).active(mugen::ExtraState::Stun))
         specialExp = conf::kComboStunExp;
     Fixed typeRate = "1"_fx;
-    if (ecs.has<IdentityComponent>(ctx.target) && ecs.get<IdentityComponent>(ctx.target).roleType == 4)
+    if (ecs.has<IdentityComponent>(ctx.target) &&
+        ecs.get<IdentityComponent>(ctx.target).roleType == EntityRoleType::kBoss)
         typeRate = conf::kComboBossExpRate;
     comboExp = (comboExp + specialExp) * typeRate + meter->exp;
     if (comboExp > conf::kComboStageExp.back())
@@ -127,8 +128,7 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
         return false;
     const auto& ownerIdentity  = ecs.get<IdentityComponent>(effectInfo.owner);
     const auto& targetIdentity = ecs.get<IdentityComponent>(target);
-    const bool hostile = (static_cast<uint32_t>(ownerIdentity.hostileMask) & static_cast<uint32_t>(targetIdentity.camp)) ==
-                         static_cast<uint32_t>(targetIdentity.camp);
+    const bool hostile = hasAll(ownerIdentity.hostileMask, targetIdentity.camp);
     const bool friendly = ownerIdentity.camp == targetIdentity.camp;
     const auto hitTarget = static_cast<conf::battle::EffectHitTarget>(effectRow->hitTarget);
     if (hitTarget != conf::battle::EffectHitTarget::All && hitTarget != conf::battle::EffectHitTarget::Enemy &&
@@ -294,7 +294,8 @@ void requestHitReaction(World& world, const HitContext& ctx)
         conf::Config::instance().find<conf::battle::RoleDef>(targetIdentity.configId);
     // 受击族内再次被击中时，旧实现只对非英雄/非 Boss 或未死目标排队 hit_id；英雄和 Boss 已死时不排队，
     // 因此不重启位移（对应 _hitReaction 的 isTobeHit 分支）。
-    const bool heroOrBoss = targetIdentity.roleType == 1 || targetIdentity.roleType == 4;
+    const bool heroOrBoss = targetIdentity.roleType == EntityRoleType::kHero ||
+                            targetIdentity.roleType == EntityRoleType::kBoss;
     const bool skipHitQueue = inHitFamily && dead && heroOrBoss;
 
     auto& hitState              = ecs.get<HitStateComponent>(ctx.target);

@@ -49,7 +49,7 @@ void runLocomotion(World& world)
             const Fixed moveSignZ =
                 hasVertical(move.angle) ? Fixed::fromInt(vectorZ(move.quadrant)) : transform.vectorZ;
             const bool aiFacingTarget =
-                !identity.playerSlot.has_value() && identity.roleType != 1 && intent.target.value != 0 &&
+                !identity.playerSlot.has_value() && identity.roleType != EntityRoleType::kHero && intent.target.value != 0 &&
                 intent.target != entity && world.ecs().tryGet<TransformComponent>(intent.target) != nullptr;
             if ((move.mode == MoveMode::Walk || move.mode == MoveMode::Run) && aiFacingTarget)
             {

@@ -32,8 +32,8 @@ namespace role::rules
 {
 // 按角色类型、等级和属性倍率计算初始基础属性（移植旧实现 RoleSpawner::loadAttributes）。
 std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& role, int32_t level);
-// 将阵营位掩码转换为可碰撞的敌对阵营掩码（移植旧实现 RoleSpawner::_hostile）。
-int32_t hostileMask(int32_t camp);
+// 将阵营位掩码转换为可碰撞的敌对阵营掩码。
+EntityCamp hostileMask(EntityCamp camp);
 // 按配置生成角色：追加一条 SpawnRequest 到队列，由 SpawnFlushSystem 实体化。
 void spawnRole(World& world, const RoleSpawnParams& params);
 }  // namespace role::rules

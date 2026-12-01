@@ -199,11 +199,12 @@ void runCombat(World& world)
             buff::rules::fire(world, ctx.target, conf::battle::TriggerPoint::AfterToBeHit, hitCtx);
         if (ctx.effectRow)
         {
-            const int32_t targetRoleType =
-                world.ecs().has<IdentityComponent>(ctx.target) ? world.ecs().get<IdentityComponent>(ctx.target).roleType
-                                                               : 0;
+            const EntityRoleType targetRoleType = world.ecs().has<IdentityComponent>(ctx.target)
+                                                      ? world.ecs().get<IdentityComponent>(ctx.target).roleType
+                                                      : EntityRoleType::kNone;
             combat::rules::recoverEp(world, ctx.attacker,
-                                     ctx.effectRow->energy * (targetRoleType == 4 ? "1.5"_fx : "1"_fx));
+                                     ctx.effectRow->energy *
+                                         (targetRoleType == EntityRoleType::kBoss ? "1.5"_fx : "1"_fx));
         }
         buff::rules::fire(world, ctx.attacker, conf::battle::TriggerPoint::AfterHit, hitCtx);
         if (!skill::rules::isDodging(world, ctx.target) && ctx.effectRow)

@@ -501,17 +501,20 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
     {
         if (!world.ecs().has<IdentityComponent>(who))
             return false;
-        const auto type = world.ecs().get<IdentityComponent>(who).roleType;
+        // TODO(P4): 角色分类映射将在第 4 阶段按配置语义修正；当前保持既有判定行为。
+        const EntityRoleType type = world.ecs().get<IdentityComponent>(who).roleType;
         switch (static_cast<RoleCheck>(pred.subKind))
         {
         case RoleCheck::Monster:
-            return type == 4;
+            return type == EntityRoleType::kBoss;
         case RoleCheck::Hero:
-            return type == 2 || type == 3 || type == 1;
+            return type == EntityRoleType::kMonster || type == EntityRoleType::kElite ||
+                   type == EntityRoleType::kHero;
         case RoleCheck::TypeEq:
-            return type == pred.id || std::find(pred.ids.begin(), pred.ids.end(), type) != pred.ids.end();
+            return static_cast<int32_t>(type) == pred.id ||
+                   std::find(pred.ids.begin(), pred.ids.end(), static_cast<int32_t>(type)) != pred.ids.end();
         case RoleCheck::Sign:
-            return std::find(pred.ids.begin(), pred.ids.end(), type) != pred.ids.end();
+            return std::find(pred.ids.begin(), pred.ids.end(), static_cast<int32_t>(type)) != pred.ids.end();
         default:
             return false;
         }

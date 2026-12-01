@@ -169,9 +169,9 @@ inline Entity spawnActor(World& world, int32_t roleType, int32_t camp, int32_t h
     const Entity entity = world.ecs().create();
     IdentityComponent identity;
     identity.kind        = SpawnKind::Role;
-    identity.roleType    = roleType;
-    identity.camp        = camp;
-    identity.hostileMask = hostileMask;
+    identity.roleType    = static_cast<EntityRoleType>(roleType);
+    identity.camp        = static_cast<EntityCamp>(camp);
+    identity.hostileMask = static_cast<EntityCamp>(hostileMask);
     identity.level       = level;
     world.ecs().add(entity, identity);
 

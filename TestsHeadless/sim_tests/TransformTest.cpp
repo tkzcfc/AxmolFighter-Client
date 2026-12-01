@@ -93,7 +93,7 @@ TEST_CASE("transform system inactivates old form and links the new role")
     CHECK(oldLink.members == newLink.members);
     CHECK(world.ecs().get<HealthComponent>(neu).hp == hp);
     CHECK(world.ecs().get<TransformComponent>(neu).position.x == pos.x);
-    CHECK(world.ecs().get<IdentityComponent>(neu).camp == 2);
+    CHECK(world.ecs().get<IdentityComponent>(neu).camp == EntityCamp::Our);
     bool sawSwap = false;
     for (const auto& cue : world.ecs().singleton<EventQueue<CueEvent>>().items)
         if (cue.kind == CueKind::TransformSwap && cue.entity == neu)

@@ -14,7 +14,7 @@ Fixed standardHurt(const World& world, Entity attacker)
     if (!identity)
         return {};
 
-    if (identity->roleType == static_cast<int32_t>(mugen::EntityRoleType::kSummon))
+    if (identity->roleType == mugen::EntityRoleType::kSummon)
     {
         // 自身归属的召唤物没有标准伤害；失效主人由递归查询返回零。
         if (identity->rootOwner == attacker)
@@ -25,7 +25,7 @@ Fixed standardHurt(const World& world, Entity attacker)
     const auto* stats = ecs.tryGet<StatsComponent>(attacker);
     if (!stats)
         return {};
-    const bool hero     = identity->roleType == static_cast<int32_t>(mugen::EntityRoleType::kHero);
+    const bool hero     = identity->roleType == mugen::EntityRoleType::kHero;
     const int32_t level = hero ? identity->level : std::max(1, identity->level / 10);
     const auto* row     = conf::Config::instance().find<conf::SkillHurtConfig>(level);
     if (!row)

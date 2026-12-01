@@ -380,8 +380,7 @@ void collectRolePositions(const World& world, std::vector<std::pair<Entity, Fixe
                                                         const TransformComponent& transform) {
         if (hidden(ecs, entity))
             return;
-        const bool summon = ecs.has<SummonComponent>(entity) ||
-                            identity.roleType == static_cast<int32_t>(EntityRoleType::kSummon);
+        const bool summon = ecs.has<SummonComponent>(entity) || identity.roleType == EntityRoleType::kSummon;
         if (identity.kind != SpawnKind::Role && !summon)
             return;
         out.push_back({entity, transform.position});
@@ -411,8 +410,7 @@ EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity)
     const auto* identity = ecs.tryGet<IdentityComponent>(entity);
     if (!identity)
         return view;
-    const bool summon = ecs.has<SummonComponent>(entity) ||
-                        identity->roleType == static_cast<int32_t>(EntityRoleType::kSummon);
+    const bool summon = ecs.has<SummonComponent>(entity) || identity->roleType == EntityRoleType::kSummon;
     if (identity->kind != SpawnKind::Role && !summon)
         return view;
     view.valid    = true;

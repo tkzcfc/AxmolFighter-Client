@@ -33,6 +33,7 @@ namespace role::rules
 // 按角色类型、等级和属性倍率计算初始基础属性。
 std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& role, int32_t level)
 {
+    const EntityRoleType roleType = static_cast<EntityRoleType>(role.roleType);
     const bool valid = level > 0 && level < 10000 && role.attributeRate.size() == static_cast<size_t>(kBaseStatCount);
     if (!valid)
     {
@@ -42,7 +43,7 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     }
     const auto& config = conf::Config::instance();
     std::array<Fixed, kBaseStatCount> result{};
-    if (role.roleType == 1)
+    if (roleType == EntityRoleType::kHero)
     {
         // 离线玩家无账号属性载荷，使用职业基础曲线。
         const auto* row = config.find<conf::AttributeConfig>(10000 + level);
@@ -52,10 +53,10 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     }
     else
     {
-        const int32_t base  = role.roleType == 3   ? 150000
-                              : role.roleType == 4 ? 160000
-                              : role.roleType == 5 ? 70000
-                                                   : 140000;
+        const int32_t base  = roleType == EntityRoleType::kElite ? 150000
+                              : roleType == EntityRoleType::kBoss ? 160000
+                              : roleType == EntityRoleType::kSummon ? 70000
+                                                    : 140000;
         const auto initial  = values(config.get<conf::AttributeConfig>(140000));
         const auto& current = config.get<conf::AttributeConfig>(140000 + level / 100);
         const auto cur      = values(current);
@@ -97,22 +98,22 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
 }
 
 // 将阵营位掩码转换为可碰撞的敌对阵营掩码。
-int32_t hostileMask(int32_t camp)
+EntityCamp hostileMask(EntityCamp camp)
 {
     switch (camp)
     {
-    case 1:
-        return 30;
-    case 2:
-    case 4:
-        return 25;
-    case 8:
-    case 16:
-        return 7;
+    case EntityCamp::Neutral:
+        return kHostileToNeutral;
+    case EntityCamp::Our:
+    case EntityCamp::OurFriend:
+        return kHostileToOurSide;
+    case EntityCamp::Enemy:
+    case EntityCamp::EnemyFriend:
+        return kHostileToEnemySide;
     default:
         MG_LOG_E("Invalid role camp");
         MG_ASSERT(false && "Invalid role camp");
-        return 0;
+        return kNoCamp;
     }
 }
 

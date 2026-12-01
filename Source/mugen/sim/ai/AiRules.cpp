@@ -27,17 +27,17 @@ Fixed absValue(Fixed value)
     return value < Fixed{} ? -value : value;
 }
 // 阵营组而非攻击掩码决定 AI 的候选范围。
-int campGroup(int camp)
+int campGroup(EntityCamp camp)
 {
     switch (camp)
     {
-    case 1:
+    case EntityCamp::Neutral:
         return 1;
-    case 2:
-    case 4:
+    case EntityCamp::Our:
+    case EntityCamp::OurFriend:
         return 2;
-    case 8:
-    case 16:
+    case EntityCamp::Enemy:
+    case EntityCamp::EnemyFriend:
         return 3;
     default:
         return 0;
@@ -153,7 +153,7 @@ bool canAct(World& world, Entity self)
 std::vector<Entity> candidates(World& world, Entity self)
 {
     std::vector<Entity> result;
-    const int camp = world.ecs().get<IdentityComponent>(self).camp;
+    const EntityCamp camp = world.ecs().get<IdentityComponent>(self).camp;
     world.ecs().each<IdentityComponent, HealthComponent>(
         [&](Entity other, const IdentityComponent& identity, const HealthComponent&) {
         if (world.ecs().has<InactiveComponent>(other) || world.ecs().has<DespawningComponent>(other))

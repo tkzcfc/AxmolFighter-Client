@@ -16,7 +16,6 @@ namespace mugen::sim
 namespace
 {
 // PVP 决斗的右侧队伍阵营位；其余阵营归入左侧队伍。
-constexpr int32_t kPvpRightCamp = 2;
 // PVP 决斗左右两队的出生横坐标；左队朝右，右队朝左。
 constexpr int32_t kPvpLeftX  = 300;
 constexpr int32_t kPvpRightX = 1900;
@@ -94,9 +93,9 @@ Entity base(World& world, SpawnKind kind, int32_t configId, const TransformCompo
     IdentityComponent identity;
     identity.kind       = kind;
     identity.configId   = configId;
-    identity.camp       = 1;
-    identity.hostileMask = 30;
-    identity.roleType   = 0;
+    identity.camp       = EntityCamp::Neutral;
+    identity.hostileMask = kHostileToNeutral;
+    identity.roleType   = EntityRoleType::kNone;
     identity.level      = 1;
     identity.born       = {world.frame(), SpawnStage::Room};
     ecs.add(entity, identity);
@@ -179,7 +178,7 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
         auto& transform = world.ecs().get<TransformComponent>(entity);
         if (room.pvp)
         {
-            const bool rightTeam = world.ecs().get<IdentityComponent>(entity).camp == kPvpRightCamp;
+            const bool rightTeam = world.ecs().get<IdentityComponent>(entity).camp == EntityCamp::Our;
             const size_t team    = rightTeam ? 1 : 0;
             const size_t lane    = std::min(teamCounts[team]++, kPvpSpawnZ.size() - 1);
             transform.position   = {Fixed::fromInt(rightTeam ? kPvpRightX : kPvpLeftX), {},
@@ -214,14 +213,18 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
             params.roleId       = row->id;
             params.isAi         = true;
             params.aiDifficulty = config.monsterAiDifficulty;
-            const int32_t type    = row->roleType;
-            const size_t levelIndex = type == 6 || type == 10 || type == 12 ? 0 : static_cast<size_t>(type - 2);
+            const auto type = static_cast<EntityRoleType>(row->roleType);
+            const int32_t typeValue = static_cast<int32_t>(type);
+            const size_t levelIndex = type == EntityRoleType::kMachine || type == EntityRoleType::kAthena ||
+                                              type == EntityRoleType::kCrystal
+                                          ? 0
+                                          : static_cast<size_t>(typeValue - static_cast<int32_t>(EntityRoleType::kMonster));
             params.level        = at(config.monsterLevels, levelIndex, 0) + room.levelBonus;
             params.position     = {Fixed::fromInt(at(config.monsterPosX, i, 0)), {},
                                      Fixed::fromInt(at(config.monsterPosZ, i, 0))};
             params.toward       = at(config.monsterVectorX, i, 1);
             role::rules::spawnRole(world, params);
-            room.haveBoss |= type == 4;
+            room.haveBoss |= type == EntityRoleType::kBoss;
         }
     }
 
@@ -231,7 +234,11 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
     world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
         if (identity.kind != SpawnKind::Role || identity.playerSlot)
             return;
-        const size_t dropIndex = identity.roleType >= 2 ? static_cast<size_t>(identity.roleType - 2) : 0;
+        const EntityRoleType roleType = identity.roleType;
+        const int32_t roleTypeValue = static_cast<int32_t>(roleType);
+        const size_t dropIndex = roleType >= EntityRoleType::kMonster
+                                     ? static_cast<size_t>(roleTypeValue - static_cast<int32_t>(EntityRoleType::kMonster))
+                                     : 0;
         DropTableComponent drops;
         if (!config.monsterDropGoods.empty())
             drops.hpRate = Fixed::fromInt(at(config.monsterDropGoods[0], dropIndex, 0));
@@ -371,8 +378,8 @@ void drop(World& world, Entity entity)
     auto& ecs           = world.ecs();
     const auto& transform = ecs.get<TransformComponent>(entity);
     const auto* identity = ecs.tryGet<IdentityComponent>(entity);
-    const int32_t roleType = identity ? identity->roleType : 0;
-    if (roleType == 1)
+    const EntityRoleType roleType = identity ? identity->roleType : EntityRoleType::kNone;
+    if (roleType == EntityRoleType::kHero)
         return;
     const auto* table = ecs.tryGet<DropTableComponent>(entity);
     const DropTableComponent data = table ? *table : DropTableComponent{};
@@ -386,7 +393,7 @@ void drop(World& world, Entity entity)
     if (const auto* stats = ecs.tryGet<StatsComponent>(entity))
         if (stats->extend[8] > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < stats->extend[8])
             pushGoods(world, 6, transform);
-    if (roleType >= 2 && roleType <= 4)
+    if (roleType >= EntityRoleType::kMonster && roleType <= EntityRoleType::kBoss)
     {
         if (data.hpRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < data.hpRate)
             pushGoods(world, 6, transform);

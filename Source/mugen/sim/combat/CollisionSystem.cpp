@@ -15,8 +15,7 @@ namespace
 // 双方阵营掩码是否互相允许碰撞。
 bool inHostileMasks(const IdentityComponent& first, const IdentityComponent& second)
 {
-    return (static_cast<uint32_t>(first.hostileMask) & static_cast<uint32_t>(second.camp)) != 0 &&
-           (static_cast<uint32_t>(second.hostileMask) & static_cast<uint32_t>(first.camp)) != 0;
+    return hasAny(first.hostileMask, second.camp) && hasAny(second.hostileMask, first.camp);
 }
 // 攻击框 × 受击框的首个三维接触点（x 横向、y 高度、z 纵深）。
 bool isContacting(const HitboxesComponent& first, const HitboxesComponent& second, FixedVec3& point)

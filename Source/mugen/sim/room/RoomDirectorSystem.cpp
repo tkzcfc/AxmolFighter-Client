@@ -34,7 +34,7 @@ bool isEnemy(World& world, const IdentityComponent& identity)
     if (own.value == 0)
         return false;
     const auto& heroIdentity = world.ecs().get<IdentityComponent>(own);
-    return (heroIdentity.hostileMask & identity.camp) != 0;
+    return hasAny(heroIdentity.hostileMask, identity.camp);
 }
 // 房间是否还有需要清场的敌人（怪物 / 精英 / Boss / 矿石，移植旧实现 checkWipeOutEnemys）。
 bool enemiesAlive(World& world)
@@ -43,8 +43,10 @@ bool enemiesAlive(World& world)
     world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;
-        const int32_t type = identity.roleType;
-        if (isEnemy(world, identity) && ((type >= 2 && type <= 4) || (type >= 7 && type <= 9)))
+        const EntityRoleType type = identity.roleType;
+        if (isEnemy(world, identity) &&
+            ((type >= EntityRoleType::kMonster && type <= EntityRoleType::kBoss) ||
+             (type >= EntityRoleType::kCopperOre && type <= EntityRoleType::kGoldOre)))
             alive = true;
     });
     return alive;
@@ -180,7 +182,8 @@ void triggerKo(World& world, RoomState& room)
                 return;
             if (!isEnemy(world, identity))
                 health.beHitEnabled = false;
-            else if (identity.roleType == 2 || identity.roleType == 3 || identity.roleType == 5)
+            else if (identity.roleType == EntityRoleType::kMonster || identity.roleType == EntityRoleType::kElite ||
+                     identity.roleType == EntityRoleType::kSummon)
             {
                 health.hp   = {};
                 health.dead = true;
@@ -199,8 +202,9 @@ void updatePvp(World& world, RoomState& room)
     {
         if (!world.ecs().singleton<SlowMotion>().ko.active)
         {
-            const int32_t localCamp =
-                hero(world).value != 0 ? world.ecs().get<IdentityComponent>(hero(world)).camp : 0;
+            const int32_t localCamp = hero(world).value != 0
+                                          ? static_cast<int32_t>(world.ecs().get<IdentityComponent>(hero(world)).camp)
+                                          : 0;
             expectState(room, room.winnerCamp != 0 && room.winnerCamp == localCamp ? mugen::RoomState::FightVictory
                                                                                   : mugen::RoomState::FightFailure);
         }
@@ -213,13 +217,14 @@ void updatePvp(World& world, RoomState& room)
             const HealthComponent& health) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
-            if (identity.roleType != 1 || !identity.playerSlot.has_value())
+            if (identity.roleType != EntityRoleType::kHero || !identity.playerSlot.has_value())
                 return;
-            ++present[identity.camp];
+            const int32_t camp = static_cast<int32_t>(identity.camp);
+            ++present[camp];
             if (state.state != RoleStateId::Death && !state.deathRequested && health.hp > Fixed{})
-                ++living[identity.camp];
-            hpSum[identity.camp] += health.hp;
-            maxHpSum[identity.camp] += health.maxHp;
+                ++living[camp];
+            hpSum[camp] += health.hp;
+            maxHpSum[camp] += health.maxHp;
         });
     std::map<int32_t, Fixed> ratios;
     for (const auto& [camp, hp] : hpSum)
@@ -248,7 +253,7 @@ void updatePvp(World& world, RoomState& room)
             [&](Entity entity, const IdentityComponent& identity, HealthComponent& health) {
                 if (world.ecs().has<DespawningComponent>(entity))
                     return;
-                if (identity.roleType == 1)
+                if (identity.roleType == EntityRoleType::kHero)
                     health.beHitEnabled = false;
             });
         world.ecs().singleton<EventQueue<RoomEvent>>().push(
@@ -274,8 +279,9 @@ void updatePvp(World& world, RoomState& room)
         room.winnerCamp = timeoutWinner;
         world.ecs().singleton<EventQueue<RoomEvent>>().push(
             RoomEvent{RoomEventKind::PvpEnded, timeoutWinner, static_cast<int32_t>(PvpRoundEndReason::Timeout), {}});
-        const int32_t localCamp =
-            hero(world).value != 0 ? world.ecs().get<IdentityComponent>(hero(world)).camp : 0;
+        const int32_t localCamp = hero(world).value != 0
+                                      ? static_cast<int32_t>(world.ecs().get<IdentityComponent>(hero(world)).camp)
+                                      : 0;
         expectState(room, timeoutWinner != 0 && timeoutWinner == localCamp ? mugen::RoomState::FightVictory
                                                                           : mugen::RoomState::FightFailure);
     }
@@ -356,7 +362,7 @@ void runRoomDirector(World& world)
             [&](Entity entity, const IdentityComponent& identity, const HealthComponent& health) {
                 if (world.ecs().has<DespawningComponent>(entity))
                     return;
-                if (identity.roleType == 4 && health.hp > Fixed{})
+                if (identity.roleType == EntityRoleType::kBoss && health.hp > Fixed{})
                     bossAlive = true;
             });
         if (!bossAlive)
@@ -401,15 +407,20 @@ void runRoomDirector(World& world)
                 params.roleId       = row->id;
                 params.isAi         = true;
                 params.aiDifficulty = wave->monsterAiDifficulty;
-                const int32_t type    = row->roleType;
-                const size_t levelIndex = type == 6 || type == 10 || type == 12 ? 0 : static_cast<size_t>(type - 2);
+                const auto type = static_cast<EntityRoleType>(row->roleType);
+                const int32_t typeValue = static_cast<int32_t>(type);
+                const size_t levelIndex = type == EntityRoleType::kMachine || type == EntityRoleType::kAthena ||
+                                                  type == EntityRoleType::kCrystal
+                                              ? 0
+                                              : static_cast<size_t>(typeValue -
+                                                                    static_cast<int32_t>(EntityRoleType::kMonster));
                 params.level        = (levelIndex < wave->monsterLevels.size() ? wave->monsterLevels[levelIndex] : 0) +
                                          room.levelBonus;
                 params.position     = {Fixed::fromInt(i < wave->monsterPosX.size() ? wave->monsterPosX[i] : 0), {},
                                          Fixed::fromInt(i < wave->monsterPosZ.size() ? wave->monsterPosZ[i] : 0)};
                 params.toward       = i < wave->monsterVectorX.size() ? wave->monsterVectorX[i] : 1;
                 role::rules::spawnRole(world, params);
-                room.haveBoss |= type == 4;
+                room.haveBoss |= type == EntityRoleType::kBoss;
             }
         }
         else

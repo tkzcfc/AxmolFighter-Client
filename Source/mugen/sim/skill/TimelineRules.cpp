@@ -154,7 +154,7 @@ void fireSummon(World& world, Entity entity, const conf::battle::ClipCue& cue, A
     request.vectorZ     = transform.vectorZ;
     request.lifetimeMs  = cue.summonTime > 0 ? static_cast<int32_t>(cue.summonTime) : 0;
     request.level       = ownerId.level;
-    request.camp        = ownerId.camp;
+    request.camp        = static_cast<int32_t>(ownerId.camp);
     request.isAi        = true;
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
 }
@@ -188,8 +188,7 @@ void fireTimeStop(World& world, Entity entity, const conf::battle::ClipCue& cue,
             if (identity.kind != SpawnKind::Role)
                 return;
             const bool self = target == entity && cue.staticTarget != 0;
-            const bool enemy = identity.camp == static_cast<int32_t>(EntityCamp::Enemy) ||
-                               identity.camp == static_cast<int32_t>(EntityCamp::EnemyFriend);
+            const bool enemy = identity.camp == EntityCamp::Enemy || identity.camp == EntityCamp::EnemyFriend;
             if (!self && !enemy)
                 return;
             if (duration > pause.staticMs)

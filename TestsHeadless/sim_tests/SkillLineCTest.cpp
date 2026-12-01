@@ -318,7 +318,7 @@ TEST_CASE("skill F dodge evades without invincible gate")
     IdentityComponent effectIdn;
     effectIdn.kind     = SpawnKind::Effect;
     effectIdn.configId = effectId;
-    effectIdn.camp     = 8;
+    effectIdn.camp     = EntityCamp::Enemy;
     world.ecs().add(effect, effectIdn);
     EffectInfoComponent info;
     info.configId = effectId;

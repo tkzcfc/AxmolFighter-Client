@@ -282,10 +282,11 @@ TEST_CASE("hit feedback: recover hurt/hit EP, skip crazy, accumulate threat")
     const Entity bossEpAttacker = buff_test::spawnActor(bossEpWorld, 1, 2, 4);
     const Entity bossTarget     = buff_test::spawnActor(bossEpWorld, 4, 4, 2);
     bossEpWorld.ecs().get<HealthComponent>(bossEpAttacker).ep = {};
-    const int32_t bossRole =
+    const EntityRoleType bossRole =
         bossEpWorld.ecs().has<IdentityComponent>(bossTarget) ? bossEpWorld.ecs().get<IdentityComponent>(bossTarget).roleType
-                                                             : 0;
-    combat::rules::recoverEp(bossEpWorld, bossEpAttacker, row.energy * (bossRole == 4 ? "1.5"_fx : "1"_fx));
+                                                             : EntityRoleType::kNone;
+    combat::rules::recoverEp(bossEpWorld, bossEpAttacker,
+                             row.energy * (bossRole == EntityRoleType::kBoss ? "1.5"_fx : "1"_fx));
     CHECK(bossEpWorld.ecs().get<HealthComponent>(bossEpAttacker).ep == "30"_fx);
 }
 
@@ -320,7 +321,7 @@ TEST_CASE("combat system wires combo, threat and EP before AfterHit")
     IdentityComponent effectIdn;
     effectIdn.kind     = SpawnKind::Effect;
     effectIdn.configId = effectId;
-    effectIdn.camp     = 8;
+    effectIdn.camp     = EntityCamp::Enemy;
     world.ecs().add(effect, effectIdn);
     EffectInfoComponent info;
     info.configId = effectId;

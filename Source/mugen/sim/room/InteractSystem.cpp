@@ -97,7 +97,7 @@ void runInteract(World& world)
             {
                 RoleSpawnParams params;
                 params.roleId   = row->summonId;
-                params.camp     = world.ecs().get<IdentityComponent>(role).camp;
+                params.camp     = static_cast<int32_t>(world.ecs().get<IdentityComponent>(role).camp);
                 params.level    = world.ecs().get<IdentityComponent>(role).level;
                 params.owner    = role;
                 params.isAi     = true;
@@ -135,7 +135,7 @@ void runInteract(World& world)
                     const TransformComponent&, const HitboxesComponent& roleHitboxes) {
                     if (world.ecs().has<DespawningComponent>(role) || world.ecs().has<InactiveComponent>(role))
                         return;
-                    if (identity.roleType != 1 && !identity.playerSlot.has_value())
+                    if (identity.roleType != EntityRoleType::kHero && !identity.playerSlot.has_value())
                         return;
                     if (roleState.state == RoleStateId::Death)
                         return;

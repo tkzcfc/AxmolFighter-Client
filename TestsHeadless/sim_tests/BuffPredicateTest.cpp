@@ -210,7 +210,7 @@ TEST_CASE("buff predicate RoleType")
     monster.kind    = PredKind::RoleType;
     monster.subKind = static_cast<int32_t>(RoleCheck::Monster);
     CHECK_FALSE(firesWhen(h, monster));
-    h.world.ecs().get<IdentityComponent>(h.self).roleType = 4;
+    h.world.ecs().get<IdentityComponent>(h.self).roleType = EntityRoleType::kBoss;
     CHECK(firesWhen(h, monster));
     Predicate eq;
     eq.kind    = PredKind::RoleType;

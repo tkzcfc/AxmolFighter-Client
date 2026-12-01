@@ -41,10 +41,10 @@ std::map<int32_t, Fixed> campHpRatios(World& world)
         [&](Entity entity, const IdentityComponent& identity, const RoleStateComponent&, const HealthComponent& health) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
-            if (identity.roleType != 1 || !identity.playerSlot)
+            if (identity.roleType != EntityRoleType::kHero || !identity.playerSlot)
                 return;
-            hpSum[identity.camp] += health.hp;
-            maxHpSum[identity.camp] += health.maxHp;
+            hpSum[static_cast<int32_t>(identity.camp)] += health.hp;
+            maxHpSum[static_cast<int32_t>(identity.camp)] += health.maxHp;
         });
     std::map<int32_t, Fixed> ratios;
     for (const auto& [camp, hp] : hpSum)

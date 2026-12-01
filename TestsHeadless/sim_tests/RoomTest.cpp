@@ -201,8 +201,8 @@ TEST_CASE("room: obstacle breaks after its hit count is exhausted")
     const Entity effect = world.ecs().create();
     IdentityComponent id;
     id.kind       = SpawnKind::Effect;
-    id.camp       = 1;
-    id.hostileMask = 30;
+    id.camp       = EntityCamp::Neutral;
+    id.hostileMask = kHostileToNeutral;
     world.ecs().add(effect, id);
     world.ecs().add(effect, EffectInfoComponent{});
     world.ecs().add(effect, HitboxesComponent{});

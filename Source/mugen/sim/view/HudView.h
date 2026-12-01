@@ -115,7 +115,7 @@ struct TargetBarView
     // 角色配置标识。
     int32_t roleId = 0;
     // 角色类型。
-    int32_t roleType = 0;
+    EntityRoleType roleType = EntityRoleType::kNone;
     // 角色等级。
     int32_t level = 1;
     // 当前生命。

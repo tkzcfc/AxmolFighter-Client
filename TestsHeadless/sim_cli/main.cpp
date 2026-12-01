@@ -140,7 +140,7 @@ World combatWorldAi(int32_t roomId, uint64_t seed, int32_t occupation, int32_t l
     return world;
 }
 
-// 统计存活的敌对角色数量（角色类型 2-4、7-9）。
+// 统计存活的敌对角色数量。
 size_t countEnemies(World& world)
 {
     size_t count = 0;
@@ -148,8 +148,10 @@ size_t countEnemies(World& world)
         [&](Entity entity, const IdentityComponent& identity, const HealthComponent& health) {
             if (world.ecs().has<DespawningComponent>(entity))
                 return;
-            const int32_t type = identity.roleType;
-            if (((type >= 2 && type <= 4) || (type >= 7 && type <= 9)) && health.hp > Fixed{})
+            const EntityRoleType type = identity.roleType;
+            if (((type >= EntityRoleType::kMonster && type <= EntityRoleType::kBoss) ||
+                 (type >= EntityRoleType::kCopperOre && type <= EntityRoleType::kGoldOre)) &&
+                health.hp > Fixed{})
                 ++count;
         });
     return count;

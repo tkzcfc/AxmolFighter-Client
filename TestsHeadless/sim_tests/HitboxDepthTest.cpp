@@ -20,8 +20,8 @@ Entity addCollider(World& world, int32_t camp, int32_t hostile, WorldBox attack,
 {
     const Entity entity = world.ecs().create();
     IdentityComponent identity;
-    identity.camp        = camp;
-    identity.hostileMask = hostile;
+    identity.camp        = static_cast<EntityCamp>(camp);
+    identity.hostileMask = static_cast<EntityCamp>(hostile);
     identity.born.frame = 1;
     world.ecs().add(entity, identity);
     HitboxesComponent hitboxes;

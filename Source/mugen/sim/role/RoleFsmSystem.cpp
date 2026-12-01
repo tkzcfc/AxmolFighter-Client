@@ -64,7 +64,7 @@ void applyWeight(World& world, Entity entity, HitStateComponent& hit, const conf
         return;
     world.ecs().get<DisplacementComponent>(entity).velocity.y -= hit.weight * Fixed::fromInt(hit.hitCounts);
     const auto& identity = world.ecs().get<IdentityComponent>(entity);
-    if (identity.roleType == 1 && !hasBuff(world, entity, 155) && !hasBuff(world, entity, 173))
+    if (identity.roleType == EntityRoleType::kHero && !hasBuff(world, entity, 155) && !hasBuff(world, entity, 173))
     {
         buff::rules::admit(world, entity, 155);
         buff::rules::admit(world, entity, 154);
@@ -164,7 +164,7 @@ void enterGetUp(World& world, Entity entity, RoleStateComponent& state, HitState
     hit.pendingHitDefId = 0;
     hit.hitTimeMs       = {};
     playHitMotion(motion, RoleStateId::GetUp);
-    if (identity.roleType == 1)
+    if (identity.roleType == EntityRoleType::kHero)
     {
         buff::rules::admit(world, entity, 156);
         buff::rules::admit(world, entity, 154);
@@ -178,10 +178,11 @@ void enterWake(World& world, Entity entity, RoleStateComponent& state, HitStateC
     playIdle(motion);
     if (const auto* role = roleDef(identity))
         hit.rigidity = Fixed::fromInt(role->rigidity);
-    const int32_t wakeBuff = identity.roleType == 1 ? conf::kRoleHeroWakeBuffId : conf::kRoleEnemyWakeBuffId;
+    const int32_t wakeBuff = identity.roleType == EntityRoleType::kHero ? conf::kRoleHeroWakeBuffId
+                                                                         : conf::kRoleEnemyWakeBuffId;
     if (wakeBuff != -1)
         buff::rules::admit(world, entity, wakeBuff);
-    if (identity.roleType == 1)
+    if (identity.roleType == EntityRoleType::kHero)
     {
         hit.hitProtectHp.reset();
         hit.hitProtectTime     = {};
@@ -240,7 +241,7 @@ bool updateHit(World& world, Entity entity, RoleStateComponent& state, HitStateC
         }
     }
     hit.hitTimeMs += dtMs;
-    if (identity.roleType == 1 && hit.hitProtectExecuted)
+    if (identity.roleType == EntityRoleType::kHero && hit.hitProtectExecuted)
     {
         transition(world, entity, state, RoleStateId::HitDown);
         enterHitAir(world, entity, state, hit, motion, RoleStateId::HitDown);
@@ -732,7 +733,7 @@ void runRoleFsm(World& world)
                 return;
             }
 
-            if (identity.roleType == 1 && hit.hitProtectExecuted &&
+            if (identity.roleType == EntityRoleType::kHero && hit.hitProtectExecuted &&
                 (state.state == RoleStateId::Attack || state.state == RoleStateId::Idle ||
                  state.state == RoleStateId::Walk || state.state == RoleStateId::Run))
             {

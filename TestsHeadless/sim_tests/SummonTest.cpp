@@ -99,7 +99,7 @@ TEST_CASE("summon spawn inherits owner camp and expires by lifetime")
     request.towardX    = heroTf.towardX;
     request.lifetimeMs = 100;
     request.level      = heroId.level;
-    request.camp       = heroId.camp;
+    request.camp       = static_cast<int32_t>(heroId.camp);
     request.isAi       = true;
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
     life::rules::spawnFlush(world, SpawnStage::Lifecycle);
@@ -223,7 +223,7 @@ TEST_CASE("summon attack standard hurt resolves through its final root owner")
         request.towardX    = ownerTransform.towardX;
         request.lifetimeMs = 100000;
         request.level      = ownerIdentity.level;
-        request.camp       = ownerIdentity.camp;
+        request.camp       = static_cast<int32_t>(ownerIdentity.camp);
         request.isAi       = true;
         world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
         life::rules::spawnFlush(world, SpawnStage::Lifecycle);
@@ -346,7 +346,7 @@ TEST_CASE("standard hurt follows summon root role type and requires a valid owne
     }
     SUBCASE("owned monster keeps its own standard hurt")
     {
-        identity.roleType = static_cast<int32_t>(EntityRoleType::kMonster);
+        identity.roleType = EntityRoleType::kMonster;
         const auto& row = conf::Config::instance().get<conf::SkillHurtConfig>(10);
         CHECK(combat::rules::standardHurt(h.world, summon) == "50"_fx + Fixed::fromInt(row.monsterHurt));
     }

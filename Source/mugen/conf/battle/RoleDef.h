@@ -47,8 +47,6 @@ struct RoleDef
     int32_t rigidity = 0;
     // 角色类型（roleType）。
     int32_t roleType = 0;
-    // 角色类型标记（roleTypeSign）。
-    std::vector<int32_t> roleTypeSign;
     // 音效与受击音效类型。
     std::vector<int32_t> soundId;
     int32_t soundType = 0;
@@ -92,7 +90,6 @@ struct RoleDef
                resSpineIdExt,
                rigidity,
                roleType,
-               roleTypeSign,
                soundId,
                soundType,
                timeRage,

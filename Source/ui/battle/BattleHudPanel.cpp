@@ -244,7 +244,7 @@ void BattleHudPanel::updateTarget(mugen::Entity /*player*/)
     const auto target = m_battle.lastHurtTarget();
     const auto barView   = mugen::sim::view::readTargetBar(m_battle.world(), target);
     const bool hasTarget = barView.valid;
-    const bool isBoss    = hasTarget && barView.roleType == static_cast<int32_t>(mugen::EntityRoleType::kBoss);
+    const bool isBoss    = hasTarget && barView.roleType == mugen::EntityRoleType::kBoss;
     m_targetBar->setVisible(hasTarget && !isBoss);
     m_bossBar->setVisible(isBoss);
     if (!hasTarget)

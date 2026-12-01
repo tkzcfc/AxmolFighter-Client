@@ -97,7 +97,8 @@ void runVitalsTick(World& world)
                 {
                     world.ecs().get<DisplacementComponent>(entity).velocity.y -=
                         hit.weight * Fixed::fromInt(hit.hitCounts);
-                    if (identity.roleType == 1 && !hasBuff(world, entity, 155) && !hasBuff(world, entity, 173))
+                    if (identity.roleType == EntityRoleType::kHero && !hasBuff(world, entity, 155) &&
+                        !hasBuff(world, entity, 173))
                     {
                         buff::rules::admit(world, entity, 173);
                         buff::rules::admit(world, entity, 154);
