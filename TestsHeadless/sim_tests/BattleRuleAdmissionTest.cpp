@@ -148,6 +148,45 @@ TEST_CASE("role spawn admits configured buffs in source order")
     CHECK(instances[1].applicator == entity);
 }
 
+TEST_CASE("health hitRestrain gates direct damage at the shared HP entry")
+{
+    Harness h;
+    TableGuard<RoleDef> roles;
+    const int32_t attackerBlockedId = nextRoleId();
+    const int32_t targetBlockedId   = nextRoleId();
+    const int32_t allowedId         = nextRoleId();
+
+    RoleDef attacker = roleWithId(attackerBlockedId);
+    attacker.hitRestrain = {0, 1, 1};
+    roles.add(std::move(attacker));
+    RoleDef target = roleWithId(targetBlockedId);
+    target.hitRestrain = {1, 0, 1};
+    roles.add(std::move(target));
+    RoleDef allowed = roleWithId(allowedId);
+    allowed.hitRestrain = {1, 1, 1};
+    roles.add(std::move(allowed));
+
+    h.world.ecs().get<IdentityComponent>(h.self).configId  = attackerBlockedId;
+    h.world.ecs().get<IdentityComponent>(h.other).configId = allowedId;
+    const Fixed before = h.world.ecs().get<HealthComponent>(h.other).hp;
+    health::rules::applyDelta(h.world, h.other, Fixed::fromInt(-100), HpCause::Hit, h.self, h.self);
+    CHECK(h.world.ecs().get<HealthComponent>(h.other).hp == before);
+
+    h.world.ecs().get<IdentityComponent>(h.self).configId  = allowedId;
+    h.world.ecs().get<IdentityComponent>(h.other).configId = targetBlockedId;
+    health::rules::applyDelta(h.world, h.other, Fixed::fromInt(-100), HpCause::Hit, h.self, h.self);
+    CHECK(h.world.ecs().get<HealthComponent>(h.other).hp == before);
+    health::rules::applyDelta(h.world, h.other, Fixed::fromInt(-100), HpCause::Dot, h.self);
+    CHECK(h.world.ecs().get<HealthComponent>(h.other).hp == before);
+
+    h.world.ecs().get<IdentityComponent>(h.self).configId  = allowedId;
+    h.world.ecs().get<IdentityComponent>(h.other).configId = allowedId;
+    health::rules::applyDelta(h.world, h.other, Fixed::fromInt(-100), HpCause::Hit, h.self, h.self);
+    CHECK(h.world.ecs().get<HealthComponent>(h.other).hp == before - Fixed::fromInt(100));
+    health::rules::applyDelta(h.world, h.other, Fixed::fromInt(-100), HpCause::Dot, h.self);
+    CHECK(h.world.ecs().get<HealthComponent>(h.other).hp == before - Fixed::fromInt(200));
+}
+
 TEST_CASE("effect spawn admits owner buffs and special ability")
 {
     Harness h;

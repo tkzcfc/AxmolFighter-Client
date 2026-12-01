@@ -226,6 +226,34 @@ TEST_CASE("buff op Dot applies standard hurt times coeff")
     CHECK(after < hp);
 }
 
+TEST_CASE("health reduction gate blocks DOT but permits it after re-enabling hits")
+{
+    Harness h;
+    auto& health = h.world.ecs().get<HealthComponent>(h.self);
+    health.beHitEnabled = false;
+    const Fixed before = health.hp;
+    health::rules::applyDelta(h.world, h.self, Fixed::fromInt(-100), HpCause::Dot, h.other);
+    CHECK(health.hp == before);
+
+    health.beHitEnabled = true;
+    health::rules::applyDelta(h.world, h.self, Fixed::fromInt(-100), HpCause::Dot, h.other);
+    CHECK(health.hp == before - Fixed::fromInt(100));
+}
+
+TEST_CASE("health gate permits healing and summon expiration cost while hits are disabled")
+{
+    Harness h;
+    auto& health = h.world.ecs().get<HealthComponent>(h.self);
+    health.hp = Fixed::fromInt(5000);
+    health.beHitEnabled = false;
+
+    health::rules::applyDelta(h.world, h.self, Fixed::fromInt(100), HpCause::Heal, h.self);
+    CHECK(health.hp == Fixed::fromInt(5100));
+
+    health::rules::applyDelta(h.world, h.self, Fixed::fromInt(-100), HpCause::Cost, h.self);
+    CHECK(health.hp == Fixed::fromInt(5000));
+}
+
 TEST_CASE("buff op Resource Hp Mp Ep Anger")
 {
     Harness h;
