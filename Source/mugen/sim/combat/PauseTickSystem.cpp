@@ -1,6 +1,6 @@
 // [2.4] PauseTickSystem
 // 读：`PauseComponent`（角色与特效）、`HitTrackerComponent`、`WorldClock`
-// 写：`PauseComponent`（顿帧/定身递减并计算 `paused`）、未暂停时的 `HitTrackerComponent.hitInterval`
+// 写：`PauseComponent`（顿帧/定身递减并计算 `paused`）、`HitTrackerComponent`（每帧清零 hitCount；未暂停时递减 hitInterval）
 // 消费：—
 // 产生：—
 #include "mugen/sim/Systems.h"
@@ -18,11 +18,14 @@ void runPauseTick(World& world)
         pause.freezeMs = std::max(Fixed{}, pause.freezeMs - dt);
         pause.staticMs = std::max(Fixed{}, pause.staticMs - dt);
         pause.paused   = pause.freezeMs > Fixed{} || pause.staticMs > Fixed{};
-        // 特效命中间隔随特效暂停；未暂停时递减，0 与负值保留。
-        if (!pause.paused)
-            if (auto* tracker = world.ecs().tryGet<HitTrackerComponent>(entity))
-                if (tracker->hitInterval > Fixed{})
-                    tracker->hitInterval = std::max(Fixed{}, tracker->hitInterval - dt);
+        auto* tracker = world.ecs().tryGet<HitTrackerComponent>(entity);
+        if (!tracker)
+            return;
+        // 上一帧若有命中：清零本帧计数。hit_interval>0 时 hit_counts 限的是单帧命中数；
+        // 冻结也清零（间隔在解冻后才递减）。hitTargets 不清，供 hit_interval==-1 按目标去重。
+        tracker->hitCount = 0;
+        if (!pause.paused && tracker->hitInterval > Fixed{})
+            tracker->hitInterval = std::max(Fixed{}, tracker->hitInterval - dt);
     });
 }
 }  // namespace mugen::sim

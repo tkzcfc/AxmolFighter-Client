@@ -1,5 +1,6 @@
 #pragma once
 #include "mugen/sim/buff/BuffComponents.h"
+#include "mugen/sim/skill/SkillComponents.h"
 #include "mugen/conf/battle/BuffDef.h"
 
 namespace mugen::sim
@@ -7,6 +8,8 @@ namespace mugen::sim
 class World;
 namespace buff::rules
 {
+// 判断技能修正是否作用于指定技能。
+bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound);
 // 准入。context 默认时施加者就是接收者，没有事件目标。
 void admit(World& world, Entity entity, int32_t buffId, const BuffContext& context = {});
 // 准入一条特殊能力，并在配置要求时触发 InitAbility。

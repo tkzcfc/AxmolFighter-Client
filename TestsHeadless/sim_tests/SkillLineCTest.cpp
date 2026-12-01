@@ -7,9 +7,13 @@
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/battle/ClipDef.h"
 #include "mugen/conf/battle/EffectDef.h"
 #include "mugen/conf/battle/BuffDef.h"
+#include "mugen/conf/battle/SkillDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+
+#include <algorithm>
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -111,6 +115,47 @@ int32_t ensureSlot(SkillBookComponent& book, std::string_view name, int32_t conf
     rt.finally      = true;
     book.skills.push_back(rt);
     return static_cast<int32_t>(book.skills.size() - 1);
+}
+
+std::vector<conf::battle::SkillDef>& skillTable()
+{
+    return const_cast<std::vector<conf::battle::SkillDef>&>(conf::Config::instance().table<conf::battle::SkillDef>());
+}
+
+struct SkillDefGuard
+{
+    std::vector<int32_t> ids;
+
+    ~SkillDefGuard()
+    {
+        auto& rows = skillTable();
+        for (const int32_t id : ids)
+            std::erase_if(rows, [id](const conf::battle::SkillDef& row) { return row.id == id; });
+    }
+
+    int32_t add(conf::battle::SkillDef def)
+    {
+        const int32_t id = def.id;
+        auto& rows       = skillTable();
+        const auto it    = std::lower_bound(rows.begin(), rows.end(), id,
+                                             [](const conf::battle::SkillDef& row, int32_t key) { return row.id < key; });
+        rows.insert(it, std::move(def));
+        ids.push_back(id);
+        return id;
+    }
+};
+
+conf::battle::SkillDef makeTestSkill(int32_t id, const std::vector<int32_t>& clips)
+{
+    conf::battle::SkillDef def;
+    def.id       = id;
+    def.cdMs     = 100;
+    def.pvpCdMs  = 100;
+    def.charges  = -1;
+    def.sequences.resize(clips.size());
+    for (size_t i = 0; i < clips.size(); ++i)
+        def.sequences[i] = {clips[i]};
+    return def;
 }
 }  // namespace
 
@@ -293,4 +338,135 @@ TEST_CASE("skill F dodge evades without invincible gate")
         if (event.target == hero && event.result == HitResult::Evade)
             evaded = true;
     CHECK(evaded);
+}
+
+TEST_CASE("skill direction selects relative action sequence column")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE(clips.size() >= 5);
+
+    SkillDefGuard defs;
+    std::vector<int32_t> clipIds;
+    for (size_t i = 0; i < 5; ++i)
+        clipIds.push_back(clips[i].id);
+    const int32_t skillId = 99030001;
+    defs.add(makeTestSkill(skillId, clipIds));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, "A");
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    auto& intent = world.ecs().get<IntentComponent>(hero);
+    auto& transform = world.ecs().get<TransformComponent>(hero);
+    intent.autoCast = false;
+    transform.towardX = 1;
+    intent.move.quadrant = ControlQuadrant::UpRight;
+    intent.move.angle = 45000;
+    skill::rules::beginCast(world, hero, index);
+    CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clipIds[1]);
+
+    skill::rules::forceInterrupt(world, hero);
+    transform.towardX = -1;
+    intent.move.quadrant = ControlQuadrant::DownRight;
+    intent.move.angle = 45000;
+    skill::rules::beginCast(world, hero, index);
+    CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clipIds[2]);
+}
+
+TEST_CASE("skill AI keeps the default action sequence column")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE(clips.size() >= 5);
+
+    SkillDefGuard defs;
+    std::vector<int32_t> clipIds;
+    for (size_t i = 0; i < 5; ++i)
+        clipIds.push_back(clips[i].id);
+    const int32_t skillId = 99030002;
+    defs.add(makeTestSkill(skillId, clipIds));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, "A");
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    auto& intent = world.ecs().get<IntentComponent>(hero);
+    intent.autoCast = true;
+    intent.move.quadrant = ControlQuadrant::DownLeft;
+    intent.move.angle = 45000;
+    skill::rules::beginCast(world, hero, index);
+    CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clipIds[0]);
+}
+
+TEST_CASE("skill availability and deduction use the scaled MP cost")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030003;
+    auto def = makeTestSkill(skillId, {clips.front().id});
+    def.costMp = 10;
+    defs.add(std::move(def));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, "A");
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    SkillMod scale;
+    scale.field = static_cast<int32_t>(conf::battle::SkillModField::MpCostScale);
+    scale.scope = static_cast<int32_t>(conf::battle::SkillScope::All);
+    scale.value = Fixed::fromInt(1);
+    book.mods.push_back(scale);
+
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.mp = Fixed::fromInt(10);
+    CHECK_FALSE(skill::rules::isAllowCast(world, hero, index));
+    health.mp = Fixed::fromInt(25);
+    REQUIRE(skill::rules::isAllowCast(world, hero, index));
+    skill::rules::beginCast(world, hero, index);
+    CHECK(health.mp == Fixed::fromInt(5));
+}
+
+TEST_CASE("skill cooldown and MP modifiers honor their skill scope")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030004;
+    auto def = makeTestSkill(skillId, {clips.front().id});
+    def.costMp = 10;
+    defs.add(std::move(def));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, "A");
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    const int32_t otherSlot = ensureSlot(book, "B", skillId);
+    REQUIRE(otherSlot != kNoSkill);
+    const int32_t excludedSlot = book.skills[static_cast<size_t>(otherSlot)].slot;
+    SkillMod scale;
+    scale.field = static_cast<int32_t>(conf::battle::SkillModField::CdScale);
+    scale.scope = static_cast<int32_t>(conf::battle::SkillScope::Slots);
+    scale.slot = excludedSlot;
+    scale.value = Fixed::fromInt(1);
+    book.mods.push_back(scale);
+    SkillMod mpScale = scale;
+    mpScale.field = static_cast<int32_t>(conf::battle::SkillModField::MpCostScale);
+    book.mods.push_back(mpScale);
+
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.mp = Fixed::fromInt(10);
+    REQUIRE(skill::rules::isAllowCast(world, hero, index));
+    skill::rules::beginCast(world, hero, index);
+    CHECK(book.skills[static_cast<size_t>(index)].coldMaxTime == Fixed::fromInt(100));
+    CHECK(health.mp == Fixed{});
 }

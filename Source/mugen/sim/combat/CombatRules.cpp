@@ -156,6 +156,7 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
 
     const auto& tracker      = ecs.get<HitTrackerComponent>(effect);
     const auto& targetHealth = ecs.get<HealthComponent>(target);
+    // hitCount 由 PauseTick 每帧清零：hit_interval>0 时 hit_counts 限单帧命中数；==-1 时再加按目标去重。
     if (tracker.hitInterval > Fixed{} || (hitRow->hitCounts != -1 && tracker.hitCount >= hitRow->hitCounts))
         return false;
     if (targetHealth.isDead() || !targetHealth.beHitEnabled)
@@ -203,6 +204,7 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
 }
 
 // 步骤 2：记一次命中。hitInterval 为 -1 时按目标去重。
+// hitCount 不在此清零：下一帧 PauseTick 布局新间隔窗口时清零，因此同帧多目标仍受 hit_counts 约束。
 // 命中间隔不在本步写入：旧实现把间隔推迟到帧末（下一帧初）才设置，同帧多个目标都能命中。
 void recordHit(World& world, const HitContext& ctx)
 {

@@ -335,6 +335,25 @@ void advanceOne(World& world, Entity entity, uint32_t serial, Fixed seconds)
 }
 }  // namespace
 
+bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound)
+{
+    const auto name = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.slots.size()
+                          ? book.slots[static_cast<size_t>(skill.slot)]
+                          : std::string{};
+    switch (static_cast<SkillScope>(mod.scope))
+    {
+    case SkillScope::Bound:
+        return bound > 0 && skill.configId == bound;
+    case SkillScope::Slots:
+    case SkillScope::ArtifactSlots:
+        return mod.slot == skill.slot;
+    case SkillScope::BaseSlotsCrazyPlus:
+        return name == "A" || name == "B" || name == "C" || name == "D" || name == "E" || name == "F" || name == "Y";
+    default:
+        return true;
+    }
+}
+
 // 准入一个 Buff。
 void admit(World& world, Entity entity, int32_t buffId, const BuffContext& context)
 {

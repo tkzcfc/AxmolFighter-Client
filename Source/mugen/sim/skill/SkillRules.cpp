@@ -11,6 +11,7 @@
 #include "mugen/conf/battle/RoleDef.h"
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace mugen::sim
 {
@@ -138,6 +139,77 @@ std::string_view slotOf(const SkillBookComponent& book, const SkillRuntime& skil
     return book.slots[static_cast<size_t>(skill.slot)];
 }
 
+// 技能动作列使用五个相对方向：前/后共用第 0 列，前上/后上共用第 1 列，前下/后下共用第 2 列，
+// 上和下分别使用第 3、4 列。无摇杆输入也使用第 0 列。
+enum class RelativeDirection : uint8_t
+{
+    None,
+    Front,
+    FrontUp,
+    FrontDown,
+    Up,
+    Down,
+    Back,
+    BackUp,
+    BackDown,
+};
+
+// 将当前摇杆意图按角色朝向转换为相对方向。
+RelativeDirection relativeDirection(const MoveIntent& move, int32_t towardX)
+{
+    if (move.quadrant == ControlQuadrant::None)
+        return RelativeDirection::None;
+
+    const bool horizontal = hasHorizontal(move.angle);
+    const bool vertical   = hasVertical(move.angle);
+    const int32_t x       = horizontal ? vectorX(move.quadrant) * (towardX < 0 ? -1 : 1) : 0;
+    const int32_t z       = vertical ? vectorZ(move.quadrant) : 0;
+    if (x > 0 && z > 0)
+        return RelativeDirection::FrontUp;
+    if (x > 0 && z < 0)
+        return RelativeDirection::FrontDown;
+    if (x < 0 && z > 0)
+        return RelativeDirection::BackUp;
+    if (x < 0 && z < 0)
+        return RelativeDirection::BackDown;
+    if (x > 0)
+        return RelativeDirection::Front;
+    if (x < 0)
+        return RelativeDirection::Back;
+    return z > 0 ? RelativeDirection::Up : RelativeDirection::Down;
+}
+
+// 选择 action_ids 的零基方向列；缺少该列时保持空时间轴，与配置中缺失方向动作的语义一致。
+std::optional<size_t> pickSequenceColumn(const conf::battle::SkillDef& def, RelativeDirection direction)
+{
+    size_t column = 0;
+    switch (direction)
+    {
+    case RelativeDirection::None:
+    case RelativeDirection::Front:
+    case RelativeDirection::Back:
+        column = 0;
+        break;
+    case RelativeDirection::FrontUp:
+    case RelativeDirection::BackUp:
+        column = 1;
+        break;
+    case RelativeDirection::FrontDown:
+    case RelativeDirection::BackDown:
+        column = 2;
+        break;
+    case RelativeDirection::Up:
+        column = 3;
+        break;
+    case RelativeDirection::Down:
+        column = 4;
+        break;
+    }
+    if (column >= def.sequences.size())
+        return std::nullopt;
+    return column;
+}
+
 // 技能簿是否含指定槽位名。
 bool hasNamedSlot(const SkillBookComponent& book, std::string_view name)
 {
@@ -147,13 +219,49 @@ bool hasNamedSlot(const SkillBookComponent& book, std::string_view name)
     return false;
 }
 
+// 从技能修正来源实例取得绑定技能。
+int32_t boundSkillForMod(World& world, Entity entity, const SkillMod& mod)
+{
+    if (mod.source == 0 || !world.ecs().has<BuffListComponent>(entity))
+        return -1;
+    for (const auto& instance : world.ecs().get<BuffListComponent>(entity).instances)
+        if (instance.serial == mod.source && !instance.removing)
+            return instance.boundSkill;
+    return -1;
+}
+
+// 计算一次技能施放实际消耗的资源，预检与扣费必须共用这条规则。
+struct SkillCost
+{
+    Fixed mp;
+    Fixed ep;
+};
+
+SkillCost skillCost(World& world, Entity entity, const SkillBookComponent& book, const SkillRuntime& skill,
+                    const conf::battle::SkillDef& def)
+{
+    Fixed mpFactor = Fixed::fromInt(1);
+    for (const auto& mod : book.mods)
+        if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::MpCostScale) &&
+            buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
+            mpFactor += mod.value;
+    if (world.ecs().has<StatsComponent>(entity))
+        mpFactor *= world.ecs().get<StatsComponent>(entity).finalStat(205);
+
+    Fixed epFactor = Fixed::fromInt(1);
+    if (world.ecs().has<StatsComponent>(entity))
+        epFactor = world.ecs().get<StatsComponent>(entity).finalStat(206);
+    return {Fixed::fromInt(def.costMp) * mpFactor, Fixed::fromInt(def.costEp) * epFactor};
+}
+
 // 开始冷却：PVP 取 pvpCd，次数制且已在冷却时只续计时。
-void startCooldown(World& world, SkillRuntime& skill, const SkillBookComponent& book)
+void startCooldown(World& world, Entity entity, SkillRuntime& skill, const SkillBookComponent& book)
 {
     const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(skill.configId);
     Fixed cdScale   = Fixed::fromInt(1);
     for (const auto& mod : book.mods)
-        if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::CdScale))
+        if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::CdScale) &&
+            buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
             cdScale += mod.value;
     const int64_t cdMs = def ? (world.setup().pvp ? def->pvpCdMs : def->cdMs) : 0;
     skill.coldMaxTime = Fixed::fromInt(cdMs) * cdScale;
@@ -555,8 +663,12 @@ bool isAllowCast(World& world, Entity entity, int32_t index, bool autoCast)
             (mod.slot < 0 || mod.slot == skill.slot))
             return false;
     const auto& health = world.ecs().get<HealthComponent>(entity);
-    if (def && (Fixed::fromInt(def->costMp) > health.mp || Fixed::fromInt(def->costEp) > health.ep))
-        return false;
+    if (def)
+    {
+        const SkillCost cost = skillCost(world, entity, book, skill, *def);
+        if (cost.mp > health.mp || cost.ep > health.ep)
+            return false;
+    }
     const auto& cast = world.ecs().get<SkillCastComponent>(entity);
     if (slot == "E" && cast.crazy)
         return false;
@@ -739,14 +851,14 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     castCtx.skillId = skill.configId;
     if (skill.step == 1)
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeNextSkill, castCtx);
-    startCooldown(world, skill, book);
+    startCooldown(world, entity, skill, book);
     skill.releaseCount = std::max(0, skill.releaseCount - 1);
     if (skill.step == 1)
         for (auto& other : book.skills)
             if (other.slot == skill.slot && other.link == skill.link && other.mode != skill.mode)
             {
                 other.releaseCount = std::max(0, other.releaseCount - 1);
-                startCooldown(world, other, book);
+                startCooldown(world, entity, other, book);
             }
     if (skill.link > 1 || skill.step > 1)
         for (size_t i = 0; i < book.skills.size(); ++i)
@@ -767,16 +879,9 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     if (def && !cast.crazy && world.ecs().has<HealthComponent>(entity))
     {
         auto& health = world.ecs().get<HealthComponent>(entity);
-        Fixed mpFactor = Fixed::fromInt(1);
-        for (const auto& mod : book.mods)
-            if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::MpCostScale))
-                mpFactor += mod.value;
-        if (world.ecs().has<StatsComponent>(entity))
-            mpFactor *= world.ecs().get<StatsComponent>(entity).finalStat(205);
-        const Fixed mpCost = Fixed::fromInt(def->costMp) * mpFactor;
-        const Fixed epCost = Fixed::fromInt(def->costEp) *
-                             (world.ecs().has<StatsComponent>(entity) ? world.ecs().get<StatsComponent>(entity).finalStat(206)
-                                                            : Fixed::fromInt(1));
+        const SkillCost cost = skillCost(world, entity, book, skill, *def);
+        const Fixed mpCost   = cost.mp;
+        const Fixed epCost   = cost.ep;
         if (def->costMp > 0)
         {
             health.mp = std::max(Fixed{}, health.mp - mpCost);
@@ -791,10 +896,18 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     }
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::SkillColdStart, castCtx);
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeCastSkill, castCtx);
-    // 建立动作时间轴（B2 无摇杆，取第 0 方向列）并同步进入首片段。
+    // 建立动作时间轴：玩家按相对朝向选择方向列，AI 与无摇杆输入使用第 0 列。
     ActionTimelineComponent timeline;
-    if (def && !def->sequences.empty())
-        timeline.clips = def->sequences[0];
+    if (def)
+    {
+        RelativeDirection direction = RelativeDirection::None;
+        const auto& intent          = world.ecs().get<IntentComponent>(entity);
+        const auto& transform       = world.ecs().get<TransformComponent>(entity);
+        if (!intent.autoCast)
+            direction = relativeDirection(intent.move, transform.towardX);
+        if (const auto column = pickSequenceColumn(*def, direction))
+            timeline.clips = def->sequences[*column];
+    }
     timeline.index    = 0;
     timeline.finished = false;
     world.ecs().get<ActionTimelineComponent>(entity) = std::move(timeline);

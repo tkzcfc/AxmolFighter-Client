@@ -46,26 +46,6 @@ void putStat(World& world, Entity entity, int32_t stat, Fixed value, uint32_t so
     mods.push_back({stat, value, source});
 }
 
-// 技能修正是否作用到这一条技能。
-bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound)
-{
-    const auto name = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.slots.size()
-                          ? book.slots[static_cast<size_t>(skill.slot)]
-                          : std::string{};
-    switch (static_cast<SkillScope>(mod.scope))
-    {
-    case SkillScope::Bound:
-        return bound > 0 && skill.configId == bound;
-    case SkillScope::Slots:
-    case SkillScope::ArtifactSlots:
-        return mod.slot == skill.slot;
-    case SkillScope::BaseSlotsCrazyPlus:
-        return name == "A" || name == "B" || name == "C" || name == "D" || name == "E" || name == "F" || name == "Y";
-    default:
-        return true;
-    }
-}
-
 // 表现开关。
 void visualCue(World& world, Entity entity, VisualKind kind, int32_t on)
 {
@@ -221,12 +201,12 @@ void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, c
             for (const int32_t slot : op.ids)
             {
                 probe.slot = slot;
-                if (skillInScope(book, skill, probe, bound))
+                if (rules::skillInScope(book, skill, probe, bound))
                     fn(skill);
             }
             continue;
         }
-        if (skillInScope(book, skill, probe, bound))
+        if (rules::skillInScope(book, skill, probe, bound))
             fn(skill);
     }
 }
