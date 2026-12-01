@@ -39,6 +39,8 @@ struct HitContext
     Fixed damage;
     // 是否暴击。
     bool critical = false;
+    // 目标是否与释放者同阵营。
+    bool friendly = false;
 };
 
 // 步骤 1：门控。通过时填好上下文。

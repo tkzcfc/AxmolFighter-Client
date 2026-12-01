@@ -4,6 +4,19 @@
 
 namespace mugen::conf::battle
 {
+// 特效碰撞目标，对应源表 hitTarget。
+enum class EffectHitTarget : int32_t
+{
+    // 双方：敌方走伤害，友方（含释放者）只施加正面效果。
+    All = -1,
+    // 只允许敌方目标。
+    Enemy = 0,
+    // 只允许友方目标（包含释放者自身），不走伤害。
+    Ally = 1,
+    // 只允许友方目标（包含释放者），并且对友方走伤害管线。
+    AllyHit = 2
+};
+
 // 战斗特效实体配置，由 effect.lua 降级（见 DESIGN.md §6.8）。
 struct EffectDef
 {

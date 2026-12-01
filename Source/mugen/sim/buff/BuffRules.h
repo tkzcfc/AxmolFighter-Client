@@ -9,6 +9,10 @@ namespace buff::rules
 {
 // 准入。context 默认时施加者就是接收者，没有事件目标。
 void admit(World& world, Entity entity, int32_t buffId, const BuffContext& context = {});
+// 准入一条特殊能力，并在配置要求时触发 InitAbility。
+void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator = {});
+// 只触发指定特殊能力的事件，不分派同列表内的其它能力。
+void fireAbility(World& world, Entity entity, int32_t abilityId, conf::battle::TriggerPoint point);
 // 移除该 id 的全部实例。逻辑立即失效。
 void remove(World& world, Entity entity, int32_t buffId);
 // 按规则移除一层或全部层。

@@ -10,6 +10,7 @@
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/BuffDef.h"
+#include "mugen/conf/battle/EffectDef.h"
 #include <algorithm>
 #include <utility>
 
@@ -117,7 +118,7 @@ void initHitProtect(World& world, Entity target, HitStateComponent& hitState)
 }
 }  // namespace
 
-// 步骤 1：未销毁、主人存在、阵营敌对、间隔/次数/去重、未死且可受击。
+// 步骤 1：未销毁、主人存在、hitTarget 阵营门控、间隔/次数/去重、未死且可受击。
 bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
 {
     const Entity effect = contact.a;
@@ -138,8 +139,19 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
         return false;
     const auto& ownerIdentity  = ecs.get<IdentityComponent>(effectInfo.owner);
     const auto& targetIdentity = ecs.get<IdentityComponent>(target);
-    if ((static_cast<uint32_t>(ownerIdentity.hostileMask) & static_cast<uint32_t>(targetIdentity.camp)) !=
-        static_cast<uint32_t>(targetIdentity.camp))
+    const bool hostile = (static_cast<uint32_t>(ownerIdentity.hostileMask) & static_cast<uint32_t>(targetIdentity.camp)) ==
+                         static_cast<uint32_t>(targetIdentity.camp);
+    const bool friendly = ownerIdentity.camp == targetIdentity.camp;
+    const auto hitTarget = static_cast<conf::battle::EffectHitTarget>(effectRow->hitTarget);
+    if (hitTarget != conf::battle::EffectHitTarget::All && hitTarget != conf::battle::EffectHitTarget::Enemy &&
+        hitTarget != conf::battle::EffectHitTarget::Ally && hitTarget != conf::battle::EffectHitTarget::AllyHit)
+        return false;
+    if (hitTarget == conf::battle::EffectHitTarget::Enemy && !hostile)
+        return false;
+    if ((hitTarget == conf::battle::EffectHitTarget::Ally || hitTarget == conf::battle::EffectHitTarget::AllyHit) &&
+        !friendly)
+        return false;
+    if (hitTarget == conf::battle::EffectHitTarget::All && !hostile && !friendly)
         return false;
 
     const auto& tracker      = ecs.get<HitTrackerComponent>(effect);
@@ -165,6 +177,7 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
     ctx.skillId     = effectInfo.skillId;
     ctx.baseSkillId = effectInfo.baseSkillId;
     ctx.slot        = effectInfo.slot;
+    ctx.friendly    = friendly;
     ctx.hit         = hitRow;
     ctx.effectRow   = effectRow;
 

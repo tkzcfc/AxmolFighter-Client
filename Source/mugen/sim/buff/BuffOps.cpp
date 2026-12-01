@@ -554,6 +554,11 @@ void execOp(Exec& exec, const BuffOp& op)
             auto& health = world.ecs().get<HealthComponent>(self);
             health.ep  = std::clamp(health.ep + value, Fixed{}, health.maxEp);
         }
+        else if (op.res == ResourceId::Anger && world.ecs().has<AngerComponent>(self))
+        {
+            auto& anger = world.ecs().get<AngerComponent>(self);
+            anger.value = std::max(Fixed{}, anger.value + value);
+        }
         break;
     }
     case BuffOpKind::Apply:
@@ -708,33 +713,8 @@ void execOp(Exec& exec, const BuffOp& op)
             }
         break;
     case BuffOpKind::Ability:
-        if (world.ecs().has<AbilityListComponent>(self))
-        {
-            const int32_t abilityId = op.i0 != 0 ? op.i0 : (op.ids.empty() ? 0 : op.ids.front());
-            const auto* ability     = conf::Config::instance().find<AbilityDef>(abilityId);
-            if (ability && ability->status != LowerStatus::Unsupported)
-            {
-                auto& list = world.ecs().get<AbilityListComponent>(self);
-                AbilityInstance* slot = nullptr;
-                if (ability->subType != -1)
-                    for (auto& row : list.instances)
-                        if (row.id == ability->id)
-                            slot = &row;
-                if (!slot)
-                {
-                    AbilityInstance added;
-                    added.serial     = list.nextSerial++;
-                    added.id         = ability->id;
-                    added.endLeft    = ability->endedType == 1 ? ability->endedValue : Fixed::fromInt(-1);
-                    added.applicator = inst ? inst->applicator : self;
-                    list.instances.push_back(added);
-                    slot = &list.instances.back();
-                }
-                if (std::find(ability->events.begin(), ability->events.end(), TriggerPoint::InitAbility) !=
-                    ability->events.end())
-                    triggerAbility(world, self, *slot, *ability);
-            }
-        }
+        rules::admitAbility(world, self, op.i0 != 0 ? op.i0 : (op.ids.empty() ? 0 : op.ids.front()),
+                            inst ? inst->applicator : self);
         break;
     case BuffOpKind::SpawnEffect:
         for (const int32_t id : op.ids)

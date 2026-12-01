@@ -91,6 +91,7 @@ struct DespawningComponent
     X(HealthComponent)         \
     X(PauseComponent)          \
     X(RoleStateComponent)      \
+    X(TimeRageComponent)       \
     X(HitStateComponent)       \
     X(SkillBookComponent)      \
     X(SkillCastComponent)      \
@@ -104,6 +105,7 @@ struct DespawningComponent
     X(AbilityListComponent)    \
     X(TauntTableComponent)     \
     X(ComboMeterComponent)     \
+    X(AngerComponent)          \
     X(SummonComponent)         \
     X(TransformLinkComponent)  \
     X(ObstacleStateComponent)  \

@@ -1,6 +1,6 @@
 // [2.3] VitalsTickSystem
-// 读：`HealthComponent`、`StatsComponent`、`RoleStateComponent`、`SkillCastComponent`、`IdentityComponent`、`SummonComponent`、`ComboMeterComponent`、`HitStateComponent`
-// 写：MP 回复、暴气 EP、`MoveClock`、生命/能量采样、`SkillCastComponent.crazy`、召唤寿命、`ComboMeterComponent`(超时与衰减)、`HitStateComponent`(受击保护)
+// 读：`HealthComponent`、`StatsComponent`、`RoleStateComponent`、`SkillCastComponent`、`IdentityComponent`、`SummonComponent`、`TimeRageComponent`、`ComboMeterComponent`、`HitStateComponent`
+// 写：MP 回复、暴气 EP、`MoveClock`、生命/能量采样、`SkillCastComponent.crazy`、召唤寿命、`TimeRageComponent`、`ComboMeterComponent`(超时与衰减)、`HitStateComponent`(受击保护)
 // 消费：—
 // 产生：同步触发 AfterCrazy（暴气能量耗尽）、`DeathRequest`(召唤到期)、`CueEvent`
 #include "mugen/sim/Systems.h"
@@ -117,6 +117,21 @@ void runVitalsTick(World& world)
             summon.remainingMs = "-1"_fx;
             health::rules::applyDelta(world, entity, -health.hp, HpCause::Cost, entity);
         }
+    });
+    world.ecs().each<TimeRageComponent>([&](Entity entity, TimeRageComponent& rage) {
+        if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity) || rage.triggered)
+            return;
+        rage.remainingSec -= dtSec;
+        if (rage.remainingSec > Fixed{})
+            return;
+        rage.remainingSec = {};
+        rage.triggered    = true;
+        BuffContext context;
+        context.applicator = entity;
+        context.target     = entity;
+        for (const int32_t buffId : rage.buffIds)
+            if (buffId > 0)
+                buff::rules::admit(world, entity, buffId, context);
     });
     world.ecs().each<ComboMeterComponent>([&](Entity entity, ComboMeterComponent& meter) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))

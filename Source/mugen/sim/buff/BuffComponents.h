@@ -232,4 +232,12 @@ struct ComboMeterComponent
     MG_REFLECT(ComboMeterComponent, grade, count, maxCount, maxGrade, exp, timerMs, killedTargets)
 };
 
+// 通用怒气资源；不包含伙伴变身或怒气冻结状态。
+struct AngerComponent
+{
+    // 当前怒气值。
+    Fixed value;
+    MG_REFLECT(AngerComponent, value)
+};
+
 }  // namespace mugen::sim

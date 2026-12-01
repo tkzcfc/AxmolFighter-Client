@@ -260,7 +260,7 @@ TEST_CASE("buff op Resource Hp Mp Ep Anger")
         BuffDef def = makeBuff(nextBuffId());
         def.onEnter.push_back(resourceOp(ResourceId::Anger, constVal(Fixed::fromInt(4))));
         h.admit(h.add(def));
-        CHECK(health.hp == Fixed::fromInt(5000));
+        CHECK(h.world.ecs().get<AngerComponent>(h.self).value == Fixed::fromInt(4));
     }
 }
 

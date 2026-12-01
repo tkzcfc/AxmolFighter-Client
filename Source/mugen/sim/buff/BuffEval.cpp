@@ -48,6 +48,8 @@ Fixed resourceCur(World& world, Entity entity, ResourceId res)
         return health.mp;
     if (res == ResourceId::Ep)
         return health.ep;
+    if (res == ResourceId::Anger)
+        return world.ecs().has<AngerComponent>(entity) ? world.ecs().get<AngerComponent>(entity).value : Fixed{};
     return health.hp;
 }
 

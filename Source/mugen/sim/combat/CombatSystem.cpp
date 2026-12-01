@@ -12,6 +12,7 @@
 #include "mugen/conf/battle/EffectDef.h"
 #include "mugen/conf/battle/HitDef.h"
 #include <algorithm>
+#include <variant>
 #include <vector>
 
 namespace mugen::sim
@@ -37,6 +38,53 @@ void initHitProtect(World& world, Entity target)
     hitState.hitProtectTime     = Fixed::fromInt(conf::kHitProtectCleanTime);
     hitState.hitProtectExecuted = false;
 }
+
+// 施加特效在友方命中时选择的正面 Buff，并触发同阵营命中事件。
+void applyFriendlyEffect(World& world, const combat::rules::HitContext& ctx, const BuffContext& hitCtx)
+{
+    const auto* row = ctx.effectRow;
+    const auto admit = [&](Entity entity, const std::vector<int32_t>& ids, const BuffContext& context) {
+        for (const int32_t id : ids)
+            if (id > 0)
+                buff::rules::admit(world, entity, id, context);
+    };
+    if (ctx.target == ctx.attacker)
+        admit(ctx.attacker, row->buffId, hitCtx);
+    else if (const auto* all = std::get_if<int32_t>(&row->buffAllId); all)
+    {
+        if (*all > 0)
+            buff::rules::admit(world, ctx.target, *all, hitCtx);
+    }
+    else
+        admit(ctx.target, *std::get_if<std::vector<int32_t>>(&row->buffAllId), hitCtx);
+
+    if (row->specialabilityId > 0)
+    {
+        buff::rules::admitAbility(world, ctx.attacker, row->specialabilityId, ctx.attacker);
+        buff::rules::fireAbility(world, ctx.attacker, row->specialabilityId, conf::battle::TriggerPoint::BeforeHit);
+        buff::rules::fireAbility(world, ctx.attacker, row->specialabilityId, conf::battle::TriggerPoint::AfterHit);
+    }
+    if (ctx.target != ctx.attacker && row->specialabilityAllId > 0)
+    {
+        buff::rules::admitAbility(world, ctx.target, row->specialabilityAllId, ctx.attacker);
+        buff::rules::fireAbility(world, ctx.target, row->specialabilityAllId, conf::battle::TriggerPoint::BeforeHit);
+        buff::rules::fireAbility(world, ctx.target, row->specialabilityAllId, conf::battle::TriggerPoint::AfterHit);
+    }
+    if (ctx.target != ctx.attacker)
+    {
+        BuffContext targetContext = hitCtx;
+        targetContext.target      = ctx.attacker;
+        buff::rules::fire(world, ctx.target, conf::battle::TriggerPoint::BeforeHit, targetContext);
+        buff::rules::fire(world, ctx.target, conf::battle::TriggerPoint::AfterHit, targetContext);
+    }
+}
+
+// Ally / All 的友方接触只走正面效果；AllyHit 对友方仍走伤害管线。
+bool skipHostilePipeline(const combat::rules::HitContext& ctx)
+{
+    const auto hitTarget = static_cast<conf::battle::EffectHitTarget>(ctx.effectRow->hitTarget);
+    return ctx.friendly && hitTarget != conf::battle::EffectHitTarget::AllyHit;
+}
 }  // namespace
 
 // 系统 CombatSystem：8.1 行，见 DESIGN.md §6.6。只收集并按 R5 排序接触，逐个走完命中微管线。
@@ -61,14 +109,20 @@ void runCombat(World& world)
         combat::rules::HitContext ctx;
         if (!combat::rules::gate(world, contact, ctx))
             continue;
-        combat::rules::recordHit(world, ctx);
-        hitEffects.push_back(ctx.effect);
         BuffContext hitCtx;
         hitCtx.applicator = ctx.attacker;
         hitCtx.target     = ctx.target;
         hitCtx.skillId    = ctx.baseSkillId > 0 ? ctx.baseSkillId : ctx.skillId;
         hitCtx.boundSkill = hitCtx.skillId;
         hitCtx.effectId   = ctx.effectId;
+        // Ally / All 的友方接触不记命中次数，也不进入伤害间隔。
+        if (skipHostilePipeline(ctx))
+        {
+            applyFriendlyEffect(world, ctx, hitCtx);
+            continue;
+        }
+        combat::rules::recordHit(world, ctx);
+        hitEffects.push_back(ctx.effect);
         const bool invincible = world.ecs().has<StatusFlagsComponent>(ctx.target) &&
                                 world.ecs().get<StatusFlagsComponent>(ctx.target).active(mugen::ExtraState::Invincible);
         const bool invincibleGate = invincible && ctx.effectRow && !ctx.effectRow->hitExtraControl.empty() &&
@@ -113,9 +167,14 @@ void runCombat(World& world)
         if (ctx.hit->hitType == -1)
         {
             if (ctx.effectRow)
-                for (const int32_t id : ctx.effectRow->debuffId)
-                    if (id > 0)
-                        buff::rules::admit(world, ctx.target, id, hitCtx);
+            {
+                if (ctx.friendly)
+                    applyFriendlyEffect(world, ctx, hitCtx);
+                else
+                    for (const int32_t id : ctx.effectRow->debuffId)
+                        if (id > 0)
+                            buff::rules::admit(world, ctx.target, id, hitCtx);
+            }
             combat::rules::spawnHitEffects(world, ctx);
             continue;
         }
@@ -148,9 +207,14 @@ void runCombat(World& world)
         }
         buff::rules::fire(world, ctx.attacker, conf::battle::TriggerPoint::AfterHit, hitCtx);
         if (!skill::rules::isDodging(world, ctx.target) && ctx.effectRow)
-            for (const int32_t id : ctx.effectRow->debuffId)
-                if (id > 0)
-                    buff::rules::admit(world, ctx.target, id, hitCtx);
+        {
+            if (ctx.friendly)
+                applyFriendlyEffect(world, ctx, hitCtx);
+            else
+                for (const int32_t id : ctx.effectRow->debuffId)
+                    if (id > 0)
+                        buff::rules::admit(world, ctx.target, id, hitCtx);
+        }
         combat::rules::emitHit(world, ctx);
         combat::rules::spawnHitEffects(world, ctx);
     }

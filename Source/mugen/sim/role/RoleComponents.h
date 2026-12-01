@@ -4,6 +4,7 @@
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/math/FixedVec3.h"
 #include <optional>
+#include <vector>
 
 namespace mugen::sim
 {
@@ -34,6 +35,17 @@ struct RoleStateComponent
     Fixed standingSec;
     MG_REFLECT(RoleStateComponent, state, prev, stateMs, deathRequested, reviveRequested, deathAnnounced,
                deathKiller, puppetState, puppetRequested, movedSec, standingSec)
+};
+// 角色的配置驱动限时狂暴计时。到期后只触发一次配置中的 Buff 列表。
+struct TimeRageComponent
+{
+    // 距离狂暴触发剩余的秒数。
+    Fixed remainingSec;
+    // 到期时按配置顺序准入的 Buff。
+    std::vector<int32_t> buffIds;
+    // 是否已经完成一次触发。
+    bool triggered = false;
+    MG_REFLECT(TimeRageComponent, remainingSec, buffIds, triggered)
 };
 // 受击与击退流程的运行时状态（B2 实现 Hit/HitSwitch 状态机）。
 struct HitStateComponent

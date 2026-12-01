@@ -116,6 +116,7 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     ecs.add(entity, AbilityListComponent{});
     ecs.add(entity, TauntTableComponent{});
     ecs.add(entity, ComboMeterComponent{});
+    ecs.add(entity, AngerComponent{});
 
     RoleStateComponent roleState;
     roleState.state = RoleStateId::Idle;
@@ -152,6 +153,24 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     {
         ecs.add(entity, SkillCastComponent{});
         ecs.add(entity, ActionTimelineComponent{});
+    }
+
+    BuffContext spawnBuff;
+    spawnBuff.applicator = entity;
+    spawnBuff.target     = entity;
+    for (const int32_t buffId : row->buffIds)
+        if (buffId > 0)
+            buff::rules::admit(world, entity, buffId, spawnBuff);
+
+    if (row->timeRage.size() > 2 && !row->timeRage[1].empty() && row->timeRage[1][0] > 0)
+    {
+        TimeRageComponent rage;
+        rage.remainingSec = Fixed::fromInt(row->timeRage[1][0]);
+        for (const int32_t buffId : row->timeRage[2])
+            if (buffId > 0)
+                rage.buffIds.push_back(buffId);
+        if (!rage.buffIds.empty())
+            ecs.add(entity, std::move(rage));
     }
     if (request.lifetimeMs > 0 && request.owner.value != 0)
     {
@@ -245,6 +264,18 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     // 后继/受击/生命周期在特效遍之后才实体化，第一次推进自然落在下一帧。
     if (firstClip != 0 && !timeline::rules::enterClip(world, entity, firstClip, true, false))
         ecs.get<ActionTimelineComponent>(entity).finished = true;
+
+    BuffContext effectBuff;
+    effectBuff.applicator = request.owner;
+    effectBuff.target     = request.owner;
+    effectBuff.skillId   = request.source.baseSkillId > 0 ? request.source.baseSkillId : request.source.skillId;
+    effectBuff.boundSkill = effectBuff.skillId;
+    effectBuff.effectId  = request.configId;
+    for (const int32_t buffId : row->buffId)
+        if (buffId > 0)
+            buff::rules::admit(world, request.owner, buffId, effectBuff);
+    if (row->specialabilityId > 0)
+        buff::rules::admitAbility(world, request.owner, row->specialabilityId, request.owner);
 
     ecs.add(entity, ContactMemoryComponent{});
     return entity;

@@ -441,6 +441,54 @@ void admit(World& world, Entity entity, int32_t buffId, const BuffContext& conte
     fire(world, entity, TriggerPoint::AddBuff, added);
 }
 
+// 准入一条特殊能力。Buff op 与特效实体共用此入口，保证去重、PVP 替换和 InitAbility 语义一致。
+void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator)
+{
+    if (!world.ecs().alive(entity) || world.ecs().has<InactiveComponent>(entity) ||
+        world.ecs().has<DespawningComponent>(entity) || !world.ecs().has<AbilityListComponent>(entity))
+        return;
+    const auto* ability = conf::Config::instance().find<AbilityDef>(abilityId);
+    if (!ability || ability->status == LowerStatus::Unsupported)
+        return;
+
+    auto& list = world.ecs().get<AbilityListComponent>(entity);
+    AbilityInstance* slot = nullptr;
+    if (ability->subType != -1)
+        for (auto& row : list.instances)
+            if (row.id == ability->id)
+                slot = &row;
+    if (!slot)
+    {
+        AbilityInstance added;
+        added.serial     = list.nextSerial++;
+        added.id         = ability->id;
+        added.endLeft    = ability->endedType == 1 ? ability->endedValue : Fixed::fromInt(-1);
+        added.applicator = applicator.value != 0 ? applicator : entity;
+        list.instances.push_back(added);
+        slot = &list.instances.back();
+    }
+    if (std::find(ability->events.begin(), ability->events.end(), TriggerPoint::InitAbility) != ability->events.end())
+        triggerAbility(world, entity, *slot, *ability);
+}
+
+// 只触发指定能力，供特效的正面命中配置选择对应能力事件。
+void fireAbility(World& world, Entity entity, int32_t abilityId, TriggerPoint point)
+{
+    if (!world.ecs().alive(entity) || world.ecs().has<InactiveComponent>(entity) ||
+        world.ecs().has<DespawningComponent>(entity) || !world.ecs().has<AbilityListComponent>(entity))
+        return;
+    auto& list = world.ecs().get<AbilityListComponent>(entity);
+    for (auto& instance : list.instances)
+    {
+        if (instance.id != abilityId)
+            continue;
+        const auto* ability = conf::Config::instance().find<AbilityDef>(abilityId);
+        if (ability && std::find(ability->events.begin(), ability->events.end(), point) != ability->events.end())
+            triggerAbility(world, entity, instance, *ability);
+        return;
+    }
+}
+
 // 移除指定 id 的全部实例。
 void remove(World& world, Entity entity, int32_t buffId)
 {
