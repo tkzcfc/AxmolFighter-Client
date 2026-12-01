@@ -20,6 +20,8 @@ struct RoleDef
     std::vector<Fixed> attributeRate;
     // 出生 Buff（buffIds）。
     std::vector<int32_t> buffIds;
+    // 暴气期间每毫秒的能量衰减量，运行时再乘消耗倍率（CpCostScale）。
+    Fixed crazyEpDecayPerMs;
     // 死亡位移与死亡特效。
     int32_t deathDisplacementId = 0;
     int32_t deathEffectId = 0;
@@ -80,6 +82,7 @@ struct RoleDef
                attributeProfileId,
                attributeRate,
                buffIds,
+               crazyEpDecayPerMs,
                deathDisplacementId,
                deathEffectId,
                fatigue,

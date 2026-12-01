@@ -331,3 +331,32 @@ TEST_CASE("timeRage admits configured buffs once the timer expires")
     runVitalsTick(h.world);
     CHECK(findBuff(h.world, entity, rageBuffId)->serial == serial);
 }
+
+TEST_CASE("crazy EP decay uses RoleDef rate scaled by CpCostScale")
+{
+    Harness h;
+    TableGuard<RoleDef> roles;
+
+    const int32_t roleId = nextRoleId();
+    RoleDef role = roleWithId(roleId);
+    role.crazyEpDecayPerMs = "0.5"_fx;
+    roles.add(std::move(role));
+    h.world.ecs().get<IdentityComponent>(h.self).configId = roleId;
+    h.world.ecs().get<SkillCastComponent>(h.self).crazy = true;
+    auto& health = h.world.ecs().get<HealthComponent>(h.self);
+    health.ep    = Fixed::fromInt(1000);
+
+    auto& clock = h.world.ecs().singleton<WorldClock>();
+    clock.dtSec = "0.01"_fx;
+    clock.dtMs  = Fixed::fromInt(10);
+    // 中性倍率：10 毫秒 × 0.5。
+    runVitalsTick(h.world);
+    CHECK(health.ep == Fixed::fromInt(995));
+
+    // 消耗倍率 +0.5 后为 1.5 倍。
+    h.world.ecs().get<StatsComponent>(h.self).mods.push_back(
+        {static_cast<int32_t>(BuffStat::CpCostScale), "0.5"_fx, 0});
+    runVitalsTick(h.world);
+    CHECK(health.ep == "987.5"_fx);
+    CHECK(h.world.ecs().get<SkillCastComponent>(h.self).crazy);
+}

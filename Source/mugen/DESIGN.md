@@ -183,7 +183,7 @@ P0 FrameBegin → P1 Input → P2 Tick → P3 Intent → P4 Action → P5 Moveme
 | 1.1 | P1 Input | InputSystem | `FrameInput`、`PlayerSlots` | `PlayerControlComponent.commands`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` | — | `RoomRequest` |
 | 2.1 | P2 Tick | CooldownSystem | `SkillBookComponent`、`StatsComponent`(CD 缩放) | `SkillBookComponent`（CD、次数、SkillAi 计时、技能组/变化计时） | — | `CastEvent`(ColdEnd)；同步触发 SkillColdEnd |
 | 2.2 | P2 | BuffTickSystem | `BuffListComponent`、`AbilityListComponent`、`BuffDef` | 两个列表的计时；经 op 写 `StatsComponent`/`HealthComponent`/`StatusFlagsComponent`/`SkillBookComponent` | — | `BuffEvent`、`HpEvent`、`DeathRequest`、`SpawnRequest`、`CueEvent` |
-| 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillBookComponent`(曝气)、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、曝气 EP 消耗、狂暴计时、受击保护计时、连击超时与衰减、召唤寿命、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、`CastEvent`(EpZero/AfterCrazy) |
+| 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillCastComponent`(曝气)、`IdentityComponent`(→`RoleDef`)、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、曝气 EP 消耗（每毫秒 `RoleDef::crazyEpDecayPerMs` × `CpCostScale`，归零即退出曝气）、狂暴计时、受击保护计时、连击超时与衰减、召唤寿命、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、同步触发 AfterCrazy |
 | 2.4 | P2 | PauseTickSystem | `PauseComponent` | `PauseComponent`（顿帧/定身递减并计算 `paused`） | — | — |
 | 3.1 | P3 Intent | AiSystem | `AiBrain`、`TransformComponent`、`HealthComponent`、`RoleStateComponent`、`SkillBookComponent`、`TauntTableComponent`、`HitStateComponent`(受击记录) | `IntentComponent`、`AiBrain`；RNG | — | — |
 | 3.2 | P3 | PlayerIntentSystem | `PlayerControlComponent`、`StatusFlagsComponent`(canControl)、`PauseComponent`、`RoleStateComponent` | `IntentComponent`；未暂停时排空 `PlayerControlComponent.commands`；跑动意图粘滞，Attack 中只清移动模式、保留象限供 FreeMove 片段读取 | — | — |
@@ -1106,7 +1106,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | `ClipDef` | `action.lua`、`action_effect.lua` | §6.2；`effect_ids/effect_frames`、`camera_id/camera_frame` 等平行数组合并为按帧排序的 cue 列表 |
 | `EffectDef` | `effect.lua` | §6.8；3D 体积字段 `depth`（`2 * radius`） |
 | `HitDef` | `skill_hit.lua` | 字段原样，单位统一 |
-| `RoleDef` | `role.lua`（+ `attribute.lua` 引用） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；`roleTags` 由 `roleTypeSign`（1..13，`{-1}` 为无标记，越界报错）降为 `RoleTag` 位集；怪物按等级的属性插值仍在运行时做（等级来自房间） |
+| `RoleDef` | `role.lua`（+ `attribute.lua` 引用） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；`roleTags` 由 `roleTypeSign`（1..13，`{-1}` 为无标记，越界报错）降为 `RoleTag` 位集；`crazyEpDecayPerMs` 为曝气每毫秒 EP 衰减（转换器拒绝负值）；怪物按等级的属性插值仍在运行时做（等级来自房间） |
 | `AiDef` | `ai.lua` + `skill_ai.lua` | 技能组/槽、优先级、施放间隔、索敌/追击/巡逻范围、SkillAi 闸门 |
 | `DisplacementDef`、`CameraShakeDef` | `displacement.lua`、`camera.lua` | 原样 |
 | 房间、关卡、地图、外观、物品、音效等 | 不变 | 共享表，不降级 |

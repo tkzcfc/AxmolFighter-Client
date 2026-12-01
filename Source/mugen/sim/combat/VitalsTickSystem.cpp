@@ -34,18 +34,11 @@ void runVitalsTick(World& world)
         health.prevEp = health.ep;
         if (world.ecs().has<SkillCastComponent>(entity) && world.ecs().get<SkillCastComponent>(entity).crazy)
         {
-            Fixed extra{};
-            if (const auto* identity = world.ecs().tryGet<IdentityComponent>(entity))
-            {
-                const int32_t id = identity->configId;
-                if (id >= 1 && id <= 4)
-                {
-                    const Fixed additions[] = {conf::kCrazyDecayValueRole1, conf::kCrazyDecayValueRole2,
-                                               conf::kCrazyDecayValueRole3, conf::kCrazyDecayValueRole4};
-                    extra                    = additions[id - 1];
-                }
-            }
-            health.ep = std::max(Fixed{}, health.ep - dtMs * (conf::kCrazyDecayBasicValue + extra));
+            // 衰减速率来自角色配置，暴气消耗倍率 Buff 按比例放大或缩小。
+            const auto& identity = world.ecs().get<IdentityComponent>(entity);
+            const auto& role     = conf::Config::instance().get<conf::battle::RoleDef>(identity.configId);
+            const Fixed cpScale  = world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::CpCostScale);
+            health.ep = std::max(Fixed{}, health.ep - dtMs * role.crazyEpDecayPerMs * cpScale);
             if (!(health.ep > Fixed{}))
             {
                 // 冻结实现里槽位变化默认已置位，能量归零即结束暴气。

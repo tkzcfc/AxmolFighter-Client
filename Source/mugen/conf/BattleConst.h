@@ -38,13 +38,6 @@ inline constexpr Fixed kGetUpScaleTime = "1"_fx;
 inline constexpr Fixed kMpIncreaseBasicValue = "0.005"_fx;
 // 按受伤百分比获得的怒气值。
 inline constexpr Fixed kCrazyFromHurtValue = "15"_fx;
-// 每毫秒基础怒气衰减。
-inline constexpr Fixed kCrazyDecayBasicValue = "0.0666"_fx;
-// 各职业额外怒气衰减。
-inline constexpr Fixed kCrazyDecayValueRole1 = "0"_fx;  // 职业一额外衰减。
-inline constexpr Fixed kCrazyDecayValueRole2 = "0"_fx;  // 职业二额外衰减。
-inline constexpr Fixed kCrazyDecayValueRole3 = "0"_fx;  // 职业三额外衰减。
-inline constexpr Fixed kCrazyDecayValueRole4 = "0"_fx;  // 职业四额外衰减。
 // 附加冷却时间倍率。
 inline constexpr Fixed kColdTimeSale = "1"_fx;
 // 敌方起身无敌效果 id。
