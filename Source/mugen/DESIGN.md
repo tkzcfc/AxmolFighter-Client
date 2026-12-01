@@ -562,7 +562,7 @@ BuffDef
 
 | StatId | 来源 | 读取方 |
 |---|---|---|
-| 16 个基础属性（力量…基础伤害）、PvpAtk、PvpDef | 属性表 × attribute_rate | 伤害公式 |
+| 16 个基础属性（力量…基础伤害）、PvpAtk、PvpDef | 属性表 × attribute_rate；属性表分段由角色 `attributeProfileId` 指定，英雄取「分段 + 等级」整行（缺行在入场边界拒绝），其余角色按等级在分段内插值 | 伤害公式 |
 | AddHurt / AvoidHurt | 扩展属性 100 / 101 | 伤害（攻/受） |
 | AddCrit / AvoidCrit | 102 / 103 | 暴击率 |
 | AddMaxHp | 106 | 生命上限 |

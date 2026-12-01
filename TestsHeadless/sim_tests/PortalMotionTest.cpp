@@ -47,7 +47,7 @@ TEST_CASE("Room 20002 portals keep an empty motion file and a radius damage box"
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
@@ -85,7 +85,7 @@ TEST_CASE("dungeon portal motion follows close, active, then transfer")
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;

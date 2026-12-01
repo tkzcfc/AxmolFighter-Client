@@ -44,7 +44,7 @@ World makeAiWorld()
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;

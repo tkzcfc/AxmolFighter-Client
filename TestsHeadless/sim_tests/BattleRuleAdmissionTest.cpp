@@ -106,7 +106,7 @@ SpawnRequest roleRequest(int32_t roleId)
     SpawnRequest request;
     request.kind     = SpawnKind::Role;
     request.configId = roleId;
-    request.level    = 100;
+    request.level    = 1;
     request.camp     = 2;
     request.position = {};
     return request;
@@ -309,6 +309,8 @@ TEST_CASE("timeRage admits configured buffs once the timer expires")
     const int32_t roleId = nextRoleId();
     RoleDef role = roleWithId(roleId);
     role.roleType = static_cast<int32_t>(EntityRoleType::kMonster);
+    // 复制自英雄行，改成怪物后须换用怪物属性曲线分段。
+    role.attributeProfileId = 140000;
     role.timeRage = {{1}, {1}, {rageBuffId}};
     roles.add(std::move(role));
 

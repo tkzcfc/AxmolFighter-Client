@@ -47,7 +47,7 @@ World makeWorld(int32_t roomId)
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
@@ -75,6 +75,22 @@ void tickN(World& world, uint64_t frames)
         world.tick(FrameInput{world.frame() + 1, {}, {}, {}});
 }
 }  // namespace
+
+TEST_CASE("role: hero level is supported only where its attribute profile has a row")
+{
+    loadAssets();
+    const auto& config = conf::Config::instance();
+    const auto& swordman = config.get<conf::battle::RoleDef>(101);
+    const auto& ranger   = config.get<conf::battle::RoleDef>(102);
+    CHECK(swordman.attributeProfileId == 10000);
+    CHECK(ranger.attributeProfileId == 20000);
+    CHECK(role::rules::heroLevelSupported(swordman, 1));
+    CHECK(role::rules::heroLevelSupported(ranger, 2));
+    // 分段只配到 +2，更高等级没有属性行，进入战斗的边界必须拒绝。
+    CHECK_FALSE(role::rules::heroLevelSupported(swordman, 3));
+    CHECK_FALSE(role::rules::heroLevelSupported(swordman, 0));
+    CHECK_FALSE(role::rules::heroLevelSupported(swordman, 1000));
+}
 
 TEST_CASE("room: state machine reaches Process and emits transitions")
 {

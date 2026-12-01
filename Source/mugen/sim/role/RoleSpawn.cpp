@@ -26,10 +26,52 @@ std::array<Fixed, kBaseStatCount> values(const conf::AttributeConfig& a)
             Fixed::fromInt(a.hit),
             Fixed::fromInt(a.baseDamage)};
 }
+
+// 精英与首领在生命和伤害上额外乘的分段倍率。
+struct RankRates
+{
+    // 生命倍率。
+    Fixed hp;
+    // 伤害倍率。
+    Fixed hurt;
+};
+
+// 按角色类型取分段倍率；只有精英与首领有额外倍率。
+std::optional<RankRates> rankRates(EntityRoleType roleType, const conf::AttributeConfig& row)
+{
+    switch (roleType)
+    {
+    case EntityRoleType::kElite:
+        return RankRates{row.eliteHpRate, row.eliteHurtRate};
+    case EntityRoleType::kBoss:
+        return RankRates{row.bossHpRate, row.bossHurtRate};
+    case EntityRoleType::kNone:
+    case EntityRoleType::kHero:
+    case EntityRoleType::kMonster:
+    case EntityRoleType::kSummon:
+    case EntityRoleType::kMachine:
+    case EntityRoleType::kCopperOre:
+    case EntityRoleType::kSilverOre:
+    case EntityRoleType::kGoldOre:
+    case EntityRoleType::kAthena:
+    case EntityRoleType::kMonsterMachine:
+    case EntityRoleType::kCrystal:
+    case EntityRoleType::kMax:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
 }  // namespace
 
 namespace role::rules
 {
+// 英雄的等级行是否存在。等级越界或缺行时属性无从读取，边界据此拒绝该等级。
+bool heroLevelSupported(const conf::battle::RoleDef& role, int32_t level)
+{
+    return level > 0 && level < 10000 &&
+           conf::Config::instance().find<conf::AttributeConfig>(role.attributeProfileId + level) != nullptr;
+}
+
 // 按角色类型、等级和属性倍率计算初始基础属性。
 std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& role, int32_t level)
 {
@@ -45,24 +87,26 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     std::array<Fixed, kBaseStatCount> result{};
     if (roleType == EntityRoleType::kHero)
     {
-        // 离线玩家无账号属性载荷，使用职业基础曲线。
-        const auto* row = config.find<conf::AttributeConfig>(10000 + level);
+        // 离线玩家无账号属性载荷，使用职业曲线中与等级对应的行。
+        const auto* row = config.find<conf::AttributeConfig>(role.attributeProfileId + level);
         if (!row)
-            row = &config.get<conf::AttributeConfig>(10000);
+        {
+            MG_LOG_E("Attribute row missing: role={} profile={} level={}", role.id, role.attributeProfileId, level);
+            MG_ASSERT(row != nullptr && "Attribute row missing for hero level");
+            return {};
+        }
         result = values(*row);
     }
     else
     {
-        const int32_t base  = roleType == EntityRoleType::kElite ? 150000
-                              : roleType == EntityRoleType::kBoss ? 160000
-                              : roleType == EntityRoleType::kSummon ? 70000
-                                                    : 140000;
-        const auto initial  = values(config.get<conf::AttributeConfig>(140000));
-        const auto& current = config.get<conf::AttributeConfig>(140000 + level / 100);
+        const int32_t profile = role.attributeProfileId;
+        const auto initial  = values(config.get<conf::AttributeConfig>(profile));
+        const auto& current = config.get<conf::AttributeConfig>(profile + level / 100);
         const auto cur      = values(current);
         const int32_t units = level % 100;
-        const auto& endpoint = units != 0 ? config.get<conf::AttributeConfig>(140001 + level / 100) : current;
+        const auto& endpoint = units != 0 ? config.get<conf::AttributeConfig>(profile + 1 + level / 100) : current;
         const auto next      = values(endpoint);
+        const auto rates     = rankRates(roleType, endpoint);
         for (size_t i = 0; i < result.size(); ++i)
         {
             const size_t source = i == 4 ? 15 : i == 15 ? 4 : i;
@@ -75,19 +119,15 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
             {
                 value += Fixed::fromInt(config.get<conf::SkillHurtConfig>((level + 9) / 10).hurt);
                 value *= endpoint.monsterHitNumber;
-                if (base + level > 160000)
-                    value *= endpoint.bossHpRate;
-                else if (base + level > 150000)
-                    value *= endpoint.eliteHpRate;
+                if (rates)
+                    value *= rates->hp;
                 value = value.floor();
             }
             else if (i == 15)
             {
                 value /= Fixed::fromInt(endpoint.playerHitNumber);
-                if (base + level > 160000)
-                    value *= endpoint.bossHurtRate;
-                else if (base + level > 150000)
-                    value *= endpoint.eliteHurtRate;
+                if (rates)
+                    value *= rates->hurt;
             }
             result[i] = value;
         }

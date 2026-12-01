@@ -37,6 +37,21 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
             MG_ASSERT(false && "Player camp must not be neutral");
             return {};
         }
+        const auto* roleDef = conf::Config::instance().find<conf::battle::RoleDef>(playerSetup.roleId);
+        if (!roleDef)
+        {
+            MG_LOG_E("Player slot {} uses unknown role {}", playerSetup.slot, playerSetup.roleId);
+            MG_ASSERT(roleDef != nullptr && "Player role config not found");
+            return {};
+        }
+        if (static_cast<EntityRoleType>(roleDef->roleType) == EntityRoleType::kHero &&
+            !role::rules::heroLevelSupported(*roleDef, playerSetup.level))
+        {
+            MG_LOG_E("Player slot {} level {} has no attribute row for role {}", playerSetup.slot, playerSetup.level,
+                     playerSetup.roleId);
+            MG_ASSERT(false && "Player level has no attribute row");
+            return {};
+        }
         RoleSpawnParams params;
         params.roleId       = playerSetup.roleId;
         params.level        = playerSetup.level;

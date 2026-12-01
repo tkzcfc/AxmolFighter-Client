@@ -90,7 +90,7 @@ WorldSetup duelSetup(int playerCount, uint64_t seed)
         PlayerSetup player;
         player.slot   = static_cast<uint32_t>(slot);
         player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-        player.level  = 100;
+        player.level  = 1;
         player.camp   = slot == 0 ? 2 : 8;
         player.isAi   = false;
         setup.players.push_back(player);

@@ -88,7 +88,7 @@ World buildDuelWorld(int32_t roomId, uint64_t seed, int playerCount)
         PlayerSetup player;
         player.slot   = static_cast<uint32_t>(slot);
         player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-        player.level  = 100;
+        player.level  = 1;
         player.camp   = slot == 0 ? 2 : 8;
         player.isAi   = false;
         setup.players.push_back(player);

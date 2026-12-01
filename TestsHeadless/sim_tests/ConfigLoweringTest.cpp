@@ -206,6 +206,7 @@ TEST_CASE("battle lowering: roles 101 and 61320")
     CHECK(r101->weight == "0.05"_fx);
     REQUIRE(r101->aiId.size() == 1);
     CHECK(r101->aiId[0] == 11);
+    CHECK(r101->attributeProfileId == 10000);
     REQUIRE(r101->attributeRate.size() == 16);
     REQUIRE(r101->hurtNumPos.size() == 2);
     CHECK(r101->hurtNumPos[0] == 0);
@@ -214,6 +215,7 @@ TEST_CASE("battle lowering: roles 101 and 61320")
     const auto* r61320 = find<battle::RoleDef>(61320);
     REQUIRE(r61320 != nullptr);
     CHECK(r61320->roleType == 4);
+    CHECK(r61320->attributeProfileId == 140000);
     CHECK(r61320->radius == 30);
     CHECK(r61320->depth == 60);
     CHECK(r61320->rigidity == 24);

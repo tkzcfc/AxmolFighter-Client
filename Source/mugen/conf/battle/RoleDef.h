@@ -13,6 +13,8 @@ struct RoleDef
     int32_t id = 0;
     // AI 配置 id 列表（aiId）。
     std::vector<int32_t> aiId;
+    // 基础属性曲线在 attribute 表中的分段起始行：英雄取「起始行 + 等级」，其余角色按等级在分段内插值。
+    int32_t attributeProfileId = 0;
     // 属性倍率（attributeRate）。
     std::vector<Fixed> attributeRate;
     // 出生 Buff（buffIds）。
@@ -72,6 +74,7 @@ struct RoleDef
     MG_REFLECT(RoleDef,
                id,
                aiId,
+               attributeProfileId,
                attributeRate,
                buffIds,
                deathDisplacementId,

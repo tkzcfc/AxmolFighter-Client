@@ -30,8 +30,10 @@ struct RoleSpawnParams
 };
 namespace role::rules
 {
-// 按角色类型、等级和属性倍率计算初始基础属性（移植旧实现 RoleSpawner::loadAttributes）。
+// 按角色类型、等级和属性倍率计算初始基础属性；曲线分段由 RoleDef::attributeProfileId 指定。
 std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& role, int32_t level);
+// 英雄在该等级是否有属性行；进入战斗的边界用它拒绝不支持的等级。
+bool heroLevelSupported(const conf::battle::RoleDef& role, int32_t level);
 // 将阵营位掩码转换为可碰撞的敌对阵营掩码。
 EntityCamp hostileMask(EntityCamp camp);
 // 按配置生成角色：追加一条 SpawnRequest 到队列，由 SpawnFlushSystem 实体化。

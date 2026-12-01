@@ -41,7 +41,7 @@ World makeWorld(CharacterClass occupation = CharacterClass::kSwordman)
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(occupation);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;

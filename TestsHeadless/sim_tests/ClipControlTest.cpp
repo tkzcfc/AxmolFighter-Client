@@ -41,7 +41,7 @@ World makeWorld()
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
@@ -144,7 +144,7 @@ TEST_CASE("ranger 930190 clip 10902 has six FreeMove displacement frames")
     setup.mapKey = room->mapKey;
     PlayerSetup player;
     player.roleId = *character_class::defaultRoleId(CharacterClass::kRanger);
-    player.level  = 1000;
+    player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
