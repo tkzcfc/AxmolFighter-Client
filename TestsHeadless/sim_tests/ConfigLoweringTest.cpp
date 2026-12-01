@@ -278,6 +278,29 @@ TEST_CASE("battle lowering: role predicates 3/4/173/174")
     CHECK(findSourcePredicate(*find<battle::BuffDef>(300990), 174)->roleTags == RoleTag::Small);
 }
 
+TEST_CASE("battle lowering: hit-protect roles map to one buff each")
+{
+    struct Expect
+    {
+        battle::HitProtectRole role;
+        int32_t buffId;
+    };
+    const Expect expects[] = {
+        {battle::HitProtectRole::AirJuggle, 155},
+        {battle::HitProtectRole::PvpHit, 173},
+        {battle::HitProtectRole::GetUp, 156},
+        {battle::HitProtectRole::Frame, 154},
+        {battle::HitProtectRole::Revive, 202},
+    };
+    for (const auto& expect : expects)
+    {
+        INFO("buff " << expect.buffId);
+        CHECK(loadedConfig().hitProtectBuffId(expect.role) == expect.buffId);
+        CHECK(find<battle::BuffDef>(expect.buffId)->hitProtectRole == expect.role);
+    }
+    CHECK(find<battle::BuffDef>(1)->hitProtectRole == battle::HitProtectRole::None);
+}
+
 template <class Fn>
 void eachBuffOp(const battle::BuffDef& def, Fn&& fn)
 {

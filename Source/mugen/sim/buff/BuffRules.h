@@ -16,6 +16,9 @@ void admit(World& world, Entity entity, int32_t buffId, const BuffContext& conte
 void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator = {});
 // 只触发指定特殊能力的事件，不分派同列表内的其它能力。
 void fireAbility(World& world, Entity entity, int32_t abilityId, conf::battle::TriggerPoint point);
+// 受击保护唯一入口。AirJuggle / PvpHit：英雄且未持有浮空或 PVP 保护标记时挂该标记，再挂白框；
+// GetUp：英雄挂起身标记再挂白框；Revive：直接挂复活无敌。Frame 与 None 不能直接授予。
+void grantHitProtect(World& world, Entity entity, conf::battle::HitProtectRole role);
 // 移除该 id 的全部实例。逻辑立即失效。
 void remove(World& world, Entity entity, int32_t buffId);
 // 按规则移除一层或全部层。

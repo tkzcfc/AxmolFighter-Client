@@ -45,16 +45,6 @@ Fixed getStiffTime(HitStateComponent& hit, const conf::battle::RoleDef* role, bo
         hit.stiffTime = std::max(Fixed{}, hit.stiffTime - hit.fatigue * Fixed::fromInt(hit.hitCounts));
     return hit.stiffTime;
 }
-// 是否持有指定 Buff（跳过已标记移除的实例）。
-bool hasBuff(World& world, Entity entity, int32_t id)
-{
-    if (!world.ecs().has<BuffListComponent>(entity))
-        return false;
-    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-        if (!inst.removing && inst.id == id)
-            return true;
-    return false;
-}
 // 扣浮空值；耗尽后按重量与受击计数加速下落。
 void applyWeight(World& world, Entity entity, HitStateComponent& hit, const conf::battle::RoleDef* role, Fixed amount)
 {
@@ -63,12 +53,7 @@ void applyWeight(World& world, Entity entity, HitStateComponent& hit, const conf
     if (dead || !isRigidity(hit, role))
         return;
     world.ecs().get<DisplacementComponent>(entity).velocity.y -= hit.weight * Fixed::fromInt(hit.hitCounts);
-    const auto& identity = world.ecs().get<IdentityComponent>(entity);
-    if (identity.roleType == EntityRoleType::kHero && !hasBuff(world, entity, 155) && !hasBuff(world, entity, 173))
-    {
-        buff::rules::admit(world, entity, 155);
-        buff::rules::admit(world, entity, 154);
-    }
+    buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::AirJuggle);
 }
 // 唯一状态写入：更新状态、清零计时并发出带正确 from 的 StateEvent。
 using role::rules::transition;
@@ -155,20 +140,15 @@ void enterDeath(World& world, Entity entity, RoleStateComponent& state, HitState
     if (!displacement::rules::set(world, entity, deathDisplacementId))
         hit.displacementId = -1;
 }
-// 进入起身：英雄挂起身保护 156 与白框 154。
-void enterGetUp(World& world, Entity entity, RoleStateComponent& state, HitStateComponent& hit, MotionStateComponent& motion,
-                const IdentityComponent& identity)
+// 进入起身：英雄挂起身保护与白框。
+void enterGetUp(World& world, Entity entity, RoleStateComponent& state, HitStateComponent& hit, MotionStateComponent& motion)
 {
     hit.animationEnd    = false;
     hit.displacementEnd = false;
     hit.pendingHitDefId = 0;
     hit.hitTimeMs       = {};
     playHitMotion(motion, RoleStateId::GetUp);
-    if (identity.roleType == EntityRoleType::kHero)
-    {
-        buff::rules::admit(world, entity, 156);
-        buff::rules::admit(world, entity, 154);
-    }
+    buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::GetUp);
     state.stateMs = {};
 }
 // 进入醒来：播放待机，恢复浮空值，英雄挂无敌 201。
@@ -363,7 +343,7 @@ bool updateHitFloor(World& world, Entity entity, RoleStateComponent& state, HitS
         else
         {
             transition(world, entity, state, RoleStateId::GetUp);
-            enterGetUp(world, entity, state, hit, motion, identity);
+            enterGetUp(world, entity, state, hit, motion);
         }
         return true;
     }

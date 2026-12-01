@@ -443,6 +443,17 @@ enum class StackCmp : int32_t
     Below = 4,
 };
 
+// 受击保护流程中 Buff 承担的角色。每个非 None 角色恰好由一行 Buff 承担（转换器校验）。
+enum class HitProtectRole : int32_t
+{
+    None = 0,       // 普通 Buff，不参与受击保护流程
+    AirJuggle = 1,  // 浮空值耗尽时挂的浮空保护标记；持有期间不再重复挂浮空或 PVP 保护
+    PvpHit = 2,     // PVP 连击跌破血量阈值时挂的保护标记；与浮空保护标记互斥
+    GetUp = 3,      // 英雄起身时挂的起身保护标记
+    Frame = 4,      // 紧随保护标记挂上的白框无敌
+    Revive = 5,     // 复活后挂的无敌
+};
+
 // op 种类。常驻、瞬时与监视器合用一个标签。
 enum class BuffOpKind : int32_t
 {
@@ -833,6 +844,8 @@ struct BuffDef
     int32_t id = 0;
     // 降级状态。
     LowerStatus status = LowerStatus::Lowered;
+    // 受击保护流程中的角色。
+    HitProtectRole hitProtectRole = HitProtectRole::None;
     // 准入。
     BuffAdmission admission;
     // 生命周期。
@@ -861,6 +874,7 @@ struct BuffDef
     MG_REFLECT(BuffDef,
                id,
                status,
+               hitProtectRole,
                admission,
                lifecycle,
                activation,

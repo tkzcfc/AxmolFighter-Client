@@ -888,7 +888,7 @@ ClipDef
 |---|---|---|
 | Attack | `skill::rules::beginCast` | `skill::rules::endCast` |
 | Hit 族 | 播放动作；启动受击位移；触发 BehaviorStateStart | 触发 BehaviorStateEnd |
-| GetUp | 英雄：挂 Buff 156（PVP 起身保护）、154 | — |
+| GetUp | 英雄：`buff::rules::grantHitProtect(GetUp)` 挂起身保护标记与白框（Buff 由 `BuffDef::hitProtectRole` 指定） | — |
 | Wake | 英雄：挂 Buff 201（无敌）；恢复浮空值；重置受击保护 | — |
 | Death | 死亡位移、清技能、通知变身组；死亡动作结束后 Despawn。位移按进入路径决定：HitSwitch/HitFloor 进死亡不套 `deathDisplacementId` | — |
 | Idle / 移动 | 播放 stand / walk / run | — |

@@ -333,6 +333,26 @@ void advanceOne(World& world, Entity entity, uint32_t serial, Fixed seconds)
         dropLayer(world, entity, serial);
     }
 }
+
+// 是否持有指定 Buff（跳过已标记移除的实例）。
+bool holdsBuff(World& world, Entity entity, int32_t id)
+{
+    if (!world.ecs().has<BuffListComponent>(entity))
+        return false;
+    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
+        if (!inst.removing && inst.id == id)
+            return true;
+    return false;
+}
+
+// 英雄挂受击保护标记，随后挂白框。
+void grantMarkerWithFrame(World& world, Entity entity, int32_t markerId)
+{
+    if (world.ecs().get<IdentityComponent>(entity).roleType != EntityRoleType::kHero)
+        return;
+    admit(world, entity, markerId);
+    admit(world, entity, conf::Config::instance().hitProtectBuffId(HitProtectRole::Frame));
+}
 }  // namespace
 
 bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound)
@@ -519,6 +539,33 @@ void remove(World& world, Entity entity, int32_t buffId)
             serials.push_back(inst.serial);
     for (const uint32_t serial : serials)
         destroySerial(world, entity, serial);
+}
+
+// 浮空与 PVP 保护标记互斥：任一在身时两种都不再挂；起身保护不看标记。
+void grantHitProtect(World& world, Entity entity, HitProtectRole role)
+{
+    const auto& config = conf::Config::instance();
+    switch (role)
+    {
+    case HitProtectRole::AirJuggle:
+    case HitProtectRole::PvpHit:
+        if (holdsBuff(world, entity, config.hitProtectBuffId(HitProtectRole::AirJuggle)) ||
+            holdsBuff(world, entity, config.hitProtectBuffId(HitProtectRole::PvpHit)))
+            return;
+        grantMarkerWithFrame(world, entity, config.hitProtectBuffId(role));
+        return;
+    case HitProtectRole::GetUp:
+        grantMarkerWithFrame(world, entity, config.hitProtectBuffId(role));
+        return;
+    case HitProtectRole::Revive:
+        admit(world, entity, config.hitProtectBuffId(role));
+        return;
+    case HitProtectRole::None:
+    case HitProtectRole::Frame:
+        MG_LOG_E("grantHitProtect called with non-grantable role {}", static_cast<int32_t>(role));
+        MG_ASSERT(false);
+        return;
+    }
 }
 
 // 按规则移除。

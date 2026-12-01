@@ -14,20 +14,6 @@
 
 namespace mugen::sim
 {
-namespace
-{
-// 是否持有指定 Buff（跳过已标记移除的实例）。
-bool hasBuff(World& world, Entity entity, int32_t id)
-{
-    if (!world.ecs().has<BuffListComponent>(entity))
-        return false;
-    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-        if (!inst.removing && inst.id == id)
-            return true;
-    return false;
-}
-}  // namespace
-
 // 系统 VitalsTickSystem：2.3 行。MP 回复、暴气消耗、走跑/站立计时与资源采样。
 void runVitalsTick(World& world)
 {
@@ -98,12 +84,7 @@ void runVitalsTick(World& world)
                 {
                     world.ecs().get<DisplacementComponent>(entity).velocity.y -=
                         hit.weight * Fixed::fromInt(hit.hitCounts);
-                    if (identity.roleType == EntityRoleType::kHero && !hasBuff(world, entity, 155) &&
-                        !hasBuff(world, entity, 173))
-                    {
-                        buff::rules::admit(world, entity, 173);
-                        buff::rules::admit(world, entity, 154);
-                    }
+                    buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::PvpHit);
                 }
             }
             hit.hitProtectExecuted = true;

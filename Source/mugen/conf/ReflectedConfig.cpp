@@ -29,6 +29,7 @@ bool Config::loadBytes(std::vector<uint8_t> bytes)
 {
     m_loaded  = false;
     m_archive = {};
+    m_hitProtectBuffIds = {};
     if (bytes.empty() || bytes.size() > std::numeric_limits<uint32_t>::max())
         return false;
 
@@ -57,10 +58,53 @@ bool Config::loadBytes(std::vector<uint8_t> bytes)
 
     if (!validateConfigArchive(archive))
         return false;
+    if (!buildHitProtectIndex(archive))
+        return false;
 
     m_archive = std::move(archive);
     m_loaded  = true;
     return true;
+}
+
+// 每个非 None 受击保护角色必须恰好由一行 Buff 承担；转换器已校验，这里拒绝不一致的归档。
+bool Config::buildHitProtectIndex(const ConfigArchive& archive)
+{
+    std::array<int32_t, kHitProtectRoleSlots> ids{};
+    for (const auto& def : archive.battle_buff)
+    {
+        if (def.hitProtectRole == battle::HitProtectRole::None)
+            continue;
+        const auto slot = static_cast<size_t>(def.hitProtectRole);
+        if (slot >= ids.size())
+        {
+            MG_LOG_E("Buff {} has invalid hitProtectRole {}", def.id, slot);
+            return false;
+        }
+        if (ids[slot] != 0)
+        {
+            MG_LOG_E("hitProtectRole {} is used by buffs {} and {}", slot, ids[slot], def.id);
+            return false;
+        }
+        ids[slot] = def.id;
+    }
+    for (size_t slot = 1; slot < ids.size(); ++slot)
+    {
+        if (ids[slot] == 0)
+        {
+            MG_LOG_E("hitProtectRole {} has no buff", slot);
+            return false;
+        }
+    }
+    m_hitProtectBuffIds = ids;
+    return true;
+}
+
+// 查询加载时建立的受击保护索引。
+int32_t Config::hitProtectBuffId(battle::HitProtectRole role) const
+{
+    const auto slot = static_cast<size_t>(role);
+    MG_ASSERT(role != battle::HitProtectRole::None && slot < m_hitProtectBuffIds.size());
+    return m_hitProtectBuffIds[slot];
 }
 
 // 读取文件内容后委托给内存加载流程。

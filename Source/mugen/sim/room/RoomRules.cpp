@@ -475,7 +475,7 @@ void revivePlayers(World& world)
             cast->nextSkill = kNoSkill;
             cast->switched  = false;
         }
-        buff::rules::admit(world, entity, 202);
+        buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::Revive);
     }
 }
 
