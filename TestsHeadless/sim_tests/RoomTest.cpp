@@ -241,7 +241,8 @@ TEST_CASE("room: goods pickup collects and despawns the goods")
     TransformComponent transform;
     transform.position = heroPos;
     transform.towardX  = 1;
-    const Entity goods = room::rules::spawnGoods(world, 6, transform, false);
+    const Entity goods = room::rules::spawnGoods(
+        world, conf::Config::instance().goodsDropId(conf::GoodsDropRole::HpPotion), transform, false);
     REQUIRE(goods.value != 0);
     CHECK(world.ecs().get<GoodsStateComponent>(goods).phase == GoodsPhase::Idle);
     world.ecs().singleton<EventQueue<ContactEvent>>().push({hero, goods, ContactPhase::Began, {}});

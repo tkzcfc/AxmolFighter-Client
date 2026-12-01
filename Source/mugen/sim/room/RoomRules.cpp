@@ -8,7 +8,9 @@
 #include "mugen/conf/GameDef.h"
 #include "mugen/avatar/AvatarPaths.h"
 #include <array>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <variant>
 
 namespace mugen::sim
@@ -22,9 +24,43 @@ constexpr int32_t kPvpRightX = 1900;
 // PVP 同队成员按出生顺序占用的纵深坐标。
 constexpr std::array<int32_t, 3> kPvpSpawnZ = {200, 150, 50};
 // 读取配置数组中可省略的尾项。
-int32_t at(const std::vector<int32_t>& values, size_t index, int32_t fallback = 0)
+template <class T>
+T at(const std::vector<T>& values, size_t index, std::type_identity_t<T> fallback = T{})
 {
     return index < values.size() ? values[index] : fallback;
+}
+// 怪物死亡药品掉率在 monsterDropGoods 子列表中的下标；只有普通怪、精英与首领按掉率掉药。
+std::optional<size_t> monsterDropRateIndex(EntityRoleType type)
+{
+    switch (type)
+    {
+    case EntityRoleType::kMonster:
+        return 0;
+    case EntityRoleType::kElite:
+        return 1;
+    case EntityRoleType::kBoss:
+        return 2;
+    case EntityRoleType::kNone:
+    case EntityRoleType::kHero:
+    case EntityRoleType::kSummon:
+    case EntityRoleType::kMachine:
+    case EntityRoleType::kCopperOre:
+    case EntityRoleType::kSilverOre:
+    case EntityRoleType::kGoldOre:
+    case EntityRoleType::kAthena:
+    case EntityRoleType::kMonsterMachine:
+    case EntityRoleType::kCrystal:
+    case EntityRoleType::kMax:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+// 障碍物等级按障碍类型取自房间 obstacleLevel；转换器保证该类型有对应项。
+int32_t obstacleLevel(const conf::RoomConfig& room, const conf::ObstacleConfig& row)
+{
+    const auto index = static_cast<size_t>(row.obstacleType - 1);
+    MG_ASSERT(row.obstacleType >= 1 && index < room.obstacleLevel.size());
+    return room.obstacleLevel[index];
 }
 // 目标列表按配置语义只读取首个目标。
 int32_t first(const std::vector<std::vector<int32_t>>& list, size_t i, int32_t fallback = 0)
@@ -124,6 +160,31 @@ Entity base(World& world, SpawnKind kind, int32_t configId, const TransformCompo
 
 namespace room::rules
 {
+// 房间怪物的基础等级（未含 levelBonus）。
+int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type)
+{
+    const auto slot = conf::roomMonsterLevelSlot(type);
+    if (!slot)
+    {
+        MG_LOG_E("Room {} spawns role type {} that has no monster level slot", config.id, static_cast<int32_t>(type));
+        MG_ASSERT(false);
+        return 0;
+    }
+    switch (*slot)
+    {
+    case conf::RoomMonsterLevelSlot::Unleveled:
+        return 0;
+    case conf::RoomMonsterLevelSlot::Monster:
+    case conf::RoomMonsterLevelSlot::Elite:
+    case conf::RoomMonsterLevelSlot::Boss:
+    {
+        const auto index = static_cast<size_t>(*slot);
+        MG_ASSERT(index < config.monsterLevels.size());
+        return config.monsterLevels[index];
+    }
+    }
+    return 0;
+}
 // 进入战斗房间：定位玩家、生成怪物与房间实体并初始化房间状态机。
 bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_t copyId)
 {
@@ -214,12 +275,7 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
             params.isAi         = true;
             params.aiDifficulty = config.monsterAiDifficulty;
             const auto type = static_cast<EntityRoleType>(row->roleType);
-            const int32_t typeValue = static_cast<int32_t>(type);
-            const size_t levelIndex = type == EntityRoleType::kMachine || type == EntityRoleType::kAthena ||
-                                              type == EntityRoleType::kCrystal
-                                          ? 0
-                                          : static_cast<size_t>(typeValue - static_cast<int32_t>(EntityRoleType::kMonster));
-            params.level        = at(config.monsterLevels, levelIndex, 0) + room.levelBonus;
+            params.level        = monsterBaseLevel(config, type) + room.levelBonus;
             params.position     = {Fixed::fromInt(at(config.monsterPosX, i, 0)), {},
                                      Fixed::fromInt(at(config.monsterPosZ, i, 0))};
             params.toward       = at(config.monsterVectorX, i, 1);
@@ -234,16 +290,16 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
     world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
         if (identity.kind != SpawnKind::Role || identity.playerSlot)
             return;
-        const EntityRoleType roleType = identity.roleType;
-        const int32_t roleTypeValue = static_cast<int32_t>(roleType);
-        const size_t dropIndex = roleType >= EntityRoleType::kMonster
-                                     ? static_cast<size_t>(roleTypeValue - static_cast<int32_t>(EntityRoleType::kMonster))
-                                     : 0;
+        const auto dropIndex = monsterDropRateIndex(identity.roleType);
         DropTableComponent drops;
-        if (!config.monsterDropGoods.empty())
-            drops.hpRate = Fixed::fromInt(at(config.monsterDropGoods[0], dropIndex, 0));
-        if (config.monsterDropGoods.size() > 1)
-            drops.epRate = Fixed::fromInt(at(config.monsterDropGoods[1], dropIndex, 0));
+        if (dropIndex)
+        {
+            // 掉率列表末尾缺省的档位表示该档不掉落。
+            if (!config.monsterDropGoods.empty())
+                drops.hpRate = Fixed::fromInt(at(config.monsterDropGoods[0], *dropIndex, 0));
+            if (config.monsterDropGoods.size() > 1)
+                drops.epRate = Fixed::fromInt(at(config.monsterDropGoods[1], *dropIndex, 0));
+        }
         world.ecs().add(entity, drops);
     });
     // 初始化状态机：下一帧开始按 30ms 间隔依次推进 Init → Ready → Enter → ReadySpine → Tip → Process。
@@ -268,8 +324,7 @@ void load(World& world, const conf::RoomConfig& room)
                                     Fixed::fromInt(at(room.obstaclePos[i], 1))};
         transform.towardX = at(room.obstacleVectorX, i, 1);
         transform.vectorX = Fixed::fromInt(transform.towardX);
-        spawnObstacle(world, row->id, transform,
-                      at(room.obstacleLevel, static_cast<size_t>(std::max(1, row->obstacleType) - 1), 1));
+        spawnObstacle(world, row->id, transform, obstacleLevel(room, *row));
     }
     for (size_t i = 0; i < room.goodIds.size(); ++i)
     {
@@ -285,7 +340,7 @@ void load(World& world, const conf::RoomConfig& room)
     for (size_t i = 0; i < room.portalIds.size(); ++i)
     {
         const auto* row = conf::Config::instance().find<conf::PortalConfig>(room.portalIds[i]);
-        if (!row || row->id <= 0 || at(room.portalDestType, i) != 2)
+        if (!row || row->id <= 0 || at(room.portalDestType, i, PortalTransferType::None) != PortalTransferType::Room)
             continue;
         TransformComponent transform;
         transform.position = {Fixed::fromInt(at(room.portalPosX, i)), {}, Fixed::fromInt(at(room.portalPosZ, i))};
@@ -389,20 +444,21 @@ void drop(World& world, Entity entity)
         return;
     // 掉落概率与抛射速度使用原始随机流（对齐旧实现 RoomDirector::drop，不参与 DrawPolicy）。
     auto& random = ecs.singleton<RngState>().random;
+    const auto& config = conf::Config::instance();
     // 扩展掉落率决定额外药品掉落。
     if (const auto* stats = ecs.tryGet<StatsComponent>(entity))
     {
-        // TODO(P4): 保留只读原始属性槽的语义，掉落规则统一时再处理属性修正与药品选择。
+        // TODO(P4): 保留只读原始属性槽的语义，掉落规则统一时再处理属性修正。
         const Fixed dropRate = stats->extend[extendedStatIndex(conf::battle::BuffStat::DragonDrop)];
         if (dropRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < dropRate)
-            pushGoods(world, 6, transform);
+            pushGoods(world, config.goodsDropId(conf::GoodsDropRole::HpPotion), transform);
     }
     if (roleType >= EntityRoleType::kMonster && roleType <= EntityRoleType::kBoss)
     {
         if (data.hpRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < data.hpRate)
-            pushGoods(world, 6, transform);
+            pushGoods(world, config.goodsDropId(conf::GoodsDropRole::HpPotion), transform);
         if (data.epRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < data.epRate)
-            pushGoods(world, 7, transform);
+            pushGoods(world, config.goodsDropId(conf::GoodsDropRole::EpPotion), transform);
     }
 }
 

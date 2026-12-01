@@ -69,8 +69,8 @@ struct RoomState
     bool pendingKo = false;
     // 房间是否包含 Boss（roleType 4）。
     bool haveBoss = false;
-    // 房间类型（0 表示无 KO 慢放）。
-    int32_t roomType = 0;
+    // 房间类型（Normal 房间胜利直接结束且无 KO 慢放）。
+    mugen::EnumRoomType roomType = mugen::EnumRoomType::Normal;
     // 战斗规则类型（< 2 时才触发 KO 慢放）。
     int32_t battleRuleType = 0;
     // 本场房间配置（波次、限时、掉落率等运行时读取）。

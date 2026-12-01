@@ -261,6 +261,28 @@ enum class EnumBattleRule : int32_t
     Chasm   = 4, // 深渊规则。
 };
 
+// 房间类型（room 表 roomType）；决定胜利后是否进入结算与 Boss 清场 KO。
+enum class EnumRoomType : int32_t
+{
+    None      = -1, // 未指定类型。
+    Normal    = 0,  // 普通房间：胜利直接结束，不做 Boss KO。
+    StageBoss = 1,  // 关卡 Boss 房间。
+    FinalBoss = 2,  // 最终 Boss 房间。
+};
+
+// 传送门目标类型（room/town 表 portalDestType）。
+enum class PortalTransferType : int32_t
+{
+    None      = 0, // 无目标。
+    Function  = 1, // 打开功能界面。
+    Room      = 2, // 同关卡内的另一个战斗房间；战斗房间只生成这一类传送门。
+    Stage     = 3, // 进入关卡。
+    Camp      = 4, // 营地。
+    City      = 5, // 城镇。
+    Province  = 6, // 大区。
+    Safehouse = 7, // 安全屋。
+};
+
 // 运行时角色类型值。
 enum class EntityRoleType : int32_t
 {

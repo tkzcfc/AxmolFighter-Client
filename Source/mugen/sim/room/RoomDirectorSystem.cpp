@@ -144,7 +144,8 @@ void enterState(World& world, RoomState& room, mugen::RoomState state)
             win.payload = room.roomId;
             queue.push(win);
         }
-        expectState(room, room.roomType == 0 ? mugen::RoomState::FightEnd : mugen::RoomState::FightBalance);
+        expectState(room, room.roomType == mugen::EnumRoomType::Normal ? mugen::RoomState::FightEnd
+                                                                        : mugen::RoomState::FightBalance);
         break;
     case mugen::RoomState::FightBalance:
         if (room.victory || (room.pvp && room.failure))
@@ -356,7 +357,7 @@ void runRoomDirector(World& world)
         return;
     }
     const auto battleRule = static_cast<mugen::EnumBattleRule>(room.battleRuleType);
-    if (!room.ko && room.haveBoss && room.roomType != 0 && battleRule < mugen::EnumBattleRule::Defense)
+    if (!room.ko && room.haveBoss && room.roomType != mugen::EnumRoomType::Normal && battleRule < mugen::EnumBattleRule::Defense)
     {
         bool bossAlive = false;
         world.ecs().each<IdentityComponent, HealthComponent>(
@@ -409,14 +410,7 @@ void runRoomDirector(World& world)
                 params.isAi         = true;
                 params.aiDifficulty = wave->monsterAiDifficulty;
                 const auto type = static_cast<EntityRoleType>(row->roleType);
-                const int32_t typeValue = static_cast<int32_t>(type);
-                const size_t levelIndex = type == EntityRoleType::kMachine || type == EntityRoleType::kAthena ||
-                                                  type == EntityRoleType::kCrystal
-                                              ? 0
-                                              : static_cast<size_t>(typeValue -
-                                                                    static_cast<int32_t>(EntityRoleType::kMonster));
-                params.level        = (levelIndex < wave->monsterLevels.size() ? wave->monsterLevels[levelIndex] : 0) +
-                                         room.levelBonus;
+                params.level        = room::rules::monsterBaseLevel(*wave, type) + room.levelBonus;
                 params.position     = {Fixed::fromInt(i < wave->monsterPosX.size() ? wave->monsterPosX[i] : 0), {},
                                          Fixed::fromInt(i < wave->monsterPosZ.size() ? wave->monsterPosZ[i] : 0)};
                 params.toward       = i < wave->monsterVectorX.size() ? wave->monsterVectorX[i] : 1;

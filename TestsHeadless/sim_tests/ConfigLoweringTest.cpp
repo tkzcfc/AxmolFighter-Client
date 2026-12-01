@@ -301,6 +301,31 @@ TEST_CASE("battle lowering: hit-protect roles map to one buff each")
     CHECK(find<battle::BuffDef>(1)->hitProtectRole == battle::HitProtectRole::None);
 }
 
+TEST_CASE("config: goods drop roles map to one goods row each")
+{
+    const auto hp = loadedConfig().goodsDropId(GoodsDropRole::HpPotion);
+    const auto ep = loadedConfig().goodsDropId(GoodsDropRole::EpPotion);
+    CHECK(hp == 6);
+    CHECK(ep == 7);
+    CHECK(find<GoodsConfig>(hp)->dropRole == GoodsDropRole::HpPotion);
+    CHECK(find<GoodsConfig>(ep)->dropRole == GoodsDropRole::EpPotion);
+    CHECK(find<GoodsConfig>(1)->dropRole == GoodsDropRole::None);
+}
+
+TEST_CASE("config: room monster level slots follow the role type")
+{
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kMonster) == RoomMonsterLevelSlot::Monster);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kMachine) == RoomMonsterLevelSlot::Monster);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kAthena) == RoomMonsterLevelSlot::Monster);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kCrystal) == RoomMonsterLevelSlot::Monster);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kElite) == RoomMonsterLevelSlot::Elite);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kBoss) == RoomMonsterLevelSlot::Boss);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kGoldOre) == RoomMonsterLevelSlot::Unleveled);
+    CHECK(roomMonsterLevelSlot(EntityRoleType::kMonsterMachine) == RoomMonsterLevelSlot::Unleveled);
+    CHECK_FALSE(roomMonsterLevelSlot(EntityRoleType::kHero).has_value());
+    CHECK_FALSE(roomMonsterLevelSlot(EntityRoleType::kSummon).has_value());
+}
+
 template <class Fn>
 void eachBuffOp(const battle::BuffDef& def, Fn&& fn)
 {

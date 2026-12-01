@@ -97,11 +97,21 @@ struct ObstacleConfig
                velocity)
 };
 
+// 物品在怪物随机药品掉落中承担的角色；转换器保证 HpPotion、EpPotion 各恰好对应一行物品。
+enum class GoodsDropRole : int32_t
+{
+    None     = 0, // 普通物品，不参与随机药品掉落。
+    HpPotion = 1, // 生命药：怪物 hp 掉率与额外掉落率（DragonDrop）产出。
+    EpPotion = 2, // 能量药：怪物 ep 掉率产出。
+};
+
 // goods 表映射的掉落物实体配置。
 struct GoodsConfig
 {
     // 效果、文本、显示、位置、Spine、音效和层级参数。
     int32_t buffId      = 0;
+    // 随机药品掉落角色。
+    GoodsDropRole dropRole = GoodsDropRole::None;
     int32_t id          = 0;
     int32_t nameId      = 0;
     int32_t nameShow    = 0;
@@ -123,6 +133,7 @@ struct GoodsConfig
 
     MG_REFLECT(GoodsConfig,
                buffId,
+               dropRole,
                id,
                nameId,
                nameShow,

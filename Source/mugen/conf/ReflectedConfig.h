@@ -100,17 +100,26 @@ public:
     // 返回承担该受击保护角色的 Buff id。role 不能为 None。
     int32_t hitProtectBuffId(battle::HitProtectRole role) const;
 
+    // 返回承担该随机掉落角色的物品 id。role 不能为 None。
+    int32_t goodsDropId(GoodsDropRole role) const;
+
 private:
     // HitProtectRole 数值下标的槽数（None 占 0 号槽，不使用）。
     static constexpr size_t kHitProtectRoleSlots = static_cast<size_t>(battle::HitProtectRole::Revive) + 1;
+    // GoodsDropRole 数值下标的槽数（None 占 0 号槽，不使用）。
+    static constexpr size_t kGoodsDropRoleSlots = static_cast<size_t>(GoodsDropRole::EpPotion) + 1;
 
     // 建立受击保护角色到 Buff id 的索引；某角色缺失或重复时返回 false。
     bool buildHitProtectIndex(const ConfigArchive& archive);
+    // 建立随机掉落角色到物品 id 的索引；某角色缺失或重复时返回 false。
+    bool buildGoodsDropIndex(const ConfigArchive& archive);
 
     // 已通过验证的配置归档。
     ConfigArchive m_archive;
     // 受击保护角色到 Buff id 的只读索引，加载时建立一次；0 表示未建立。
     std::array<int32_t, kHitProtectRoleSlots> m_hitProtectBuffIds{};
+    // 随机掉落角色到物品 id 的只读索引，加载时建立一次；0 表示未建立。
+    std::array<int32_t, kGoodsDropRoleSlots> m_goodsDropIds{};
     // 归档是否已成功加载。
     bool m_loaded = false;
 };

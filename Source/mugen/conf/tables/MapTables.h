@@ -1,9 +1,50 @@
 #pragma once
 
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/GameDef.h"
+
+#include <optional>
 
 namespace mugen::conf
 {
+// 房间怪物的等级档位：monsterLevels 的下标语义。
+enum class RoomMonsterLevelSlot : int32_t
+{
+    Unleveled = -1, // 矿石与怪物机关：不读 monsterLevels，基础等级为 0。
+    Monster   = 0,  // 普通怪，以及与其同档的机关、特殊角色、水晶。
+    Elite     = 1,  // 精英怪。
+    Boss      = 2,  // 首领。
+};
+
+// 角色类型在房间怪物列表中的等级档位；该类型不允许出现在房间怪物列表时返回空。
+// 转换器据此拒绝房间数据，sim 生成怪物时据此取等级，两处共用同一张映射。
+inline std::optional<RoomMonsterLevelSlot> roomMonsterLevelSlot(EntityRoleType type)
+{
+    switch (type)
+    {
+    case EntityRoleType::kMonster:
+    case EntityRoleType::kMachine:
+    case EntityRoleType::kAthena:
+    case EntityRoleType::kCrystal:
+        return RoomMonsterLevelSlot::Monster;
+    case EntityRoleType::kElite:
+        return RoomMonsterLevelSlot::Elite;
+    case EntityRoleType::kBoss:
+        return RoomMonsterLevelSlot::Boss;
+    case EntityRoleType::kCopperOre:
+    case EntityRoleType::kSilverOre:
+    case EntityRoleType::kGoldOre:
+    case EntityRoleType::kMonsterMachine:
+        return RoomMonsterLevelSlot::Unleveled;
+    case EntityRoleType::kNone:
+    case EntityRoleType::kHero:
+    case EntityRoleType::kSummon:
+    case EntityRoleType::kMax:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 // room 表映射的战斗房间配置。
 struct RoomConfig
 {
@@ -22,7 +63,7 @@ struct RoomConfig
     // 怪物掉落、血条、类型、等级、位置和朝向。
     std::vector<std::vector<int32_t>> monsterDropGoods;
     std::vector<int32_t> monsterHpBar, monsterIds, monsterLevels, monsterPosX, monsterPosZ, monsterVectorX;
-    // 房间名称和障碍物出生数据。
+    // 房间名称和障碍物出生数据；obstacleLevel 以障碍类型 obstacleType - 1 为下标，转换器保证覆盖本房间出现的障碍类型。
     int32_t nameId = 0;
     std::vector<int32_t> obstacleIds, obstacleLevel;
     std::vector<std::vector<int32_t>> obstaclePos;
@@ -31,11 +72,12 @@ struct RoomConfig
     int32_t openTips = 0;
     std::vector<std::vector<int32_t>> portalDestPosX, portalDestPosZ, portalDestRoomIds, portalDestRoomWeight;
     // 传送门目标类型、朝向、限制、位置和槽位。
-    std::vector<int32_t> portalDestType;
+    std::vector<PortalTransferType> portalDestType;
     std::vector<std::vector<int32_t>> portalDestVectorX;
     std::vector<int32_t> portalIds, portalLimitType, portalLimitValue, portalPosX, portalPosZ, portalSlots;
     // 房间类型、场景、剧情、对话和胜利条件参数。
-    int32_t roomType = 0, sceneName = 0;
+    EnumRoomType roomType = EnumRoomType::Normal;
+    int32_t sceneName = 0;
     std::vector<std::vector<int32_t>> storyId;
     int32_t talkFadeTime = 0, talkRoom = 0, talkSound = 0, talkText = 0, victoryCond = 0, victoryTips = 0;
 
