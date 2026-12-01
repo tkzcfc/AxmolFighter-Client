@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -39,8 +40,7 @@ World makeWorld(CharacterClass occupation = CharacterClass::kSwordman)
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
-    PlayerSetup player;
-    player.roleId = *character_class::defaultRoleId(occupation);
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(occupation));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
@@ -97,22 +97,20 @@ TEST_CASE("skill eventSlot maps JOYB/C/D to mode-2 slots")
     CHECK(skill::rules::eventSlot(ControlEvent::CTR_ATKQ) == "P");
 }
 
-TEST_CASE("skill offlineKit swordman has overflow J and rub M")
+TEST_CASE("skill book from default swordman loadout keeps the legacy slot order")
 {
-    loadAssets();
-    const auto kit = skill::rules::offlineKit(CharacterClass::kSwordman);
-    std::vector<std::string> slots;
-    slots.reserve(kit.size());
-    for (const auto& [slot, id] : kit)
-    {
-        REQUIRE(id > 0);
-        slots.push_back(slot);
-    }
-    CHECK(std::find(slots.begin(), slots.end(), "A") != slots.end());
-    CHECK(std::find(slots.begin(), slots.end(), "Y") != slots.end());
-    CHECK(std::find(slots.begin(), slots.end(), "I") != slots.end());
-    CHECK(std::find(slots.begin(), slots.end(), "J") != slots.end());
-    CHECK(std::find(slots.begin(), slots.end(), "M") != slots.end());
+    World world       = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& book  = world.ecs().get<SkillBookComponent>(hero);
+    const std::vector<std::string> expected = {"A", "Y", "F", "E", "B", "C", "D", "G", "H", "I", "J", "M"};
+    CHECK(book.slots == expected);
+    for (const auto& skill : book.skills)
+        CHECK(skill.configId > 0);
+    REQUIRE(book.hotbar.size() == 12);
+    CHECK(book.slots[static_cast<size_t>(book.hotbar[0])] == "B");
+    CHECK(book.slots[static_cast<size_t>(book.hotbar[6])] == "J");
+    CHECK(book.slots[static_cast<size_t>(book.hotbar[9])] == "M");
+    CHECK(book.hotbar[7] == kNoSkill);
 }
 
 TEST_CASE("skill dealButton caches a different-slot next skill during sprint")

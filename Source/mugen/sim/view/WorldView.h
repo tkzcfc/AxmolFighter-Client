@@ -124,7 +124,9 @@ void destroyTownEntity(World& world, Entity entity);
 TownMovementView readTownMovement(const World& world, Entity entity);
 // 写入城镇实体世界坐标。
 void setTownEntityPosition(World& world, Entity entity, const FixedVec3& position);
-// 收集角色战斗中会引用的特效 Spine 资源 id，升序去重。
+// 收集角色战斗中会引用的特效 Spine 资源 id，升序去重；职业角色按其默认装配收集。
 std::vector<int32_t> collectRoleEffectSpineIds(int32_t roleId, int32_t aiDifficulty = 0);
+// 收集玩家按其装配在战斗中会引用的特效 Spine 资源 id，升序去重。
+std::vector<int32_t> collectPlayerEffectSpineIds(const PlayerSetup& setup);
 }  // namespace view
 }  // namespace mugen::sim

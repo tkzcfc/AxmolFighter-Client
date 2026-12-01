@@ -1,6 +1,8 @@
 #pragma once
 
 #include "tables/SkillTables.h"
+#include "tables/LoadoutTables.h"
+#include "tables/ProfessionTables.h"
 #include "battle/ClipDef.h"
 #include "battle/EffectDef.h"
 #include "battle/HitDef.h"
@@ -17,6 +19,9 @@
 // skill_rock -> SkillRockConfig -> tables/SkillTables.h
 // skill_tree -> SkillTreeConfig -> tables/SkillTables.h
 // skill_leaf -> SkillLeafConfig -> tables/SkillTables.h
+// profession -> ProfessionConfig -> tables/ProfessionTables.h
+// hotbar_slot -> HotbarSlotConfig -> tables/LoadoutTables.h
+// default_loadout -> DefaultLoadoutConfig -> tables/LoadoutTables.h
 // camera -> CameraConfig -> tables/ActionTables.h
 // displacement -> DisplacementConfig -> tables/ActionTables.h
 // attribute -> AttributeConfig -> tables/EntityTables.h
@@ -54,6 +59,9 @@ struct SkillHurtConfig;
 struct SkillRockConfig;
 struct SkillTreeConfig;
 struct SkillLeafConfig;
+struct ProfessionConfig;
+struct HotbarSlotConfig;
+struct DefaultLoadoutConfig;
 struct CameraConfig;
 struct DisplacementConfig;
 struct AttributeConfig;
@@ -97,14 +105,14 @@ struct AbilityDef;
 struct AiDef;
 }  // namespace battle
 
-// 按单一 id 建立索引的表键策略。
+// 按单一 id 建立索引的表键策略。id 可以是 int32_t 或以 int32_t 为底层类型的强类型 id。
 struct KeyById
 {
     // 从行数据提取 id 键。
     template <class T>
     static int32_t get(const T& row)
     {
-        return row.id;
+        return static_cast<int32_t>(row.id);
     }
 };
 // 按 id 与职业联合建立索引的表键策略。
@@ -135,6 +143,9 @@ struct KeyByOrdinal
     X(skill_rock, SkillRockConfig, KeyById)                  \
     X(skill_tree, SkillTreeConfig, KeyById)                  \
     X(skill_leaf, SkillLeafConfig, KeyById)                  \
+    X(profession, ProfessionConfig, KeyById)                 \
+    X(hotbar_slot, HotbarSlotConfig, KeyById)                \
+    X(default_loadout, DefaultLoadoutConfig, KeyById)        \
     X(camera, CameraConfig, KeyById)                         \
     X(displacement, DisplacementConfig, KeyById)             \
     X(attribute, AttributeConfig, KeyById)                   \

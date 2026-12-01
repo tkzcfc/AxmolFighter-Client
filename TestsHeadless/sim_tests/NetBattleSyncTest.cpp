@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -87,9 +88,8 @@ WorldSetup duelSetup(int playerCount, uint64_t seed)
     setup.mapKey = room->mapKey;
     for (int slot = 0; slot < playerCount; ++slot)
     {
-        PlayerSetup player;
+        PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
         player.slot   = static_cast<uint32_t>(slot);
-        player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
         player.level  = 1;
         player.camp   = slot == 0 ? 2 : 8;
         player.isAi   = false;

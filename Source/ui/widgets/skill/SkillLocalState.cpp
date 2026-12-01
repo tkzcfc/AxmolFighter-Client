@@ -6,8 +6,11 @@
 
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/SkillTables.h"
+#include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/conf/ProfessionRules.h"
 
 #include <algorithm>
+#include <fmt/format.h>
 
 namespace gameui
 {
@@ -22,59 +25,32 @@ SkillLocalState& SkillLocalState::instance()
 void SkillLocalState::seedLeaves(int32_t occupation)
 {
     m_leaves.clear();
-    const auto& trees = mugen::conf::Config::instance().table<mugen::conf::SkillTreeConfig>();
-    const auto& config = mugen::conf::Config::instance();
-    for (const auto& tree : trees)
+    const auto& config    = mugen::conf::Config::instance();
+    const auto profession = mugen::profession::baseProfession(static_cast<mugen::CharacterClass>(occupation)).id;
+    for (const int32_t leafId : mugen::profession::learnedLeafIds(profession))
     {
-        if (tree.treeType != 1)
+        const auto& leaf = config.getById<mugen::conf::SkillLeafConfig>(leafId);
+        if (leaf.activation != mugen::conf::EnumSkillActivation::Active ||
+            leaf.basicAction != mugen::conf::EnumBasicAction::None || leaf.skillId <= 0)
             continue;
-        if (tree.professionType != occupation)
-            continue;
-        auto addLeaf = [&](int32_t leafId) {
-            if (leafId <= 0)
-                return;
-            const auto* leaf = config.find<mugen::conf::SkillLeafConfig>(leafId);
-            if (!leaf || leaf->skillId <= 0)
-                return;
-            auto& st   = m_leaves[leafId];
-            st.leafId  = leafId;
-            st.skillId = leaf->skillId;
-            st.unlocked = true;
-        };
-        for (int32_t id : tree.leafIds)
-            addLeaf(id);
-        for (int32_t id : tree.leafRubId)
-            addLeaf(id);
-        for (int32_t id : tree.leafBuffId)
-            addLeaf(id);
+        auto& st    = m_leaves[leafId];
+        st.leafId   = leafId;
+        st.skillId  = leaf.skillId;
+        st.unlocked = true;
     }
-    AXLOGI("SkillLocalState: unlocked {} skill leaves for occupation {}", m_leaves.size(), occupation);
+    AXLOGI("SkillLocalState: unlocked {} hotbar leaves for occupation {}", m_leaves.size(), occupation);
 }
 
-void SkillLocalState::seedSlotsFromOfflineKit(int32_t occupation)
+void SkillLocalState::seedSlotsFromDefaultLoadout(int32_t occupation)
 {
     m_slotToLeaf.clear();
-    const auto cls  = static_cast<mugen::CharacterClass>(occupation);
-    const auto rows = mugen::sim::view::offlineKitRows(cls);
-    for (const auto& row : rows)
-    {
-        if (row.slot == mugen::EnumSkillSlot::None || row.leafId <= 0)
-            continue;
-        bool editable = false;
-        for (size_t i = 0; i < kEditableSlotCount; ++i)
-        {
-            if (kEditableSlots[i].slot == row.slot)
-            {
-                editable = true;
-                break;
-            }
-        }
-        if (!editable)
-            continue;
-        if (m_leaves.find(row.leafId) == m_leaves.end())
-            continue;
-        m_slotToLeaf[static_cast<int32_t>(row.slot)] = row.leafId;
-    }
+    const auto& config    = mugen::conf::Config::instance();
+    const auto profession = mugen::profession::baseProfession(static_cast<mugen::CharacterClass>(occupation)).id;
+    const auto& defaults  = config.getById<mugen::conf::DefaultLoadoutConfig>(static_cast<int32_t>(profession));
+    const auto& slots     = config.table<mugen::conf::HotbarSlotConfig>();
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (defaults.hotbarLeafIds[i] != 0)
+            m_slotToLeaf[static_cast<int32_t>(slots[i].id)] = defaults.hotbarLeafIds[i];
 }
 
 void SkillLocalState::ensureUnlockedForOccupation(int32_t occupation)
@@ -84,7 +60,7 @@ void SkillLocalState::ensureUnlockedForOccupation(int32_t occupation)
 
     m_seededOccupation = occupation;
     seedLeaves(occupation);
-    seedSlotsFromOfflineKit(occupation);
+    seedSlotsFromDefaultLoadout(occupation);
 }
 
 std::vector<SkillLeafState> SkillLocalState::listLeaves() const
@@ -107,30 +83,38 @@ const SkillLeafState* SkillLocalState::findLeaf(int32_t leafId) const
 
 std::vector<SkillSlotBinding> SkillLocalState::slotBindings() const
 {
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
     std::vector<SkillSlotBinding> out;
-    out.reserve(kEditableSlotCount);
-    for (size_t i = 0; i < kEditableSlotCount; ++i)
+    out.reserve(slots.size());
+    int32_t pageIndex = 0;
+    int32_t lastPage  = 0;
+    for (const auto& slot : slots)
     {
-        SkillSlotBinding b = kEditableSlots[i];
-        auto it            = m_slotToLeaf.find(static_cast<int32_t>(b.slot));
+        pageIndex = slot.page == lastPage ? pageIndex + 1 : 1;
+        lastPage  = slot.page;
+        SkillSlotBinding b;
+        b.slot  = slot.id;
+        b.page  = slot.page;
+        b.label = fmt::format("{}-{}", slot.page, pageIndex);
+        auto it = m_slotToLeaf.find(static_cast<int32_t>(slot.id));
         if (it != m_slotToLeaf.end())
         {
             b.leafId = it->second;
             if (const auto* leaf = findLeaf(b.leafId))
                 b.skillId = leaf->skillId;
         }
-        out.push_back(b);
+        out.push_back(std::move(b));
     }
     return out;
 }
 
-int32_t SkillLocalState::leafInSlot(mugen::EnumSkillSlot slot) const
+int32_t SkillLocalState::leafInSlot(mugen::conf::HotbarSlotId slot) const
 {
     auto it = m_slotToLeaf.find(static_cast<int32_t>(slot));
     return it == m_slotToLeaf.end() ? 0 : it->second;
 }
 
-void SkillLocalState::assignSlot(mugen::EnumSkillSlot slot, int32_t leafId)
+void SkillLocalState::assignSlot(mugen::conf::HotbarSlotId slot, int32_t leafId)
 {
     if (leafId <= 0 || !findLeaf(leafId))
         return;
@@ -147,7 +131,7 @@ void SkillLocalState::assignSlot(mugen::EnumSkillSlot slot, int32_t leafId)
     persistToServer();
 }
 
-void SkillLocalState::clearSlot(mugen::EnumSkillSlot slot)
+void SkillLocalState::clearSlot(mugen::conf::HotbarSlotId slot)
 {
     m_slotToLeaf.erase(static_cast<int32_t>(slot));
     persistToServer();
@@ -156,25 +140,8 @@ void SkillLocalState::clearSlot(mugen::EnumSkillSlot slot)
 void SkillLocalState::resetSlotsToDefault()
 {
     if (m_seededOccupation > 0)
-        seedSlotsFromOfflineKit(m_seededOccupation);
+        seedSlotsFromDefaultLoadout(m_seededOccupation);
     persistToServer();
-}
-
-std::vector<mugen::sim::view::PlayerSkill> SkillLocalState::playerSkills() const
-{
-    std::vector<mugen::sim::view::PlayerSkill> out;
-    for (const auto& b : slotBindings())
-    {
-        if (b.leafId <= 0 || b.skillId <= 0)
-            continue;
-        mugen::sim::view::PlayerSkill ps;
-        ps.slot   = b.slot;
-        ps.baseId = b.skillId;
-        ps.rockId = -1;
-        ps.crazy  = b.slot == mugen::EnumSkillSlot::Crazy;
-        out.push_back(ps);
-    }
-    return out;
 }
 
 void SkillLocalState::loadFromServer(int32_t occupation, const PB::Types::CharacterInfo& character)

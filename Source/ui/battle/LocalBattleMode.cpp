@@ -9,6 +9,7 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/input/FrameInput.h"
 #include "mugen/sim/present/PresentationEvent.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/view/HudView.h"
 #include "mugen/sim/view/WorldView.h"
 #include "ui/battle/LocalRoleUtils.h"
@@ -108,7 +109,10 @@ bool LocalBattleMode::init()
     setup.roomId    = m_roomId;
     setup.mapKey    = room->mapKey;
     setup.aiEnabled = true;
-    mugen::sim::PlayerSetup playerSetup{.slot = 0, .roleId = roleId, .level = 1};
+    // 离线战斗没有服务器下发的装配，使用该角色创角职业的默认装配。
+    mugen::sim::PlayerSetup playerSetup = mugen::loadout::defaultSetup(roleId);
+    playerSetup.slot                    = 0;
+    playerSetup.level                   = 1;
     setup.players.push_back(playerSetup);
     setup.stageId          = stageId;
     setup.copyId           = copyId;

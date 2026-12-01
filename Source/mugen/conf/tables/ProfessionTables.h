@@ -1,0 +1,28 @@
+#pragma once
+
+#include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/GameDef.h"
+
+#include <cstdint>
+
+namespace mugen::conf
+{
+// 职业配置 id（profession 表 id）。与 CharacterClass、角色配置 id 是不同的概念，不能互相换算。
+enum class ProfessionId : int32_t
+{
+    None = 0,  // 无职业；基础职业的 parentProfessionId 取该值。
+};
+
+// profession 表映射的职业层级配置。父子关系显式写在表里，不从 id 数位推断。
+struct ProfessionConfig
+{
+    // 所属基础职业（创角职业），同一职业链上的各级职业取值相同。
+    CharacterClass baseClassId = CharacterClass::kUnknown;
+    // 职业 id。
+    ProfessionId id = ProfessionId::None;
+    // 上一级职业；基础职业为 None。
+    ProfessionId parentProfessionId = ProfessionId::None;
+
+    MG_REFLECT(ProfessionConfig, baseClassId, id, parentProfessionId)
+};
+}  // namespace mugen::conf

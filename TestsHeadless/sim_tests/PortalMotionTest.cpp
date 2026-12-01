@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Systems.h"
@@ -45,8 +46,7 @@ TEST_CASE("Room 20002 portals keep an empty motion file and a radius damage box"
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(setup.roomId);
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
-    PlayerSetup player;
-    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
@@ -83,8 +83,7 @@ TEST_CASE("dungeon portal motion follows close, active, then transfer")
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(setup.roomId);
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
-    PlayerSetup player;
-    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;

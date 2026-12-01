@@ -1,6 +1,7 @@
 #include "SummaryExport.h"
 #include "../summary/SummaryCompare.h"
 #include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -96,11 +97,10 @@ World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t lev
     loadAssets();
     World world;
     auto setup = roomSetup(roomId, seed);
-    PlayerSetup player;
     const auto characterClass = character_class::fromId(occupation);
     if (!characterClass)
         throw std::invalid_argument("Unknown character class: " + std::to_string(occupation));
-    player.roleId = *character_class::defaultRoleId(*characterClass);
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(*characterClass));
     player.level  = level;
     player.camp   = 2;
     player.slot   = 0;
@@ -121,11 +121,10 @@ World combatWorldAi(int32_t roomId, uint64_t seed, int32_t occupation, int32_t l
     loadAssets();
     World world;
     auto setup = roomSetup(roomId, seed);
-    PlayerSetup player;
     const auto characterClass = character_class::fromId(occupation);
     if (!characterClass)
         throw std::invalid_argument("Unknown character class: " + std::to_string(occupation));
-    player.roleId = *character_class::defaultRoleId(*characterClass);
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(*characterClass));
     player.level  = level;
     player.camp   = 2;
     player.slot   = 0;

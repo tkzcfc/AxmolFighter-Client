@@ -3,6 +3,7 @@
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/life/EntityFactory.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/core/MacroDefinition.h"
@@ -42,6 +43,12 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         {
             MG_LOG_E("Player slot {} uses unknown role {}", playerSetup.slot, playerSetup.roleId);
             MG_ASSERT(roleDef != nullptr && "Player role config not found");
+            return {};
+        }
+        if (const auto error = loadout::validate(playerSetup); error != loadout::LoadoutError::Ok)
+        {
+            MG_LOG_E("Player slot {} has an invalid loadout: {}", playerSetup.slot, loadout::toString(error));
+            MG_ASSERT(false && "Player loadout is invalid");
             return {};
         }
         if (static_cast<EntityRoleType>(roleDef->roleType) == EntityRoleType::kHero &&

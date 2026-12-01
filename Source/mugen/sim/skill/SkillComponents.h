@@ -73,9 +73,11 @@ struct SkillBookComponent
     std::vector<SkillRuntime> skills;
     // 技能级修正。
     std::vector<SkillMod> mods;
+    // 装配栏位 → 技能簿槽位下标；下标即 hotbar_slot 表顺序，空栏位或条目无技能为 kNoSkill（−1）。
+    std::vector<int32_t> hotbar;
     // 查找指定槽位名、步骤、链与模式的技能下标；不存在返回 kNoSkill。
     int32_t find(std::string_view slot, int32_t step, int32_t link = 1, int32_t mode = 1) const;
-    MG_REFLECT(SkillBookComponent, slots, skills, mods)
+    MG_REFLECT(SkillBookComponent, slots, skills, mods, hotbar)
 };
 // 当前施法状态（当前技能、缓存下一招、打断窗口）。
 struct SkillCastComponent

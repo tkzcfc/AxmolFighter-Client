@@ -85,45 +85,62 @@ void BattleHudPanel::bindSkillButtons()
 {
     const auto& world = m_battle.world();
     const auto player = m_battle.localPlayer();
-    const auto hud = mugen::sim::view::readPlayerHud(world, player);
-    const auto cls = mugen::character_class::fromRoleId(hud.roleId);
-    if (!cls)
+    // 固定动作按钮取已学会的固定动作条目；技能按钮依次对应装配栏第 1 页的前 6 个栏位。
+    const auto basicRows  = mugen::sim::view::basicActionRows(world, player);
+    const auto hotbarRows = mugen::sim::view::hotbarRows(world, player);
+    if (basicRows.empty() && hotbarRows.empty())
     {
-        AXLOGE("BattleHudPanel: role {} has no character class; skill buttons disabled", hud.roleId);
+        AXLOGE("BattleHudPanel: local player has no loadout; skill buttons disabled");
         return;
     }
-    const auto rows = mugen::sim::view::offlineKitRows(*cls);
-    auto findRow    = [&rows](mugen::EnumSkillSlot slot) -> const mugen::sim::view::OfflineKitRow* {
-        for (const auto& row : rows)
-            if (row.slot == slot)
-                return &row;
-        return nullptr;
+    // 按钮来源：固定动作或装配栏下标。
+    struct ButtonSource
+    {
+        // 按钮组件名。
+        const char* name;
+        // 固定动作；None 表示来源为装配栏。
+        mugen::conf::EnumBasicAction action;
+        // 装配栏下标（hotbar_slot 表顺序）。
+        size_t hotbarIndex;
+    };
+    using Action = mugen::conf::EnumBasicAction;
+    const std::array<ButtonSource, 9> layout = {{{"attack", Action::Attack, 0},
+                                                 {"jump", Action::Sprint, 0},
+                                                 {"dodge", Action::Dodge, 0},
+                                                 {"skill0", Action::None, 0},
+                                                 {"skill1", Action::None, 1},
+                                                 {"skill2", Action::None, 2},
+                                                 {"skill3", Action::None, 3},
+                                                 {"skill4", Action::None, 4},
+                                                 {"skill5", Action::None, 5}}};
+    // 按钮绑定的技能簿槽位名与首段技能；没有来源时槽位名为空。
+    auto resolve = [&](const ButtonSource& source) -> std::pair<std::string, int32_t> {
+        if (source.action != Action::None)
+        {
+            for (const auto& row : basicRows)
+                if (row.action == source.action)
+                    return {row.poolSlot, row.skillId};
+            return {};
+        }
+        if (source.hotbarIndex < hotbarRows.size())
+            return {hotbarRows[source.hotbarIndex].poolSlot, hotbarRows[source.hotbarIndex].skillId};
+        return {};
     };
 
-    using Slot = mugen::EnumSkillSlot;
-    const std::array<std::pair<const char*, Slot>, 9> layout = {{{"attack", Slot::Attack},
-                                                                 {"jump", Slot::Sprint},
-                                                                 {"dodge", Slot::Dodge},
-                                                                 {"skill0", Slot::A},
-                                                                 {"skill1", Slot::B},
-                                                                 {"skill2", Slot::C},
-                                                                 {"skill3", Slot::EA},
-                                                                 {"skill4", Slot::EB},
-                                                                 {"skill5", Slot::SUA}}};
     auto* pad = getChild<GComponent>("skillPad");
-    for (const auto& [name, slot] : layout)
+    for (const auto& source : layout)
     {
         SkillButtonBinding binding;
-        binding.m_button = pad->getChild(name)->as<GButton>();
+        binding.m_button = pad->getChild(source.name)->as<GButton>();
         binding.m_cdMask = binding.m_button->getChild("cdMask")->as<GLoader>();
         binding.m_cdText = binding.m_button->getChild("cd")->as<GTextField>();
         binding.m_cdMask->setVisible(false);
         binding.m_cdText->setText("");
-        const auto* row = findRow(slot);
-        if (row && poolSlotToControlKey(row->poolSlot, binding.m_controlKey))
+        const auto [poolSlot, skillId] = resolve(source);
+        if (!poolSlot.empty() && poolSlotToControlKey(poolSlot, binding.m_controlKey))
         {
-            binding.m_poolSlot = row->poolSlot;
-            const auto* attack = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(row->skillId);
+            binding.m_poolSlot = poolSlot;
+            const auto* attack = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
             const std::string url = attack ? configIconString(attack->icon) : std::string();
             // 闪避按钮在原版使用固定的 HUD 图标，配置图标缺失时保留组件默认图标。
             if (!url.empty())

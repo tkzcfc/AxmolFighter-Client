@@ -1,0 +1,100 @@
+#include "mugen/sim/skill/LoadoutRules.h"
+
+#include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/ProfessionRules.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/conf/tables/SkillTables.h"
+
+#include <algorithm>
+
+namespace mugen::loadout
+{
+LoadoutError validate(const sim::PlayerSetup& setup)
+{
+    const auto& config     = conf::Config::instance();
+    const auto* profession = config.find<conf::ProfessionConfig>(static_cast<int32_t>(setup.professionId));
+    if (!profession)
+        return LoadoutError::UnknownProfession;
+    const auto characterClass = character_class::fromRoleId(setup.roleId);
+    if (!characterClass || *characterClass != profession->baseClassId)
+        return LoadoutError::ProfessionClassMismatch;
+    if (setup.hotbarLeafIds.size() != config.table<conf::HotbarSlotConfig>().size())
+        return LoadoutError::HotbarLengthMismatch;
+
+    const auto learned = profession::learnedLeafIds(setup.professionId);
+    for (size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
+    {
+        const int32_t leafId = setup.hotbarLeafIds[i];
+        if (leafId == 0)
+            continue;
+        if (std::find(learned.begin(), learned.end(), leafId) == learned.end())
+            return LoadoutError::LeafNotLearned;
+        // 已学会的条目来自技能树，转换器保证其在 skill_leaf 表中存在。
+        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
+        if (leaf.activation != conf::EnumSkillActivation::Active)
+            return LoadoutError::LeafNotActive;
+        if (leaf.basicAction != conf::EnumBasicAction::None)
+            return LoadoutError::LeafIsBasicAction;
+        if (std::find(setup.hotbarLeafIds.begin(), setup.hotbarLeafIds.begin() + static_cast<std::ptrdiff_t>(i), leafId) !=
+            setup.hotbarLeafIds.begin() + static_cast<std::ptrdiff_t>(i))
+            return LoadoutError::DuplicateLeaf;
+    }
+    return LoadoutError::Ok;
+}
+
+std::string_view toString(LoadoutError error)
+{
+    switch (error)
+    {
+    case LoadoutError::Ok:
+        return "Ok";
+    case LoadoutError::UnknownProfession:
+        return "UnknownProfession";
+    case LoadoutError::ProfessionClassMismatch:
+        return "ProfessionClassMismatch";
+    case LoadoutError::HotbarLengthMismatch:
+        return "HotbarLengthMismatch";
+    case LoadoutError::LeafNotLearned:
+        return "LeafNotLearned";
+    case LoadoutError::LeafNotActive:
+        return "LeafNotActive";
+    case LoadoutError::LeafIsBasicAction:
+        return "LeafIsBasicAction";
+    case LoadoutError::DuplicateLeaf:
+        return "DuplicateLeaf";
+    }
+    return "Unknown";
+}
+
+sim::PlayerSetup defaultSetup(int32_t roleId)
+{
+    sim::PlayerSetup setup;
+    setup.roleId              = roleId;
+    const auto characterClass = character_class::fromRoleId(roleId);
+    if (!characterClass)
+    {
+        MG_LOG_E("Default loadout requires a class role: roleId={}", roleId);
+        MG_ASSERT(false && "Role has no enabled character class");
+        return setup;
+    }
+    setup.professionId = profession::baseProfession(*characterClass).id;
+    const auto& loadout =
+        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(static_cast<int32_t>(setup.professionId));
+    setup.hotbarLeafIds = loadout.hotbarLeafIds;
+    return setup;
+}
+
+sim::PlayerSetup classRoleLoadout(const sim::WorldSetup& world, int32_t roleId, std::optional<uint32_t> playerSlot)
+{
+    if (playerSlot && world.mode == sim::WorldMode::Battle)
+    {
+        for (const auto& player : world.players)
+            if (player.slot == *playerSlot)
+                return player;
+        MG_LOG_E("Battle player slot {} has no PlayerSetup", *playerSlot);
+        MG_ASSERT(false && "Battle player slot has no PlayerSetup");
+    }
+    return defaultSetup(roleId);
+}
+}  // namespace mugen::loadout

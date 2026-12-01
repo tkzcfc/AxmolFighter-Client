@@ -1,8 +1,10 @@
 #pragma once
 #include "mugen/sim/World.h"
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/tables/SkillTables.h"
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mugen::sim
 {
@@ -10,10 +12,26 @@ namespace skill::rules
 {
 // 控制事件 → 技能槽位名称。
 std::string eventSlot(ControlEvent event);
-// 职业 → 离线技能装配（槽位名 + 链首技能 id），读取 skill_tree / skill_leaf。
-std::vector<std::pair<std::string, int32_t>> offlineKit(CharacterClass occupation);
-// 为角色构建技能簿（展开 next 链），并挂载 SkillBookComponent / SkillCastComponent。
-void buildSkillBook(World& world, Entity entity, CharacterClass occupation);
+// 装配换算出的一个技能簿槽位来源。
+struct LoadoutSlotEntry
+{
+    // 技能池槽位名（过渡映射，第 6 阶段删除）。
+    std::string_view slot;
+    // 来源条目（skill_leaf id）。
+    int32_t leafId = 0;
+    // 链首技能 id。
+    int32_t skillId = 0;
+    // 来源条目占用的固定按键动作；装配栏与搓招来源为 None。
+    conf::EnumBasicAction basicAction = conf::EnumBasicAction::None;
+    // 来源装配栏位在 hotbar_slot 表中的下标；非装配栏来源为 −1。
+    int32_t hotbarIndex = -1;
+};
+// 装配 → 技能簿槽位来源，顺序即技能簿插入顺序：职业链已学会的固定动作条目（学习顺序）、装配栏条目（栏位顺序）、
+// 已学会的搓招条目（学习顺序）。技能簿构建与资源预热共用这一入口。setup 必须已通过 loadout::validate。
+std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup);
+// 按玩家装配构建技能簿（展开 next 链），并挂载 SkillBookComponent / SkillCastComponent / ActionTimelineComponent。
+// 来源依次为：职业链已学会的固定动作条目、装配栏条目、已学会的搓招条目。setup 必须已通过 loadout::validate。
+void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup);
 // 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate);
 // 由输入槽位解析下一个可施放技能下标；次数用尽后跨到下一段，链结束返回 kNoSkill。

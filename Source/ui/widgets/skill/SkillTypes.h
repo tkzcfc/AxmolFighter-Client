@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/tables/LoadoutTables.h"
 
 #include <cstdint>
 #include <string>
@@ -17,31 +18,19 @@ struct SkillLeafState
     bool unlocked   = true;
 };
 
-// One editable loadout slot (subset of EnumSkillSlot exposed in skill configuration).
+// 一个可编辑的装配栏位绑定；可编辑栏位即 hotbar_slot 表的全部栏位，顺序为表内顺序。
 struct SkillSlotBinding
 {
-    mugen::EnumSkillSlot slot = mugen::EnumSkillSlot::None;
-    const char* label         = "";
-    int32_t leafId            = 0;  // 0 = empty
-    int32_t skillId           = 0;
+    // 装配栏位 id（hotbar_slot 表）。
+    mugen::conf::HotbarSlotId slot = mugen::conf::HotbarSlotId::None;
+    // 栏位所在的界面页。
+    int32_t page = 0;
+    // 栏位显示标签（页-页内序号）。
+    std::string label;
+    // 装配的条目（skill_leaf id），0 表示空栏位。
+    int32_t leafId = 0;
+    // 条目对应的技能 id；空栏位为 0。
+    int32_t skillId = 0;
 };
-
-// Editable slots for active, movement, buff, and combo skill bindings.
-inline constexpr SkillSlotBinding kEditableSlots[] = {
-    {mugen::EnumSkillSlot::Attack, "Attack", 0, 0},
-    {mugen::EnumSkillSlot::Sprint, "Sprint", 0, 0},
-    {mugen::EnumSkillSlot::Dodge, "Dodge", 0, 0},
-    {mugen::EnumSkillSlot::Crazy, "Crazy", 0, 0},
-    {mugen::EnumSkillSlot::A, "A", 0, 0},
-    {mugen::EnumSkillSlot::B, "B", 0, 0},
-    {mugen::EnumSkillSlot::C, "C", 0, 0},
-    {mugen::EnumSkillSlot::SA, "SA", 0, 0},
-    {mugen::EnumSkillSlot::SB, "SB", 0, 0},
-    {mugen::EnumSkillSlot::SC, "SC", 0, 0},
-    {mugen::EnumSkillSlot::EA, "EA", 0, 0},
-    {mugen::EnumSkillSlot::EB, "EB", 0, 0},
-};
-
-inline constexpr size_t kEditableSlotCount = sizeof(kEditableSlots) / sizeof(kEditableSlots[0]);
 
 }  // namespace gameui

@@ -3,6 +3,8 @@
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/conf/tables/SkillTables.h"
 
 #include <cstdint>
 #include <string>
@@ -15,45 +17,41 @@ class World;
 
 namespace view
 {
-// 描述玩家携带的基础、强化和暴走技能配置。
-struct PlayerSkill
+// 装配栏一个栏位的只读摘要。
+struct HotbarRow
 {
-    // 指定技能所属的输入槽位。
-    EnumSkillSlot slot = EnumSkillSlot::Attack;
-    // 保存基础技能配置标识。
-    int32_t baseId = -1;
-    // 保存强化技能配置标识。
-    int32_t rockId = -1;
-    // 标识是否使用暴走技能变体。
-    bool crazy = false;
-};
-
-// 离线调试面板一行技能装配信息。
-struct OfflineKitRow
-{
-    // 键盘按键标签，空表示仅调试 Cast。
-    std::string key;
-    // 技能槽位枚举名称。
-    std::string slotName;
-    // 技能槽位枚举。
-    EnumSkillSlot slot = EnumSkillSlot::None;
-    // 技能树叶子标识。
-    int32_t leafId = -1;
-    // 技能攻击配置标识。
+    // 栏位 id。
+    conf::HotbarSlotId slotId = conf::HotbarSlotId::None;
+    // 栏位所在的界面页。
+    int32_t page = 0;
+    // 装配的条目（skill_leaf id），0 表示空栏位。
+    int32_t leafId = 0;
+    // 栏位首段技能配置 id；空栏位为 -1。
     int32_t skillId = -1;
-    // 技能池槽位字符串。
+    // 绑定的技能簿槽位名；空栏位为空串。
     std::string poolSlot;
-    // 是否已绑定键盘输入。
-    bool hasControlKey = false;
 };
 
-// 无职业树时调试面板显示的英文提示。
-inline constexpr std::string_view kNoProfessionTree = "no profession tree";
+// 固定按键动作的只读摘要。
+struct BasicActionRow
+{
+    // 固定按键动作。
+    conf::EnumBasicAction action = conf::EnumBasicAction::None;
+    // 来源条目（skill_leaf id）。
+    int32_t leafId = 0;
+    // 链首技能配置 id。
+    int32_t skillId = -1;
+    // 绑定的技能簿槽位名。
+    std::string poolSlot;
+};
 
-// 按职业专属技能树构建离线玩家的技能列表。
-std::vector<PlayerSkill> offlineKit(CharacterClass occupation);
-// 按职业生成离线调试面板的技能行。
-std::vector<OfflineKitRow> offlineKitRows(CharacterClass occupation);
+// 无职业装配时调试面板显示的英文提示。
+inline constexpr std::string_view kNoProfessionTree = "no profession loadout";
+
+// 按 hotbar_slot 表顺序读取实体装配栏；非职业角色返回空。
+std::vector<HotbarRow> hotbarRows(const World& world, Entity entity);
+// 按学习顺序读取实体的固定按键动作；非职业角色返回空。
+std::vector<BasicActionRow> basicActionRows(const World& world, Entity entity);
 
 // 玩家 HUD 资源只读摘要。
 struct PlayerHudView

@@ -1,9 +1,42 @@
 #pragma once
 
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/tables/ProfessionTables.h"
 
 namespace mugen::conf
 {
+// 技能树所属的职业层级类别；每个职业在每个类别下至多一棵树。
+enum class EnumTreeCategory : int32_t
+{
+    None            = 0,  // 未分类，配置中出现即报错。
+    BaseProfession  = 1,  // 基础职业技能树。
+    FirstProfession = 2,  // 一次转职技能树。
+};
+
+// 技能条目的生效方式。
+enum class EnumSkillActivation : int32_t
+{
+    Active  = 1,  // 主动：可装配、可释放。
+    Passive = 2,  // 被动：出生时接入 buff，不可装配。
+};
+
+// 主动技能条目的释放方式；被动条目不填（0）。
+enum class EnumSkillCastMode : int32_t
+{
+    Press       = 1,  // 按下即释放。
+    HoldRelease = 2,  // 按住蓄力、松开释放；所指技能必须带松开动作序列。
+};
+
+// 占用固定按键、不进装配栏的基础动作。
+enum class EnumBasicAction : int32_t
+{
+    None   = 0,  // 普通技能，进装配栏。
+    Attack = 1,  // 普攻，固定按键。
+    Sprint = 2,  // 冲刺（当前“跳跃”按钮实际绑定的动作），固定按键。
+    Dodge  = 3,  // 闪避，固定按键。
+    Crazy  = 4,  // 爆气，固定按键。
+};
+
 // skill_hurt 表映射的等级伤害标准配置。
 struct SkillHurtConfig
 {
@@ -38,41 +71,36 @@ struct SkillRockConfig
 // skill_tree 表映射的技能树配置。
 struct SkillTreeConfig
 {
+    // 树所在的职业层级类别；与 professionId 一起唯一确定一棵树。
+    EnumTreeCategory category = EnumTreeCategory::None;
     // 描述文本与树标识。
     int32_t descId = 0;
     int32_t id     = 0;
-    // 被动、主动与搓招叶子，以及搓招叶子的界面槽位。
-    std::vector<int32_t> leafBuffId;
+    // 本树可学的全部条目（主动、被动、搓招混排），学习顺序即列表顺序；条目性质由 skill_leaf 字段决定。
     std::vector<int32_t> leafIds;
-    std::vector<int32_t> leafRubId;
-    std::vector<int32_t> leafRubPlace;
-    // 名称文本、职业背景、职业类型、树类型与界面名。
+    // 名称文本、职业背景与树所属职业。
     int32_t nameId = 0;
     std::string professionBackground;
-    int32_t professionType = 0;
-    int32_t treeType       = 0;
+    ProfessionId professionId = ProfessionId::None;
+    // 技能树界面资源名。
     std::string ui;
 
-    MG_REFLECT(SkillTreeConfig,
-               descId,
-               id,
-               leafBuffId,
-               leafIds,
-               leafRubId,
-               leafRubPlace,
-               nameId,
-               professionBackground,
-               professionType,
-               treeType,
-               ui)
+    MG_REFLECT(SkillTreeConfig, category, descId, id, leafIds, nameId, professionBackground, professionId, ui)
 };
 
 // skill_leaf 表映射的技能树叶子配置。
 struct SkillLeafConfig
 {
-    // 攻击类型、连段与碎片列表。碎片表未导入。
+    // 生效方式（主动/被动），必填。
+    EnumSkillActivation activation = EnumSkillActivation::Active;
+    // 攻击类型。
     int32_t attackType = 0;
-    int32_t chain      = 0;
+    // 占用的固定按键动作；None 表示进装配栏。
+    EnumBasicAction basicAction = EnumBasicAction::None;
+    // 主动条目的释放方式；被动条目为 0。
+    EnumSkillCastMode castMode = EnumSkillCastMode::Press;
+    // 连段与碎片列表。碎片表未导入。
+    int32_t chain = 0;
     std::vector<int32_t> chipIds;
     // 描述、伤害类型、图标、标识与名称。
     int32_t descId   = 0;
@@ -82,6 +110,8 @@ struct SkillLeafConfig
     int32_t nameId = 0;
     // 溢出等级。
     int32_t overflowLevelLimit = 0;
+    // 被动条目出生时逐个接入的 buff；主动条目为空。
+    std::vector<int32_t> passiveBuffIds;
     // 伤害系数、关联技能、技能类型与标签。
     Fixed skillDamageFactor;
     int32_t skillId   = 0;
@@ -98,7 +128,10 @@ struct SkillLeafConfig
     int32_t videoId              = 0;
 
     MG_REFLECT(SkillLeafConfig,
+               activation,
                attackType,
+               basicAction,
+               castMode,
                chain,
                chipIds,
                descId,
@@ -107,6 +140,7 @@ struct SkillLeafConfig
                id,
                nameId,
                overflowLevelLimit,
+               passiveBuffIds,
                skillDamageFactor,
                skillId,
                skillType,

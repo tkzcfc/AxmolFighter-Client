@@ -98,11 +98,9 @@ TEST_CASE("battle lowering: A-chain skill nextSkill chain and sequences")
 
 TEST_CASE("battle lowering: hold/release (charge) skill fields are wired")
 {
-    // 当前源表 skillType 全为 0（无抬起释放技能），字段仍按旧实现语义降级：
-    // holdRelease = skillType==1、pressTimeMs = pressTime（毫秒）、releaseSequences = upActionIds。
+    // 当前源表无抬起释放技能，字段仍按旧实现语义降级：pressTimeMs = pressTime（毫秒）、releaseSequences = upActionIds。
     const auto* s0 = find<battle::SkillDef>(920000);
     REQUIRE(s0 != nullptr);
-    CHECK(s0->holdRelease == false);     // skillType == 0
     CHECK(s0->pressTimeMs == 0);         // pressTime == 0
     REQUIRE(s0->releaseSequences.size() == 1); // upActionIds 一个方向列
     REQUIRE(s0->releaseSequences[0].size() == 1);

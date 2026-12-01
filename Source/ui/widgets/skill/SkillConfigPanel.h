@@ -2,6 +2,7 @@
 
 #include "ui/widgets/common/Panel.h"
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/tables/LoadoutTables.h"
 
 #include <vector>
 
@@ -32,7 +33,7 @@ private:
     void onClickBack(EventContext* context);
     void onClickClearSlot(EventContext* context);
     void onClickReset(EventContext* context);
-    void onClickSlot(mugen::EnumSkillSlot slot);
+    void onClickSlot(mugen::conf::HotbarSlotId slot);
     void onClickSkill(int32_t leafId);
 
     GComponent* container() const;
@@ -40,7 +41,7 @@ private:
     void rebuildSkills();
     void refreshSlotHighlights();
     void refreshSkillHighlights();
-    void bindSlotItem(GComponent* item, mugen::EnumSkillSlot slot, const char* label, int32_t leafId,
+    void bindSlotItem(GComponent* item, mugen::conf::HotbarSlotId slot, const std::string& label, int32_t leafId,
                       bool selected);
     void bindSkillItem(GComponent* item, int32_t leafId, bool selected);
     int32_t occupation() const;
@@ -53,7 +54,7 @@ private:
     GButton* m_btnClear     = nullptr;
     GButton* m_btnReset     = nullptr;
 
-    mugen::EnumSkillSlot m_selectedSlot = mugen::EnumSkillSlot::Attack;
+    mugen::conf::HotbarSlotId m_selectedSlot = mugen::conf::HotbarSlotId::None;
     int32_t m_selectedLeafId            = 0;
 };
 

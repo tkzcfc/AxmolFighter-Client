@@ -120,7 +120,7 @@ std::string SkillConfigPanel::iconUrlForLeaf(int32_t leafId) const
     return leaf->icon;
 }
 
-void SkillConfigPanel::bindSlotItem(GComponent* item, mugen::EnumSkillSlot slot, const char* label, int32_t leafId,
+void SkillConfigPanel::bindSlotItem(GComponent* item, mugen::conf::HotbarSlotId slot, const std::string& label, int32_t leafId,
                                     bool selected)
 {
     auto* icon = item->getChild("icon")->as<GLoader>();
@@ -179,7 +179,7 @@ void SkillConfigPanel::refreshSlotHighlights()
     for (int i = 0; i < n; ++i)
     {
         auto* item  = m_slotList->getChildAt(i)->as<GComponent>();
-        const auto s = static_cast<mugen::EnumSkillSlot>(reinterpret_cast<intptr_t>(item->getData()));
+        const auto s = static_cast<mugen::conf::HotbarSlotId>(reinterpret_cast<intptr_t>(item->getData()));
         setItemSelectedVisual(item, s == m_selectedSlot);
     }
 }
@@ -195,7 +195,7 @@ void SkillConfigPanel::refreshSkillHighlights()
     }
 }
 
-void SkillConfigPanel::onClickSlot(mugen::EnumSkillSlot slot)
+void SkillConfigPanel::onClickSlot(mugen::conf::HotbarSlotId slot)
 {
     m_selectedSlot = slot;
     m_selectedLeafId = SkillLocalState::instance().leafInSlot(slot);

@@ -14,11 +14,8 @@ struct SkillDef
     int32_t id = 0;
     // 每个方向列是一串动作片段 id（对应 actionIds[toward][i]，指向 battle_clip）。
     std::vector<std::vector<int32_t>> sequences;
-    // 抬起释放（蓄力）时播放的动作列（upActionIds，与 sequences 同形状，指向 battle_clip）。
-    // 仅 holdRelease 为真时使用。
+    // 抬起释放（蓄力）时播放的动作列（upActionIds，与 sequences 同形状，指向 battle_clip）；为空表示没有抬起释放段。
     std::vector<std::vector<int32_t>> releaseSequences;
-    // 是否抬起释放（蓄力）技能（skillType == 1）。
-    bool holdRelease = false;
     // 抬起释放判定时长（毫秒，pressTime）；按住时间小于该值才采用 releaseSequences。
     int32_t pressTimeMs = 0;
     // 连段下一步技能 id（nextSkill）。
@@ -47,7 +44,6 @@ struct SkillDef
                id,
                sequences,
                releaseSequences,
-               holdRelease,
                pressTimeMs,
                next,
                cdMs,

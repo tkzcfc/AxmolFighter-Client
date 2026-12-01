@@ -11,7 +11,8 @@ TEST_CASE("SkillTree config loads tree 4 and leaf 40010")
 
     const auto* tree = config.find<mugen::conf::SkillTreeConfig>(4);
     REQUIRE(tree != nullptr);
-    CHECK(tree->professionType == 4);
+    CHECK(tree->professionId == static_cast<mugen::conf::ProfessionId>(4));
+    CHECK(tree->category == mugen::conf::EnumTreeCategory::BaseProfession);
     CHECK(tree->leafIds.size() >= 10);
 
     const auto* leaf = config.find<mugen::conf::SkillLeafConfig>(40010);

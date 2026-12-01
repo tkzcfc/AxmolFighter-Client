@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/combat/HealthRules.h"
@@ -40,8 +41,7 @@ World makeWorld(int32_t roomId)
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
-    PlayerSetup player;
-    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;

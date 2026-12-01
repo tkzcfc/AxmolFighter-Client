@@ -4,6 +4,9 @@
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/skill/SkillRules.h"
+#include "mugen/sim/skill/LoadoutRules.h"
+#include "mugen/conf/ProfessionRules.h"
+#include "mugen/conf/tables/SkillTables.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/CharacterClassRules.h"
@@ -74,8 +77,23 @@ bool validId(int32_t id)
 class SpineCollector
 {
 public:
-    // 按出生时的技能装配展开该角色会用到的特效。
+    // 按出生时的技能装配展开该角色会用到的特效。职业角色没有装配输入时与 EntityFactory 一致，使用默认装配。
     void addRole(int32_t roleId, int32_t aiDifficulty)
+    {
+        if (character_class::fromRoleId(roleId))
+            addPlayer(loadout::defaultSetup(roleId));
+        else
+            addRoleConfig(roleId, aiDifficulty, nullptr);
+    }
+
+    // 按玩家装配展开职业角色会用到的特效：装配换算出的技能与已学会被动条目的 buff。
+    void addPlayer(const PlayerSetup& setup)
+    {
+        addRoleConfig(setup.roleId, setup.aiDifficulty, &setup);
+    }
+
+    // 角色配置本身引用的特效，加上装配（职业角色）或 AI（怪物）引用的技能。
+    void addRoleConfig(int32_t roleId, int32_t aiDifficulty, const PlayerSetup* setup)
     {
         if (!validId(roleId) || !m_roles.insert(roleId).second)
             return;
@@ -88,11 +106,18 @@ public:
         for (const int32_t buffId : role->buffIds)
             addBuff(buffId);
 
-        const auto occupation = character_class::fromRoleId(roleId);
-        if (occupation)
+        if (setup)
         {
-            for (const auto& [slot, skillId] : skill::rules::offlineKit(*occupation))
-                addSkill(skillId);
+            for (const auto& entry : skill::rules::loadoutEntries(*setup))
+                addSkill(entry.skillId);
+            for (const int32_t leafId : profession::learnedLeafIds(setup->professionId))
+            {
+                const auto& leaf = conf::Config::instance().getById<conf::SkillLeafConfig>(leafId);
+                if (leaf.activation != conf::EnumSkillActivation::Passive)
+                    continue;
+                for (const int32_t buffId : leaf.passiveBuffIds)
+                    addBuff(buffId);
+            }
         }
         else if (!role->aiId.empty())
         {
@@ -504,6 +529,14 @@ std::vector<int32_t> collectRoleEffectSpineIds(int32_t roleId, int32_t aiDifficu
 {
     SpineCollector collector;
     collector.addRole(roleId, aiDifficulty);
+    return collector.spines();
+}
+
+// 收集玩家按其装配在战斗中会引用的特效 Spine 资源 id，升序去重。
+std::vector<int32_t> collectPlayerEffectSpineIds(const PlayerSetup& setup)
+{
+    SpineCollector collector;
+    collector.addPlayer(setup);
     return collector.spines();
 }
 }  // namespace view

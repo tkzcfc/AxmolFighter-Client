@@ -1,6 +1,5 @@
 #include "ui/battle/BattleDebugPanel.h"
 
-#include "mugen/conf/CharacterClassRules.h"
 #include "imgui.h"
 
 namespace gameui
@@ -23,27 +22,23 @@ void BattleDebugPanel::render(mugen::sim::World& world, bool& paused, bool& sing
         ImGui::TextUnformatted(mugen::sim::view::kNoProfessionTree.data());
     else
     {
-        const auto info       = mugen::sim::view::readEntityRoleInfo(world, player);
-        const auto occupation = mugen::character_class::fromRoleId(info.roleId);
-        if (!occupation)
-        {
-            AXLOGE("BattleDebugPanel: role {} has no character class", info.roleId);
-            ImGui::TextUnformatted(mugen::sim::view::kNoProfessionTree.data());
-            ImGui::End();
-            return;
-        }
-        const auto rows = mugen::sim::view::offlineKitRows(*occupation);
-        if (rows.empty())
+        const auto basicRows  = mugen::sim::view::basicActionRows(world, player);
+        const auto hotbarRows = mugen::sim::view::hotbarRows(world, player);
+        if (basicRows.empty() && hotbarRows.empty())
             ImGui::TextUnformatted(mugen::sim::view::kNoProfessionTree.data());
         else
         {
-            ImGui::TextUnformatted("key  slot  leaf  skill  pool");
+            ImGui::TextUnformatted("action  leaf  skill  pool");
+            for (const auto& row : basicRows)
+                ImGui::Text("%d  %d  %d  %s", static_cast<int>(row.action), row.leafId, row.skillId,
+                            row.poolSlot.c_str());
+            ImGui::TextUnformatted("hotbar  page  leaf  skill  pool");
             int index = 0;
-            for (const auto& row : rows)
+            for (const auto& row : hotbarRows)
             {
-                ImGui::Text("%s  %s  %d  %d  %s", row.key.empty() ? "-" : row.key.c_str(), row.slotName.c_str(),
-                            row.leafId, row.skillId, row.poolSlot.c_str());
-                if (!row.hasControlKey && !row.poolSlot.empty())
+                ImGui::Text("%d  %d  %d  %d  %s", static_cast<int>(row.slotId), row.page, row.leafId, row.skillId,
+                            row.poolSlot.empty() ? "-" : row.poolSlot.c_str());
+                if (!row.poolSlot.empty())
                 {
                     ImGui::SameLine();
                     ImGui::PushID(index);

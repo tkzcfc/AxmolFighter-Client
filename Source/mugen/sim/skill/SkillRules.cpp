@@ -5,6 +5,9 @@
 #include "mugen/sim/base/Rng.h"
 #include "mugen/sim/role/RoleState.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/ProfessionRules.h"
+#include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/conf/tables/SkillTables.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/battle/AiDef.h"
@@ -27,102 +30,98 @@ int32_t SkillBookComponent::find(std::string_view slot, int32_t step, int32_t li
 
 namespace
 {
-// 槽位枚举 → 技能池槽位名。
-std::string slotName(EnumSkillSlot slot)
+// ---- 过渡映射（第 6 阶段随按键模型改造删除）----
+// 技能簿仍按旧技能池槽位名（A、Y、F、E、B…、1+…）查找技能，输入系统也按这些名字派发。
+// 装配数据（固定动作、装配栏、搓招条目）在这里一次性换算成槽位名；其余代码不得再写这套对应关系。
+
+// 固定按键动作 → 技能池槽位名。
+std::string_view basicActionSlotName(conf::EnumBasicAction action)
 {
-    switch (slot)
+    switch (action)
     {
-    case EnumSkillSlot::Attack:
+    case conf::EnumBasicAction::None:
+        return {};
+    case conf::EnumBasicAction::Attack:
         return "A";
-    case EnumSkillSlot::Sprint:
+    case conf::EnumBasicAction::Sprint:
         return "Y";
-    case EnumSkillSlot::Dodge:
+    case conf::EnumBasicAction::Dodge:
         return "F";
-    case EnumSkillSlot::Crazy:
+    case conf::EnumBasicAction::Crazy:
         return "E";
-    case EnumSkillSlot::A:
-        return "B";
-    case EnumSkillSlot::B:
-        return "C";
-    case EnumSkillSlot::C:
-        return "D";
-    case EnumSkillSlot::SA:
-        return "1+";
-    case EnumSkillSlot::SB:
-        return "2+";
-    case EnumSkillSlot::SC:
-        return "3+";
-    case EnumSkillSlot::EA:
-        return "G";
-    case EnumSkillSlot::EB:
-        return "H";
-    case EnumSkillSlot::SUA:
-        return "I";
-    case EnumSkillSlot::SUB:
-        return "J";
-    case EnumSkillSlot::SUC:
-        return "K";
-    case EnumSkillSlot::Break:
-        return "L";
-    case EnumSkillSlot::SAP:
-        return "M";
-    case EnumSkillSlot::SBP:
-        return "N";
-    case EnumSkillSlot::SCP:
-        return "O";
-    case EnumSkillSlot::Anger:
-        return "P";
-    default:
-        return "";
     }
+    return {};
 }
 
-// 按职业取主动技能树（优先 treeType=1）。
-const conf::SkillTreeConfig* findProfessionTree(int32_t profession)
-{
-    const conf::SkillTreeConfig* tree = nullptr;
-    for (const auto& row : conf::Config::instance().table<conf::SkillTreeConfig>())
-    {
-        if (row.professionType != profession)
-            continue;
-        if (row.treeType == 1)
-            return &row;
-        if (!tree)
-            tree = &row;
-    }
-    return tree;
-}
+// 装配栏位（hotbar_slot 表顺序）→ 技能池槽位名。
+constexpr std::array<std::string_view, 12> kHotbarSlotNames = {"B", "C", "D", "G", "H", "I",
+                                                               "J", "K", "L", "M", "N", "O"};
 
-// 叶子 → 技能 id。
-int32_t leafSkillId(int32_t leafId)
-{
-    const auto* leaf = conf::Config::instance().find<conf::SkillLeafConfig>(leafId);
-    return leaf ? leaf->skillId : -1;
-}
+// 搓招条目（按学习顺序）→ 技能池槽位名。
+constexpr std::array<std::string_view, 3> kRockSlotNames = {"1+", "2+", "3+"};
+// ---- 过渡映射结束 ----
 
-// 技能 id → 搓招配置 id。
-int32_t rockIdBySkillId(int32_t skillId)
+// 技能 id 是否有搓招配置。
+bool hasRock(int32_t skillId)
 {
     for (const auto& rock : conf::Config::instance().table<conf::SkillRockConfig>())
         if (rock.skillId == skillId)
-            return rock.id;
-    return -1;
+            return true;
+    return false;
 }
 
-// 槽位枚举 + 搓招配置 → 技能池槽位名。
-std::string poolSlotName(EnumSkillSlot slot, int32_t rockId)
+// 把一条以 firstId 开头的 next 链加入技能簿槽位 slot；同名槽位已存在时作为新的 link 追加。返回槽位下标。
+int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, std::string_view slot, int32_t firstId)
 {
-    if (slot == EnumSkillSlot::SA || slot == EnumSkillSlot::SB || slot == EnumSkillSlot::SC)
+    int32_t slotIndex = kNoSkill;
+    int32_t link      = 1;
+    for (size_t i = 0; i < book.slots.size(); ++i)
     {
-        if (rockId > 0)
-        {
-            const auto* rock = conf::Config::instance().find<conf::SkillRockConfig>(rockId);
-            if (rock && rock->commandIndex > 0)
-                return std::to_string(rock->commandIndex) + '+';
-        }
-        return slotName(slot);
+        if (book.slots[i] != slot)
+            continue;
+        slotIndex = static_cast<int32_t>(i);
+        for (const auto& skill : book.skills)
+            if (skill.slot == slotIndex)
+                link = std::max(link, skill.link + 1);
+        break;
     }
-    return slotName(slot);
+    if (slotIndex == kNoSkill)
+    {
+        slotIndex = static_cast<int32_t>(book.slots.size());
+        book.slots.emplace_back(slot);
+    }
+    int32_t id    = firstId;
+    int32_t step  = 1;
+    int32_t start = static_cast<int32_t>(book.skills.size());
+    while (id != -1)
+    {
+        const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(id);
+        if (!def)
+            break;
+        SkillRuntime rt;
+        rt.slot         = slotIndex;
+        rt.configId     = id;
+        rt.step         = step;
+        rt.link         = link;
+        rt.mode         = 1;
+        rt.releaseMax   = def->charges == -1 ? 1 : std::max(1, def->charges);
+        rt.releaseCount = rt.releaseMax;
+        rt.coldMaxTime  = Fixed::fromInt(def->cdMs);
+        rt.cd           = {};
+        book.skills.push_back(rt);
+        if (rt.mode == 1 && def->aiGate > 0)
+            skill::rules::initSkillAiRuntime(world, entity, book.skills.back(), def->aiGate, true);
+        ++step;
+        id = def->next;
+    }
+    for (size_t i = static_cast<size_t>(start); i < book.skills.size(); ++i)
+        book.skills[i].stepCount = step - 1;
+    for (auto& skill : book.skills)
+        if (skill.slot == slotIndex)
+            skill.finally = false;
+    if (start < static_cast<int32_t>(book.skills.size()))
+        book.skills.back().finally = true;
+    return slotIndex;
 }
 
 // 技能配置是否带指定 sorderControl。
@@ -480,123 +479,55 @@ std::string eventSlot(ControlEvent event)
     return {};
 }
 
-// 职业 → 离线技能装配（读取 skill_tree / skill_leaf，含 overflow 与搓招）。
-std::vector<std::pair<std::string, int32_t>> offlineKit(CharacterClass occupation)
+std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
 {
-    std::vector<std::pair<std::string, int32_t>> result;
-    const auto profession = static_cast<int32_t>(occupation);
-    if (profession <= 0)
-        return result;
-    const auto* tree = findProfessionTree(profession);
-    if (!tree)
-        return result;
+    const auto& config = conf::Config::instance();
+    const auto learned = profession::learnedLeafIds(setup.professionId);
+    std::vector<LoadoutSlotEntry> entries;
 
-    const auto push = [&](EnumSkillSlot slot, int32_t skillId, int32_t rockId) {
-        if (skillId <= 0)
-            return;
-        const std::string name = poolSlotName(slot, rockId);
-        if (name.empty())
-            return;
-        result.emplace_back(name, skillId);
-    };
+    for (const int32_t leafId : learned)
+    {
+        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
+        if (leaf.basicAction == conf::EnumBasicAction::None || leaf.skillId <= 0)
+            continue;
+        entries.push_back({basicActionSlotName(leaf.basicAction), leafId, leaf.skillId, leaf.basicAction, -1});
+    }
 
-    constexpr std::array<EnumSkillSlot, 10> kOrdered = {
-        EnumSkillSlot::Attack, EnumSkillSlot::Sprint, EnumSkillSlot::Dodge, EnumSkillSlot::Crazy, EnumSkillSlot::A,
-        EnumSkillSlot::B,      EnumSkillSlot::C,      EnumSkillSlot::EA,    EnumSkillSlot::EB,    EnumSkillSlot::SUA};
-    constexpr std::array<EnumSkillSlot, 4> kOverflow = {EnumSkillSlot::SUB, EnumSkillSlot::SUC, EnumSkillSlot::Break,
-                                                        EnumSkillSlot::Anger};
-    constexpr std::array<EnumSkillSlot, 3> kJoy        = {EnumSkillSlot::SA, EnumSkillSlot::SB, EnumSkillSlot::SC};
-    constexpr std::array<EnumSkillSlot, 3> kJoyPassive = {EnumSkillSlot::SAP, EnumSkillSlot::SBP, EnumSkillSlot::SCP};
+    const size_t hotbarCount = config.table<conf::HotbarSlotConfig>().size();
+    MG_ASSERT(hotbarCount <= kHotbarSlotNames.size() && "Hotbar slot count exceeds the transitional slot names");
+    MG_ASSERT(setup.hotbarLeafIds.size() == hotbarCount && "Loadout must pass loadout::validate");
+    for (size_t i = 0; i < hotbarCount; ++i)
+    {
+        const int32_t leafId = setup.hotbarLeafIds[i];
+        if (leafId == 0)
+            continue;
+        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
+        if (leaf.skillId <= 0)
+            continue;
+        entries.push_back({kHotbarSlotNames[i], leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
+    }
 
-    size_t overflow = 0;
-    for (size_t i = 0; i < tree->leafIds.size(); ++i)
+    size_t rockCount = 0;
+    for (const int32_t leafId : learned)
     {
-        const int32_t skillId = leafSkillId(tree->leafIds[i]);
-        if (skillId <= 0)
+        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
+        if (leaf.skillId <= 0 || !hasRock(leaf.skillId))
             continue;
-        EnumSkillSlot slot = EnumSkillSlot::None;
-        if (i < kOrdered.size())
-            slot = kOrdered[i];
-        else if (overflow < kOverflow.size())
-            slot = kOverflow[overflow++];
-        else
-            continue;
-        push(slot, skillId, -1);
+        MG_ASSERT(rockCount < kRockSlotNames.size() && "Learned rock leaves exceed the transitional slot names");
+        entries.push_back({kRockSlotNames[rockCount++], leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
     }
-    for (const int32_t leafId : tree->leafBuffId)
-    {
-        if (overflow >= kOverflow.size())
-            break;
-        const int32_t skillId = leafSkillId(leafId);
-        if (skillId <= 0)
-            continue;
-        push(kOverflow[overflow++], skillId, -1);
-    }
-    for (size_t i = 0; i < tree->leafRubId.size() && i < kJoy.size(); ++i)
-    {
-        const int32_t skillId = leafSkillId(tree->leafRubId[i]);
-        if (skillId <= 0)
-            continue;
-        const int32_t rockId = rockIdBySkillId(skillId);
-        push(rockId > 0 ? kJoy[i] : kJoyPassive[i], skillId, rockId);
-    }
-    return result;
+    return entries;
 }
 
-// 构建角色技能簿并挂载 SkillBookComponent / SkillCastComponent。
-void buildSkillBook(World& world, Entity entity, CharacterClass occupation)
+void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
 {
     SkillBookComponent book;
-    for (const auto& [slot, firstId] : offlineKit(occupation))
+    book.hotbar.assign(conf::Config::instance().table<conf::HotbarSlotConfig>().size(), kNoSkill);
+    for (const auto& entry : loadoutEntries(setup))
     {
-        int32_t slotIndex = kNoSkill;
-        int32_t link      = 1;
-        for (size_t i = 0; i < book.slots.size(); ++i)
-        {
-            if (book.slots[i] != slot)
-                continue;
-            slotIndex = static_cast<int32_t>(i);
-            for (const auto& skill : book.skills)
-                if (skill.slot == slotIndex)
-                    link = std::max(link, skill.link + 1);
-            break;
-        }
-        if (slotIndex == kNoSkill)
-        {
-            slotIndex = static_cast<int32_t>(book.slots.size());
-            book.slots.push_back(slot);
-        }
-        int32_t id    = firstId;
-        int32_t step  = 1;
-        int32_t start = static_cast<int32_t>(book.skills.size());
-        while (id != -1)
-        {
-            const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(id);
-            if (!def)
-                break;
-            SkillRuntime rt;
-            rt.slot         = slotIndex;
-            rt.configId     = id;
-            rt.step         = step;
-            rt.link         = link;
-            rt.mode         = 1;
-            rt.releaseMax   = def->charges == -1 ? 1 : std::max(1, def->charges);
-            rt.releaseCount = rt.releaseMax;
-            rt.coldMaxTime  = Fixed::fromInt(def->cdMs);
-            rt.cd           = {};
-            book.skills.push_back(rt);
-            if (rt.mode == 1 && def->aiGate > 0)
-                initSkillAiRuntime(world, entity, book.skills.back(), def->aiGate, true);
-            ++step;
-            id = def->next;
-        }
-        for (size_t i = static_cast<size_t>(start); i < book.skills.size(); ++i)
-            book.skills[i].stepCount = step - 1;
-        for (auto& skill : book.skills)
-            if (skill.slot == slotIndex)
-                skill.finally = false;
-        if (start < static_cast<int32_t>(book.skills.size()))
-            book.skills.back().finally = true;
+        const int32_t slotIndex = addSlotChain(world, entity, book, entry.slot, entry.skillId);
+        if (entry.hotbarIndex >= 0)
+            book.hotbar[static_cast<size_t>(entry.hotbarIndex)] = slotIndex;
     }
     world.ecs().add(entity, std::move(book));
     world.ecs().add(entity, SkillCastComponent{});

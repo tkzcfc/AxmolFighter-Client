@@ -3528,6 +3528,7 @@ class BattlePlayerSpec final :
   // accessors -------------------------------------------------------
 
   enum : int {
+    kHotbarFieldNumber = 11,
     kNameFieldNumber = 4,
     kAppearanceFieldNumber = 9,
     kPlayerIdFieldNumber = 2,
@@ -3537,7 +3538,26 @@ class BattlePlayerSpec final :
     kSlotFieldNumber = 6,
     kCampFieldNumber = 7,
     kLevelFieldNumber = 8,
+    kProfessionIdFieldNumber = 10,
   };
+  // repeated .PB.Types.SkillSlotInfo hotbar = 11;
+  int hotbar_size() const;
+  private:
+  int _internal_hotbar_size() const;
+  public:
+  void clear_hotbar();
+  ::PB::Types::SkillSlotInfo* mutable_hotbar(int index);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo >*
+      mutable_hotbar();
+  private:
+  const ::PB::Types::SkillSlotInfo& _internal_hotbar(int index) const;
+  ::PB::Types::SkillSlotInfo* _internal_add_hotbar();
+  public:
+  const ::PB::Types::SkillSlotInfo& hotbar(int index) const;
+  ::PB::Types::SkillSlotInfo* add_hotbar();
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo >&
+      hotbar() const;
+
   // string name = 4;
   void clear_name();
   const std::string& name() const;
@@ -3633,6 +3653,15 @@ class BattlePlayerSpec final :
   void _internal_set_level(int32_t value);
   public:
 
+  // int32 profession_id = 10;
+  void clear_profession_id();
+  int32_t profession_id() const;
+  void set_profession_id(int32_t value);
+  private:
+  int32_t _internal_profession_id() const;
+  void _internal_set_profession_id(int32_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Types.BattlePlayerSpec)
  private:
   class _Internal;
@@ -3641,6 +3670,7 @@ class BattlePlayerSpec final :
   typedef void InternalArenaConstructable_;
   typedef void DestructorSkippable_;
   struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo > hotbar_;
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr name_;
     ::PB::Types::TownAppearance* appearance_;
     int64_t player_id_;
@@ -3650,6 +3680,7 @@ class BattlePlayerSpec final :
     int32_t slot_;
     int32_t camp_;
     int32_t level_;
+    int32_t profession_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -6373,6 +6404,66 @@ inline void BattlePlayerSpec::set_allocated_appearance(::PB::Types::TownAppearan
   }
   _impl_.appearance_ = appearance;
   // @@protoc_insertion_point(field_set_allocated:PB.Types.BattlePlayerSpec.appearance)
+}
+
+// int32 profession_id = 10;
+inline void BattlePlayerSpec::clear_profession_id() {
+  _impl_.profession_id_ = 0;
+}
+inline int32_t BattlePlayerSpec::_internal_profession_id() const {
+  return _impl_.profession_id_;
+}
+inline int32_t BattlePlayerSpec::profession_id() const {
+  // @@protoc_insertion_point(field_get:PB.Types.BattlePlayerSpec.profession_id)
+  return _internal_profession_id();
+}
+inline void BattlePlayerSpec::_internal_set_profession_id(int32_t value) {
+  
+  _impl_.profession_id_ = value;
+}
+inline void BattlePlayerSpec::set_profession_id(int32_t value) {
+  _internal_set_profession_id(value);
+  // @@protoc_insertion_point(field_set:PB.Types.BattlePlayerSpec.profession_id)
+}
+
+// repeated .PB.Types.SkillSlotInfo hotbar = 11;
+inline int BattlePlayerSpec::_internal_hotbar_size() const {
+  return _impl_.hotbar_.size();
+}
+inline int BattlePlayerSpec::hotbar_size() const {
+  return _internal_hotbar_size();
+}
+inline void BattlePlayerSpec::clear_hotbar() {
+  _impl_.hotbar_.Clear();
+}
+inline ::PB::Types::SkillSlotInfo* BattlePlayerSpec::mutable_hotbar(int index) {
+  // @@protoc_insertion_point(field_mutable:PB.Types.BattlePlayerSpec.hotbar)
+  return _impl_.hotbar_.Mutable(index);
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo >*
+BattlePlayerSpec::mutable_hotbar() {
+  // @@protoc_insertion_point(field_mutable_list:PB.Types.BattlePlayerSpec.hotbar)
+  return &_impl_.hotbar_;
+}
+inline const ::PB::Types::SkillSlotInfo& BattlePlayerSpec::_internal_hotbar(int index) const {
+  return _impl_.hotbar_.Get(index);
+}
+inline const ::PB::Types::SkillSlotInfo& BattlePlayerSpec::hotbar(int index) const {
+  // @@protoc_insertion_point(field_get:PB.Types.BattlePlayerSpec.hotbar)
+  return _internal_hotbar(index);
+}
+inline ::PB::Types::SkillSlotInfo* BattlePlayerSpec::_internal_add_hotbar() {
+  return _impl_.hotbar_.Add();
+}
+inline ::PB::Types::SkillSlotInfo* BattlePlayerSpec::add_hotbar() {
+  ::PB::Types::SkillSlotInfo* _add = _internal_add_hotbar();
+  // @@protoc_insertion_point(field_add:PB.Types.BattlePlayerSpec.hotbar)
+  return _add;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo >&
+BattlePlayerSpec::hotbar() const {
+  // @@protoc_insertion_point(field_list:PB.Types.BattlePlayerSpec.hotbar)
+  return _impl_.hotbar_;
 }
 
 // -------------------------------------------------------------------

@@ -284,6 +284,11 @@ function Test-ForbiddenTokens {
                 Add-Violation $File.FullName $lineNo 'core/sim unordered_map|unordered_set'
             }
         }
+        # 旧的离线技能组与按树类型/拆分条目字段读取技能树的入口已删除，技能书只由玩家装配构建。
+        if ($full -match '/mugen/sim/|/Source/ui/' -and
+            $line -match '\b(offlineKit|findProfessionTree|treeType|leafBuffId|leafRubId)\b') {
+            Add-Violation $File.FullName $lineNo 'removed skill-tree entry (offlineKit|findProfessionTree|treeType|leafBuffId|leafRubId)'
+        }
         if ($line -match 'MG_LOG_[DIWE]\(' -and $line -match '[\u4e00-\u9fff]') {
             Add-Violation $File.FullName $lineNo 'log macro argument contains Chinese'
         }
@@ -346,6 +351,8 @@ function Test-PresentationBoundary {
         $allowed = ($inc -eq 'World.h') -or
                    ($inc -eq 'WorldSetup.h') -or
                    ($inc -eq 'BattleBootstrap.h') -or
+                   # 装配规则只读配置（职业链、技能条目、栏位表），不触碰组件；UI 构造 PlayerSetup 时需要默认装配与校验。
+                   ($inc -eq 'skill/LoadoutRules.h') -or
                    ($inc -like 'view/*') -or
                    ($inc -eq 'present/PresentationEvent.h') -or
                    ($inc -like 'input/*') -or

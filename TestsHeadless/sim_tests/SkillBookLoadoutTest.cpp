@@ -1,0 +1,121 @@
+#include "doctest.h"
+#include "../support/ContentVfs.h"
+
+#include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/SkillTables.h"
+#include "mugen/sim/BattleBootstrap.h"
+#include "mugen/sim/Components.h"
+#include "mugen/sim/World.h"
+#include "mugen/sim/skill/LoadoutRules.h"
+#include "mugen/sim/skill/SkillComponents.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+using namespace mugen;
+using namespace mugen::sim;
+
+namespace
+{
+// 校验结果的名字；doctest 会经 ADL 找到 loadout::toString，因此比较名字而不是枚举值。
+std::string validateName(const mugen::sim::PlayerSetup& setup)
+{
+    return std::string(mugen::loadout::toString(mugen::loadout::validate(setup)));
+}
+// 加载配置与动画资源。
+void loadAssets()
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+}
+
+// 用给定玩家装配启动单人战斗，返回玩家角色。
+Entity bootWithLoadout(World& world, const PlayerSetup& player)
+{
+    loadAssets();
+    WorldSetup setup;
+    setup.seed       = 31;
+    setup.mode       = WorldMode::Battle;
+    setup.roomId     = 2071501;
+    setup.mapKey     = conf::Config::instance().getById<conf::RoomConfig>(2071501).mapKey;
+    setup.aiEnabled  = false;
+    setup.players.push_back(player);
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    Entity found;
+    world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
+        if (identity.configId == player.roleId)
+            found = entity;
+    });
+    REQUIRE(world.ecs().alive(found));
+    return found;
+}
+}  // namespace
+
+TEST_CASE("skill book follows an edited hotbar")
+{
+    loadAssets();
+    PlayerSetup player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+    player.level       = 1;
+    player.camp        = 2;
+    const int32_t moved = player.hotbarLeafIds[0];
+    REQUIRE(moved != 0);
+    REQUIRE(player.hotbarLeafIds[7] == 0);
+    player.hotbarLeafIds[7] = moved;
+    player.hotbarLeafIds[0] = 0;
+    REQUIRE(validateName(player) == "Ok");
+
+    World world;
+    const Entity hero = bootWithLoadout(world, player);
+    const auto& book  = world.ecs().get<SkillBookComponent>(hero);
+    const std::vector<std::string> expected = {"A", "Y", "F", "E", "C", "D", "G", "H", "I", "J", "K", "M"};
+    CHECK(book.slots == expected);
+    REQUIRE(book.hotbar.size() == player.hotbarLeafIds.size());
+    CHECK(book.hotbar[0] == kNoSkill);
+    REQUIRE(book.hotbar[7] != kNoSkill);
+    const auto index = static_cast<size_t>(book.hotbar[7]);
+    CHECK(book.slots[index] == "K");
+    // 同一条目换栏位后技能链不变：与默认装配下第 1 栏（B）的首段技能相同。
+    World reference;
+    const Entity defaultHero = bootWithLoadout(
+        reference, [] {
+            PlayerSetup base = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+            base.level       = 1;
+            base.camp        = 2;
+            return base;
+        }());
+    const auto& defaultBook = reference.ecs().get<SkillBookComponent>(defaultHero);
+    REQUIRE(defaultBook.hotbar[0] != kNoSkill);
+    const auto defaultSlot = defaultBook.slots[static_cast<size_t>(defaultBook.hotbar[0])];
+    const int32_t moved1   = book.find("K", 1);
+    const int32_t default1 = defaultBook.find(defaultSlot, 1);
+    REQUIRE(moved1 != kNoSkill);
+    REQUIRE(default1 != kNoSkill);
+    CHECK(book.skills[static_cast<size_t>(moved1)].configId ==
+          defaultBook.skills[static_cast<size_t>(default1)].configId);
+}
+
+TEST_CASE("skill book with an empty hotbar keeps only basic actions")
+{
+    loadAssets();
+    PlayerSetup player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+    player.level       = 1;
+    player.camp        = 2;
+    std::fill(player.hotbarLeafIds.begin(), player.hotbarLeafIds.end(), 0);
+    REQUIRE(validateName(player) == "Ok");
+
+    World world;
+    const Entity hero = bootWithLoadout(world, player);
+    const auto& book  = world.ecs().get<SkillBookComponent>(hero);
+    const std::vector<std::string> expected = {"A", "Y", "F", "E"};
+    CHECK(book.slots == expected);
+    for (const int32_t index : book.hotbar)
+        CHECK(index == kNoSkill);
+}

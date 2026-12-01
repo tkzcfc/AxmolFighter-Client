@@ -113,7 +113,7 @@ Source/mugen/
     ├── view/                  只读查询：WorldView（可视实体）、HudView（HUD 数据）
     ├── net/                   LockstepAuthority、NetCodec、NetBattleSync（切片 6 迁入）
     ├── rollback/              RollbackSession（切片 6 迁入）
-    ├── replay/                .mgrp v5、场景脚本读取
+    ├── replay/                .mgrp v7、场景脚本读取
     └── debug/                 EffectSummaryWriter（附录 A）、TraceRecorder（不入快照）
 ```
 
@@ -802,7 +802,7 @@ BuffDef
 | `aiGate` | `skillAiId` | SkillAi 闸门配置 |
 | 丢弃 | `upActionIds`、`skillType`、`pressTime` | 数据中 `skillType` 全为 0，抬起释放不实现 |
 
-槽位与技能簿：`SkillBookComponent` 由出生装配（玩家技能配置、怪物 AI 技能组、`skill_change_system` 展开）构建，槽位名沿用旧实现（A 普攻、B/C/D、F 闪避、G/H 招式、I/J/K 奥义、L 挣脱、Y 冲刺、`n+` 搓招、`X+` 曝气版；搓招失败回退 A），移植自旧实现 `SkillLoadout`/`SkillLoad`。`SkillRuntime` 增加 `link`（同槽链序号，1 起）与 `mode`（同链模式号）；`B_2` 表示 B 槽第 2 模式，JOYB/JOYC/JOYD 分别映射到 `B_2`/`C_2`/`D_2`。offlineKit 按职业展开：普通职业 kOrdered 10 槽（Attack/Sprint/Dodge/Crazy/A/B/C/EA/EB/SUA），溢出叶子依次填入 J/K/L/P 槽，`leafBuffId` 追加到溢出；`leafRubId` 有 rock 用 `n+`（SA/SB/SC），否则落到被动 M/N/O（SAP/SBP/SCP）。
+槽位与技能簿：`SkillBookComponent` 由出生装配（玩家技能配置、怪物 AI 技能组、`skill_change_system` 展开）构建，槽位名沿用旧实现（A 普攻、B/C/D、F 闪避、G/H 招式、I/J/K 奥义、L 挣脱、Y 冲刺、`n+` 搓招、`X+` 曝气版；搓招失败回退 A），移植自旧实现 `SkillLoadout`/`SkillLoad`。`SkillRuntime` 增加 `link`（同槽链序号，1 起）与 `mode`（同链模式号）；`B_2` 表示 B 槽第 2 模式，JOYB/JOYC/JOYD 分别映射到 `B_2`/`C_2`/`D_2`。职业角色的技能簿由玩家装配构建（`skill::rules::buildSkillBook(World&, Entity, const PlayerSetup&)`，装配先经 `loadout::validate`）：`loadoutEntries` 依次给出职业链已学会的固定动作条目（`basicAction`）、装配栏条目（`hotbar_slot` 顺序）与已学会的搓招条目；`SkillRules.cpp` 的过渡映射把它们换算成旧槽位名（固定动作 → A/Y/F/E，栏位 → B/C/D/G/H/I/J/K/L/M/N/O，搓招 → `1+`/`2+`/`3+`），第 6 阶段按键模型改造时删除。被动条目不进技能簿，出生时接入其 `passiveBuffIds`。
 
 `SkillRequestSystem`（4.1）每个按键意图的处理顺序（移植自旧实现 `SkillInput`/`SkillCastComponent`，对应参照文档“施法通路”）：
 
@@ -1045,12 +1045,12 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 | 项 | 规则 |
 |---|---|
-| 快照内容 | `World::serialize` v4：版本号 + `WorldSetup` + 初始化标志 + `ECSManager::serialize()`（实体、按登记顺序的组件池、单例） |
+| 快照内容 | `World::serialize`：版本号（`kWorldSnapshotVersion`）+ `WorldSetup` + 初始化标志 + `ECSManager::serialize()`（实体、按登记顺序的组件池、单例） |
 | 不入快照 | `DrawPolicy`、外部追踪输出、进程级只读缓存（Config、avatar 资源）、规则库的临时寄存器 |
 | 队列 | 进入快照但帧边界为空（§4.5）；`PresentationEvents` 含上一帧事件，与旧实现一致 |
 | 哈希 | xxh64（快照字节），客户端与战斗服每 30 帧对账（沿用） |
 | 克隆 | `World` 可拷贝；`RollbackSession` 环形保存每帧快照（沿用旧接口） |
-| 版本 | 新 sim 快照版本 `kWorldSnapshotVersion`：2 → 3（新增 `SummonComponent`/`TransformLinkComponent` 与技能链/模式字段）→ 4（新增 `AiBrainComponent`/`ObstacleStateComponent`/`GoodsStateComponent`/`PortalStateComponent`/`DropTableComponent` 与 `IdentityComponent::aiDifficulty`、`HitStateComponent::hitType/enterPending`、`DisplacementComponent::noFloorBounce`）；`.mgrp` 升到 v5（头部仍是 `WorldSetup`，帧输入格式不变） |
+| 版本 | 新 sim 快照版本 `kWorldSnapshotVersion`：2 → 3（新增 `SummonComponent`/`TransformLinkComponent` 与技能链/模式字段）→ 4（新增 `AiBrainComponent`/`ObstacleStateComponent`/`GoodsStateComponent`/`PortalStateComponent`/`DropTableComponent` 与 `IdentityComponent::aiDifficulty`、`HitStateComponent::hitType/enterPending`、`DisplacementComponent::noFloorBounce`）；`.mgrp` 升到 v5（头部仍是 `WorldSetup`，帧输入格式不变）；此后随字段演进，第 5 阶段（`PlayerSetup` 增加 `professionId`/`hotbarLeafIds`、`SkillBookComponent::hotbar`）后快照为 13、`.mgrp` 为 v7 |
 
 ### 8.2 确定性检查表（在 `mugen/AGENTS.md` 禁令之上）
 
@@ -1149,7 +1149,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | S3 技能与时间轴完整 ✅ | 首批英雄全部槽位（B/C/D、冲刺、闪避 F、挣脱 L、曝气、搓招、奥义）；取消窗口（普通/至尊）、sorder、次数/链/模式、消耗；特效全部寿命语义；召唤；攻击变身 | **已完成**：`class1_swordman`/`class2_ranger`/`class4_mage`/`copy_room_class1` 及全部 buff 场景 min/max 比对通过（34 场景 ×2 = 68 摘要全 PASS）；召唤/变身有专门单测（`SummonTest`/`TransformTest`，另有 `SkillCancelTest`/`SkillLineCTest`/`ClipControlTest`/`FollowTest`/`TimelineFloorEndClipTest`）。有意未做：技能组/变化、摇杆方向列、变身 motionFile 外观；首批 no-op：晶体、神器、可控特效 |
 | S4 AI 与 PVE 关卡 ✅ | AiSystem；怪物；一个 PVE 关卡完整流程（房间状态、波次、障碍、物品、传送门、死亡、掉落、KO 慢放、复活） | **已完成**：`mugen_sim_tests` 236 通过、`mugen_tests` 375 通过；`compare-scenario --all` 72 个中 70 PASS（`copy_room_class1` min/max 两项为已知设计差异，见 `known_deviations.txt`）；`mugen_sim_cli run-ai-room 2010101 --frames 3000` 判 victory；`check_rules.ps1` 退出 0。遗留：角色挂起未实现（开场/警告/等复活；RoomDirectorSystem 在 Enter 态把玩家切回 stand 的临时处理待挂起实现后移除）；障碍死亡未走 deathDisplacement；defense_wave 只验收第 1 波；死亡/复活/失败由新 sim 单测覆盖（legacy 无法导出）；2071601 开 AI 因 1 级英雄打不过高级怪判负属预期 |
 | S4.5 战斗行为补漏 ✅ | 1. 怪物死亡尸体落地销毁修复：`RoleFsmSystem::enterDeath` 检查位移配置存在性，缺失时置 `displacementId = -1` 避免无限等待落地；`updateDeath` 增加贴地且竖直速度 `<= 0` 的落地兜底并推进 `stateMs`；`DeathSystem` 对非英雄角色统一等待 `animationEnd && (displacementEnd 或 displacementId <= 0) && stateMs > kRoleDeathTime` 后入队 `Despawn`，补齐 3 条回归单测。<br>2. 命中反馈补漏（`CombatRules::settleHitFeedback`）：连击计数与评价等级（`ComboMeterComponent` + `BuffStat::ComboExpScale` 累加、超时清零、评价阶段衰减、`maxCount`/`maxGrade`）、受击/命中 EP 回复、AI 仇恨 `addThreat` 全部补齐。 | **已完成**：`HitStateTest` 新增 3 条怪物死亡落地销毁单测、`ComboMeterTest` 覆盖连击累加/超时/衰减/最高值/EP/仇恨，全部通过 |
-| S5 渲染接入 ✅ | `sim/present/`（`PresentationEvent.h` 全量载荷、`PresentationSystem` 消费事实事件生成表现事件）；`sim/view/`（`WorldView`、`HudView` 含 `BattleRoomView`/`offlineKitRows`、`DebugView`）；`sim/input/ControlManagerCore`（含搓招越界防护）；`sim/replay/Replay`（`.mgrp` v5）；客户端 `CMakeLists.txt` 增加 `option(MG_NEW_SIM ... OFF)` 互斥链接 `sim/` 或 `sim_legacy/`；`mugen/render/battle/*`、`LocalBattleMode`（含结算面板 `BattleResultPanel`）、`BattleHudPanel`、`BattleDebugPanel`、`TownScreen`/`TownSync`、`SkillLocalState`、`RoleEffectHelper`、`VirtualJoystick`、`GameScreen` 全部接入 `MG_NEW_SIM` 分支并严守 P-7 依赖边界 | **已完成**：`MG_NEW_SIM=ON` 与 `MG_NEW_SIM=OFF` 客户端构建均通过；`PresentationTest` 与 `ViewAndTownTest` 覆盖表现事件、只读视图、Town 木偶同步与 `.mgrp` v5 往返；`check_rules.ps1`（含 P-7 边界与系统隔离检查）退出 0 |
+| S5 渲染接入 ✅ | `sim/present/`（`PresentationEvent.h` 全量载荷、`PresentationSystem` 消费事实事件生成表现事件）；`sim/view/`（`WorldView`、`HudView` 含 `BattleRoomView`/`offlineKitRows`（第 5 阶段改为 `hotbarRows`/`basicActionRows`）、`DebugView`）；`sim/input/ControlManagerCore`（含搓招越界防护）；`sim/replay/Replay`（`.mgrp` v5）；客户端 `CMakeLists.txt` 增加 `option(MG_NEW_SIM ... OFF)` 互斥链接 `sim/` 或 `sim_legacy/`；`mugen/render/battle/*`、`LocalBattleMode`（含结算面板 `BattleResultPanel`）、`BattleHudPanel`、`BattleDebugPanel`、`TownScreen`/`TownSync`、`SkillLocalState`、`RoleEffectHelper`、`VirtualJoystick`、`GameScreen` 全部接入 `MG_NEW_SIM` 分支并严守 P-7 依赖边界 | **已完成**：`MG_NEW_SIM=ON` 与 `MG_NEW_SIM=OFF` 客户端构建均通过；`PresentationTest` 与 `ViewAndTownTest` 覆盖表现事件、只读视图、Town 木偶同步与 `.mgrp` v5 往返；`check_rules.ps1`（含 P-7 边界与系统隔离检查）退出 0 |
 | S6 网络与回滚 ✅ | `RollbackSession`、`LockstepAuthority`、`NetCodec`、`NetBattleSync` 迁入新 `sim/{rollback,net}`；同时补齐新 `sim/` 的 PVP 决斗语义（左右阵营出生位、KO 慢放与超时判胜负、PVP 血量倍率与伤害倍率、禁用奥义键、连击受击保护 `hitProtect` 与浮空保护 Buff） | **已完成**：`LockstepLoopbackTest`（含 PVP 超时判胜负）、`NetBattleSyncTest`、`RollbackTest` 在 `mugen_sim_tests`（294 用例全绿）全部通过；回滚重推结果与直跑逐帧哈希完全一致 |
 | S7 战斗服切换 ✅ | 战斗服（`AxmolFighter-Server/battle`）链接 `mugen::sim`；客户端 `CMakeLists.txt` 默认开启 `MG_NEW_SIM=ON` 并将 `NetBattleMode` 同步切到 `mugen::sim`（严守 P-7 视图边界） | **已完成**：`battle_tests`（`battle_room_test` + `net_duel_sync_test` 全时延/抖动/尖峰/重连场景）全部通过且 30 帧哈希对账零不一致；客户端 `MG_NEW_SIM=ON` Release 构建通过，`check_rules.ps1` 退出 0 |
 | S8 删除旧实现 ✅ | 打 tag `legacy-sim`；一次提交删除 `sim_legacy/`、旧测试、导出工具、`core/ecs/System.h`；旧战斗表结构迁入转换器 | **已完成**：在 AxmolFighter-Client 打轻量 tag legacy-sim；删除 sim_legacy/、core/bt/、core/ecs/System.h、旧测试与 legacy_cli，纯 core/conf/avatar 用例迁入 sim_tests（共 350 用例全绿），移除 MG_NEW_SIM 宏分支；12 张源战斗表迁入 AxmolFighter-Tools/config_converter/source/（MG_SOURCE_TABLES），SkillDef/RoleDef/EffectDef 补齐表现层字段，config.bin 仅含共享表与 conf::battle 派生表；客户端、战斗服、config_converter、无头测试与 check_rules.ps1 全部通过 |

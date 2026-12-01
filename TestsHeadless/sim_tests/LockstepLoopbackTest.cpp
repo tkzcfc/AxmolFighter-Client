@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -88,9 +89,8 @@ WorldSetup duelSetup(int playerCount, uint64_t seed)
     setup.mapKey = room->mapKey;
     for (int slot = 0; slot < playerCount; ++slot)
     {
-        PlayerSetup player;
+        PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
         player.slot   = static_cast<uint32_t>(slot);
-        player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
         player.level  = 1;
         player.camp   = slot == 0 ? 2 : 8;
         player.isAi   = false;
@@ -196,6 +196,9 @@ TEST_CASE("Net codec round-trips setup, input and frame")
     CHECK(decoded.players[0].slot == 0);
     CHECK(decoded.players[0].roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(decoded.players[1].camp == 8);
+    CHECK(decoded.players[0].professionId == setup.players[0].professionId);
+    CHECK(decoded.players[0].hotbarLeafIds == setup.players[0].hotbarLeafIds);
+    CHECK_FALSE(decoded.players[0].hotbarLeafIds.empty());
     CHECK(decoded.pvp);
     CHECK(encodeWorldSetup(decoded) == set);
 

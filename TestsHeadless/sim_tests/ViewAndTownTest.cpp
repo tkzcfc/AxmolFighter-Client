@@ -104,13 +104,18 @@ TEST_CASE("ControlManager rapid key toggles after combo stay in range")
     CHECK(commands.back().controlEvent != ControlEvent::CTR_NONE);
 }
 
-TEST_CASE("Replay v5 save and load roundtrip")
+TEST_CASE("Replay save and load roundtrip")
 {
     Replay replay;
     replay.configSchemaHash = 42;
     replay.setup.seed       = 7;
     replay.setup.mode       = WorldMode::Town;
     replay.setup.mapKey     = "city_newcity_xueyuan";
+    PlayerSetup player;
+    player.roleId        = 101;
+    player.professionId  = static_cast<conf::ProfessionId>(1);
+    player.hotbarLeafIds = {10050, 0, 10070};
+    replay.setup.players.push_back(player);
     FrameInput frame;
     frame.frame = 1;
     frame.players.push_back({0, {{ControlEvent::CTR_WALK, ControlQuadrant::UpRight, 90000, 2}}});
@@ -131,8 +136,11 @@ TEST_CASE("Replay v5 save and load roundtrip")
     CHECK(decoded.setup.mode == WorldMode::Town);
     CHECK(decoded.frames.size() == 1);
     CHECK(decoded.finalWorldHash == 99);
+    REQUIRE(decoded.setup.players.size() == 1);
+    CHECK(decoded.setup.players.front().professionId == player.professionId);
+    CHECK(decoded.setup.players.front().hotbarLeafIds == player.hotbarLeafIds);
 
-    const auto path = std::filesystem::temp_directory_path() / "axmol_replay_v5_test.mgrp";
+    const auto path = std::filesystem::temp_directory_path() / "axmol_replay_test.mgrp";
     REQUIRE(replay.save(path.string(), error));
     Replay loaded;
     REQUIRE(loaded.load(path.string(), 42, error));
@@ -210,23 +218,6 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
 TEST_CASE("HudView kit cooldown buffs and battle room combo")
 {
     loadAssets();
-    const auto rows = offlineKitRows(CharacterClass::kSwordman);
-    REQUIRE_FALSE(rows.empty());
-    bool foundAttack = false;
-    for (const auto& row : rows)
-    {
-        if (row.slot == EnumSkillSlot::Attack)
-        {
-            foundAttack = true;
-            CHECK(row.slotName == "Attack");
-            CHECK(row.poolSlot == "A");
-            CHECK(row.hasControlKey);
-            CHECK(row.skillId > 0);
-        }
-    }
-    CHECK(foundAttack);
-    CHECK_FALSE(offlineKit(CharacterClass::kSwordman).empty());
-
     World world;
     WorldSetup setup;
     setup.seed = 2;
@@ -235,6 +226,19 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     const Entity player =
         spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {}, 1, 0);
     REQUIRE(world.ecs().alive(player));
+
+    const auto basic = basicActionRows(world, player);
+    REQUIRE(basic.size() == 4);
+    CHECK(basic.front().action == conf::EnumBasicAction::Attack);
+    CHECK(basic.front().poolSlot == "A");
+    CHECK(basic.front().skillId > 0);
+    const auto hotbar = hotbarRows(world, player);
+    REQUIRE(hotbar.size() == 12);
+    CHECK(hotbar.front().page == 1);
+    CHECK(hotbar.front().poolSlot == "B");
+    CHECK(hotbar.front().skillId > 0);
+    CHECK(hotbar[7].leafId == 0);
+    CHECK(hotbar[7].poolSlot.empty());
 
     const auto hud = readPlayerHud(world, player);
     CHECK(hud.valid);

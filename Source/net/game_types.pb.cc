@@ -325,7 +325,8 @@ struct SceneInfoDefaultTypeInternal {
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 SceneInfoDefaultTypeInternal _SceneInfo_default_instance_;
 PROTOBUF_CONSTEXPR BattlePlayerSpec::BattlePlayerSpec(
     ::_pbi::ConstantInitialized): _impl_{
-    /*decltype(_impl_.name_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+    /*decltype(_impl_.hotbar_)*/{}
+  , /*decltype(_impl_.name_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
   , /*decltype(_impl_.appearance_)*/nullptr
   , /*decltype(_impl_.player_id_)*/int64_t{0}
   , /*decltype(_impl_.character_id_)*/int64_t{0}
@@ -334,6 +335,7 @@ PROTOBUF_CONSTEXPR BattlePlayerSpec::BattlePlayerSpec(
   , /*decltype(_impl_.slot_)*/0
   , /*decltype(_impl_.camp_)*/0
   , /*decltype(_impl_.level_)*/0
+  , /*decltype(_impl_.profession_id_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct BattlePlayerSpecDefaultTypeInternal {
   PROTOBUF_CONSTEXPR BattlePlayerSpecDefaultTypeInternal()
@@ -5731,7 +5733,8 @@ BattlePlayerSpec::BattlePlayerSpec(const BattlePlayerSpec& from)
   : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
   BattlePlayerSpec* const _this = this; (void)_this;
   new (&_impl_) Impl_{
-      decltype(_impl_.name_){}
+      decltype(_impl_.hotbar_){from._impl_.hotbar_}
+    , decltype(_impl_.name_){}
     , decltype(_impl_.appearance_){nullptr}
     , decltype(_impl_.player_id_){}
     , decltype(_impl_.character_id_){}
@@ -5740,6 +5743,7 @@ BattlePlayerSpec::BattlePlayerSpec(const BattlePlayerSpec& from)
     , decltype(_impl_.slot_){}
     , decltype(_impl_.camp_){}
     , decltype(_impl_.level_){}
+    , decltype(_impl_.profession_id_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
@@ -5755,8 +5759,8 @@ BattlePlayerSpec::BattlePlayerSpec(const BattlePlayerSpec& from)
     _this->_impl_.appearance_ = new ::PB::Types::TownAppearance(*from._impl_.appearance_);
   }
   ::memcpy(&_impl_.player_id_, &from._impl_.player_id_,
-    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.level_) -
-    reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.level_));
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.profession_id_) -
+    reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.profession_id_));
   // @@protoc_insertion_point(copy_constructor:PB.Types.BattlePlayerSpec)
 }
 
@@ -5765,7 +5769,8 @@ inline void BattlePlayerSpec::SharedCtor(
   (void)arena;
   (void)is_message_owned;
   new (&_impl_) Impl_{
-      decltype(_impl_.name_){}
+      decltype(_impl_.hotbar_){arena}
+    , decltype(_impl_.name_){}
     , decltype(_impl_.appearance_){nullptr}
     , decltype(_impl_.player_id_){int64_t{0}}
     , decltype(_impl_.character_id_){int64_t{0}}
@@ -5774,6 +5779,7 @@ inline void BattlePlayerSpec::SharedCtor(
     , decltype(_impl_.slot_){0}
     , decltype(_impl_.camp_){0}
     , decltype(_impl_.level_){0}
+    , decltype(_impl_.profession_id_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
   _impl_.name_.InitDefault();
@@ -5793,6 +5799,7 @@ BattlePlayerSpec::~BattlePlayerSpec() {
 
 inline void BattlePlayerSpec::SharedDtor() {
   GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.hotbar_.~RepeatedPtrField();
   _impl_.name_.Destroy();
   if (this != internal_default_instance()) delete _impl_.appearance_;
 }
@@ -5807,14 +5814,15 @@ void BattlePlayerSpec::Clear() {
   // Prevent compiler warnings about cached_has_bits being unused
   (void) cached_has_bits;
 
+  _impl_.hotbar_.Clear();
   _impl_.name_.ClearToEmpty();
   if (GetArenaForAllocation() == nullptr && _impl_.appearance_ != nullptr) {
     delete _impl_.appearance_;
   }
   _impl_.appearance_ = nullptr;
   ::memset(&_impl_.player_id_, 0, static_cast<size_t>(
-      reinterpret_cast<char*>(&_impl_.level_) -
-      reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.level_));
+      reinterpret_cast<char*>(&_impl_.profession_id_) -
+      reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.profession_id_));
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -5895,6 +5903,27 @@ const char* BattlePlayerSpec::_InternalParse(const char* ptr, ::_pbi::ParseConte
         if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 74)) {
           ptr = ctx->ParseMessage(_internal_mutable_appearance(), ptr);
           CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 profession_id = 10;
+      case 10:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 80)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated .PB.Types.SkillSlotInfo hotbar = 11;
+      case 11:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 90)) {
+          ptr -= 1;
+          do {
+            ptr += 1;
+            ptr = ctx->ParseMessage(_internal_add_hotbar(), ptr);
+            CHK_(ptr);
+            if (!ctx->DataAvailable(ptr)) break;
+          } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<90>(ptr));
         } else
           goto handle_unusual;
         continue;
@@ -5986,6 +6015,20 @@ uint8_t* BattlePlayerSpec::_InternalSerialize(
         _Internal::appearance(this).GetCachedSize(), target, stream);
   }
 
+  // int32 profession_id = 10;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(10, this->_internal_profession_id(), target);
+  }
+
+  // repeated .PB.Types.SkillSlotInfo hotbar = 11;
+  for (unsigned i = 0,
+      n = static_cast<unsigned>(this->_internal_hotbar_size()); i < n; i++) {
+    const auto& repfield = this->_internal_hotbar(i);
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+        InternalWriteMessage(11, repfield, repfield.GetCachedSize(), target, stream);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -6001,6 +6044,13 @@ size_t BattlePlayerSpec::ByteSizeLong() const {
   uint32_t cached_has_bits = 0;
   // Prevent compiler warnings about cached_has_bits being unused
   (void) cached_has_bits;
+
+  // repeated .PB.Types.SkillSlotInfo hotbar = 11;
+  total_size += 1UL * this->_internal_hotbar_size();
+  for (const auto& msg : this->_impl_.hotbar_) {
+    total_size +=
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(msg);
+  }
 
   // string name = 4;
   if (!this->_internal_name().empty()) {
@@ -6051,6 +6101,11 @@ size_t BattlePlayerSpec::ByteSizeLong() const {
     total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_level());
   }
 
+  // int32 profession_id = 10;
+  if (this->_internal_profession_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_profession_id());
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
   }
@@ -6072,6 +6127,7 @@ void BattlePlayerSpec::MergeFrom(const BattlePlayerSpec& from) {
   uint32_t cached_has_bits = 0;
   (void) cached_has_bits;
 
+  _this->_impl_.hotbar_.MergeFrom(from._impl_.hotbar_);
   if (!from._internal_name().empty()) {
     _this->_internal_set_name(from._internal_name());
   }
@@ -6100,6 +6156,9 @@ void BattlePlayerSpec::MergeFrom(const BattlePlayerSpec& from) {
   if (from._internal_level() != 0) {
     _this->_internal_set_level(from._internal_level());
   }
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
   _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
 }
 
@@ -6119,13 +6178,14 @@ void BattlePlayerSpec::InternalSwap(BattlePlayerSpec* other) {
   auto* lhs_arena = GetArenaForAllocation();
   auto* rhs_arena = other->GetArenaForAllocation();
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  _impl_.hotbar_.InternalSwap(&other->_impl_.hotbar_);
   ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
       &_impl_.name_, lhs_arena,
       &other->_impl_.name_, rhs_arena
   );
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(BattlePlayerSpec, _impl_.level_)
-      + sizeof(BattlePlayerSpec::_impl_.level_)
+      PROTOBUF_FIELD_OFFSET(BattlePlayerSpec, _impl_.profession_id_)
+      + sizeof(BattlePlayerSpec::_impl_.profession_id_)
       - PROTOBUF_FIELD_OFFSET(BattlePlayerSpec, _impl_.appearance_)>(
           reinterpret_cast<char*>(&_impl_.appearance_),
           reinterpret_cast<char*>(&other->_impl_.appearance_));
