@@ -32,8 +32,7 @@ void runSkillRequest(World& world)
             if (intent.presetSkillIndex >= 0)
                 skill::rules::commitPreparedCast(world, entity, intent.presetSkillIndex);
             for (const auto& button : intent.buttons)
-                if (button.pressType == 1)  // 只处理按下（B2 无抬起释放技能）
-                    skill::rules::dealButton(world, entity, button.event, intent.autoCast);
+                skill::rules::resolveKeyPress(world, entity, button.key, intent.autoCast);
         });
 }
 }  // namespace mugen::sim

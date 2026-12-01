@@ -157,13 +157,10 @@ void TownScreen::onUpdate(float delta)
         m_townSync->tick(LOGIC_DT);
         mugen::sim::FrameInput input;
         input.frame = mugen::sim::view::worldFrame(m_world) + 1;
-        std::vector<mugen::sim::PlayerCommand> commands;
         // 进入场景前不把本地控制输入喂进模拟：避免在服务器尚未就绪时移动，
-        // 使首帧上报被服务器按出生点钳制。
-        if (m_enteredScene)
-            m_control.advance(commands);
-        if (!commands.empty())
-            input.players.push_back({0, std::move(commands)});
+        // 使首帧上报被服务器按出生点钳制。状态没变且无边沿时不发输入。
+        if (m_enteredScene && m_sampler.hasChange())
+            input.players.push_back(m_sampler.sample(0));
         input.puppetUpdates = m_townSync->takePuppetUpdates();
         m_world.tick(input);
         m_accumulator -= LOGIC_DT;
@@ -613,12 +610,7 @@ bool TownScreen::initInput()
         AXLOGE("TownScreen: running scene is null");
         return false;
     }
-    using Key = ax::EventKeyboard::KeyCode;
-    using ControlKey = mugen::sim::ControlKey;
-    m_slotMap[Key::KEY_LEFT_ARROW]    = static_cast<uint32_t>(ControlKey::Left);
-    m_slotMap[Key::KEY_RIGHT_ARROW]   = static_cast<uint32_t>(ControlKey::Right);
-    m_slotMap[Key::KEY_UP_ARROW]      = static_cast<uint32_t>(ControlKey::Up);
-    m_slotMap[Key::KEY_DOWN_ARROW]    = static_cast<uint32_t>(ControlKey::Down);
+    m_keyBindings                     = KeyBindings::defaults();
     m_keyboardListener                = ax::EventListenerKeyboard::create();
     m_keyboardListener->onKeyPressed  = AX_CALLBACK_2(TownScreen::onKeyPressed, this);
     m_keyboardListener->onKeyReleased = AX_CALLBACK_2(TownScreen::onKeyReleased, this);
@@ -639,20 +631,18 @@ void TownScreen::onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event*)
 
 void TownScreen::setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed)
 {
-    const auto it = m_slotMap.find(code);
-    if (it == m_slotMap.end())
+    // 城镇只用方向，其余逻辑键忽略。
+    const auto bound = m_keyBindings.find(code);
+    if (!bound || !bound->isDirection)
         return;
-    const auto key = static_cast<mugen::sim::ControlKey>(it->second);
-    const auto idx = static_cast<size_t>(key);
-    if (idx < m_keyboardHeld.size())
-        m_keyboardHeld[idx] = pressed;
-    refreshControlKey(key);
+    m_keyboardHeld[static_cast<size_t>(bound->direction)] = pressed;
+    refreshDirectionKey(bound->direction);
 }
 
 void TownScreen::bindJoystick()
 {
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
-    if (!m_joystick.bind(joystick, [this](mugen::sim::ControlKey key, bool /*pressed*/) { refreshControlKey(key); }))
+    if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool /*pressed*/) { refreshDirectionKey(key); }))
     {
         static bool s_warnedMissingJoystick = false;
         if (!s_warnedMissingJoystick)
@@ -663,11 +653,10 @@ void TownScreen::bindJoystick()
     }
 }
 
-void TownScreen::refreshControlKey(mugen::sim::ControlKey key)
+void TownScreen::refreshDirectionKey(mugen::sim::DirectionKey key)
 {
-    const auto idx          = static_cast<size_t>(key);
-    const bool keyboardHeld = idx < m_keyboardHeld.size() && m_keyboardHeld[idx];
-    m_control.setKey(key, keyboardHeld || m_joystick.isDirectionPressed(key));
+    const bool keyboardHeld = m_keyboardHeld[static_cast<size_t>(key)];
+    m_sampler.setDirectionKey(key, keyboardHeld || m_joystick.isDirectionPressed(key));
 }
 
 bool TownScreen::portalContains(const TownPortal& portal) const

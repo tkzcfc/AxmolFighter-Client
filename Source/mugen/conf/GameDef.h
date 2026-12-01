@@ -137,52 +137,6 @@ enum class BFEvent : int32_t
     OnceUpdate            = 102, // 流程节点首次更新时触发。
 };
 
-// 玩家或系统发出的控制事件。
-enum class ControlEvent : uint8_t
-{
-    CTR_NONE   = 0,   // 没有控制输入。
-    CTR_IDLE   = 1,   // 请求待机。
-    CTR_WALK   = 2,   // 请求行走。
-    CTR_RUN    = 3,   // 请求奔跑。
-    CTR_REVIVE = 4,   // 请求复活。
-    CTR_DEATH  = 5,   // 请求死亡。
-    CTR_GOD_1  = 6,   // 配置保留值，sim 未使用。
-    CTR_GOD_2  = 7,   // 配置保留值，sim 未使用。
-    CTR_ADD    = 50,  // 请求添加实体。
-    CTR_DELETE = 51,  // 请求删除实体。
-    CTR_ATKA   = 100, // 请求攻击 A。
-    CTR_ATKB   = 101, // 请求攻击 B。
-    CTR_ATKC   = 102, // 请求攻击 C。
-    CTR_ATKD   = 103, // 请求攻击 D。
-    CTR_ATKE   = 104, // 请求攻击 E。
-    CTR_ATKF   = 105, // 请求攻击 F。
-    CTR_ATKG   = 106, // 请求攻击 G。
-    CTR_ATKH   = 107, // 请求攻击 H。
-    CTR_ATKI   = 108, // 请求攻击 I。
-    CTR_ATKJ   = 109, // 请求攻击 J。
-    CTR_ATKK   = 110, // 请求攻击 K。
-    CTR_ATKL   = 111, // 请求攻击 L。
-    CTR_ATKM   = 112, // 请求攻击 M。
-    CTR_ATKN   = 113, // 请求攻击 N。
-    CTR_ATKO   = 114, // 请求攻击 O。
-    CTR_ATKQ   = 115, // 请求攻击 Q。
-    CTR_JOY1   = 150, // 请求摇杆技能 1。
-    CTR_JOY2   = 151, // 请求摇杆技能 2。
-    CTR_JOY3   = 152, // 请求摇杆技能 3。
-    CTR_JOY4   = 153, // 请求摇杆技能 4。
-    CTR_JOY5   = 154, // 请求摇杆技能 5。
-    CTR_JOY6   = 155, // 请求摇杆技能 6。
-    CTR_JOY7   = 156, // 请求摇杆技能 7。
-    CTR_JOY8   = 157, // 请求摇杆技能 8。
-    CTR_JOY9   = 158, // 请求摇杆技能 9。
-    CTR_JOY10  = 159, // 请求摇杆技能 10。
-    CTR_JOY11  = 160, // 请求摇杆技能 11。
-    CTR_JOY12  = 161, // 请求摇杆技能 12。
-    CTR_JOYB   = 200, // 请求摇杆技能 B。
-    CTR_JOYC   = 201, // 请求摇杆技能 C。
-    CTR_JOYD   = 202, // 请求摇杆技能 D。
-};
-
 // 技能在角色技能栏中的槽位。
 enum class EnumSkillSlot : int32_t
 {

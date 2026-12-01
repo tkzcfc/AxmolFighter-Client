@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mugen/sim/input/InputSampler.h"
+
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/sim/World.h"
 
@@ -28,7 +30,10 @@ public:
 
     virtual bool init()                                = 0;
     virtual void onUpdate(float delta)                 = 0;
-    virtual void setInput(uint32_t slot, bool pressed) = 0;
+    // 逻辑按键按下/松开（键盘与触屏按钮同一通路）。
+    virtual void setKey(mugen::sim::InputKey key, bool down) = 0;
+    // 方向键按下/松开（键盘方向键与虚拟摇杆同一通路）。
+    virtual void setDirectionKey(mugen::sim::DirectionKey key, bool down) = 0;
     virtual void onExit() {}
 
     // 本地玩家实体（HUD 状态读取与镜头跟随）。

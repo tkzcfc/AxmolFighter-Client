@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -57,18 +58,10 @@ World makeWorld()
     return world;
 }
 
-// 构造单条跑动命令输入。
-FrameInput runCommand(uint64_t frame, ControlEvent event, ControlQuadrant quadrant, int32_t angle = 0)
+// 构造只改方向的单玩家输入。
+FrameInput runCommand(uint64_t frame, InputDirection direction)
 {
-    FrameInput input;
-    input.frame = frame;
-    PlayerCommand command;
-    command.controlEvent = event;
-    command.quadrant     = quadrant;
-    command.angle        = angle;
-    command.pressType    = 1;
-    input.players.push_back({0, {command}});
-    return input;
+    return inputtest::frameWith(frame, inputtest::dirInput(0, direction));
 }
 
 // 按配置 id 查找角色实体。
@@ -82,18 +75,10 @@ Entity roleByConfig(World& world, int32_t configId)
     return found;
 }
 
-// 构造单条命令输入（可指定按下类型）。
-FrameInput cmdInput(uint64_t frame, ControlEvent event, ControlQuadrant quadrant, uint32_t pressType, int32_t angle = 0)
+// 构造点按一个键的单玩家输入。
+FrameInput cmdInput(uint64_t frame, InputKey key)
 {
-    FrameInput input;
-    input.frame = frame;
-    PlayerCommand command;
-    command.controlEvent = event;
-    command.quadrant     = quadrant;
-    command.angle        = angle;
-    command.pressType    = pressType;
-    input.players.push_back({0, {command}});
-    return input;
+    return inputtest::frameWith(frame, inputtest::tapInput(0, key));
 }
 
 // A 连招输入：向左跑入、停止、连续按 A 键驱动 920000-920040（与 class1_a_dummy 脚本一致）。
@@ -101,13 +86,10 @@ std::map<uint64_t, FrameInput> aComboInputs()
 {
     std::map<uint64_t, FrameInput> inputs;
     for (uint64_t f = 5; f <= 44; ++f)
-        inputs[f] = cmdInput(f, ControlEvent::CTR_RUN, ControlQuadrant::DownLeft, 1);
-    inputs[46] = cmdInput(46, ControlEvent::CTR_IDLE, ControlQuadrant::None, 0);
+        inputs[f] = runCommand(f, InputDirection::Left);
+    inputs[46] = runCommand(46, InputDirection::Neutral);
     for (uint64_t f = 50; f <= 118; f += 4)
-    {
-        inputs[f]     = cmdInput(f, ControlEvent::CTR_ATKA, ControlQuadrant::None, 1);
-        inputs[f + 1] = cmdInput(f + 1, ControlEvent::CTR_ATKA, ControlQuadrant::None, 2);
-    }
+        inputs[f] = cmdInput(f, InputKey::Attack);
     return inputs;
 }
 
@@ -160,13 +142,13 @@ TEST_CASE("sim locomotion runs right and returns to idle")
     const Fixed start = world.ecs().get<TransformComponent>(hero).position.x;
 
     for (uint64_t frame = 1; frame <= 10; ++frame)
-        world.tick(runCommand(frame, ControlEvent::CTR_RUN, ControlQuadrant::UpRight));
+        world.tick(runCommand(frame, InputDirection::Right));
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Run);
     CHECK(world.ecs().get<MotionStateComponent>(hero).motionName == "walk");
     const Fixed afterRun = world.ecs().get<TransformComponent>(hero).position.x;
     CHECK(afterRun > start);
 
-    world.tick(runCommand(world.frame() + 1, ControlEvent::CTR_IDLE, ControlQuadrant::None));
+    world.tick(runCommand(world.frame() + 1, InputDirection::Neutral));
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Idle);
     CHECK(world.ecs().get<MotionStateComponent>(hero).motionName == "stand");
 }
@@ -177,7 +159,7 @@ TEST_CASE("sim map clamp pins left boundary for room 2071501")
     const Entity hero = roleByConfig(world, 101);
     // 持续向左跑，直到撞上左边界（33.5 + 半径 20 = 53.5）。
     for (uint64_t frame = 1; frame <= 200; ++frame)
-        world.tick(runCommand(frame, ControlEvent::CTR_RUN, ControlQuadrant::DownLeft));
+        world.tick(runCommand(frame, InputDirection::Left));
     const Fixed x = world.ecs().get<TransformComponent>(hero).position.x;
     CHECK(x == "53.5"_fx);
 }
@@ -188,8 +170,9 @@ TEST_CASE("sim determinism: same input twice yields same hash")
     World b = makeWorld();
     for (uint64_t frame = 1; frame <= 40; ++frame)
     {
-        const auto input = runCommand(frame, frame % 10 == 0 ? ControlEvent::CTR_IDLE : ControlEvent::CTR_RUN,
-                                       ControlQuadrant::DownLeft, frame % 5 == 0 ? 45000 : 0);
+        const auto input = runCommand(frame, frame % 10 == 0  ? InputDirection::Neutral
+                                       : frame % 5 == 0 ? InputDirection::DownLeft
+                                                        : InputDirection::Left);
         a.tick(input);
         b.tick(input);
         CHECK(a.hash() == b.hash());
@@ -200,7 +183,7 @@ TEST_CASE("sim snapshot round trip mid-run stays equal")
 {
     World world = makeWorld();
     for (uint64_t frame = 1; frame <= 30; ++frame)
-        world.tick(runCommand(frame, ControlEvent::CTR_RUN, ControlQuadrant::DownLeft));
+        world.tick(runCommand(frame, InputDirection::Left));
     ByteBuffer buffer;
     world.serialize(buffer);
     buffer.resetPosition();
@@ -209,7 +192,7 @@ TEST_CASE("sim snapshot round trip mid-run stays equal")
     CHECK(restored.hash() == world.hash());
     for (uint64_t frame = 31; frame <= 50; ++frame)
     {
-        const auto input = runCommand(frame, ControlEvent::CTR_RUN, ControlQuadrant::DownLeft);
+        const auto input = runCommand(frame, InputDirection::Left);
         world.tick(input);
         restored.tick(input);
         CHECK(restored.hash() == world.hash());
@@ -386,8 +369,7 @@ namespace
 std::map<uint64_t, FrameInput> superArmorInputs()
 {
     std::map<uint64_t, FrameInput> inputs;
-    inputs[5] = cmdInput(5, ControlEvent::CTR_ATKC, ControlQuadrant::None, 1);
-    inputs[6] = cmdInput(6, ControlEvent::CTR_ATKC, ControlQuadrant::None, 2);
+    inputs[5] = cmdInput(5, InputKey::Hotbar2);
     return inputs;
 }
 }  // namespace
@@ -448,7 +430,7 @@ TEST_CASE("sim skill: cast rejected while in Hit")
     hit.animationEnd    = false;
     hit.displacementEnd = false;
     world.ecs().get<MotionStateComponent>(hero).completedThisFrame = false;
-    world.tick(cmdInput(world.frame() + 1, ControlEvent::CTR_ATKA, ControlQuadrant::None, 1));
+    world.tick(cmdInput(world.frame() + 1, InputKey::Attack));
     CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Hit);
 }

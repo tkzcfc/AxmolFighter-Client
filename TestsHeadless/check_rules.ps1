@@ -289,6 +289,11 @@ function Test-ForbiddenTokens {
             $line -match '\b(offlineKit|findProfessionTree|treeType|leafBuffId|leafRubId)\b') {
             Add-Violation $File.FullName $lineNo 'removed skill-tree entry (offlineKit|findProfessionTree|treeType|leafBuffId|leafRubId)'
         }
+        # 旧的事件码输入模型已删除：sim 只接收按键状态并自行解释，客户端只采样。
+        if ($full -match '/mugen/sim/|/Source/ui/' -and
+            $line -cmatch '\b(PlayerCommand|ControlEvent|ControlManagerCore|ControlKey)\b|\bCTR_[A-Z]|\bJOY[0-9A-Z]') {
+            Add-Violation $File.FullName $lineNo 'removed event-code input (PlayerCommand|ControlEvent|ControlManagerCore|ControlKey|CTR_|JOY)'
+        }
         if ($line -match 'MG_LOG_[DIWE]\(' -and $line -match '[\u4e00-\u9fff]') {
             Add-Violation $File.FullName $lineNo 'log macro argument contains Chinese'
         }

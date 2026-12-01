@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -53,22 +54,10 @@ std::vector<FrameScript> makeScript(uint64_t frames, int playerCount, uint64_t s
     {
         for (int slot = 0; slot < playerCount; ++slot)
         {
-            PlayerInput& input  = script[frame - 1][slot];
-            input.slot          = static_cast<uint32_t>(slot);
-            const uint32_t roll = rng() % 100;
-            PlayerCommand command;
-            if (roll < 20)
-                command.controlEvent = ControlEvent::CTR_ATKA;
-            else if (roll < 45)
-                command.controlEvent = ControlEvent::CTR_RUN;
-            else if (roll < 70)
-                command.controlEvent = ControlEvent::CTR_WALK;
-            else
-                command.controlEvent = ControlEvent::CTR_IDLE;
-            command.quadrant  = static_cast<ControlQuadrant>(1 + (rng() % 4));
-            command.angle     = (rng() % 2) == 0 ? 0 : 45000;
-            command.pressType = 1;
-            input.commands.push_back(command);
+            const PlayerInput& last = frame == 1 ? PlayerInput{} : script[frame - 2][slot];
+            PlayerInput& input      = script[frame - 1][slot];
+            input                   = inputtest::randomNextInput(rng, last);
+            input.slot              = static_cast<uint32_t>(slot);
         }
     }
     return script;
@@ -172,17 +161,8 @@ void driveClient(RollbackSession& session,
 
 bool sameInput(const PlayerInput& a, const PlayerInput& b)
 {
-    if (a.slot != b.slot || a.commands.size() != b.commands.size())
-        return false;
-    for (size_t i = 0; i < a.commands.size(); ++i)
-    {
-        const auto& ca = a.commands[i];
-        const auto& cb = b.commands[i];
-        if (ca.controlEvent != cb.controlEvent || ca.quadrant != cb.quadrant || ca.angle != cb.angle ||
-            ca.pressType != cb.pressType)
-            return false;
-    }
-    return true;
+    return a.slot == b.slot && a.direction == b.direction && a.held == b.held && a.pressed == b.pressed &&
+           a.released == b.released;
 }
 }  // namespace
 
@@ -203,18 +183,15 @@ TEST_CASE("Net codec round-trips setup, input and frame")
     CHECK(encodeWorldSetup(decoded) == set);
 
     PlayerInput in;
-    in.slot = 1;
-    PlayerCommand command;
-    command.controlEvent = ControlEvent::CTR_ATKA;
-    command.quadrant     = ControlQuadrant::UpRight;
-    command.angle        = 45000;
-    command.pressType    = 1;
-    in.commands.push_back(command);
+    in.slot      = 1;
+    in.direction = InputDirection::UpRight;
+    in.held      = InputKey::Hotbar3;
+    in.pressed   = InputKey::Attack | InputKey::Hotbar3;
+    in.released  = InputKey::Attack;
     const std::string pin = encodePlayerInput(in);
     PlayerInput pout;
     REQUIRE(decodePlayerInput(pin, pout));
-    CHECK(pout.commands.size() == 1);
-    CHECK(pout.commands[0].controlEvent == ControlEvent::CTR_ATKA);
+    CHECK(sameInput(pout, in));
     CHECK(encodePlayerInput(pout) == pin);
 
     FrameInput frame;
@@ -234,9 +211,7 @@ TEST_CASE("Lockstep authority rejects late, far and out-of-range inputs")
 {
     LockstepAuthority authority(duelSetup(2, kTestSeed));
 
-    PlayerInput in;
-    in.slot = 0;
-    in.commands.push_back({ControlEvent::CTR_ATKA, ControlQuadrant::None, 0, 1});
+    PlayerInput in = inputtest::tapInput(0, InputKey::Attack);
 
     CHECK(authority.submitInput(0, 1, in));                        // 合法下一帧
     CHECK(authority.submitInput(0, kMaxInputLead, in));            // 合法上界

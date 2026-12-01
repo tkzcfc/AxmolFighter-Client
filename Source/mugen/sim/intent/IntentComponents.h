@@ -1,20 +1,62 @@
 #pragma once
-#include "mugen/sim/input/PlayerCommand.h"
+#include "mugen/sim/input/InputTypes.h"
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/FixedVec3.h"
+#include <array>
 #include <vector>
 
 namespace mugen::sim
 {
-// 玩家控制组件：未消费命令按输入顺序保存，解冻首帧按原顺序消费（R9）。
+// 由按键状态生成、等待 PlayerIntentSystem 消费的一条请求：key 为 None 时是方向变化，否则是一次按键请求。
+struct InputRequest
+{
+    // 方向变化后的方向（key 为 None 时有效）。
+    InputDirection direction = InputDirection::Neutral;
+    // 请求的键；None 表示这是方向请求。
+    InputKey key = InputKey::None;
+    MG_REFLECT(InputRequest, direction, key)
+};
+// 玩家控制组件：未消费请求按产生顺序保存，暂停期间保留、解冻首帧按原顺序消费（R9）。
 struct PlayerControlComponent
 {
     // 玩家槽位。
     uint32_t slot = 0;
-    // 未消费的命令队列。
-    std::vector<PlayerCommand> commands;
-    MG_REFLECT(PlayerControlComponent, slot, commands)
+    // 未消费的请求队列。
+    std::vector<InputRequest> pending;
+    MG_REFLECT(PlayerControlComponent, slot, pending)
+};
+// 输入历史容量（环形缓冲条目数）。
+inline constexpr uint32_t kInputHistoryCapacity = 32;
+// 输入历史条目：方向变化（key 为 None）或按键按下，附带当帧朝向，供指令识别按首步朝向换算相对方向。
+struct InputHistoryEntry
+{
+    // 发生的逻辑帧。
+    uint64_t frame = 0;
+    // 方向变化后的绝对方向（key 为 None 时有效）。
+    InputDirection direction = InputDirection::Neutral;
+    // 按下的键；None 表示方向变化条目。
+    InputKey key = InputKey::None;
+    // 当帧朝向（-1 或 1）。
+    int32_t facing = 1;
+    MG_REFLECT(InputHistoryEntry, frame, direction, key, facing)
+};
+// 玩家按键状态：由 InputSystem 按帧输入更新，缺输入的帧保持不变。
+struct PlayerInputStateComponent
+{
+    // 当前方向。
+    InputDirection direction = InputDirection::Neutral;
+    // 当前按住的键。
+    InputKeyMask held = InputKey::None;
+    // 普攻按住连发相位：0 时发请求，按住期间每帧加一并按 attackRepeatFrames 取模。
+    uint32_t attackHeldFrames = 0;
+    // 输入历史环形缓冲（容量 kInputHistoryCapacity）。
+    std::array<InputHistoryEntry, kInputHistoryCapacity> history{};
+    // 下一条写入位置。
+    uint32_t historyHead = 0;
+    // 已写入条目数（不超过容量）。
+    uint32_t historyCount = 0;
+    MG_REFLECT(PlayerInputStateComponent, direction, held, attackHeldFrames, history, historyHead, historyCount)
 };
 // 移动意图模式。
 enum class MoveMode : uint8_t
@@ -43,16 +85,12 @@ struct MoveIntent
     FixedVec3 targetPos;
     MG_REFLECT(MoveIntent, mode, quadrant, angle, targetPos)
 };
-// 单条按键意图。
+// 单条按键意图：一次按键请求，由 SkillRequestSystem 解析成施放。
 struct ButtonIntent
 {
-    // 控制事件。
-    ControlEvent event = ControlEvent::CTR_NONE;
-    // 按下类型。
-    int32_t pressType = 0;
-    // 方向角（1/1000 度）。
-    int32_t angle = 0;
-    MG_REFLECT(ButtonIntent, event, pressType, angle)
+    // 请求的键。
+    InputKey key = InputKey::None;
+    MG_REFLECT(ButtonIntent, key)
 };
 // 意图组件：PlayerIntent/Ai 每帧重写，供 SkillRequest / RoleFsm / Locomotion 读取。
 struct IntentComponent

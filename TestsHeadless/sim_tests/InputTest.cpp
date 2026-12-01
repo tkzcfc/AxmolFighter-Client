@@ -1,0 +1,314 @@
+#include "InputTestSupport.h"
+#include "doctest.h"
+#include "../support/ContentVfs.h"
+#include "mugen/sim/skill/LoadoutRules.h"
+#include "mugen/sim/World.h"
+#include "mugen/sim/BattleBootstrap.h"
+#include "mugen/sim/input/InputSampler.h"
+#include "mugen/sim/net/NetCodec.h"
+#include "mugen/sim/replay/Replay.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/CharacterClassRules.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
+
+#include <algorithm>
+#include <vector>
+
+using namespace mugen;
+using namespace mugen::sim;
+
+namespace
+{
+void loadAssets()
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+}
+
+World makeWorld(bool pvp = false)
+{
+    loadAssets();
+    World world;
+    WorldSetup setup;
+    setup.seed       = 31;
+    setup.mode       = WorldMode::Battle;
+    setup.roomId     = 2071501;
+    const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
+    REQUIRE(room != nullptr);
+    setup.mapKey       = room->mapKey;
+    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+    player.level       = 1;
+    player.camp        = 2;
+    player.slot        = 0;
+    player.isAi        = false;
+    setup.players.push_back(player);
+    setup.aiEnabled = false;
+    setup.pvp       = pvp;
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    return world;
+}
+
+Entity hero(World& world)
+{
+    return world.ecs().singleton<PlayerSlots>().entities.at(0);
+}
+
+// 让英雄进入长顿帧：PlayerIntentSystem 跳过，请求留在队列里供检查（R9）。
+void freeze(World& world)
+{
+    world.ecs().get<PauseComponent>(hero(world)).freezeMs = Fixed::fromInt(1000000);
+}
+
+FrameInput emptyFrame(World& world)
+{
+    FrameInput input;
+    input.frame = world.frame() + 1;
+    return input;
+}
+
+size_t countKey(const std::vector<InputRequest>& pending, InputKey key)
+{
+    return static_cast<size_t>(
+        std::count_if(pending.begin(), pending.end(), [key](const InputRequest& r) { return r.key == key; }));
+}
+}  // namespace
+
+TEST_CASE("Input codec round-trips PlayerInput and rejects invalid edges")
+{
+    PlayerInput in;
+    in.slot      = 2;
+    in.direction = InputDirection::DownLeft;
+    in.held      = InputKey::Hotbar12 | InputKey::Dodge;
+    in.pressed   = InputKey::Dodge | InputKey::Attack;
+    in.released  = InputKey::Attack;
+    PlayerInput out;
+    REQUIRE(net::decodePlayerInput(net::encodePlayerInput(in), out));
+    CHECK(out.slot == 2);
+    CHECK(out.direction == InputDirection::DownLeft);
+    CHECK(out.held == in.held);
+    CHECK(out.pressed == in.pressed);
+    CHECK(out.released == in.released);
+
+    // 按下后未按住，且没有松开。
+    PlayerInput pressedNotHeld;
+    pressedNotHeld.pressed = InputKey::Attack;
+    CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(pressedNotHeld), out));
+    // 松开后仍按住，且没有重新按下。
+    PlayerInput releasedHeld;
+    releasedHeld.held     = InputKey::Jump;
+    releasedHeld.released = InputKey::Jump;
+    CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(releasedHeld), out));
+    // 未知键位。
+    PlayerInput unknown;
+    unknown.held = static_cast<InputKey>(1u << 6);
+    CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(unknown), out));
+    // 非法方向。
+    PlayerInput badDirection;
+    badDirection.direction = static_cast<InputDirection>(9);
+    CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(badDirection), out));
+    // 帧输入里的非法玩家输入同样被拒绝。
+    FrameInput frame;
+    frame.frame = 1;
+    frame.players.push_back(pressedNotHeld);
+    FrameInput frameOut;
+    CHECK_FALSE(net::decodeFrameInput(net::encodeFrameInput(frame), frameOut));
+}
+
+TEST_CASE("InputSampler reports press/release edges and same-frame taps")
+{
+    InputSampler sampler;
+    CHECK_FALSE(sampler.hasChange());
+    sampler.setKey(InputKey::Attack, true);
+    REQUIRE(sampler.hasChange());
+    auto input = sampler.sample(0);
+    CHECK(input.held == InputKey::Attack);
+    CHECK(input.pressed == InputKey::Attack);
+    CHECK(input.released == InputKey::None);
+    // 按住不变：无变化不发送。
+    CHECK_FALSE(sampler.hasChange());
+    sampler.setKey(InputKey::Attack, false);
+    input = sampler.sample(0);
+    CHECK(input.held == InputKey::None);
+    CHECK(input.released == InputKey::Attack);
+    // 同帧点按：按下并松开，不置按住。
+    sampler.setKey(InputKey::Hotbar3, true);
+    sampler.setKey(InputKey::Hotbar3, false);
+    REQUIRE(sampler.hasChange());
+    input = sampler.sample(0);
+    CHECK(input.held == InputKey::None);
+    CHECK(input.pressed == InputKey::Hotbar3);
+    CHECK(input.released == InputKey::Hotbar3);
+    CHECK(isValidPlayerInput(input));
+    CHECK_FALSE(sampler.hasChange());
+}
+
+TEST_CASE("InputSampler combines direction keys into 8 directions, later key wins on an axis")
+{
+    InputSampler sampler;
+    sampler.setDirectionKey(DirectionKey::Right, true);
+    CHECK(sampler.direction() == InputDirection::Right);
+    sampler.setDirectionKey(DirectionKey::Up, true);
+    CHECK(sampler.direction() == InputDirection::UpRight);
+    sampler.setDirectionKey(DirectionKey::Left, true);  // 同轴后按覆盖。
+    CHECK(sampler.direction() == InputDirection::UpLeft);
+    sampler.setDirectionKey(DirectionKey::Down, true);
+    CHECK(sampler.direction() == InputDirection::DownLeft);
+    sampler.setDirectionKey(DirectionKey::Left, false);
+    CHECK(sampler.direction() == InputDirection::DownRight);
+    sampler.setDirectionKey(DirectionKey::Up, false);
+    sampler.setDirectionKey(DirectionKey::Right, false);
+    CHECK(sampler.direction() == InputDirection::Down);
+    REQUIRE(sampler.hasChange());
+    CHECK(sampler.sample(0).direction == InputDirection::Down);
+    CHECK_FALSE(sampler.hasChange());
+    sampler.setDirectionKey(DirectionKey::Down, false);
+    CHECK(sampler.direction() == InputDirection::Neutral);
+}
+
+TEST_CASE("Direction aim matches the legacy quadrant/angle encoding")
+{
+    CHECK(aimOf(InputDirection::Right).quadrant == ControlQuadrant::UpRight);
+    CHECK(aimOf(InputDirection::Right).angle == 0);
+    CHECK(aimOf(InputDirection::Left).quadrant == ControlQuadrant::DownLeft);
+    CHECK(aimOf(InputDirection::Left).angle == 0);
+    CHECK(aimOf(InputDirection::Up).quadrant == ControlQuadrant::UpLeft);
+    CHECK(aimOf(InputDirection::Up).angle == 90000);
+    CHECK(aimOf(InputDirection::Down).quadrant == ControlQuadrant::DownRight);
+    CHECK(aimOf(InputDirection::Down).angle == 90000);
+    CHECK(aimOf(InputDirection::DownLeft).quadrant == ControlQuadrant::DownLeft);
+    CHECK(aimOf(InputDirection::DownLeft).angle == 45000);
+    CHECK(aimOf(InputDirection::Neutral).quadrant == ControlQuadrant::None);
+    CHECK(hotbarKey(0) == InputKey::Hotbar1);
+    CHECK(hotbarKey(11) == InputKey::Hotbar12);
+    CHECK(hotbarIndex(InputKey::Hotbar7) == 6u);
+    CHECK_FALSE(hotbarIndex(InputKey::Attack).has_value());
+}
+
+TEST_CASE("PlayerInputState: missing input keeps held keys, held hotbar requests every frame")
+{
+    World world = makeWorld();
+    freeze(world);
+    PlayerInput press = inputtest::dirInput(0, InputDirection::Neutral);
+    press.held        = InputKey::Hotbar1;
+    press.pressed     = InputKey::Hotbar1;
+    world.tick(inputtest::frameWith(1, press));
+    world.tick(emptyFrame(world));
+    world.tick(emptyFrame(world));
+    const auto& state = world.ecs().get<PlayerInputStateComponent>(hero(world));
+    CHECK(state.held == InputKey::Hotbar1);
+    const auto& pending = world.ecs().get<PlayerControlComponent>(hero(world)).pending;
+    CHECK(countKey(pending, InputKey::Hotbar1) == 3);
+    // 只有按下帧写一条历史。
+    CHECK(state.historyCount == 1);
+    CHECK(state.history[0].key == InputKey::Hotbar1);
+}
+
+TEST_CASE("PlayerInputState: held attack repeats every attackRepeatFrames starting on press")
+{
+    World world = makeWorld();
+    freeze(world);
+    const auto repeat = conf::Config::instance().getById<conf::InputRuleConfig>(conf::kInputRuleId).attackRepeatFrames;
+    REQUIRE(repeat == 6);
+    PlayerInput press = inputtest::dirInput(0, InputDirection::Neutral);
+    press.held        = InputKey::Attack;
+    press.pressed     = InputKey::Attack;
+    world.tick(inputtest::frameWith(1, press));
+    for (int i = 0; i < 12; ++i)
+        world.tick(emptyFrame(world));
+    // 帧 1、7、13 各一次。
+    CHECK(countKey(world.ecs().get<PlayerControlComponent>(hero(world)).pending, InputKey::Attack) == 3);
+}
+
+TEST_CASE("PlayerInputState: tap requests once, direction requests only on change")
+{
+    World world = makeWorld();
+    freeze(world);
+    world.tick(inputtest::frameWith(1, inputtest::tapInput(0, InputKey::Dodge, InputDirection::Right)));
+    world.tick(inputtest::frameWith(2, inputtest::dirInput(0, InputDirection::Right)));
+    world.tick(emptyFrame(world));
+    world.tick(inputtest::frameWith(4, inputtest::dirInput(0, InputDirection::Neutral)));
+    const auto& pending = world.ecs().get<PlayerControlComponent>(hero(world)).pending;
+    REQUIRE(pending.size() == 3);
+    CHECK(pending[0].key == InputKey::None);
+    CHECK(pending[0].direction == InputDirection::Right);
+    CHECK(pending[1].key == InputKey::Dodge);
+    CHECK(pending[2].key == InputKey::None);
+    CHECK(pending[2].direction == InputDirection::Neutral);
+}
+
+TEST_CASE("PlayerInputState: direction change is dropped while control is lost")
+{
+    World world  = makeWorld();
+    const auto h = hero(world);
+    world.ecs().get<StatusFlagsComponent>(h).add(ExtraState::Stun);
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Right)));
+    world.ecs().get<StatusFlagsComponent>(h).remove(ExtraState::Stun);
+    world.tick(emptyFrame(world));
+    // 旧语义：硬直中的方向变化被丢弃，解除后不补发。
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode != MoveMode::Run);
+    CHECK(world.ecs().get<PlayerInputStateComponent>(h).direction == InputDirection::Right);
+}
+
+TEST_CASE("PlayerInputState: attack while running resolves to the sprint slot")
+{
+    World world  = makeWorld();
+    const auto h = hero(world);
+    for (uint64_t frame = 1; frame <= 10; ++frame)
+        world.tick(inputtest::frameWith(frame, inputtest::dirInput(0, InputDirection::Right)));
+    REQUIRE(world.ecs().get<RoleStateComponent>(h).state == RoleStateId::Run);
+    world.tick(inputtest::frameWith(11, inputtest::tapInput(0, InputKey::Attack, InputDirection::Right)));
+    const auto& cast = world.ecs().get<SkillCastComponent>(h);
+    const auto& book = world.ecs().get<SkillBookComponent>(h);
+    REQUIRE(cast.skill != kNoSkill);
+    CHECK(book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == "Y");
+}
+
+TEST_CASE("PlayerInputState: PVP drops hotbar 6/7/8 requests")
+{
+    World world = makeWorld(true);
+    const auto h = hero(world);
+    world.tick(inputtest::frameWith(1, inputtest::tapInput(0, InputKey::Hotbar6)));
+    CHECK(world.ecs().get<IntentComponent>(h).buttons.empty());
+    world.tick(inputtest::frameWith(2, inputtest::tapInput(0, InputKey::Hotbar5)));
+    REQUIRE(world.ecs().get<IntentComponent>(h).buttons.size() == 1);
+}
+
+TEST_CASE("PlayerInputState is part of the snapshot and hash")
+{
+    World world = makeWorld();
+    freeze(world);
+    world.tick(emptyFrame(world));
+    World other = world.clone();
+    PlayerInput hold = inputtest::dirInput(0, InputDirection::Neutral);
+    hold.held        = InputKey::Jump;
+    hold.pressed     = InputKey::Jump;
+    world.tick(inputtest::frameWith(world.frame() + 1, hold));
+    FrameInput empty;
+    empty.frame = other.frame() + 1;
+    other.tick(empty);
+    CHECK(world.hash() != other.hash());
+
+    ByteBuffer buffer;
+    world.serialize(buffer);
+    buffer.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(buffer));
+    CHECK(restored.hash() == world.hash());
+    CHECK(restored.ecs().get<PlayerInputStateComponent>(hero(restored)).held == InputKey::Jump);
+    for (int i = 0; i < 5; ++i)
+    {
+        world.tick(emptyFrame(world));
+        restored.tick(emptyFrame(restored));
+        CHECK(restored.hash() == world.hash());
+    }
+}
+
+TEST_CASE("Replay version is 8")
+{
+    CHECK(kReplayVersion == 8);
+}

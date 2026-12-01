@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -52,22 +53,10 @@ std::vector<FrameScript> makeScript(uint64_t frames, int playerCount, uint64_t s
     {
         for (int slot = 0; slot < playerCount; ++slot)
         {
-            PlayerInput& input  = script[frame - 1][slot];
-            input.slot          = static_cast<uint32_t>(slot);
-            const uint32_t roll = rng() % 100;
-            PlayerCommand command;
-            if (roll < 20)
-                command.controlEvent = ControlEvent::CTR_ATKA;
-            else if (roll < 45)
-                command.controlEvent = ControlEvent::CTR_RUN;
-            else if (roll < 70)
-                command.controlEvent = ControlEvent::CTR_WALK;
-            else
-                command.controlEvent = ControlEvent::CTR_IDLE;
-            command.quadrant  = static_cast<ControlQuadrant>(1 + (rng() % 4));
-            command.angle     = (rng() % 2) == 0 ? 0 : 45000;
-            command.pressType = 1;
-            input.commands.push_back(command);
+            const PlayerInput& last = frame == 1 ? PlayerInput{} : script[frame - 2][slot];
+            PlayerInput& input      = script[frame - 1][slot];
+            input                   = inputtest::randomNextInput(rng, last);
+            input.slot              = static_cast<uint32_t>(slot);
         }
     }
     return script;
@@ -322,27 +311,30 @@ TEST_CASE("LockstepAuthority releaseSlot drops queued input and idles the slot")
     const auto setup = duelSetup(2, kTestSeed);
     LockstepAuthority authority(setup);
 
-    PlayerInput run;
-    run.slot = 1;
-    PlayerCommand command;
-    command.controlEvent = ControlEvent::CTR_RUN;
-    command.quadrant     = ControlQuadrant::UpRight;
-    command.pressType    = 1;
-    run.commands.push_back(command);
-    CHECK(authority.submitInput(1, 3, run));
-    CHECK(authority.submitInput(1, 4, run));
+    // 槽位 1 在帧 1 按住普攻并向右跑，帧 3、4 的输入已排队。
+    PlayerInput hold = inputtest::dirInput(1, InputDirection::Right);
+    hold.held        = InputKey::Attack;
+    hold.pressed     = InputKey::Attack;
+    CHECK(authority.submitInput(1, 1, hold));
+    authority.step();
+    CHECK(authority.submitInput(1, 3, inputtest::dirInput(1, InputDirection::Left)));
+    CHECK(authority.submitInput(1, 4, inputtest::dirInput(1, InputDirection::Left)));
 
     authority.releaseSlot(1);
 
-    const auto& f1 = authority.step();
-    REQUIRE(f1.players.size() == 2);
-    REQUIRE(f1.players[1].commands.size() == 1);
-    CHECK(f1.players[1].commands[0].controlEvent == ControlEvent::CTR_IDLE);
-    authority.step();
+    // releaseSlot 注入“全部松开 + Neutral”。
+    const auto f2 = authority.step();
+    REQUIRE(f2.players.size() == 2);
+    CHECK(f2.players[1].direction == InputDirection::Neutral);
+    CHECK(f2.players[1].held == InputKey::None);
+    CHECK(f2.players[1].released == InputKey::Attack);
+    // 已排队的跑动输入被丢弃，其后缺失输入按状态不变填帧。
     const auto f3 = authority.step();
-    CHECK(f3.players[1].commands.empty());  // 已排队的跑动输入被丢弃。
+    CHECK(f3.players[1].direction == InputDirection::Neutral);
+    CHECK(f3.players[1].held == InputKey::None);
+    CHECK(f3.players[1].released == InputKey::None);
     const auto f4 = authority.step();
-    CHECK(f4.players[1].commands.empty());
+    CHECK(f4.players[1].direction == InputDirection::Neutral);
 }
 
 namespace
@@ -361,18 +353,12 @@ ServerInputFeedback slackSample(int64_t slack, uint64_t frame, uint64_t echoMs =
 
 PlayerInput atkInput(uint32_t slot)
 {
-    PlayerInput in;
-    in.slot = slot;
-    in.commands.push_back({ControlEvent::CTR_ATKA, ControlQuadrant::None, 0, 1});
-    return in;
+    return inputtest::tapInput(slot, InputKey::Attack);
 }
 
 PlayerInput runInput(uint32_t slot)
 {
-    PlayerInput in;
-    in.slot = slot;
-    in.commands.push_back({ControlEvent::CTR_RUN, ControlQuadrant::UpRight, 0, 1});
-    return in;
+    return inputtest::dirInput(slot, InputDirection::Right);
 }
 }  // namespace
 
@@ -547,7 +533,7 @@ TEST_CASE("NetBattleSync lead changes never skip or rewrite local input frames")
                 sync.collectPendingInputs(pending);
                 for (const auto& [f, input] : pending)
                 {
-                    const std::string key = std::to_string(input.commands.size());
+                    const std::string key = std::to_string(static_cast<uint32_t>(input.pressed));
                     const auto [it, inserted] = sent.emplace(f, key);
                     CHECK((inserted || it->second == key));
                 }
@@ -587,7 +573,7 @@ TEST_CASE("LockstepAuthority carries a late non-empty input into the next frame"
         authority.step();  // 已 tick 到帧 5。
     REQUIRE(authority.currentFrame() == 5);
 
-    // 帧 3 的攻击迟到：顺延到帧 6，排在帧 6 自身命令（跑动）之前。
+    // 帧 3 的攻击迟到：边沿并入帧 6，方向与按住取帧 6 自身（跑动）。
     CHECK(authority.needsInput(1, 3));
     CHECK(authority.submitInput(1, 3, atkInput(1)));
     CHECK_FALSE(authority.needsInput(1, 3));  // 已收到过，重发被跳过。
@@ -603,12 +589,13 @@ TEST_CASE("LockstepAuthority carries a late non-empty input into the next frame"
     CHECK(stats.windowMinFrame == 3);
 
     const auto f6 = authority.step();
-    REQUIRE(f6.players[1].commands.size() == 2);
-    CHECK(f6.players[1].commands[0].controlEvent == ControlEvent::CTR_ATKA);
-    CHECK(f6.players[1].commands[1].controlEvent == ControlEvent::CTR_RUN);
-    // 顺延只发生一次。
+    CHECK(f6.players[1].pressed == InputKey::Attack);
+    CHECK(f6.players[1].released == InputKey::Attack);
+    CHECK(f6.players[1].direction == InputDirection::Right);
+    // 顺延只发生一次；之后缺失输入保持状态、无边沿。
     const auto f7 = authority.step();
-    CHECK(f7.players[1].commands.empty());
+    CHECK(f7.players[1].pressed == InputKey::None);
+    CHECK(f7.players[1].direction == InputDirection::Right);
 
     // 槽位 0 完全不受影响。
     CHECK(authority.inputStats(0).lateInputs == 0);
@@ -620,14 +607,14 @@ TEST_CASE("LockstepAuthority drops stale late input, counts empty late input and
     for (int i = 0; i < 40; ++i)
         authority.step();
 
-    // 迟到 kMaxLateCarryFrames 帧及以上：丢弃。
+    // 迟到 kMaxLateCarryFrames 帧及以上：边沿丢弃。
     CHECK_FALSE(authority.submitInput(0, 40 - kMaxLateCarryFrames, atkInput(0)));
     CHECK(authority.inputStats(0).droppedInputs == 1);
     CHECK(authority.inputStats(0).carriedInputs == 0);
     // 迟到但仍在上限内：顺延。
     CHECK(authority.submitInput(0, 40 - kMaxLateCarryFrames + 1, atkInput(0)));
     CHECK(authority.inputStats(0).carriedInputs == 1);
-    // 空输入迟到只计数，不顺延也不算丢弃。
+    // 无边沿的输入迟到只计数，不算顺延也不算丢弃。
     CHECK(authority.submitInput(0, 39, PlayerInput{}));
     CHECK(authority.inputStats(0).lateInputs == 3);
     CHECK(authority.inputStats(0).droppedInputs == 1);
@@ -648,24 +635,40 @@ TEST_CASE("LockstepAuthority drops stale late input, counts empty late input and
     CHECK(authority.needsInput(0, 41));
 }
 
-TEST_CASE("LockstepAuthority keeps the last move state of a stale input instead of dropping it")
+TEST_CASE("LockstepAuthority keeps direction and held keys of a stale input but drops its edges")
 {
     LockstepAuthority authority(duelSetup(2, kTestSeed));
     for (int i = 0; i < 40; ++i)
         authority.step();
 
-    // 迟到超过上限的输入：攻击被丢弃，但跑动 / 待机是电平语义，只保留最后一条顺延，角色不会永久停在旧状态。
-    PlayerInput stale;
-    stale.slot = 0;
-    stale.commands.push_back({ControlEvent::CTR_ATKA, ControlQuadrant::None, 0, 1});
-    stale.commands.push_back({ControlEvent::CTR_RUN, ControlQuadrant::UpRight, 0, 1});
-    stale.commands.push_back({ControlEvent::CTR_IDLE, ControlQuadrant::None, 0, 0});
-    CHECK(authority.submitInput(0, 40 - kMaxLateCarryFrames, stale));
-    CHECK(authority.inputStats(0).carriedInputs == 1);
-    CHECK(authority.inputStats(0).droppedInputs == 0);
+    // 迟到超过上限的输入：按下/松开边沿丢弃；方向与按住是电平状态，并入下一帧，角色不会永久停在旧状态。
+    PlayerInput stale = inputtest::dirInput(0, InputDirection::UpRight);
+    stale.held        = InputKey::Hotbar1;
+    stale.pressed     = InputKey::Hotbar1 | InputKey::Attack;
+    stale.released    = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 40 - kMaxLateCarryFrames, stale));
+    CHECK(authority.inputStats(0).droppedInputs == 1);
     const auto frame = authority.step();
-    REQUIRE(frame.players[0].commands.size() == 1);
-    CHECK(frame.players[0].commands[0].controlEvent == ControlEvent::CTR_IDLE);
+    CHECK(frame.players[0].direction == InputDirection::UpRight);
+    CHECK(frame.players[0].held == InputKey::Hotbar1);
+    CHECK(frame.players[0].pressed == InputKey::None);
+    CHECK(frame.players[0].released == InputKey::None);
+}
+
+TEST_CASE("LockstepAuthority rejects inputs that violate the edge invariants")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    PlayerInput pressedNotHeld = inputtest::dirInput(0, InputDirection::Neutral);
+    pressedNotHeld.pressed     = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 1, pressedNotHeld));
+    PlayerInput releasedButHeld = inputtest::dirInput(0, InputDirection::Neutral);
+    releasedButHeld.held        = InputKey::Attack;
+    releasedButHeld.released    = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 1, releasedButHeld));
+    PlayerInput unknownBit = inputtest::dirInput(0, InputDirection::Neutral);
+    unknownBit.held        = static_cast<InputKey>(1u << 30);
+    CHECK_FALSE(authority.submitInput(0, 1, unknownBit));
+    CHECK(authority.needsInput(0, 1));  // 被拒绝的输入不占用帧号。
 }
 
 TEST_CASE("NetBattleSync calibrates the lead from the first RTT sample and gates local input until then")
@@ -982,11 +985,10 @@ TEST_CASE("NetBattleSync local input delay never drops, duplicates or rewrites a
     sync.onServerFeedback(slackSample(20, 1, 1900), 2000);
     REQUIRE(sync.rttMs() == 100);
 
-    // 与 NetBattleMode::onUpdate 一致的推进循环：每个采样都带唯一编号（放在 angle 字段），
-    // 被采样的编号必须在发出的输入里恰好出现一次。
+    // 与 NetBattleMode::onUpdate 一致的推进循环：每个采样都带点按边沿与轮换方向作为标记，
+    // 被采样的标记必须按顺序在发出的输入里恰好出现一次；未采样的帧是无边沿的“状态不变”。
     std::map<uint64_t, PlayerInput> sent;
-    std::vector<int32_t> sampledIds;
-    std::map<int32_t, int> idCount;
+    std::vector<InputDirection> sampledIds;
     int32_t nextId     = 1;
     uint32_t skipTicks = 0;
     std::vector<uint32_t> delayTrace;
@@ -1000,9 +1002,10 @@ TEST_CASE("NetBattleSync local input delay never drops, duplicates or rewrites a
             if (!inserted)
             {
                 // 冗余重发必须与首次发出逐字段一致。
-                REQUIRE(it->second.commands.size() == input.commands.size());
-                for (size_t i = 0; i < input.commands.size(); ++i)
-                    CHECK(it->second.commands[i].angle == input.commands[i].angle);
+                CHECK(it->second.direction == input.direction);
+                CHECK(it->second.held == input.held);
+                CHECK(it->second.pressed == input.pressed);
+                CHECK(it->second.released == input.released);
             }
         }
     };
@@ -1027,13 +1030,12 @@ TEST_CASE("NetBattleSync local input delay never drops, duplicates or rewrites a
             while (sync.session().currentFrame() < target && catchUp < 4 && sync.session().canAdvance())
             {
                 const uint64_t frame = sync.session().currentFrame() + 1;
-                PlayerInput in;
-                in.slot = 0;
+                std::optional<PlayerInput> in;
                 if (sync.inputReady(now, frame))
                 {
-                    PlayerCommand command{ControlEvent::CTR_RUN, ControlQuadrant::UpRight, nextId, 1};
-                    in.commands.push_back(command);
-                    sampledIds.push_back(nextId);
+                    const auto direction = static_cast<InputDirection>(1 + nextId % 8);
+                    in                   = inputtest::tapInput(0, InputKey::Attack, direction);
+                    sampledIds.push_back(direction);
                     ++nextId;
                 }
                 else
@@ -1076,19 +1078,11 @@ TEST_CASE("NetBattleSync local input delay never drops, duplicates or rewrites a
     REQUIRE(scheduled > 100);
     for (uint64_t f = 1; f <= scheduled; ++f)
         CHECK(sent.contains(f));
-    int32_t lastSeen = 0;
+    std::vector<InputDirection> seen;
     for (const auto& [f, input] : sent)
-    {
-        for (const auto& command : input.commands)
-        {
-            ++idCount[command.angle];
-            CHECK(command.angle > lastSeen);
-            lastSeen = command.angle;
-        }
-    }
-    for (const int32_t id : sampledIds)
-        CHECK(idCount[id] == 1);
-    CHECK(idCount.size() == sampledIds.size());
+        if (input.pressed != InputKey::None)
+            seen.push_back(input.direction);
+    CHECK(seen == sampledIds);
 
     // 本地英雄不被错误预测：服务器按发出的输入确认后，本地槽位没有任何错误预测与回滚。
     const uint64_t current = sync.session().currentFrame();

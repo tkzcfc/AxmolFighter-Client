@@ -65,11 +65,11 @@ void VirtualJoystick::release()
 void VirtualJoystick::setDirection(bool left, bool right, bool up, bool down)
 {
     const std::array<bool, 4> next = {left, right, up, down};
-    const std::array<mugen::sim::ControlKey, 4> keys = {
-        mugen::sim::ControlKey::Left,
-        mugen::sim::ControlKey::Right,
-        mugen::sim::ControlKey::Up,
-        mugen::sim::ControlKey::Down,
+    const std::array<mugen::sim::DirectionKey, 4> keys = {
+        mugen::sim::DirectionKey::Left,
+        mugen::sim::DirectionKey::Right,
+        mugen::sim::DirectionKey::Up,
+        mugen::sim::DirectionKey::Down,
     };
     for (size_t i = 0; i < next.size(); ++i)
     {
@@ -81,21 +81,20 @@ void VirtualJoystick::setDirection(bool left, bool right, bool up, bool down)
     }
 }
 
-bool VirtualJoystick::isDirectionPressed(mugen::sim::ControlKey key) const
+bool VirtualJoystick::isDirectionPressed(mugen::sim::DirectionKey key) const
 {
     switch (key)
     {
-    case mugen::sim::ControlKey::Left:
+    case mugen::sim::DirectionKey::Left:
         return m_direction[0];
-    case mugen::sim::ControlKey::Right:
+    case mugen::sim::DirectionKey::Right:
         return m_direction[1];
-    case mugen::sim::ControlKey::Up:
+    case mugen::sim::DirectionKey::Up:
         return m_direction[2];
-    case mugen::sim::ControlKey::Down:
+    case mugen::sim::DirectionKey::Down:
         return m_direction[3];
-    default:
-        return false;
     }
+    return false;
 }
 
 }  // namespace gameui

@@ -28,6 +28,7 @@ void NetBattleSync::start(World world, uint64_t startServerTimeMs, uint64_t loca
     m_desyncLocalHash   = 0;
     m_desyncAuthHash    = 0;
     m_pendingInputs.clear();
+    m_lastScheduledInput = {};
     m_localDelay             = 0;
     m_localDelayChangedMs    = 0;
     m_localDelayLowerSinceMs = 0;
@@ -302,7 +303,8 @@ uint64_t NetBattleSync::targetFrame(uint64_t localNowMs) const
 
 void NetBattleSync::scheduleLocalInput(uint64_t frame, PlayerInput input)
 {
-    input.slot = m_localSlot;
+    input.slot           = m_localSlot;
+    m_lastScheduledInput = input;
     m_session.addLocalInput(frame, input);
     m_pendingInputs.emplace_back(frame, std::move(input));
     m_scheduledThrough = frame;
@@ -311,16 +313,16 @@ void NetBattleSync::scheduleLocalInput(uint64_t frame, PlayerInput input)
         m_pendingInputs.pop_front();
 }
 
-void NetBattleSync::submitLocalInput(uint64_t frame, PlayerInput input)
+void NetBattleSync::submitLocalInput(uint64_t frame, std::optional<PlayerInput> input)
 {
     const uint64_t slot = frame + m_localDelay;
     // 该生效帧已有输入（重复提交 / D 减小）：已发出的内容不再改写。
     if (slot <= m_scheduledThrough)
         return;
-    // D 增大后中间空出的帧补空输入，保证每个帧号恰好一份输入。
+    // D 增大后中间空出的帧补“状态不变”输入，保证每个帧号恰好一份输入。
     for (uint64_t gap = m_scheduledThrough + 1; gap < slot; ++gap)
-        scheduleLocalInput(gap, PlayerInput{});
-    scheduleLocalInput(slot, std::move(input));
+        scheduleLocalInput(gap, unchangedInput(m_lastScheduledInput));
+    scheduleLocalInput(slot, input ? std::move(*input) : unchangedInput(m_lastScheduledInput));
 }
 
 void NetBattleSync::confirmInput(uint64_t frame, uint32_t slot, PlayerInput input)

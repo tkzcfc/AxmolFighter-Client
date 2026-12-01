@@ -8,7 +8,9 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
+#include <algorithm>
 #include <charconv>
+#include <optional>
 #include <cinttypes>
 #include <climits>
 #include <cstdio>
@@ -211,12 +213,16 @@ int runAiRoom(int argc, char** argv)
     {
         FrameInput input;
         input.frame = frame;
-        PlayerCommand command;
-        command.controlEvent = frame % 24 == 0 ? ControlEvent::CTR_ATKA : ControlEvent::CTR_WALK;
-        command.quadrant     = ControlQuadrant::UpRight;
-        command.angle        = 0;
-        command.pressType    = 1;
-        input.players.push_back({0, {command}});
+        // 一直按住右，每 24 帧点按一次普攻。
+        PlayerInput player;
+        player.slot      = 0;
+        player.direction = InputDirection::Right;
+        if (frame % 24 == 0)
+        {
+            player.pressed  = InputKey::Attack;
+            player.released = InputKey::Attack;
+        }
+        input.players.push_back(player);
         world.tick(input);
 
         const auto& room = world.ecs().singleton<sim::RoomState>();
@@ -257,7 +263,40 @@ int runAiRoom(int argc, char** argv)
     return 1;
 }
 
-// 读取脚本：控制行 frame slot event quadrant angle pressType，以及 frame buff target buffId。
+// 脚本按键名 → InputKey。
+std::optional<InputKey> parseKeyName(const std::string& name)
+{
+    static const std::map<std::string, InputKey> kKeys = {
+        {"Attack", InputKey::Attack},     {"Jump", InputKey::Jump},         {"Skill", InputKey::Skill},
+        {"Dodge", InputKey::Dodge},       {"Crazy", InputKey::Crazy},       {"Awaken", InputKey::Awaken},
+        {"Hotbar1", InputKey::Hotbar1},   {"Hotbar2", InputKey::Hotbar2},   {"Hotbar3", InputKey::Hotbar3},
+        {"Hotbar4", InputKey::Hotbar4},   {"Hotbar5", InputKey::Hotbar5},   {"Hotbar6", InputKey::Hotbar6},
+        {"Hotbar7", InputKey::Hotbar7},   {"Hotbar8", InputKey::Hotbar8},   {"Hotbar9", InputKey::Hotbar9},
+        {"Hotbar10", InputKey::Hotbar10}, {"Hotbar11", InputKey::Hotbar11}, {"Hotbar12", InputKey::Hotbar12},
+    };
+    const auto it = kKeys.find(name);
+    if (it == kKeys.end())
+        return std::nullopt;
+    return it->second;
+}
+// 脚本方向名 → InputDirection。
+std::optional<InputDirection> parseDirectionName(const std::string& name)
+{
+    static const std::map<std::string, InputDirection> kDirections = {
+        {"Neutral", InputDirection::Neutral},     {"Up", InputDirection::Up},
+        {"UpRight", InputDirection::UpRight},     {"Right", InputDirection::Right},
+        {"DownRight", InputDirection::DownRight}, {"Down", InputDirection::Down},
+        {"DownLeft", InputDirection::DownLeft},   {"Left", InputDirection::Left},
+        {"UpLeft", InputDirection::UpLeft},
+    };
+    const auto it = kDirections.find(name);
+    if (it == kDirections.end())
+        return std::nullopt;
+    return it->second;
+}
+
+// 读取脚本：输入行 frame slot dir|press|release|tap <名字>，以及 frame buff target buffId、frame cmd <命令>。
+// 同帧同槽位的多行合并成一份 PlayerInput；按住状态跨帧延续。
 struct LoadedScript
 {
     std::map<uint64_t, FrameInput> inputs;
@@ -269,6 +308,13 @@ LoadedScript loadScript(const std::string& path, uint64_t frames, int32_t roomId
     if (!file)
         throw std::runtime_error("Cannot open command script: " + path);
     LoadedScript script;
+    // 各槽位按住状态与最近写入的帧。
+    struct SlotState
+    {
+        PlayerInput input;
+        uint64_t frame = 0;
+    };
+    std::map<uint32_t, SlotState> states;
     std::string line;
     uint64_t lineNumber = 0;
     while (std::getline(file, line))
@@ -317,19 +363,63 @@ LoadedScript loadScript(const std::string& path, uint64_t frames, int32_t roomId
         }
         uint32_t slot = 0;
         const auto [slotEnd, slotError] = std::from_chars(head.data(), head.data() + head.size(), slot);
-        uint32_t event = 0;
-        int32_t quadrant = 0;
-        PlayerCommand command;
+        std::string verb;
+        std::string name;
         std::string extra;
-        if (slotError != std::errc{} || slotEnd != head.data() + head.size() ||
-            !(row >> event >> quadrant >> command.angle >> command.pressType) || (row >> extra) || frame == 0 ||
-            frame > frames || event > 255)
+        if (slotError != std::errc{} || slotEnd != head.data() + head.size() || !(row >> verb >> name) ||
+            (row >> extra) || frame == 0 || frame > frames)
             throw std::invalid_argument("Invalid command script line " + std::to_string(lineNumber));
-        command.quadrant     = static_cast<ControlQuadrant>(quadrant);
-        command.controlEvent = static_cast<ControlEvent>(event);
-        auto& input          = script.inputs[frame];
-        input.frame          = frame;
-        input.players.push_back({slot, {command}});
+        auto& state = states[slot];
+        if (frame < state.frame)
+            throw std::invalid_argument("Script input lines must be in frame order, line " + std::to_string(lineNumber));
+        if (state.frame != frame)
+        {
+            state.input          = unchangedInput(state.input);
+            state.input.slot     = slot;
+            state.frame          = frame;
+        }
+        auto& player = state.input;
+        if (verb == "dir")
+        {
+            const auto direction = parseDirectionName(name);
+            if (!direction)
+                throw std::invalid_argument("Invalid direction on script line " + std::to_string(lineNumber));
+            player.direction = *direction;
+        }
+        else
+        {
+            const auto key = parseKeyName(name);
+            if (!key)
+                throw std::invalid_argument("Invalid key on script line " + std::to_string(lineNumber));
+            const bool held = hasAny(player.held, *key);
+            if (verb == "press" && !held)
+            {
+                player.held |= *key;
+                player.pressed |= *key;
+            }
+            else if (verb == "release" && held)
+            {
+                player.held &= ~*key;
+                player.released |= *key;
+            }
+            else if (verb == "tap" && !held)
+            {
+                player.pressed |= *key;
+                player.released |= *key;
+            }
+            else
+                throw std::invalid_argument("Invalid key edge on script line " + std::to_string(lineNumber));
+        }
+        if (!isValidPlayerInput(player))
+            throw std::invalid_argument("Invalid player input on script line " + std::to_string(lineNumber));
+        auto& input = script.inputs[frame];
+        input.frame = frame;
+        auto existing = std::find_if(input.players.begin(), input.players.end(),
+                                     [slot](const PlayerInput& p) { return p.slot == slot; });
+        if (existing == input.players.end())
+            input.players.push_back(player);
+        else
+            *existing = player;
     }
     return script;
 }

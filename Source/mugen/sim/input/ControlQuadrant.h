@@ -18,8 +18,8 @@ namespace mugen::sim
 //                |
 //               下  ← 归 DownRight(2)
 //
-// fromDirectionKeys 实际会出现的组合（DownRight 不会配 angle=0）：
-// 按键  | quadrant  | angle           | 走向
+// InputDirection 换算出的组合（见 aimOf）（DownRight 不会配 angle=0）：
+// 方向  | quadrant  | angle           | 走向
 // 右    | UpRight   | 0（水平）       | 右
 // 左    | DownLeft  | 0（水平）       | 左
 // 上    | UpLeft    | 90000（垂直）   | 上
@@ -41,25 +41,6 @@ enum class ControlQuadrant : int32_t
     // 左上。
     UpLeft = 4,
 };
-
-// 将上下左右箭头转为该方向所属象限：→ UpRight、↓ DownRight、← DownLeft、↑ UpLeft。
-// 空字符或其他值表示无方向，供连招序列截断。
-constexpr ControlQuadrant quadrantFromArrow(char32_t arrow)
-{
-    switch (arrow)
-    {
-    case U'→':
-        return ControlQuadrant::UpRight;
-    case U'↓':
-        return ControlQuadrant::DownRight;
-    case U'←':
-        return ControlQuadrant::DownLeft;
-    case U'↑':
-        return ControlQuadrant::UpLeft;
-    default:
-        return ControlQuadrant::None;
-    }
-}
 
 // 非纯垂直时需要写入水平向量。
 constexpr bool hasHorizontal(int32_t angle)
@@ -89,23 +70,4 @@ constexpr int32_t vectorZ(ControlQuadrant quadrant)
     return quadrant == ControlQuadrant::UpRight || quadrant == ControlQuadrant::UpLeft ? 1 : -1;
 }
 
-// 一帧方向意图：象限仍是四向扇区，斜向额外带 45 度角。
-class ControlAim
-{
-public:
-    // 当前方向象限。
-    ControlQuadrant quadrant = ControlQuadrant::None;
-    // 斜向角度，单位为 1/1000 度；无方向为 0。
-    int32_t angle = 0;
-
-    // 按各轴后按下的方向键得出象限；垂直两轴同时按住时角度为 45 度。
-    static ControlAim fromDirectionKeys(bool leftHeld,
-                                        bool rightHeld,
-                                        bool downHeld,
-                                        bool upHeld,
-                                        uint32_t leftOrder,
-                                        uint32_t rightOrder,
-                                        uint32_t downOrder,
-                                        uint32_t upOrder);
-};
 }  // namespace mugen::sim

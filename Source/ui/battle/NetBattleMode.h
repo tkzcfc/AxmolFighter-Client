@@ -5,7 +5,7 @@
 #include "ui/battle/BattleDebugPanel.h"
 #include "mugen/render/battle/PoseTrack.h"
 #include "mugen/sim/World.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/net/NetBattleSync.h"
 
 #include <net/client_battle.pb.h>
@@ -78,7 +78,8 @@ public:
 
     bool init() override;
     void onUpdate(float delta) override;
-    void setInput(uint32_t slot, bool pressed) override;
+    void setKey(mugen::sim::InputKey key, bool down) override;
+    void setDirectionKey(mugen::sim::DirectionKey key, bool down) override;
     void onExit() override;
     void renderDebugPanel();
 
@@ -132,7 +133,8 @@ private:
 
     NetBattleParams m_params;
     net::NetAgent& m_agent;
-    mugen::sim::ControlManagerCore m_control;
+    // 本地按键采样器。
+    mugen::sim::InputSampler m_sampler;
     BattleDebugPanel m_debugPanel;
 
     uint32_t m_localSlot = 0;

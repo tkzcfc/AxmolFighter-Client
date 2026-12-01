@@ -1,3 +1,2 @@
 # class 1 super armor (C-slot skill 920120): cast C to trigger clip buffs 101/102 (no move, no dummy hit)
-5 0 102 0 0 1
-6 0 102 0 0 2
+5 0 tap Hotbar2

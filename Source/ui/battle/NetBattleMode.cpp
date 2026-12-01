@@ -480,21 +480,18 @@ void NetBattleMode::onUpdate(float delta)
     const uint64_t target = m_sync->targetFrame(nowMs);
     uint32_t catchUp      = 0;
     bool advanced         = false;
-    // 每个帧号只生成并提交一次输入：先确认预测窗口还允许推进，再消费控制命令，
-    // 避免被停顿的帧把一次性的边缘命令吞掉。输入领先量缩小时 target 低于当前帧，此处自然等待。
+    // 每个帧号只生成并提交一次输入：先确认预测窗口还允许推进，再采样按键，
+    // 避免被停顿的帧把按下/松开边沿吞掉。输入领先量缩小时 target 低于当前帧，此处自然等待。
     // 采样结果由 NetBattleSync 安排到「本帧 + 本地输入延迟 D」帧生效并提前发出，本帧自身用此前安排的输入。
     while (m_sync->session().currentFrame() < target && catchUp < kMaxCatchUpFrames && m_sync->session().canAdvance())
     {
         const uint64_t frame = m_sync->session().currentFrame() + 1;
-        std::vector<battle_sim::PlayerCommand> commands;
         // 开局校准与领先量增大后的追帧期间，这些帧的输入送到服务器时早已过期；此时不采样控制，
         // 按键状态保留，追上之后的第一帧照常发出，避免角色起步即被服务器改写、回滚拉回。
         // D 刚减小时本帧的生效帧已被占用，同样跳过一次采样（按键状态保留到下一帧）。
+        std::optional<battle_sim::PlayerInput> input;
         if (m_sync->inputReady(nowMs, frame))
-            m_control.advance(commands);
-        battle_sim::PlayerInput input;
-        input.slot      = m_localSlot;
-        input.commands  = std::move(commands);
+            input = m_sampler.sample(m_localSlot);
         m_sync->submitLocalInput(frame, std::move(input));
         if (!m_sync->session().tick())
             break;  // 仅在待回滚无法执行时发生，预测窗口耗尽已由 canAdvance 提前挡住。
@@ -573,10 +570,14 @@ void NetBattleMode::finishRenderFrame(float delta)
     m_perfWindowElapsed              = 0.0f;
 }
 
-void NetBattleMode::setInput(uint32_t slot, bool pressed)
+void NetBattleMode::setKey(mugen::sim::InputKey key, bool down)
 {
-    if (slot < static_cast<uint32_t>(battle_sim::ControlKey::Count))
-        m_control.setKey(static_cast<battle_sim::ControlKey>(slot), pressed);
+    m_sampler.setKey(key, down);
+}
+
+void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down)
+{
+    m_sampler.setDirectionKey(key, down);
 }
 
 void NetBattleMode::onExit()

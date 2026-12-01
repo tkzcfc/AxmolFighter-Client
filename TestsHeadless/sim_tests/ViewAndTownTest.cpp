@@ -1,7 +1,7 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/World.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/replay/Replay.h"
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/sim/view/HudView.h"
@@ -30,79 +30,16 @@ void loadAssets()
         REQUIRE(config.load("/mugen/config/config.bin"));
 }
 
-// 把本帧按键状态推进为一帧逻辑。
-void step(World& world, ControlManagerCore& control)
+// 把采样器本帧状态推进为一帧逻辑。
+void step(World& world, InputSampler& sampler)
 {
-    std::vector<PlayerCommand> commands;
-    control.advance(commands);
     FrameInput input;
     input.frame = world.frame() + 1;
-    if (!commands.empty())
-        input.players.push_back({0, std::move(commands)});
+    if (sampler.hasChange())
+        input.players.push_back(sampler.sample(0));
     world.tick(input);
 }
 }  // namespace
-
-TEST_CASE("ControlManager combo emits joystick event")
-{
-    ControlManagerCore control;
-    std::vector<PlayerCommand> commands;
-    for (ControlKey key : {ControlKey::Down, ControlKey::Left, ControlKey::Up, ControlKey::Right, ControlKey::Down})
-    {
-        control.setKey(key, true);
-        control.advance(commands);
-        control.setKey(key, false);
-        control.advance(commands);
-    }
-    control.setKey(ControlKey::AttackA, true);
-    control.advance(commands);
-    REQUIRE(!commands.empty());
-    CHECK(commands.back().controlEvent == ControlEvent::CTR_JOY1);
-}
-
-TEST_CASE("ControlManager direction after a finished 5-step combo stays in range")
-{
-    ControlManagerCore control;
-    std::vector<PlayerCommand> commands;
-    for (ControlKey key : {ControlKey::Down, ControlKey::Left, ControlKey::Up, ControlKey::Right, ControlKey::Down})
-    {
-        control.setKey(key, true);
-        control.advance(commands);
-        control.setKey(key, false);
-        control.advance(commands);
-    }
-    commands.clear();
-    control.setKey(ControlKey::Left, true);
-    control.advance(commands);
-    REQUIRE(!commands.empty());
-    CHECK(commands.back().controlEvent == ControlEvent::CTR_RUN);
-}
-
-TEST_CASE("ControlManager rapid key toggles after combo stay in range")
-{
-    ControlManagerCore control;
-    std::vector<PlayerCommand> commands;
-    for (ControlKey key : {ControlKey::Down, ControlKey::Left, ControlKey::Up, ControlKey::Right, ControlKey::Down})
-    {
-        control.setKey(key, true);
-        control.advance(commands);
-        control.setKey(key, false);
-        control.advance(commands);
-    }
-    for (int i = 0; i < 8; ++i)
-    {
-        control.setKey(ControlKey::Up, true);
-        control.advance(commands);
-        control.setKey(ControlKey::Up, false);
-        control.advance(commands);
-        control.setKey(ControlKey::Down, true);
-        control.advance(commands);
-        control.setKey(ControlKey::Down, false);
-        control.advance(commands);
-    }
-    REQUIRE(!commands.empty());
-    CHECK(commands.back().controlEvent != ControlEvent::CTR_NONE);
-}
 
 TEST_CASE("Replay save and load roundtrip")
 {
@@ -118,7 +55,11 @@ TEST_CASE("Replay save and load roundtrip")
     replay.setup.players.push_back(player);
     FrameInput frame;
     frame.frame = 1;
-    frame.players.push_back({0, {{ControlEvent::CTR_WALK, ControlQuadrant::UpRight, 90000, 2}}});
+    PlayerInput played;
+    played.direction = InputDirection::UpRight;
+    played.held      = InputKey::Attack;
+    played.pressed   = InputKey::Attack;
+    frame.players.push_back(played);
     replay.frames.push_back(frame);
     replay.finalWorldHash = 99;
 
@@ -134,7 +75,11 @@ TEST_CASE("Replay save and load roundtrip")
     CHECK(decoded.configSchemaHash == 42);
     CHECK(decoded.setup.seed == 7);
     CHECK(decoded.setup.mode == WorldMode::Town);
-    CHECK(decoded.frames.size() == 1);
+    REQUIRE(decoded.frames.size() == 1);
+    REQUIRE(decoded.frames.front().players.size() == 1);
+    CHECK(decoded.frames.front().players.front().direction == InputDirection::UpRight);
+    CHECK(decoded.frames.front().players.front().held == InputKey::Attack);
+    CHECK(decoded.frames.front().players.front().pressed == InputKey::Attack);
     CHECK(decoded.finalWorldHash == 99);
     REQUIRE(decoded.setup.players.size() == 1);
     CHECK(decoded.setup.players.front().professionId == player.professionId);
@@ -165,8 +110,8 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     REQUIRE(world.ecs().alive(hero));
     CHECK(world.ecs().has<PlayerControlComponent>(hero));
 
-    ControlManagerCore control;
-    control.setKey(ControlKey::Right, true);
+    InputSampler control;
+    control.setDirectionKey(DirectionKey::Right, true);
     const Fixed startX = world.ecs().get<TransformComponent>(hero).position.x;
     for (int i = 0; i < 6; ++i)
         step(world, control);

@@ -14,7 +14,7 @@ namespace gameui
 class IBattleMode;
 
 // 战斗内 HUD：玩家状态、技能按钮与冷却、摇杆、目标/首领血条、Buff 图标和暂停按钮。
-// 每帧只读取战斗世界数据，输入通过 IBattleMode::setInput 提交，与键盘输入同一通路。
+// 每帧只读取战斗世界数据，输入通过 IBattleMode::setKey / setDirectionKey 提交，与键盘输入同一通路。
 class BattleHudPanel : public Panel
 {
 public:
@@ -41,9 +41,10 @@ private:
         GButton* m_button = nullptr;
         GLoader* m_cdMask = nullptr;
         GTextField* m_cdText = nullptr;
-        // 技能池槽位字符串（单个字母 A..Q），为空表示该按钮未绑定技能。
+        // 技能池槽位字符串，为空表示该按钮未绑定技能。
         std::string m_poolSlot;
-        uint32_t m_controlKey = 0;
+        // 触屏按下/松开对应的逻辑键。
+        mugen::sim::InputKey m_key = mugen::sim::InputKey::None;
     };
 
     void bindSkillButtons();

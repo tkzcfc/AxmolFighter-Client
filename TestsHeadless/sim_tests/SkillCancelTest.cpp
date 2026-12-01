@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -63,38 +64,39 @@ Entity roleByConfig(World& world, int32_t configId)
     return found;
 }
 
-FrameInput cmdInput(uint64_t frame, ControlEvent event, uint32_t pressType)
+// pressType 1 = 点按该键；其他值（旧抬起事件，sim 不处理）= 不带玩家输入的空帧。
+FrameInput cmdInput(uint64_t frame, InputKey key, uint32_t pressType)
 {
-    FrameInput input;
-    input.frame = frame;
-    PlayerCommand command;
-    command.controlEvent = event;
-    command.quadrant     = ControlQuadrant::None;
-    command.pressType    = pressType;
-    input.players.push_back({0, {command}});
-    return input;
+    if (pressType != 1)
+    {
+        FrameInput input;
+        input.frame = frame;
+        return input;
+    }
+    return inputtest::frameWith(frame, inputtest::tapInput(0, key));
 }
 
 FrameInput runInput(uint64_t frame)
 {
-    FrameInput input;
-    input.frame = frame;
-    PlayerCommand command;
-    command.controlEvent = ControlEvent::CTR_RUN;
-    command.quadrant     = ControlQuadrant::DownLeft;
-    command.pressType    = 1;
-    input.players.push_back({0, {command}});
-    return input;
+    return inputtest::frameWith(frame, inputtest::dirInput(0, InputDirection::Left));
 }
 }  // namespace
 
-TEST_CASE("skill eventSlot maps JOYB/C/D to mode-2 slots")
+TEST_CASE("skill keySlot maps input keys to the legacy pool slots")
 {
-    CHECK(skill::rules::eventSlot(ControlEvent::CTR_JOYB) == "B_2");
-    CHECK(skill::rules::eventSlot(ControlEvent::CTR_JOYC) == "C_2");
-    CHECK(skill::rules::eventSlot(ControlEvent::CTR_JOYD) == "D_2");
-    CHECK(skill::rules::eventSlot(ControlEvent::CTR_JOY1) == "1+");
-    CHECK(skill::rules::eventSlot(ControlEvent::CTR_ATKQ) == "P");
+    // 与旧事件码 ATKA..ATKO 的槽位字母一致：A、B、C、D、E、F、G..O；Jump 走冲刺槽 Y。
+    CHECK(skill::rules::keySlot(InputKey::Attack) == "A");
+    CHECK(skill::rules::keySlot(InputKey::Hotbar1) == "B");
+    CHECK(skill::rules::keySlot(InputKey::Hotbar2) == "C");
+    CHECK(skill::rules::keySlot(InputKey::Hotbar3) == "D");
+    CHECK(skill::rules::keySlot(InputKey::Crazy) == "E");
+    CHECK(skill::rules::keySlot(InputKey::Dodge) == "F");
+    CHECK(skill::rules::keySlot(InputKey::Hotbar4) == "G");
+    CHECK(skill::rules::keySlot(InputKey::Hotbar6) == "I");
+    CHECK(skill::rules::keySlot(InputKey::Hotbar12) == "O");
+    CHECK(skill::rules::keySlot(InputKey::Jump) == "Y");
+    CHECK(skill::rules::keySlot(InputKey::Skill).empty());
+    CHECK(skill::rules::keySlot(InputKey::Awaken).empty());
 }
 
 TEST_CASE("skill book from default swordman loadout keeps the legacy slot order")
@@ -119,14 +121,14 @@ TEST_CASE("skill dealButton caches a different-slot next skill during sprint")
     const Entity hero = roleByConfig(world, 101);
     for (uint64_t frame = 1; frame <= 30; ++frame)
         world.tick(runInput(frame));
-    world.tick(cmdInput(31, ControlEvent::CTR_ATKA, 1));
-    world.tick(cmdInput(32, ControlEvent::CTR_ATKA, 2));
+    world.tick(cmdInput(31, InputKey::Attack, 1));
+    world.tick(cmdInput(32, InputKey::Attack, 2));
     const auto& book = world.ecs().get<SkillBookComponent>(hero);
     const auto& cast = world.ecs().get<SkillCastComponent>(hero);
     REQUIRE(cast.skill != kNoSkill);
     CHECK(book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == "Y");
 
-    world.tick(cmdInput(33, ControlEvent::CTR_ATKA, 1));
+    world.tick(cmdInput(33, InputKey::Attack, 1));
     const auto& after = world.ecs().get<SkillCastComponent>(hero);
     CHECK(after.nextSkill != kNoSkill);
     const auto& next = book.skills[static_cast<size_t>(after.nextSkill)];
@@ -169,14 +171,14 @@ TEST_CASE("skill sprint cancel reaches A combo head")
     int32_t sawY      = 0;
     for (uint64_t frame = 1; frame <= 30; ++frame)
         world.tick(runInput(frame));
-    world.tick(cmdInput(31, ControlEvent::CTR_ATKA, 1));
-    world.tick(cmdInput(32, ControlEvent::CTR_ATKA, 2));
+    world.tick(cmdInput(31, InputKey::Attack, 1));
+    world.tick(cmdInput(32, InputKey::Attack, 2));
     for (uint64_t frame = 33; frame <= 80; ++frame)
     {
         if (frame == 40 || frame == 45 || frame == 50 || frame == 55)
-            world.tick(cmdInput(frame, ControlEvent::CTR_ATKA, 1));
+            world.tick(cmdInput(frame, InputKey::Attack, 1));
         else if (frame == 41 || frame == 46 || frame == 51 || frame == 56)
-            world.tick(cmdInput(frame, ControlEvent::CTR_ATKA, 2));
+            world.tick(cmdInput(frame, InputKey::Attack, 2));
         else
             world.tick(FrameInput{frame, {}, {}, {}});
         const auto& cast = world.ecs().get<SkillCastComponent>(hero);

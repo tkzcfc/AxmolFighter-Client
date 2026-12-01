@@ -86,6 +86,13 @@ void runTransform(World& world)
         life::rules::inheritBuffs(world, old, neu, 2);
         if (ecs.has<PlayerControlComponent>(old))
             ecs.remove<PlayerControlComponent>(old);
+        // 玩家仍按着的键与方向随控制权转给变身后的实体，状态不因变身重置。
+        if (const auto* inputState = ecs.tryGet<PlayerInputStateComponent>(old))
+        {
+            if (auto* target = ecs.tryGet<PlayerInputStateComponent>(neu))
+                *target = *inputState;
+            ecs.remove<PlayerInputStateComponent>(old);
+        }
         ecs.add(old, InactiveComponent{});
         std::vector<Entity> members;
         if (ecs.has<TransformLinkComponent>(old))

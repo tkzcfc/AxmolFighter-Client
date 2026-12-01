@@ -3,7 +3,8 @@
 #include "ui/core/Screen.h"
 #include "ui/widgets/common/VirtualJoystick.h"
 #include "mugen/sim/World.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputSampler.h"
+#include "ui/input/KeyBindings.h"
 #include "mugen/sim/input/FrameInput.h"
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/core/math/FixedVec3.h"
@@ -104,7 +105,7 @@ private:
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed);
     void bindJoystick();
-    void refreshControlKey(mugen::sim::ControlKey key);
+    void refreshDirectionKey(mugen::sim::DirectionKey key);
 
     void sendDuelInvite(int64_t targetPlayerId);
     void respondDuelInvite(int32_t accept);
@@ -128,11 +129,14 @@ private:
     TownBootParams m_boot;
     std::vector<TownPortal> m_portals;
     mugen::sim::World m_world;
-    mugen::sim::ControlManagerCore m_control;
+    // 本地按键采样器（城镇只用方向）。
+    mugen::sim::InputSampler m_sampler;
     mugen::Entity m_localEntity;
     std::unique_ptr<TownSync> m_townSync;
-    std::map<ax::EventKeyboard::KeyCode, uint32_t> m_slotMap;
-    std::array<bool, static_cast<size_t>(mugen::sim::ControlKey::Count)> m_keyboardHeld{};
+    // 物理键 → 逻辑输入。
+    KeyBindings m_keyBindings;
+    // 键盘方向键是否按住（与摇杆合并）。
+    std::array<bool, mugen::sim::kDirectionKeyCount> m_keyboardHeld{};
     VirtualJoystick m_joystick;
     ax::EventListenerKeyboard* m_keyboardListener = nullptr;
     float m_accumulator                           = 0.0f;

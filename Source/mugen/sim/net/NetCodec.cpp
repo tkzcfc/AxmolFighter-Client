@@ -52,7 +52,11 @@ std::string encodePlayerInput(const PlayerInput& input)
 }
 bool decodePlayerInput(const std::string& bytes, PlayerInput& input)
 {
-    return decode(bytes, input);
+    PlayerInput decoded;
+    if (!decode(bytes, decoded) || !isValidPlayerInput(decoded))
+        return false;
+    input = std::move(decoded);
+    return true;
 }
 std::string encodeFrameInput(const FrameInput& input)
 {
@@ -60,6 +64,13 @@ std::string encodeFrameInput(const FrameInput& input)
 }
 bool decodeFrameInput(const std::string& bytes, FrameInput& input)
 {
-    return decode(bytes, input);
+    FrameInput decoded;
+    if (!decode(bytes, decoded))
+        return false;
+    for (const auto& player : decoded.players)
+        if (!isValidPlayerInput(player))
+            return false;
+    input = std::move(decoded);
+    return true;
 }
 }  // namespace mugen::sim::net

@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -49,22 +50,10 @@ std::vector<FrameScript> makeScript(uint64_t frames, int playerCount, uint64_t s
     {
         for (int slot = 0; slot < playerCount; ++slot)
         {
-            PlayerInput& input  = script[frame - 1][slot];
-            input.slot          = static_cast<uint32_t>(slot);
-            const uint32_t roll = rng() % 100;
-            PlayerCommand command;
-            if (roll < 20)
-                command.controlEvent = ControlEvent::CTR_ATKA;
-            else if (roll < 42)
-                command.controlEvent = ControlEvent::CTR_RUN;
-            else if (roll < 66)
-                command.controlEvent = ControlEvent::CTR_WALK;
-            else
-                command.controlEvent = ControlEvent::CTR_IDLE;
-            command.quadrant  = static_cast<ControlQuadrant>(1 + (rng() % 4));
-            command.angle     = (rng() % 2) == 0 ? 0 : 45000;
-            command.pressType = 1;
-            input.commands.push_back(command);
+            const PlayerInput& last = frame == 1 ? PlayerInput{} : script[frame - 2][slot];
+            PlayerInput& input      = script[frame - 1][slot];
+            input                   = inputtest::randomNextInput(rng, last);
+            input.slot              = static_cast<uint32_t>(slot);
         }
     }
     return script;
@@ -308,17 +297,15 @@ TEST_CASE("Rollback attributes mispredictions to local and remote slots")
     // 无任何确认：全部帧用空输入预测。
     REQUIRE(session.advanceTo(20));
 
-    PlayerInput attack;
-    attack.commands.push_back({ControlEvent::CTR_ATKA, ControlQuadrant::None, 0, 1});
+    PlayerInput attack = inputtest::tapInput(0, InputKey::Attack);
 
-    // 远端槽位的边缘输入（攻击）与空预测不符：计入远端错误预测。
+    // 远端槽位的边沿输入（攻击）与“状态不变”预测不符：计入远端错误预测。
     session.addConfirmedInput(10, 1, attack);
     CHECK(session.stats().remoteMispredictions == 1);
     CHECK(session.stats().localMispredictions == 0);
 
     // 本地槽位的确认与本地预测不符（例如输入迟到被服务器补空后改写）：计入本地错误预测。
-    PlayerInput localRun;
-    localRun.commands.push_back({ControlEvent::CTR_RUN, ControlQuadrant::UpRight, 0, 1});
+    PlayerInput localRun = inputtest::dirInput(0, InputDirection::Right);
     session.addConfirmedInput(12, 0, localRun);
     CHECK(session.stats().localMispredictions == 1);
     CHECK(session.stats().mispredictions == 2);
@@ -346,8 +333,7 @@ TEST_CASE("Rollback ignores confirmed inputs older than the rollback window")
     const uint64_t hashBefore = session.hash();
 
     // 落出窗口的迟到确认既不能回滚也不应制造错误预测，更不能卡死后续推进。
-    PlayerInput attack;
-    attack.commands.push_back({ControlEvent::CTR_ATKA, ControlQuadrant::None, 0, 1});
+    PlayerInput attack = inputtest::tapInput(0, InputKey::Attack);
     session.addConfirmedInput(3, 1, attack);
     session.addConfirmedSystem(3, SystemCommand{});
     CHECK(session.stats().mispredictions == 0);

@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -55,16 +56,16 @@ Entity hero(World& world)
     return slots.empty() ? Entity{} : slots.begin()->second;
 }
 
-FrameInput cmdInput(uint64_t frame, ControlEvent event, uint32_t pressType)
+// pressType 1 = 点按该键；其他值（旧抬起事件，sim 不处理）= 不带玩家输入的空帧。
+FrameInput cmdInput(uint64_t frame, InputKey key, uint32_t pressType)
 {
-    FrameInput input;
-    input.frame = frame;
-    PlayerCommand command;
-    command.controlEvent = event;
-    command.quadrant     = ControlQuadrant::None;
-    command.pressType    = pressType;
-    input.players.push_back({0, {command}});
-    return input;
+    if (pressType != 1)
+    {
+        FrameInput input;
+        input.frame = frame;
+        return input;
+    }
+    return inputtest::frameWith(frame, inputtest::tapInput(0, key));
 }
 }  // namespace
 
@@ -105,8 +106,8 @@ TEST_CASE("cast end: role returns to Idle the same frame the cast finishes")
     World world   = makeWorld();
     const Entity h = hero(world);
     REQUIRE(h.value != 0);
-    world.tick(cmdInput(1, ControlEvent::CTR_ATKA, 1));
-    world.tick(cmdInput(2, ControlEvent::CTR_ATKA, 2));
+    world.tick(cmdInput(1, InputKey::Attack, 1));
+    world.tick(cmdInput(2, InputKey::Attack, 2));
 
     bool sawIdleAfterCastEnd = false;
     for (uint64_t frame = 3; frame <= 240; ++frame)

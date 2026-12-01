@@ -3,6 +3,7 @@
 #include "tables/SkillTables.h"
 #include "tables/LoadoutTables.h"
 #include "tables/ProfessionTables.h"
+#include "tables/InputTables.h"
 #include "battle/ClipDef.h"
 #include "battle/EffectDef.h"
 #include "battle/HitDef.h"
@@ -22,6 +23,7 @@
 // profession -> ProfessionConfig -> tables/ProfessionTables.h
 // hotbar_slot -> HotbarSlotConfig -> tables/LoadoutTables.h
 // default_loadout -> DefaultLoadoutConfig -> tables/LoadoutTables.h
+// input_rule -> InputRuleConfig -> tables/InputTables.h
 // camera -> CameraConfig -> tables/ActionTables.h
 // displacement -> DisplacementConfig -> tables/ActionTables.h
 // attribute -> AttributeConfig -> tables/EntityTables.h
@@ -62,6 +64,7 @@ struct SkillLeafConfig;
 struct ProfessionConfig;
 struct HotbarSlotConfig;
 struct DefaultLoadoutConfig;
+struct InputRuleConfig;
 struct CameraConfig;
 struct DisplacementConfig;
 struct AttributeConfig;
@@ -146,6 +149,7 @@ struct KeyByOrdinal
     X(profession, ProfessionConfig, KeyById)                 \
     X(hotbar_slot, HotbarSlotConfig, KeyById)                \
     X(default_loadout, DefaultLoadoutConfig, KeyById)        \
+    X(input_rule, InputRuleConfig, KeyById)                  \
     X(camera, CameraConfig, KeyById)                         \
     X(displacement, DisplacementConfig, KeyById)             \
     X(attribute, AttributeConfig, KeyById)                   \

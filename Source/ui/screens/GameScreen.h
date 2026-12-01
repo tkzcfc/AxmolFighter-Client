@@ -3,6 +3,7 @@
 #include "ui/core/Screen.h"
 #include "ui/battle/BattleBootParams.h"
 #include "ui/battle/BattleMode.h"
+#include "ui/input/KeyBindings.h"
 
 #include <map>
 #include <optional>
@@ -45,7 +46,8 @@ private:
     std::optional<LocalBattleParams> m_local;
     std::optional<NetBattleParams> m_net;
     std::unique_ptr<IBattleMode> m_battleMode;
-    std::map<ax::EventKeyboard::KeyCode, uint32_t> m_slotMap;
+    // 物理键 → 逻辑输入。
+    KeyBindings m_keyBindings;
     ax::EventListenerKeyboard* m_keyboardListener = nullptr;
     bool m_hudOpened                              = false;
     bool m_resultShown                            = false;

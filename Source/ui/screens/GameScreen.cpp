@@ -8,7 +8,6 @@
 #include "ui/battle/BattleResultPanel.h"
 #include "ui/battle/LocalBattleMode.h"
 #include "ui/battle/NetBattleMode.h"
-#include "mugen/sim/input/ControlManagerCore.h"
 #include "ui/battle/LocalRoleUtils.h"
 #include "ui/core/ScreenManager.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -85,30 +84,7 @@ void GameScreen::onEnter()
         leaveTownScene();
     if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
         getScreenManager()->getUIManager()->open<BattleHudPanel>(*local);
-    m_slotMap.clear();
-    using Key = ax::EventKeyboard::KeyCode;
-    using ControlKey = mugen::sim::ControlKey;
-    m_slotMap[Key::KEY_LEFT_ARROW]  = static_cast<uint32_t>(ControlKey::Left);
-    m_slotMap[Key::KEY_RIGHT_ARROW] = static_cast<uint32_t>(ControlKey::Right);
-    m_slotMap[Key::KEY_UP_ARROW]    = static_cast<uint32_t>(ControlKey::Up);
-    m_slotMap[Key::KEY_DOWN_ARROW]  = static_cast<uint32_t>(ControlKey::Down);
-    m_slotMap[Key::KEY_X]           = static_cast<uint32_t>(ControlKey::AttackA);
-    m_slotMap[Key::KEY_Z]           = static_cast<uint32_t>(ControlKey::AttackB);
-    m_slotMap[Key::KEY_C]           = static_cast<uint32_t>(ControlKey::AttackC);
-    m_slotMap[Key::KEY_A]           = static_cast<uint32_t>(ControlKey::AttackD);
-    m_slotMap[Key::KEY_S]           = static_cast<uint32_t>(ControlKey::AttackE);
-    m_slotMap[Key::KEY_D]           = static_cast<uint32_t>(ControlKey::AttackF);
-    m_slotMap[Key::KEY_F]           = static_cast<uint32_t>(ControlKey::AttackG);
-    m_slotMap[Key::KEY_G]           = static_cast<uint32_t>(ControlKey::AttackH);
-    m_slotMap[Key::KEY_H]           = static_cast<uint32_t>(ControlKey::AttackI);
-    m_slotMap[Key::KEY_Q]           = static_cast<uint32_t>(ControlKey::AttackJ);
-    m_slotMap[Key::KEY_W]           = static_cast<uint32_t>(ControlKey::AttackK);
-    m_slotMap[Key::KEY_E]           = static_cast<uint32_t>(ControlKey::AttackL);
-    m_slotMap[Key::KEY_R]           = static_cast<uint32_t>(ControlKey::AttackM);
-    m_slotMap[Key::KEY_T]           = static_cast<uint32_t>(ControlKey::AttackN);
-    m_slotMap[Key::KEY_Y]           = static_cast<uint32_t>(ControlKey::AttackO);
-    m_slotMap[Key::KEY_U]           = static_cast<uint32_t>(ControlKey::AttackQ);
-    m_slotMap[Key::KEY_P]           = static_cast<uint32_t>(ControlKey::AttackQ);
+    m_keyBindings = KeyBindings::defaults();
     AXLOGI("GameScreen: entered (localRoom={}, netBattle={})", m_local.has_value() ? m_local->roomId : 0,
            m_net.has_value() ? m_net->battleId : 0);
 }
@@ -175,11 +151,13 @@ void GameScreen::setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed)
     if (!m_battleMode)
         return;
 
-    auto it = m_slotMap.find(code);
-    if (it == m_slotMap.end())
+    const auto bound = m_keyBindings.find(code);
+    if (!bound)
         return;
-
-    m_battleMode->setInput(it->second, pressed);
+    if (bound->isDirection)
+        m_battleMode->setDirectionKey(bound->direction, pressed);
+    else
+        m_battleMode->setKey(bound->key, pressed);
 }
 
 bool GameScreen::initInput()

@@ -1,19 +1,55 @@
 #pragma once
-#include "mugen/sim/input/PlayerCommand.h"
+#include "mugen/sim/input/InputTypes.h"
+#include "mugen/core/reflect/Reflect.h"
+#include "mugen/core/math/FixedVec3.h"
 #include "mugen/core/ecs/Entity.h"
+#include <string>
+#include <variant>
+#include <vector>
 
 namespace mugen::sim
 {
-// 单个玩家槽位在一帧内提交的命令。
+// 单个玩家槽位在一帧结束时的按键状态与本帧边沿。某槽位本帧没有输入 = 状态不变（方向、按住保持，无边沿）。
+// 同帧“按下又松开”= pressed 与 released 都置位、held 不置位。
 struct PlayerInput
 {
     // 输入所属的玩家槽位。
     uint32_t slot = 0;
-    // 保持提交顺序的控制命令。
-    std::vector<PlayerCommand> commands;
+    // 本帧结束时的方向。
+    InputDirection direction = InputDirection::Neutral;
+    // 本帧结束时按住的键。
+    InputKeyMask held = InputKey::None;
+    // 本帧内发生过按下的键。
+    InputKeyMask pressed = InputKey::None;
+    // 本帧内发生过松开的键。
+    InputKeyMask released = InputKey::None;
     // 参与帧输入归档的玩家字段。
-    MG_REFLECT(PlayerInput, slot, commands)
+    MG_REFLECT(PlayerInput, slot, direction, held, pressed, released)
 };
+// 边界校验：方向在枚举范围内、无未知键位，且边沿与按住状态自洽
+// （按下后未按住必须松开过；松开后仍按住必须重新按下过）。违反即拒绝，不修正。
+constexpr bool isValidPlayerInput(const PlayerInput& input)
+{
+    if (static_cast<uint8_t>(input.direction) > static_cast<uint8_t>(kLastInputDirection))
+        return false;
+    const InputKeyMask unknown = ~InputKey::Any;
+    if (hasAny(input.held, unknown) || hasAny(input.pressed, unknown) || hasAny(input.released, unknown))
+        return false;
+    if (!hasAll(input.released, input.pressed & ~input.held))
+        return false;
+    if (!hasAll(input.pressed, input.released & input.held))
+        return false;
+    return true;
+}
+// 与上一份输入状态相同、没有边沿的输入；缺失帧的“状态不变”在需要显式填帧时用它表达。
+inline PlayerInput unchangedInput(const PlayerInput& last)
+{
+    PlayerInput input;
+    input.slot      = last.slot;
+    input.direction = last.direction;
+    input.held      = last.held;
+    return input;
+}
 // 请求复活指定玩家槽位。
 struct ReviveCommand
 {
@@ -77,7 +113,7 @@ struct FrameInput
 {
     // 该输入对应的逻辑帧号。
     uint64_t frame = 0;
-    // 各玩家槽位提交的命令。
+    // 各玩家槽位本帧的输入；缺席的槽位状态不变。
     std::vector<PlayerInput> players;
     // 本帧的房间级命令。
     std::vector<SystemCommand> systemCommands;

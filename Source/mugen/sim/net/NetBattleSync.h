@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -125,11 +126,11 @@ public:
     // 由时钟偏移估计服务端当前时间（本地单调时钟 + 平滑偏移）。
     uint64_t estimatedServerNowMs(uint64_t localNowMs) const;
 
-    // 提交即将推进的 frame 的本地输入（input 为 inputReady 放行时的采样结果，否则为空输入），并记录到冗余环。
+    // 提交即将推进的 frame 的本地输入（input 为 inputReady 放行时的采样结果，否则为空 = 状态不变），并记录到冗余环。
     // 采样结果被安排到 frame + D 帧（D 为当前本地输入延迟）：每个帧号恰好获得一份输入且之后不再改写——
-    // D 增大时中间空出的帧补空输入，D 减小时调用方因 inputReady 为 false 而不采样，本帧不安排新输入。
+    // D 增大时中间空出的帧补“状态不变”输入，D 减小时调用方因 inputReady 为 false 而不采样，本帧不安排新输入。
     // frame 自身的输入取自此前安排的结果（D = 0 时即本次提交）。
-    void submitLocalInput(uint64_t frame, PlayerInput input);
+    void submitLocalInput(uint64_t frame, std::optional<PlayerInput> input);
     // 服务器确认单帧输入 / 系统命令（委托给回滚会话）。
     void confirmInput(uint64_t frame, uint32_t slot, PlayerInput input);
     void confirmSystem(uint64_t frame, SystemCommand command);
@@ -240,6 +241,8 @@ private:
     uint64_t m_desyncAuthHash = 0;
     // 最近本地输入帧环（最新在尾部，含已安排但尚未推进到的未来帧），用于冗余重发。
     std::deque<std::pair<uint64_t, PlayerInput>> m_pendingInputs;
+    // 最近一次安排的本地输入，未采样的帧按它“状态不变”填帧。
+    PlayerInput m_lastScheduledInput;
     // 当前本地输入延迟 D（帧）。
     uint32_t m_localDelay = 0;
     // 已安排输入的最大帧号：此前每个帧号都恰好有一份已发出的输入。

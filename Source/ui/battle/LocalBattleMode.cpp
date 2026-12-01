@@ -149,10 +149,9 @@ void LocalBattleMode::onUpdate(float delta)
         input.frame          = mugen::sim::view::worldFrame(m_world) + 1;
         input.systemCommands = std::move(m_systemCommands);
         m_systemCommands.clear();
-        std::vector<mugen::sim::PlayerCommand> commands;
-        m_control.advance(commands);
-        if (!commands.empty())
-            input.players.push_back({0, std::move(commands)});
+        // 状态没变且无边沿时不发输入：缺输入 = 状态不变。
+        if (m_sampler.hasChange())
+            input.players.push_back(m_sampler.sample(0));
         m_world.tick(input);
         for (const auto& event : mugen::sim::view::worldEvents(m_world))
         {
@@ -305,10 +304,14 @@ void LocalBattleMode::toggleCollisionDebug()
     debugDraw.setEnabled(!debugDraw.enabled());
 }
 
-void LocalBattleMode::setInput(uint32_t slot, bool pressed)
+void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down)
 {
-    if (slot < static_cast<uint32_t>(mugen::sim::ControlKey::Count))
-        m_control.setKey(static_cast<mugen::sim::ControlKey>(slot), pressed);
+    m_sampler.setKey(key, down);
+}
+
+void LocalBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down)
+{
+    m_sampler.setDirectionKey(key, down);
 }
 
 }  // namespace gameui

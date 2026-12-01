@@ -84,6 +84,7 @@ struct DespawningComponent
     X(DespawningComponent)     \
     X(IdentityComponent)       \
     X(PlayerControlComponent)  \
+    X(PlayerInputStateComponent) \
     X(IntentComponent)         \
     X(TransformComponent)      \
     X(DisplacementComponent)   \

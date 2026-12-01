@@ -464,18 +464,19 @@ void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t a
         velocity * (useRunRate ? conf::kRunRate : conf::kWalkRate) * kLogicDtMs;
 }
 
-// 控制事件 → 槽位名称（ATKA..ATKO → A..O，ATKQ → P，JOY → n+）。
-std::string eventSlot(ControlEvent event)
+// 按键 → 槽位名：Attack→A，Jump→Sprint 槽，Dodge→F，Crazy→E，装配栏键→装配栏槽位名。
+std::string keySlot(InputKey key)
 {
-    const auto value = static_cast<int32_t>(event);
-    if (event >= ControlEvent::CTR_ATKA && event <= ControlEvent::CTR_ATKO)
-        return std::string(1, static_cast<char>('A' + value - static_cast<int32_t>(ControlEvent::CTR_ATKA)));
-    if (event == ControlEvent::CTR_ATKQ)
-        return "P";
-    if (event >= ControlEvent::CTR_JOY1 && event <= ControlEvent::CTR_JOY12)
-        return std::to_string(value - static_cast<int32_t>(ControlEvent::CTR_JOY1) + 1) + '+';
-    if (event >= ControlEvent::CTR_JOYB && event <= ControlEvent::CTR_JOYD)
-        return std::string(1, static_cast<char>('B' + value - static_cast<int32_t>(ControlEvent::CTR_JOYB))) + "_2";
+    if (const auto index = hotbarIndex(key))
+        return std::string(kHotbarSlotNames[*index]);
+    if (key == InputKey::Attack)
+        return std::string(basicActionSlotName(conf::EnumBasicAction::Attack));
+    if (key == InputKey::Jump)
+        return std::string(basicActionSlotName(conf::EnumBasicAction::Sprint));
+    if (key == InputKey::Dodge)
+        return std::string(basicActionSlotName(conf::EnumBasicAction::Dodge));
+    if (key == InputKey::Crazy)
+        return std::string(basicActionSlotName(conf::EnumBasicAction::Crazy));
     return {};
 }
 
@@ -666,16 +667,16 @@ bool canCancel(World& world, Entity entity, int32_t next, int32_t current, bool 
     return isSuperPriority(world, entity, next, current);
 }
 
-// 按钮事件 → 槽位处理；A 键在跑动中改走冲刺槽。
-bool dealButton(World& world, Entity entity, ControlEvent event, bool autoCast)
+// 按键请求 → 槽位处理；普攻在跑动或冲刺未结束时改走冲刺槽。
+bool resolveKeyPress(World& world, Entity entity, InputKey key, bool autoCast)
 {
-    auto slot = eventSlot(event);
+    auto slot = keySlot(key);
     if (slot.empty())
         return false;
     auto& cast = world.ecs().get<SkillCastComponent>(entity);
     auto& book = world.ecs().get<SkillBookComponent>(entity);
     const auto& state = world.ecs().get<RoleStateComponent>(entity);
-    if (slot == "A")
+    if (key == InputKey::Attack)
     {
         const bool sprint = cast.skill != kNoSkill &&
                             book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] ==
@@ -683,22 +684,6 @@ bool dealButton(World& world, Entity entity, ControlEvent event, bool autoCast)
                             !book.skills[static_cast<size_t>(cast.skill)].finally;
         if (sprint || state.state == RoleStateId::Run)
             slot = "Y";
-    }
-    if (event >= ControlEvent::CTR_JOY1 && event <= ControlEvent::CTR_JOY12)
-    {
-        const std::string joySlot = cast.crazy ? slot + '+' : slot;
-        const int32_t joy         = getFightSkill(world, entity, joySlot);
-        if (joy == kNoSkill)
-            slot = "A";
-        else
-        {
-            BuffContext prepare;
-            prepare.target  = entity;
-            prepare.skillId = book.skills[static_cast<size_t>(joy)].configId;
-            buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforePrepareSkill, prepare);
-            if (!isAllowCast(world, entity, joy, autoCast))
-                slot = "A";
-        }
     }
     if (slot == "E" &&
         (cast.crazy || (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == "E")))

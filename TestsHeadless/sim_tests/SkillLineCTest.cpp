@@ -1,3 +1,4 @@
+#include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "BuffTestSupport.h"
@@ -67,16 +68,16 @@ Entity roleByConfig(World& world, int32_t configId)
     return found;
 }
 
-FrameInput cmdInput(uint64_t frame, ControlEvent event, uint32_t pressType)
+// pressType 1 = 点按该键；其他值（旧抬起事件，sim 不处理）= 不带玩家输入的空帧。
+FrameInput cmdInput(uint64_t frame, InputKey key, uint32_t pressType)
 {
-    FrameInput input;
-    input.frame = frame;
-    PlayerCommand command;
-    command.controlEvent = event;
-    command.quadrant     = ControlQuadrant::None;
-    command.pressType    = pressType;
-    input.players.push_back({0, {command}});
-    return input;
+    if (pressType != 1)
+    {
+        FrameInput input;
+        input.frame = frame;
+        return input;
+    }
+    return inputtest::frameWith(frame, inputtest::tapInput(0, key));
 }
 
 int32_t findSlotIndex(const SkillBookComponent& book, std::string_view slot)
@@ -170,8 +171,8 @@ TEST_CASE("skill crazy rejects E and remaps to slot+")
     const int32_t plus = ensureSlot(book, "A+", book.skills[static_cast<size_t>(a)].configId);
 
     cast.crazy = true;
-    CHECK_FALSE(skill::rules::dealButton(world, hero, ControlEvent::CTR_ATKE));
-    CHECK(skill::rules::dealButton(world, hero, ControlEvent::CTR_ATKA));
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Crazy));
+    CHECK(skill::rules::resolveKeyPress(world, hero, InputKey::Attack));
     CHECK(world.ecs().get<SkillCastComponent>(hero).skill == plus);
 }
 
@@ -282,7 +283,7 @@ TEST_CASE("skill L break leaves Hit into Attack")
     state.state               = RoleStateId::Hit;
     hit.pendingHitDefId       = 0;
     hit.animationEnd          = false;
-    world.tick(cmdInput(1, ControlEvent::CTR_ATKL, 1));
+    world.tick(cmdInput(1, InputKey::Hotbar9, 1));
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Attack);
     const auto& cast = world.ecs().get<SkillCastComponent>(hero);
     REQUIRE(cast.skill != kNoSkill);

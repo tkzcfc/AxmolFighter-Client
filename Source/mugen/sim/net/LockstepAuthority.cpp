@@ -9,18 +9,20 @@ namespace mugen::sim::net
 {
 LockstepAuthority::LockstepAuthority(const WorldSetup& setup)
 {
+    // 槽位容器先按槽位数建好：即便引导失败，所有按槽位访问的接口也不会越界。
     m_slotCount = static_cast<uint32_t>(setup.players.size());
-    const auto heroes = bootstrapBattle(m_world, setup);
-    if (heroes.empty())
-    {
-        MG_LOG_E("LockstepAuthority failed to bootstrap battle room {}", setup.roomId);
-        MG_ASSERT(!heroes.empty() && "LockstepAuthority bootstrap failed");
-        return;
-    }
     m_submitted.resize(m_slotCount);
     m_received.resize(m_slotCount);
     m_carry.resize(m_slotCount);
+    m_lastState.resize(m_slotCount);
+    m_lastStateFrame.assign(m_slotCount, 0);
+    for (uint32_t slot = 0; slot < m_slotCount; ++slot)
+        m_lastState[slot].slot = slot;
     m_stats.resize(m_slotCount);
+    const auto heroes = bootstrapBattle(m_world, setup);
+    m_bootstrapped    = !heroes.empty();
+    if (!m_bootstrapped)
+        MG_LOG_E("LockstepAuthority failed to bootstrap battle room {}", setup.roomId);
     m_lastTickedFrame = m_world.frame();
 }
 
@@ -41,6 +43,11 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
     if (slot >= m_slotCount)
     {
         MG_LOG_E("submitInput slot out of range: {}", slot);
+        return false;
+    }
+    if (!isValidPlayerInput(input))
+    {
+        MG_LOG_E("submitInput rejected invalid input frame {} for slot {}", frame, slot);
         return false;
     }
     if (!needsInput(slot, frame))
@@ -71,29 +78,22 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
         return true;
     }
 
-    // 迟到：目标帧已被权威 tick（当时按空输入处理）。
+    // 迟到：目标帧已被权威 tick（当时按状态不变处理）。
     ++stats.lateInputs;
-    if (input.commands.empty())
-        return true;
+    const bool hasEdges = input.pressed != InputKey::None || input.released != InputKey::None;
     if (m_lastTickedFrame - frame >= kMaxLateCarryFrames)
     {
-        // 过期太久：攻击等一次性边缘命令丢弃；移动状态命令（跑动 / 待机）是电平语义，只在方向变化时发出一次，
-        // 丢掉会让角色永久停留在旧状态（客户端回滚后也无从恢复），因此只保留其中最后一条继续顺延。
-        for (auto it = input.commands.rbegin(); it != input.commands.rend(); ++it)
-        {
-            if (it->controlEvent != ControlEvent::CTR_RUN && it->controlEvent != ControlEvent::CTR_IDLE)
-                continue;
-            ++stats.carriedInputs;
-            m_carry[slot].emplace(frame, std::vector<PlayerCommand>{*it});
-            MG_LOG_D("submitInput carried stale move state frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
+        // 过期太久：按下/松开边沿丢弃，方向与按住是电平状态，丢掉会让角色永久停在旧状态，继续并入下一帧。
+        m_carry[slot].emplace(frame, unchangedInput(input));
+        if (!hasEdges)
             return true;
-        }
         ++stats.droppedInputs;
-        MG_LOG_D("submitInput dropped stale input frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
+        MG_LOG_D("submitInput dropped stale edges frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
         return false;
     }
-    ++stats.carriedInputs;
-    m_carry[slot].emplace(frame, std::move(input.commands));
+    if (hasEdges)
+        ++stats.carriedInputs;
+    m_carry[slot].emplace(frame, std::move(input));
     MG_LOG_D("submitInput carried late input frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
     return true;
 }
@@ -133,13 +133,14 @@ void LockstepAuthority::releaseSlot(uint32_t slot)
     m_carry[slot].clear();
     m_received[slot].clear();
     PlayerInput idle;
-    idle.slot = slot;
-    idle.commands.push_back({ControlEvent::CTR_IDLE, ControlQuadrant::None, 0, 0});
+    idle.slot     = slot;
+    idle.released = m_lastState[slot].held;
     m_submitted[slot].emplace(m_lastTickedFrame + 1, std::move(idle));
 }
 
 const FrameInput& LockstepAuthority::step()
 {
+    MG_ASSERT(m_bootstrapped && "LockstepAuthority stepped without a bootstrapped world");
     const uint64_t frame = m_lastTickedFrame + 1;
     advanceOneFrame(frame);
     return m_lastInput;
@@ -151,26 +152,33 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
     input.frame = frame;
     for (uint32_t slot = 0; slot < m_slotCount; ++slot)
     {
-        PlayerInput used;
-        used.slot = slot;
+        // 缺失输入 = 状态不变；迟到输入的边沿并入本帧，方向与按住取来源帧最新的一份。
+        PlayerInput used  = unchangedInput(m_lastState[slot]);
+        uint64_t usedFrom = m_lastStateFrame[slot];
+        auto merge        = [&](uint64_t sourceFrame, const PlayerInput& part) {
+            used.pressed |= part.pressed;
+            used.released |= part.released;
+            if (sourceFrame >= usedFrom)
+            {
+                used.direction = part.direction;
+                used.held      = part.held;
+                usedFrom       = sourceFrame;
+            }
+        };
+        for (const auto& [lateFrame, late] : m_carry[slot])
+            merge(lateFrame, late);
+        m_carry[slot].clear();
         auto& submitted = m_submitted[slot];
         const auto it   = submitted.find(frame);
         if (it != submitted.end())
-            used = it->second;
-        else
-            used.commands.clear();  // 缺失输入使用空输入，与客户端预测规则一致。
+            merge(frame, it->second);
         submitted.erase(submitted.begin(), submitted.upper_bound(frame));
-        // 顺延的迟到命令排在本帧自身命令之前，保持原先后顺序。
-        auto& carry = m_carry[slot];
-        if (!carry.empty())
-        {
-            std::vector<PlayerCommand> merged;
-            for (auto& [lateFrame, commands] : carry)
-                merged.insert(merged.end(), commands.begin(), commands.end());
-            merged.insert(merged.end(), used.commands.begin(), used.commands.end());
-            used.commands = std::move(merged);
-            carry.clear();
-        }
+        // 合并后的边沿必须与最终按住自洽：被新状态覆盖的按下/松开补齐为点按语义。
+        used.released |= used.pressed & ~used.held;
+        used.pressed |= used.released & used.held;
+        used.slot              = slot;
+        m_lastState[slot]      = used;
+        m_lastStateFrame[slot] = usedFrom;
         // 回溯窗口外的已收帧号不再需要。
         auto& received = m_received[slot];
         received.erase(received.begin(), received.lower_bound(frame > kReceivedWindowFrames ? frame - kReceivedWindowFrames + 1 : 0));
@@ -188,7 +196,12 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
     m_lastInput       = std::move(input);
 
     if (frame % kHashInterval == 0)
+    {
         m_hashes[frame] = m_world.hash();
+        // 只保留最近 kHashHistoryFrames 帧内的哈希，避免长对局无限增长。
+        if (frame > kHashHistoryFrames)
+            m_hashes.erase(m_hashes.begin(), m_hashes.upper_bound(frame - kHashHistoryFrames));
+    }
 
     if (!m_outcome)
         for (const auto& event : m_world.ecs().singleton<PresentationEvents>().events)
@@ -200,6 +213,12 @@ uint64_t LockstepAuthority::hashAt(uint64_t frame) const
 {
     if (frame == m_lastTickedFrame)
         return m_world.hash();
+    const auto it = m_hashes.find(frame);
+    return it == m_hashes.end() ? 0 : it->second;
+}
+
+uint64_t LockstepAuthority::recordedHashAt(uint64_t frame) const
+{
     const auto it = m_hashes.find(frame);
     return it == m_hashes.end() ? 0 : it->second;
 }

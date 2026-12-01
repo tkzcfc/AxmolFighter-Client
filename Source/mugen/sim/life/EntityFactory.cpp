@@ -148,6 +148,7 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
         PlayerControlComponent control;
         control.slot = *identity.playerSlot;
         ecs.add(entity, control);
+        ecs.add(entity, PlayerInputStateComponent{});
         ecs.singleton<PlayerSlots>().entities[*identity.playerSlot] = entity;
     }
     // 职业角色按装配构建技能簿；怪物无技能簿，仅挂施法状态。

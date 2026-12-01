@@ -4,7 +4,7 @@
 #include "ui/battle/BattleBootParams.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/input/FrameInput.h"
 #include "mugen/sim/present/PresentationEvent.h"
 #include "mugen/sim/replay/Replay.h"
@@ -28,7 +28,8 @@ public:
 
     bool init() override;
     void onUpdate(float delta) override;
-    void setInput(uint32_t slot, bool pressed) override;
+    void setKey(mugen::sim::InputKey key, bool down) override;
+    void setDirectionKey(mugen::sim::DirectionKey key, bool down) override;
     void onExit() override;
     void renderDebugPanel();
     // 切换碰撞框调试绘制，只影响表现层。
@@ -59,7 +60,8 @@ private:
     int32_t m_petId          = 0;
     int32_t m_autotestFrames = 0;
     mugen::sim::World m_world;
-    mugen::sim::ControlManagerCore m_control;
+    // 本地按键采样器。
+    mugen::sim::InputSampler m_sampler;
     mugen::sim::Replay m_replay;
     std::string m_replayPath;
     float m_accumulator    = 0.0f;

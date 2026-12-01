@@ -2,7 +2,7 @@
 
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/sim/input/ControlManagerCore.h"
+#include "mugen/sim/input/InputTypes.h"
 #include "mugen/sim/view/HudView.h"
 #include "ui/battle/BattleMode.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -15,7 +15,7 @@ namespace gameui
 {
 namespace
 {
-using mugen::sim::ControlKey;
+using mugen::sim::InputKey;
 
 // Unwrap config icon variant; tables already store FairyGUI ui:// URLs (or int sentinel).
 std::string configIconString(const std::variant<int32_t, std::string>& icon)
@@ -23,25 +23,6 @@ std::string configIconString(const std::variant<int32_t, std::string>& icon)
     if (const auto* path = std::get_if<std::string>(&icon))
         return *path;
     return {};
-}
-
-// 技能池槽位字母与 ControlKey 一一对应（AttackA..AttackO 对应 A..O，AttackQ 对应 P）。
-bool poolSlotToControlKey(const std::string& poolSlot, uint32_t& key)
-{
-    if (poolSlot.size() != 1)
-        return false;
-    const char c = poolSlot[0];
-    if (c >= 'A' && c <= 'O')
-    {
-        key = static_cast<uint32_t>(ControlKey::AttackA) + static_cast<uint32_t>(c - 'A');
-        return true;
-    }
-    if (c == 'P' || c == 'Q')
-    {
-        key = static_cast<uint32_t>(ControlKey::AttackQ);
-        return true;
-    }
-    return false;
 }
 
 void setProgress(GProgressBar* bar, mugen::Fixed value, mugen::Fixed max)
@@ -78,7 +59,7 @@ void BattleHudPanel::onDestroy()
     m_joystick.release();
     for (const auto& binding : m_skillButtons)
         if (!binding.m_poolSlot.empty())
-            m_battle.setInput(binding.m_controlKey, false);
+            m_battle.setKey(binding.m_key, false);
 }
 
 void BattleHudPanel::bindSkillButtons()
@@ -93,7 +74,7 @@ void BattleHudPanel::bindSkillButtons()
         AXLOGE("BattleHudPanel: local player has no loadout; skill buttons disabled");
         return;
     }
-    // 按钮来源：固定动作或装配栏下标。
+    // 按钮来源：固定动作或装配栏下标，以及触屏按下/松开对应的逻辑键。
     struct ButtonSource
     {
         // 按钮组件名。
@@ -102,17 +83,20 @@ void BattleHudPanel::bindSkillButtons()
         mugen::conf::EnumBasicAction action;
         // 装配栏下标（hotbar_slot 表顺序）。
         size_t hotbarIndex;
+        // 按钮对应的逻辑键。
+        InputKey key;
     };
     using Action = mugen::conf::EnumBasicAction;
-    const std::array<ButtonSource, 9> layout = {{{"attack", Action::Attack, 0},
-                                                 {"jump", Action::Sprint, 0},
-                                                 {"dodge", Action::Dodge, 0},
-                                                 {"skill0", Action::None, 0},
-                                                 {"skill1", Action::None, 1},
-                                                 {"skill2", Action::None, 2},
-                                                 {"skill3", Action::None, 3},
-                                                 {"skill4", Action::None, 4},
-                                                 {"skill5", Action::None, 5}}};
+    using mugen::sim::hotbarKey;
+    const std::array<ButtonSource, 9> layout = {{{"attack", Action::Attack, 0, InputKey::Attack},
+                                                 {"jump", Action::Sprint, 0, InputKey::Jump},
+                                                 {"dodge", Action::Dodge, 0, InputKey::Dodge},
+                                                 {"skill0", Action::None, 0, hotbarKey(0)},
+                                                 {"skill1", Action::None, 1, hotbarKey(1)},
+                                                 {"skill2", Action::None, 2, hotbarKey(2)},
+                                                 {"skill3", Action::None, 3, hotbarKey(3)},
+                                                 {"skill4", Action::None, 4, hotbarKey(4)},
+                                                 {"skill5", Action::None, 5, hotbarKey(5)}}};
     // 按钮绑定的技能簿槽位名与首段技能；没有来源时槽位名为空。
     auto resolve = [&](const ButtonSource& source) -> std::pair<std::string, int32_t> {
         if (source.action != Action::None)
@@ -137,9 +121,10 @@ void BattleHudPanel::bindSkillButtons()
         binding.m_cdMask->setVisible(false);
         binding.m_cdText->setText("");
         const auto [poolSlot, skillId] = resolve(source);
-        if (!poolSlot.empty() && poolSlotToControlKey(poolSlot, binding.m_controlKey))
+        if (!poolSlot.empty())
         {
             binding.m_poolSlot = poolSlot;
+            binding.m_key      = source.key;
             const auto* attack = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
             const std::string url = attack ? configIconString(attack->icon) : std::string();
             // 闪避按钮在原版使用固定的 HUD 图标，配置图标缺失时保留组件默认图标。
@@ -160,20 +145,20 @@ void BattleHudPanel::bindSkillButtons()
 
 void BattleHudPanel::bindSkillButton(SkillButtonBinding& binding)
 {
-    const uint32_t key = binding.m_controlKey;
+    const InputKey key = binding.m_key;
     binding.m_button->addEventListener(UIEventType::TouchBegin, [this, key](EventContext* context) {
         context->captureTouch();
-        m_battle.setInput(key, true);
+        m_battle.setKey(key, true);
     });
     binding.m_button->addEventListener(UIEventType::TouchEnd,
-                                       [this, key](EventContext*) { m_battle.setInput(key, false); });
+                                       [this, key](EventContext*) { m_battle.setKey(key, false); });
 }
 
 void BattleHudPanel::bindJoystick()
 {
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
-    if (!m_joystick.bind(joystick, [this](ControlKey key, bool pressed) {
-            m_battle.setInput(static_cast<uint32_t>(key), pressed);
+    if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool pressed) {
+            m_battle.setDirectionKey(key, pressed);
         }))
     {
         static bool s_warnedMissingJoystick = false;

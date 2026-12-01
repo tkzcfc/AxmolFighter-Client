@@ -1,6 +1,7 @@
 #pragma once
 #include "mugen/sim/World.h"
 #include "mugen/conf/GameDef.h"
+#include "mugen/sim/input/InputTypes.h"
 #include "mugen/conf/tables/SkillTables.h"
 #include <string>
 #include <string_view>
@@ -10,8 +11,8 @@ namespace mugen::sim
 {
 namespace skill::rules
 {
-// 控制事件 → 技能槽位名称。
-std::string eventSlot(ControlEvent event);
+// 按键 → 技能池槽位名（过渡映射）；不对应槽位的键（Skill、Awaken）返回空。
+std::string keySlot(InputKey key);
 // 装配换算出的一个技能簿槽位来源。
 struct LoadoutSlotEntry
 {
@@ -52,8 +53,8 @@ bool isPriority(World& world, Entity entity, int32_t next, int32_t current);
 bool isSuperPriority(World& world, Entity entity, int32_t next, int32_t current);
 // 取消判定：普通窗同槽或 isPriority；至尊窗走 isSuperPriority（同槽需控制 2）。
 bool canCancel(World& world, Entity entity, int32_t next, int32_t current, bool extra);
-// 按钮事件 → 槽位处理；返回是否成功预约施法。
-bool dealButton(World& world, Entity entity, ControlEvent event, bool autoCast = false);
+// 一次按键请求 → 槽位处理（按键本义的唯一入口）；返回是否成功预约施法。
+bool resolveKeyPress(World& world, Entity entity, InputKey key, bool autoCast = false);
 // 开始一次施法：写入 SkillCastComponent，同步进入首片段，发出 CastEvent Began。
 // deferFirstClip 为 true 时，本帧时间轴不推进该片段（施法请求在时间轴之前）。
 void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip = true);

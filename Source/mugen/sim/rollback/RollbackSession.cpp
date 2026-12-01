@@ -8,6 +8,23 @@ namespace
 {
 // 已表现事件键环的“未占用”哨兵帧号。
 constexpr uint64_t kNoFrame = std::numeric_limits<uint64_t>::max();
+
+// 槽位当前的按键状态（世界停在上一帧末），作为缺失输入的“状态不变”预测。
+PlayerInput unchangedPrediction(const World& world, uint32_t slot)
+{
+    PlayerInput input;
+    input.slot        = slot;
+    const auto& slots = world.ecs().singleton<PlayerSlots>().entities;
+    const auto found  = slots.find(slot);
+    if (found == slots.end())
+        return input;
+    if (const auto* state = world.ecs().tryGet<PlayerInputStateComponent>(found->second))
+    {
+        input.direction = state->direction;
+        input.held      = state->held;
+    }
+    return input;
+}
 }  // namespace
 
 RollbackSession::RollbackSession(uint32_t localSlot, uint32_t slotCount, uint32_t depth)
@@ -186,17 +203,8 @@ bool RollbackSession::resync(uint64_t frame, ByteBuffer& snapshot)
 
 bool RollbackSession::samePlayerInput(const PlayerInput& a, const PlayerInput& b)
 {
-    if (a.slot != b.slot || a.commands.size() != b.commands.size())
-        return false;
-    for (size_t index = 0; index < a.commands.size(); ++index)
-    {
-        const PlayerCommand& ca = a.commands[index];
-        const PlayerCommand& cb = b.commands[index];
-        if (ca.controlEvent != cb.controlEvent || ca.quadrant != cb.quadrant || ca.angle != cb.angle ||
-            ca.pressType != cb.pressType)
-            return false;
-    }
-    return true;
+    return a.slot == b.slot && a.direction == b.direction && a.held == b.held && a.pressed == b.pressed &&
+           a.released == b.released;
 }
 
 FrameInput RollbackSession::buildInput(uint64_t frame)
@@ -215,15 +223,12 @@ FrameInput RollbackSession::buildInput(uint64_t frame)
         else if (slot == m_localSlot)
         {
             const auto local = m_localInputs.find(frame);
-            if (local != m_localInputs.end())
-                used = local->second;
-            else
-                used.commands.clear();
+            used = local != m_localInputs.end() ? local->second : unchangedPrediction(m_world, slot);
         }
         else
         {
-            // 远端槽位预测：缺失输入时使用空输入，避免重复触发边缘事件（如攻击按键）。
-            used.commands.clear();
+            // 远端槽位预测：状态不变，不复制边沿，避免重复触发按下（如攻击按键）。
+            used = unchangedPrediction(m_world, slot);
         }
         if (it == m_inputs[slot].end() || !it->second.confirmed)
             m_inputs[slot][frame] = {used, false};

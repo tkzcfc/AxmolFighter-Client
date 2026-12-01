@@ -74,7 +74,7 @@ TEST_CASE("attack intent keeps stick quadrant after clearing run mode")
     intent.move.quadrant = ControlQuadrant::DownLeft;
     intent.move.angle    = 0;
     world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
-    world.ecs().get<PlayerControlComponent>(hero).commands.clear();
+    world.ecs().get<PlayerControlComponent>(hero).pending.clear();
     runPlayerIntent(world);
     CHECK(intent.move.mode == MoveMode::None);
     CHECK(intent.move.quadrant == ControlQuadrant::DownLeft);
@@ -112,23 +112,24 @@ TEST_CASE("free-move clip control faces the stick and writes control velocity")
     CHECK(world.ecs().get<DisplacementComponent>(hero).velocity.x < Fixed{});
 }
 
-TEST_CASE("attack command with quadrant refreshes sticky stick")
+TEST_CASE("key request during attack keeps sticky stick")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     REQUIRE(hero.value != 0);
+    auto& intent         = world.ecs().get<IntentComponent>(hero);
+    intent.move.mode     = MoveMode::Run;
+    intent.move.quadrant = ControlQuadrant::DownLeft;
+    intent.move.angle    = 0;
     world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
-    PlayerCommand command;
-    command.controlEvent = ControlEvent::CTR_ATKH;
-    command.quadrant     = ControlQuadrant::DownLeft;
-    command.angle        = 0;
-    command.pressType    = 1;
-    world.ecs().get<PlayerControlComponent>(hero).commands.push_back(command);
+    world.ecs().get<PlayerControlComponent>(hero).pending.push_back({InputDirection::Neutral, InputKey::Hotbar5});
     runPlayerIntent(world);
-    const auto& move = world.ecs().get<IntentComponent>(hero).move;
+    const auto& move = intent.move;
     CHECK(move.mode == MoveMode::None);
     CHECK(move.quadrant == ControlQuadrant::DownLeft);
     CHECK(move.angle == 0);
+    REQUIRE(intent.buttons.size() == 1);
+    CHECK(intent.buttons[0].key == InputKey::Hotbar5);
 }
 
 TEST_CASE("ranger 930190 clip 10902 has six FreeMove displacement frames")
