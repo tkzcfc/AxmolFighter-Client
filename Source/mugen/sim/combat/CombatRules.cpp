@@ -18,18 +18,6 @@ namespace mugen::sim::combat::rules
 {
 namespace
 {
-// 标准伤害：英雄用物攻 + 等级标准，其他单位用基础伤害 + 十级分段标准。
-Fixed standardHurt(World& world, Entity attacker)
-{
-    const auto& identity = world.ecs().get<IdentityComponent>(attacker);
-    const auto& stats    = world.ecs().get<StatsComponent>(attacker);
-    const bool hero      = identity.roleType == 1;
-    const int32_t level  = hero ? identity.level : std::max(1, identity.level / 10);
-    const auto* row      = conf::Config::instance().find<conf::SkillHurtConfig>(level);
-    if (!row)
-        return {};
-    return stats.value(hero ? 5 : 15) + Fixed::fromInt(hero ? row->hurt : row->monsterHurt);
-}
 // 发出顿帧事实。毫秒到帧的换算留给 DebugSinkSystem。
 void emitHitStop(World& world, Entity entity, Fixed freezeMs)
 {

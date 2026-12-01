@@ -226,6 +226,36 @@ TEST_CASE("buff op Dot applies standard hurt times coeff")
     CHECK(after < hp);
 }
 
+TEST_CASE("buff op Dot shares summon root standard hurt with direct damage")
+{
+    Harness h;
+    const Entity summon = spawnActor(h.world, static_cast<int32_t>(EntityRoleType::kSummon), 2, 4, 20);
+    h.world.ecs().get<IdentityComponent>(summon).owner = h.self;
+    h.world.ecs().get<IdentityComponent>(summon).rootOwner = h.self;
+    h.world.ecs().get<StatsComponent>(summon).base[static_cast<size_t>(StatId::BaseDamage)] = "9000"_fx;
+    Entity attacker = summon;
+
+    SUBCASE("direct summon") {}
+    SUBCASE("nested summon")
+    {
+        attacker = spawnActor(h.world, static_cast<int32_t>(EntityRoleType::kSummon), 2, 4, 30);
+        h.world.ecs().get<IdentityComponent>(attacker).owner = summon;
+        h.world.ecs().get<IdentityComponent>(attacker).rootOwner = h.self;
+    }
+
+    BuffDef def = makeBuff(nextBuffId());
+    BuffOp op;
+    op.kind = BuffOpKind::Dot;
+    op.value = constVal("-1"_fx);
+    def.onEnter.push_back(op);
+    BuffContext ctx;
+    ctx.applicator = attacker;
+    const Fixed before = h.world.ecs().get<HealthComponent>(h.other).hp;
+    h.admitTo(h.other, h.add(def), ctx);
+    const auto& row = conf::Config::instance().get<conf::SkillHurtConfig>(100);
+    CHECK(h.world.ecs().get<HealthComponent>(h.other).hp == before - ("200"_fx + Fixed::fromInt(row.hurt)));
+}
+
 TEST_CASE("health reduction gate blocks DOT but permits it after re-enabling hits")
 {
     Harness h;

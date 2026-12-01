@@ -1,5 +1,6 @@
 #include "mugen/sim/buff/BuffInternal.h"
 #include "mugen/sim/base/Rng.h"
+#include "mugen/sim/combat/DamageRules.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -14,19 +15,6 @@ namespace mugen::sim::buff::detail
 namespace
 {
 using namespace conf::battle;
-
-// 根实体：召唤链的最外层，否则自身。
-Entity rootOf(World& world, Entity entity)
-{
-    if (!world.ecs().alive(entity) || !world.ecs().has<IdentityComponent>(entity))
-        return entity;
-    const auto& identity = world.ecs().get<IdentityComponent>(entity);
-    if (world.ecs().alive(identity.rootOwner) && world.ecs().has<StatsComponent>(identity.rootOwner))
-        return identity.rootOwner;
-    if (world.ecs().alive(identity.owner) && world.ecs().has<StatsComponent>(identity.owner))
-        return identity.owner;
-    return entity;
-}
 
 // 登记或替换一条属性修正。
 void putStat(World& world, Entity entity, int32_t stat, Fixed value, uint32_t source, bool replace)
@@ -339,22 +327,6 @@ void applyPerSlotCd(World& world, Entity entity, const BuffOp& op)
 }
 }  // namespace
 
-// 标准伤害。
-Fixed standardHurt(World& world, Entity attacker)
-{
-    attacker = rootOf(world, attacker);
-    if (!world.ecs().has<IdentityComponent>(attacker) || !world.ecs().has<StatsComponent>(attacker))
-        return {};
-    const auto& identity = world.ecs().get<IdentityComponent>(attacker);
-    const auto& stats    = world.ecs().get<StatsComponent>(attacker);
-    const bool hero     = identity.roleType == static_cast<int32_t>(mugen::EntityRoleType::kHero);
-    const int32_t level = hero ? identity.level : std::max(1, identity.level / 10);
-    const auto* row      = conf::Config::instance().find<conf::SkillHurtConfig>(level);
-    if (!row)
-        return {};
-    return stats.value(hero ? 5 : 15) + Fixed::fromInt(hero ? row->hurt : row->monsterHurt);
-}
-
 // 无法移动时位移倍率清零；可移动时按移速修正重建。
 void syncMoveScale(World& world, Entity entity)
 {
@@ -505,13 +477,14 @@ void execOp(Exec& exec, const BuffOp& op)
         break;
     case BuffOpKind::Dot:
     {
-        const Entity root = rootOf(world, inst->applicator.value != 0 ? inst->applicator : self);
+        const Entity attacker = inst->applicator.value != 0 ? inst->applicator : self;
         Fixed addition{};
-        if (world.ecs().has<IdentityComponent>(root))
-            addition = std::max(Fixed{}, Fixed::fromInt(world.ecs().get<IdentityComponent>(root).level)) *
+        if (const auto* identity = world.ecs().tryGet<IdentityComponent>(attacker))
+            addition = std::max(Fixed{}, Fixed::fromInt(identity->level)) *
                        conf::kBuffHurtDefaultAddition;
-        const Fixed hurt = (standardHurt(world, root) * (value * (Fixed::fromInt(1) + addition))).floor() *
-                           Fixed::fromInt(std::max(1, inst->stacks));
+        const Fixed hurt =
+            (combat::rules::standardHurt(world, attacker) * (value * (Fixed::fromInt(1) + addition))).floor() *
+            Fixed::fromInt(std::max(1, inst->stacks));
         if (hurt != Fixed{} && world.ecs().has<HealthComponent>(self))
             health::rules::applyDelta(world, self, hurt, hurt < Fixed{} ? HpCause::Dot : HpCause::Heal,
                                       inst->applicator, {});

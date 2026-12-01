@@ -1,4 +1,5 @@
 #pragma once
+#include "mugen/core/ecs/Entity.h"
 #include "mugen/sim/stats/StatsComponents.h"
 #include "mugen/conf/battle/HitDef.h"
 #include "mugen/core/math/Fixed.h"
@@ -6,8 +7,11 @@
 
 namespace mugen::sim
 {
+class World;
 namespace combat::rules
 {
+// 解析标准伤害；召唤物递归使用最终主人。
+Fixed standardHurt(const World& world, Entity attacker);
 // 伤害公式输入。
 struct DamageInput
 {

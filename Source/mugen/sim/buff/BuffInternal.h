@@ -44,6 +44,4 @@ void revoke(World& world, Entity entity, uint32_t serial, bool removeKids = true
 void destroySerial(World& world, Entity entity, uint32_t serial);
 // 特殊能力的一次触发。
 void triggerAbility(World& world, Entity entity, AbilityInstance& ability, const conf::battle::AbilityDef& def);
-// 标准伤害（根实体）。
-Fixed standardHurt(World& world, Entity attacker);
 }  // namespace mugen::sim::buff::detail

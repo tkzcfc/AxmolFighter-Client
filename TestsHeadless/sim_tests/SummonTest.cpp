@@ -1,9 +1,12 @@
 #include "doctest.h"
+#include "BuffTestSupport.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/effect/EffectRules.h"
+#include "mugen/sim/combat/CombatRules.h"
+#include "mugen/sim/combat/DamageRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -187,4 +190,164 @@ TEST_CASE("summon cue on effect clip queues a role SpawnRequest")
             break;
     }
     CHECK(spawned);
+}
+
+TEST_CASE("summon attack standard hurt resolves through its final root owner")
+{
+    World world       = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    REQUIRE(hero.value != 0);
+
+    const auto& hurtRows = conf::Config::instance().table<conf::SkillHurtConfig>();
+    REQUIRE_FALSE(hurtRows.empty());
+    auto& heroIdentity = world.ecs().get<IdentityComponent>(hero);
+    heroIdentity.level = hurtRows.front().id;
+    auto& heroStats    = world.ecs().get<StatsComponent>(hero);
+    heroStats.base[5]  = Fixed::fromInt(1234);
+    const auto* heroHurtRow = conf::Config::instance().find<conf::SkillHurtConfig>(heroIdentity.level);
+    REQUIRE(heroHurtRow != nullptr);
+    const Fixed expected = heroStats.value(5) + Fixed::fromInt(heroHurtRow->hurt);
+
+    const int32_t summonRoleId = pickSummonRoleId();
+    REQUIRE(summonRoleId != 0);
+    REQUIRE(conf::Config::instance().get<conf::battle::RoleDef>(summonRoleId).roleType ==
+            static_cast<int32_t>(EntityRoleType::kSummon));
+    const auto spawnSummon = [&](Entity owner) {
+        const auto& ownerIdentity = world.ecs().get<IdentityComponent>(owner);
+        const auto& ownerTransform = world.ecs().get<TransformComponent>(owner);
+        SpawnRequest request;
+        request.kind       = SpawnKind::Role;
+        request.configId   = summonRoleId;
+        request.owner      = owner;
+        request.position   = ownerTransform.position;
+        request.towardX    = ownerTransform.towardX;
+        request.lifetimeMs = 100000;
+        request.level      = ownerIdentity.level;
+        request.camp       = ownerIdentity.camp;
+        request.isAi       = true;
+        world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
+        life::rules::spawnFlush(world, SpawnStage::Lifecycle);
+
+        Entity summoned;
+        world.ecs().each<SummonComponent, IdentityComponent>(
+            [&](Entity entity, const SummonComponent& summon, const IdentityComponent& identity) {
+                if (summon.owner == owner && identity.configId == summonRoleId)
+                    summoned = entity;
+            });
+        return summoned;
+    };
+
+    const Entity summon = spawnSummon(hero);
+    REQUIRE(summon.value != 0);
+    world.ecs().get<StatsComponent>(summon).base[15] = Fixed::fromInt(9000);
+    CHECK(combat::rules::standardHurt(world, summon) == expected);
+
+    const Entity nestedSummon = spawnSummon(summon);
+    REQUIRE(nestedSummon.value != 0);
+    CHECK(world.ecs().get<SummonComponent>(nestedSummon).root == hero);
+    CHECK(combat::rules::standardHurt(world, nestedSummon) == expected);
+
+    int32_t effectId = 0;
+    for (const auto& row : conf::Config::instance().table<conf::battle::EffectDef>())
+        if (row.id > 0)
+        {
+            effectId = row.id;
+            break;
+        }
+    REQUIRE(effectId != 0);
+    effect::rules::spawnFromRole(world, nestedSummon, effectId, {});
+    life::rules::spawnFlush(world, SpawnStage::RoleTimeline);
+
+    Entity effect;
+    world.ecs().each<EffectInfoComponent>([&](Entity entity, const EffectInfoComponent& info) {
+        if (info.configId == effectId && info.owner == nestedSummon)
+            effect = entity;
+    });
+    REQUIRE(effect.value != 0);
+    CHECK(combat::rules::standardHurt(world, world.ecs().get<EffectInfoComponent>(effect).owner) == expected);
+
+    // 标准伤害取主人；攻防倍率和增伤仍取召唤物自己的属性。
+    auto& summonStats = world.ecs().get<StatsComponent>(nestedSummon);
+    summonStats.base.fill({});
+    summonStats.mods.clear();
+    summonStats.base[static_cast<size_t>(StatId::Atk)] = "100"_fx;
+    summonStats.mods.push_back({static_cast<int32_t>(conf::battle::BuffStat::AddHurt), "1"_fx});
+    auto& targetStats = world.ecs().get<StatsComponent>(hero);
+    targetStats.mods.clear();
+    targetStats.base[static_cast<size_t>(StatId::Def)] = "100"_fx;
+    const Fixed currentStandard = targetStats.value(static_cast<int32_t>(StatId::Atk)) +
+                                  Fixed::fromInt(heroHurtRow->hurt);
+    DrawPolicy policy;
+    world.setDrawPolicy(&policy);
+    conf::battle::HitDef hit;
+    hit.hurtType = 0;
+    hit.hurtRate = "2"_fx;
+    combat::rules::HitContext ctx;
+    ctx.effect   = effect;
+    ctx.attacker = world.ecs().get<EffectInfoComponent>(effect).owner;
+    ctx.target   = hero;
+    ctx.hit      = &hit;
+    combat::rules::computeDamage(world, ctx);
+    CHECK_FALSE(ctx.critical);
+    CHECK(ctx.damage >= currentStandard * "2"_fx - "1"_fx);
+    CHECK(ctx.damage <= currentStandard * "2"_fx);
+
+    effect::rules::spawnChild(world, effect, effectId);
+    life::rules::spawnFlush(world, SpawnStage::EffectTimeline);
+    Entity child;
+    world.ecs().each<EffectInfoComponent>([&](Entity entity, const EffectInfoComponent& info) {
+        if (entity != effect && info.configId == effectId && info.owner == nestedSummon)
+            child = entity;
+    });
+    REQUIRE(child.value != 0);
+    ctx.effect   = child;
+    ctx.attacker = world.ecs().get<EffectInfoComponent>(child).owner;
+    const Fixed parentDamage = ctx.damage;
+    combat::rules::computeDamage(world, ctx);
+    CHECK(ctx.damage == parentDamage);
+}
+
+TEST_CASE("standard hurt follows summon root role type and requires a valid owner")
+{
+    buff_test::Harness h;
+    const Entity summon = buff_test::spawnActor(h.world, static_cast<int32_t>(EntityRoleType::kSummon), 2, 4);
+    auto& identity = h.world.ecs().get<IdentityComponent>(summon);
+    identity.owner = h.self;
+    identity.rootOwner = h.self;
+
+    SUBCASE("hero root uses hero attack and level")
+    {
+        const auto& row = conf::Config::instance().get<conf::SkillHurtConfig>(100);
+        CHECK(combat::rules::standardHurt(h.world, summon) == "200"_fx + Fixed::fromInt(row.hurt));
+    }
+    SUBCASE("monster root uses monster base damage and level bracket")
+    {
+        identity.owner = h.other;
+        identity.rootOwner = h.other;
+        const auto& row = conf::Config::instance().get<conf::SkillHurtConfig>(10);
+        CHECK(combat::rules::standardHurt(h.world, summon) == "50"_fx + Fixed::fromInt(row.monsterHurt));
+    }
+    SUBCASE("missing root has no standard hurt")
+    {
+        identity.rootOwner = {};
+        CHECK(combat::rules::standardHurt(h.world, summon) == Fixed{});
+    }
+    SUBCASE("self ownership has no standard hurt")
+    {
+        identity.owner = summon;
+        identity.rootOwner = summon;
+        CHECK(combat::rules::standardHurt(h.world, summon) == Fixed{});
+    }
+    SUBCASE("destroyed root has no standard hurt")
+    {
+        h.world.ecs().destroy(h.self);
+        h.world.ecs().flushDestroyed();
+        CHECK(combat::rules::standardHurt(h.world, summon) == Fixed{});
+    }
+    SUBCASE("owned monster keeps its own standard hurt")
+    {
+        identity.roleType = static_cast<int32_t>(EntityRoleType::kMonster);
+        const auto& row = conf::Config::instance().get<conf::SkillHurtConfig>(10);
+        CHECK(combat::rules::standardHurt(h.world, summon) == "50"_fx + Fixed::fromInt(row.monsterHurt));
+    }
 }
