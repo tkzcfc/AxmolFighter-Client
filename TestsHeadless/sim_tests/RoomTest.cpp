@@ -250,6 +250,25 @@ TEST_CASE("room: goods pickup collects and despawns the goods")
     CHECK_FALSE(world.ecs().alive(goods));
 }
 
+TEST_CASE("room: dragon drop rate includes buff stat modifiers")
+{
+    World world = makeWorld(2071501);
+    const Entity boss = roleByConfig(world, 61300);
+    REQUIRE(boss.value != 0);
+    auto& ecs = world.ecs();
+    // 关掉房间掉率，只留 buff 修正带来的 100% 额外掉落率。
+    ecs.get<DropTableComponent>(boss) = DropTableComponent{};
+    auto& stats = ecs.get<StatsComponent>(boss);
+    stats.extend[extendedStatIndex(conf::battle::BuffStat::DragonDrop)] = {};
+    stats.mods.push_back({static_cast<int32_t>(conf::battle::BuffStat::DragonDrop), Fixed::fromInt(100), 1, false});
+    auto& spawns = ecs.singleton<EventQueue<SpawnRequest>>();
+    spawns.clear();
+    room::rules::drop(world, boss);
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns.items[0].kind == SpawnKind::Goods);
+    CHECK(spawns.items[0].configId == conf::Config::instance().goodsDropId(conf::GoodsDropRole::HpPotion));
+}
+
 // 把英雄移到指定坐标并重新采样受击盒（传送门触发按受击盒与门半径盒求交）。
 void placeHero(World& world, Entity hero, const FixedVec3& position)
 {

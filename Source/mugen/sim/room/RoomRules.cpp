@@ -445,11 +445,10 @@ void drop(World& world, Entity entity)
     // 掉落概率与抛射速度使用原始随机流（对齐旧实现 RoomDirector::drop，不参与 DrawPolicy）。
     auto& random = ecs.singleton<RngState>().random;
     const auto& config = conf::Config::instance();
-    // 扩展掉落率决定额外药品掉落。
+    // 额外掉落率（DragonDrop）含 buff 修正，决定额外生命药掉落。
     if (const auto* stats = ecs.tryGet<StatsComponent>(entity))
     {
-        // TODO(P4): 保留只读原始属性槽的语义，掉落规则统一时再处理属性修正。
-        const Fixed dropRate = stats->extend[extendedStatIndex(conf::battle::BuffStat::DragonDrop)];
+        const Fixed dropRate = stats->finalStat(conf::battle::BuffStat::DragonDrop);
         if (dropRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < dropRate)
             pushGoods(world, config.goodsDropId(conf::GoodsDropRole::HpPotion), transform);
     }
