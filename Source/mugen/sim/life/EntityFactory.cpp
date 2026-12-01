@@ -63,6 +63,7 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     identity.camp        = static_cast<EntityCamp>(request.camp != 0 ? request.camp : row->monsterCamps);
     identity.hostileMask = role::rules::hostileMask(identity.camp);
     identity.roleType    = static_cast<EntityRoleType>(row->roleType);
+    identity.roleTags    = row->roleTags;
     identity.level       = request.level;
     identity.aiDifficulty = request.aiDifficulty;
     if (request.hasPlayerSlot)

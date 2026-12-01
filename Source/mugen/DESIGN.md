@@ -280,7 +280,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 | # | 组件 | 字段要点 | 写入方（所有者） | 主要读取方 |
 |---|---|---|---|---|
-| 1 | `IdentityComponent` | `kind`(Role/Effect/Obstacle/Goods/Portal)、`configId`、`camp`、`hostileMask`、`roleType`、`level`、`aiDifficulty`(AI 难度，1-based，玩家/无 AI 为 1)、`playerSlot`(可选)、`owner`、`rootOwner`、`born{frame, stage}`、`ordinal`（同配置第几个，用于语义键） | EntityFactory（只在生成时写） | 全部 |
+| 1 | `IdentityComponent` | `kind`(Role/Effect/Obstacle/Goods/Portal)、`configId`、`camp`、`hostileMask`、`roleType`、`roleTags`(种族/体型标记，取自 `RoleDef`)、`level`、`aiDifficulty`(AI 难度，1-based，玩家/无 AI 为 1)、`playerSlot`(可选)、`owner`、`rootOwner`、`born{frame, stage}`、`ordinal`（同配置第几个，用于语义键） | EntityFactory（只在生成时写） | 全部 |
 | 2 | `InactiveComponent` | 标签：变身后休眠、跨房缓冲、房间挂起 | TransformSystem / Room 系统 | 全部（跳过） |
 | 3 | `DespawningComponent` | 标签：本帧待回收（R4） | `life::rules::despawn` | 全部（跳过） |
 | 4 | `Puppet` | `playerId` | InputSystem | Locomotion、view |
@@ -549,7 +549,7 @@ BuffDef
 | `Motion{subject, kind}` | 112–115（加/减速）、122/123（浮空）、241/242（非浮空） |
 | `Ratio{subject, res, min, max}` | 124–127、144/145、239/240 |
 | `Delta{subject, res, lost/recovered}` | 154、163–169 |
-| `RoleType{subject, types/signs}` | 3、4、173、174 |
+| `RoleType{subject, IsBoss/NotBoss/TypeEq/Sign}` | 3（首领）、4（普通或精英怪物，英雄等不算）、173（roleType 等于参数）、174（目标 `roleTags` 与参数标记任一相交） |
 | `Skill{kind, …}` | 5（搓招）、9、11–15（连段首/末/同槽）、175、243（技能判定表）、238（技能 id）、248（动作 id）、249（在 CD） |
 | `Artifact{…}` | 232、233（依赖神器系统） |
 | `Event{kind}` | 1（目标死亡）、2（暴击）、150/151（暗/光受击特效）、155（用 TP） |
@@ -1106,7 +1106,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | `ClipDef` | `action.lua`、`action_effect.lua` | §6.2；`effect_ids/effect_frames`、`camera_id/camera_frame` 等平行数组合并为按帧排序的 cue 列表 |
 | `EffectDef` | `effect.lua` | §6.8；3D 体积字段 `depth`（`2 * radius`） |
 | `HitDef` | `skill_hit.lua` | 字段原样，单位统一 |
-| `RoleDef` | `role.lua`（+ `attribute.lua` 引用） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；怪物按等级的属性插值仍在运行时做（等级来自房间） |
+| `RoleDef` | `role.lua`（+ `attribute.lua` 引用） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；`roleTags` 由 `roleTypeSign`（1..13，`{-1}` 为无标记，越界报错）降为 `RoleTag` 位集；怪物按等级的属性插值仍在运行时做（等级来自房间） |
 | `AiDef` | `ai.lua` + `skill_ai.lua` | 技能组/槽、优先级、施放间隔、索敌/追击/巡逻范围、SkillAi 闸门 |
 | `DisplacementDef`、`CameraShakeDef` | `displacement.lua`、`camera.lua` | 原样 |
 | 房间、关卡、地图、外观、物品、音效等 | 不变 | 共享表，不降级 |

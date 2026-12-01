@@ -219,7 +219,7 @@ TEST_CASE("presentation buff spine and visual cues")
 
 TEST_CASE("presentation snapshot roundtrips PresentationEvents at version 11")
 {
-    CHECK(kWorldSnapshotVersion == 11);
+    CHECK(kWorldSnapshotVersion == 12);
     Harness h;
     CueEvent white;
     white.entity = h.self;

@@ -211,6 +211,7 @@ TEST_CASE("battle lowering: roles 101 and 61320")
     REQUIRE(r101->hurtNumPos.size() == 2);
     CHECK(r101->hurtNumPos[0] == 0);
     CHECK(r101->isPassRoom == -1);
+    CHECK(r101->roleTags == kNoRoleTag);
 
     const auto* r61320 = find<battle::RoleDef>(61320);
     REQUIRE(r61320 != nullptr);
@@ -231,6 +232,50 @@ TEST_CASE("battle lowering: roles 101 and 61320")
     CHECK(r61320->hurtNumPos[0] == -150);
     CHECK(r61320->hurtNumPos[1] == 100);
     CHECK(r61320->isPassRoom == -1);
+    CHECK(r61320->roleTags == (RoleTag::Mechanical | RoleTag::Medium));
+}
+
+// 在 buff 的触发条件与 Watch 条件里找源条件编号为 sourceId 的谓词。
+const battle::Predicate* findSourcePredicate(const battle::BuffDef& def, int32_t sourceId)
+{
+    for (const auto& pred : def.activation.conditions)
+        if (pred.sourceId == sourceId)
+            return &pred;
+    for (const auto& op : def.watch)
+        for (const auto& pred : op.predicates)
+            if (pred.sourceId == sourceId)
+                return &pred;
+    return nullptr;
+}
+
+TEST_CASE("battle lowering: role predicates 3/4/173/174")
+{
+    struct Expect
+    {
+        int32_t buffId;
+        int32_t condition;
+        battle::RoleCheck check;
+    };
+    const Expect expects[] = {
+        {21030, 3, battle::RoleCheck::IsBoss},
+        {20100, 4, battle::RoleCheck::NotBoss},
+        {101052, 173, battle::RoleCheck::TypeEq},
+        {301540, 174, battle::RoleCheck::Sign},
+        {300990, 174, battle::RoleCheck::Sign},
+    };
+    for (const auto& expect : expects)
+    {
+        INFO("buff " << expect.buffId);
+        const auto* def = find<battle::BuffDef>(expect.buffId);
+        REQUIRE(def != nullptr);
+        const auto* pred = findSourcePredicate(*def, expect.condition);
+        REQUIRE(pred != nullptr);
+        CHECK(pred->kind == battle::PredKind::RoleType);
+        CHECK(pred->subKind == static_cast<int32_t>(expect.check));
+    }
+    CHECK(findSourcePredicate(*find<battle::BuffDef>(101052), 173)->id == 4);
+    CHECK(findSourcePredicate(*find<battle::BuffDef>(301540), 174)->roleTags == RoleTag::Troll);
+    CHECK(findSourcePredicate(*find<battle::BuffDef>(300990), 174)->roleTags == RoleTag::Small);
 }
 
 template <class Fn>

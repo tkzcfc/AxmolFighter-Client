@@ -502,23 +502,23 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
     {
         if (!world.ecs().has<IdentityComponent>(who))
             return false;
-        // TODO(P4): 角色分类映射将在第 4 阶段按配置语义修正；当前保持既有判定行为。
-        const EntityRoleType type = world.ecs().get<IdentityComponent>(who).roleType;
+        const auto& identity = world.ecs().get<IdentityComponent>(who);
+        const EntityRoleType type = identity.roleType;
         switch (static_cast<RoleCheck>(pred.subKind))
         {
-        case RoleCheck::Monster:
-            return type == EntityRoleType::kBoss;
-        case RoleCheck::Hero:
-            return type == EntityRoleType::kMonster || type == EntityRoleType::kElite ||
-                   type == EntityRoleType::kHero;
-        case RoleCheck::TypeEq:
-            return static_cast<int32_t>(type) == pred.id ||
-                   std::find(pred.ids.begin(), pred.ids.end(), static_cast<int32_t>(type)) != pred.ids.end();
-        case RoleCheck::Sign:
-            return std::find(pred.ids.begin(), pred.ids.end(), static_cast<int32_t>(type)) != pred.ids.end();
-        default:
+        case RoleCheck::None:
             return false;
+        case RoleCheck::IsBoss:
+            return type == EntityRoleType::kBoss;
+        case RoleCheck::NotBoss:
+            // 「非首领」只指可被普通清怪效果针对的怪物；英雄、召唤物、机关等不算。
+            return type == EntityRoleType::kMonster || type == EntityRoleType::kElite;
+        case RoleCheck::TypeEq:
+            return static_cast<int32_t>(type) == pred.id;
+        case RoleCheck::Sign:
+            return hasAny(identity.roleTags, pred.roleTags);
         }
+        return false;
     }
     case PredKind::Skill:
         return inst && evalSkill(world, who, pred, *inst);

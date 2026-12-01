@@ -240,10 +240,10 @@ enum class DeltaCheck : int32_t
 enum class RoleCheck : int32_t
 {
     None = 0,
-    Monster = 1,  // roleType == 4
-    Hero = 2,     // roleType == 2 或 3
-    TypeEq = 3,
-    Sign = 4,
+    IsBoss = 1,   // 目标是首领。
+    NotBoss = 2,  // 目标是普通或精英怪物；英雄、召唤物、机关、矿石、水晶等都不算。
+    TypeEq = 3,   // 目标角色类型等于 Predicate::id。
+    Sign = 4,     // 目标带有 Predicate::roleTags 中任一标记。
 };
 
 // 技能谓词子类。
@@ -531,6 +531,8 @@ struct Predicate
     Fixed max;
     // 多 id：规则、类型、槽位、技能、标记。
     std::vector<int32_t> ids;
+    // RoleCheck::Sign 要求目标至少带有其中一个标记。
+    RoleTag roleTags = kNoRoleTag;
     // 空作用标记（神器谓词、晶体谓词）。
     OpEffect effect = OpEffect::Active;
     // 源条件编号，0 表示不是源表条件。
@@ -550,6 +552,7 @@ struct Predicate
                min,
                max,
                ids,
+               roleTags,
                effect,
                sourceId)
 };

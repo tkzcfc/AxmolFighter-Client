@@ -280,6 +280,31 @@ enum class EntityRoleType : int32_t
     kMax            = 13, // 角色类型枚举上界。
 };
 
+// 角色/怪物的种族与体型标记集合；配置中标记编号 n（1..13）对应位 1u << (n - 1)。
+// 只供 buff 条件按「目标带有任一指定标记」判定，与 roleType 相互独立。
+enum class RoleTag : uint32_t
+{
+    Troll      = 1u << 0,  // 标记 1：巨魔。
+    Large      = 1u << 1,  // 标记 2：大型体型。
+    BoneFace   = 1u << 2,  // 标记 3：骨面族。
+    Building   = 1u << 3,  // 标记 4：建筑物。
+    Jiduoka    = 1u << 4,  // 标记 5：基多卡族。
+    Mechanical = 1u << 5,  // 标记 6：机械族。
+    Giant      = 1u << 6,  // 标记 7：巨型体型。
+    Manhao     = 1u << 7,  // 标记 8：蛮豪族。
+    Human      = 1u << 8,  // 标记 9：人族。
+    Beast      = 1u << 9,  // 标记 10：兽族。
+    Small      = 1u << 10, // 标记 11：小型体型。
+    Wyvern     = 1u << 11, // 标记 12：翼影龙族。
+    Medium     = 1u << 12, // 标记 13：中型体型。
+};
+MG_ENUM_FLAGS(RoleTag)
+
+// 不带任何标记（配置中的 -1）。
+constexpr RoleTag kNoRoleTag = RoleTag{};
+// 配置中合法标记编号的上界（含）。
+constexpr int32_t kRoleTagMaxCode = 13;
+
 // 可选角色职业；编号 3、5、6、7 已废弃，永不复用。
 enum class CharacterClass : int32_t
 {

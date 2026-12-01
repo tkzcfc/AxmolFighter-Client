@@ -202,26 +202,59 @@ TEST_CASE("buff predicate Delta")
 TEST_CASE("buff predicate RoleType")
 {
     Harness h;
-    Predicate hero;
-    hero.kind    = PredKind::RoleType;
-    hero.subKind = static_cast<int32_t>(RoleCheck::Hero);
-    CHECK(firesWhen(h, hero));
-    Predicate monster;
-    monster.kind    = PredKind::RoleType;
-    monster.subKind = static_cast<int32_t>(RoleCheck::Monster);
-    CHECK_FALSE(firesWhen(h, monster));
-    h.world.ecs().get<IdentityComponent>(h.self).roleType = EntityRoleType::kBoss;
-    CHECK(firesWhen(h, monster));
+    auto& identity = h.world.ecs().get<IdentityComponent>(h.self);
+    Predicate boss;
+    boss.kind    = PredKind::RoleType;
+    boss.subKind = static_cast<int32_t>(RoleCheck::IsBoss);
     Predicate eq;
     eq.kind    = PredKind::RoleType;
     eq.subKind = static_cast<int32_t>(RoleCheck::TypeEq);
     eq.id      = 4;
+    identity.roleType = EntityRoleType::kHero;
+    CHECK_FALSE(firesWhen(h, boss));
+    CHECK_FALSE(firesWhen(h, eq));
+    identity.roleType = EntityRoleType::kBoss;
+    CHECK(firesWhen(h, boss));
     CHECK(firesWhen(h, eq));
+}
+
+TEST_CASE("buff predicate RoleType NotBoss matches only monster and elite")
+{
+    Harness h;
+    auto& identity = h.world.ecs().get<IdentityComponent>(h.self);
+    Predicate notBoss;
+    notBoss.kind    = PredKind::RoleType;
+    notBoss.subKind = static_cast<int32_t>(RoleCheck::NotBoss);
+    for (int32_t code = 1; code < static_cast<int32_t>(EntityRoleType::kMax); ++code)
+    {
+        const auto type = static_cast<EntityRoleType>(code);
+        identity.roleType = type;
+        const bool expected = type == EntityRoleType::kMonster || type == EntityRoleType::kElite;
+        INFO("roleType " << code);
+        CHECK(firesWhen(h, notBoss) == expected);
+    }
+}
+
+TEST_CASE("buff predicate RoleType Sign matches any shared role tag")
+{
+    Harness h;
+    auto& identity = h.world.ecs().get<IdentityComponent>(h.self);
     Predicate sign;
-    sign.kind    = PredKind::RoleType;
-    sign.subKind = static_cast<int32_t>(RoleCheck::Sign);
-    sign.ids     = {4, 5};
+    sign.kind     = PredKind::RoleType;
+    sign.subKind  = static_cast<int32_t>(RoleCheck::Sign);
+    sign.roleTags = RoleTag::Human | RoleTag::Small;
+    identity.roleTags = kNoRoleTag;
+    CHECK_FALSE(firesWhen(h, sign));
+    identity.roleTags = RoleTag::Mechanical | RoleTag::Medium;
+    CHECK_FALSE(firesWhen(h, sign));
+    identity.roleTags = RoleTag::Mechanical | RoleTag::Small;
     CHECK(firesWhen(h, sign));
+    identity.roleTags = RoleTag::Human;
+    CHECK(firesWhen(h, sign));
+    // 标记与角色类型无关：首领也只按标记判定。
+    identity.roleType = EntityRoleType::kBoss;
+    identity.roleTags = kNoRoleTag;
+    CHECK_FALSE(firesWhen(h, sign));
 }
 
 TEST_CASE("buff predicate Skill")

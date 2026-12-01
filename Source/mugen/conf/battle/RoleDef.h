@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mugen/conf/GameDef.h"
 #include "mugen/core/reflect/Reflect.h"
 
 #include <string>
@@ -49,6 +50,8 @@ struct RoleDef
     int32_t rigidity = 0;
     // 角色类型（roleType）。
     int32_t roleType = 0;
+    // 种族与体型标记（roleTypeSign 降级而来）。
+    RoleTag roleTags = kNoRoleTag;
     // 音效与受击音效类型。
     std::vector<int32_t> soundId;
     int32_t soundType = 0;
@@ -93,6 +96,7 @@ struct RoleDef
                resSpineIdExt,
                rigidity,
                roleType,
+               roleTags,
                soundId,
                soundType,
                timeRage,

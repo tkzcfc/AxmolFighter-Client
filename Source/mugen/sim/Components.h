@@ -44,6 +44,8 @@ struct IdentityComponent
     EntityCamp hostileMask = kNoCamp;
     // 角色类型标识。
     EntityRoleType roleType = EntityRoleType::kHero;
+    // 种族与体型标记，出生时取自 RoleDef，之后不变。
+    RoleTag roleTags = kNoRoleTag;
     // 角色等级。
     int32_t level = 1;
     // AI 难度等级（1-based；玩家与无 AI 实体为 1）。
@@ -58,7 +60,7 @@ struct IdentityComponent
     BornStamp born;
     // 同配置的生成序号（语义键 role:<configId>#<n>）。
     uint32_t ordinal = 0;
-    MG_REFLECT(IdentityComponent, kind, configId, camp, hostileMask, roleType, level, aiDifficulty,
+    MG_REFLECT(IdentityComponent, kind, configId, camp, hostileMask, roleType, roleTags, level, aiDifficulty,
                playerSlot, owner, rootOwner, born, ordinal)
 };
 // 标签组件：变身后休眠、跨房缓冲、房间挂起；所有系统遍历时跳过。
