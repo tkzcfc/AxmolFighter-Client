@@ -183,7 +183,7 @@ P0 FrameBegin → P1 Input → P2 Tick → P3 Intent → P4 Action → P5 Moveme
 | 1.1 | P1 Input | InputSystem | `FrameInput`、`PlayerSlots` | `PlayerControlComponent.commands`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` | — | `RoomRequest` |
 | 2.1 | P2 Tick | CooldownSystem | `SkillBookComponent`、`StatsComponent`(CD 缩放) | `SkillBookComponent`（CD、次数、SkillAi 计时、技能组/变化计时） | — | `CastEvent`(ColdEnd)；同步触发 SkillColdEnd |
 | 2.2 | P2 | BuffTickSystem | `BuffListComponent`、`AbilityListComponent`、`BuffDef` | 两个列表的计时；经 op 写 `StatsComponent`/`HealthComponent`/`StatusFlagsComponent`/`SkillBookComponent` | — | `BuffEvent`、`HpEvent`、`DeathRequest`、`SpawnRequest`、`CueEvent` |
-| 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillBookComponent`(曝气)、`RageStateComponent`、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、曝气 EP 消耗、伙伴怒气冻结递减（Idle/移动态才回退变身）、狂暴计时、受击保护计时、连击超时与衰减、召唤寿命、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、`CastEvent`(EpZero/AfterCrazy) |
+| 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillBookComponent`(曝气)、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、曝气 EP 消耗、狂暴计时、受击保护计时、连击超时与衰减、召唤寿命、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、`CastEvent`(EpZero/AfterCrazy) |
 | 2.4 | P2 | PauseTickSystem | `PauseComponent` | `PauseComponent`（顿帧/定身递减并计算 `paused`） | — | — |
 | 3.1 | P3 Intent | AiSystem | `AiBrain`、`TransformComponent`、`HealthComponent`、`RoleStateComponent`、`SkillBookComponent`、`TauntTableComponent`、`HitStateComponent`(受击记录) | `IntentComponent`、`AiBrain`；RNG | — | — |
 | 3.2 | P3 | PlayerIntentSystem | `PlayerControlComponent`、`StatusFlagsComponent`(canControl)、`PauseComponent`、`RoleStateComponent` | `IntentComponent`；未暂停时排空 `PlayerControlComponent.commands`；跑动意图粘滞，Attack 中只清移动模式、保留象限供 FreeMove 片段读取 | — | — |
@@ -200,7 +200,7 @@ P0 FrameBegin → P1 Input → P2 Tick → P3 Intent → P4 Action → P5 Moveme
 | 6.1 | P6 Animation | AnimationSystem | `MotionStateComponent`、`StatsComponent`(动作速率)、`PauseComponent` | `MotionStateComponent`（时间、循环、完成位） | — | — |
 | 6.2 | P6 | HitboxSystem | `MotionStateComponent`、`TransformComponent`、avatar 资源（只读进程缓存） | `HitboxesComponent` | — | — |
 | 7.1 | P7 Collision | CollisionSystem | `HitboxesComponent`、`TransformComponent`、`IdentityComponent`(阵营)、`ContactMemoryComponent` | `ContactMemoryComponent` | — | `ContactEvent` |
-| 8.1 | P8 Combat | CombatSystem（命中微管线，§6.6） | `ContactEvent`、`EffectInfoComponent`、`HitTrackerComponent`、`HitDef`、`StatsComponent`、`BuffListComponent`、`StatusFlagsComponent`、`RoleStateComponent`、`SkillCastComponent` | `HitTrackerComponent`、`HealthComponent`、`BuffListComponent`(同步准入)、`PauseComponent`、`HitStateComponent`(受击请求与记录)、`SkillCastComponent`(强制打断)、`ComboMeterComponent`、`RageStateComponent` | `ContactEvent`(特效→角色/水晶) | `HitEvent`、`HpEvent`、`DeathRequest`、`SpawnRequest`(受击特效)、`DespawnRequest`、`CueEvent`；RNG |
+| 8.1 | P8 Combat | CombatSystem（命中微管线，§6.6） | `ContactEvent`、`EffectInfoComponent`、`HitTrackerComponent`、`HitDef`、`StatsComponent`、`BuffListComponent`、`StatusFlagsComponent`、`RoleStateComponent`、`SkillCastComponent` | `HitTrackerComponent`、`HealthComponent`、`BuffListComponent`(同步准入)、`PauseComponent`、`HitStateComponent`(受击请求与记录)、`SkillCastComponent`(强制打断)、`ComboMeterComponent` | `ContactEvent`(特效→角色/水晶) | `HitEvent`、`HpEvent`、`DeathRequest`、`SpawnRequest`(受击特效)、`DespawnRequest`、`CueEvent`；RNG |
 | 8.2 | P8 | ObstacleSystem | `ContactEvent`(特效→障碍、角色↔障碍) | `ObstacleState`、`TransformComponent`(推回) | `ContactEvent` | `DespawnRequest`、`SpawnRequest`(掉落) |
 | 8.3 | P8 | InteractSystem | `ContactEvent`(物品、传送门) | `GoodsState`、`PortalState`、`BuffListComponent`(拾取) | `ContactEvent` | `RoomRequest`(传送) |
 | 8.s | P8 | SpawnFlushSystem | | 新实体（出生阶段 Combat） | `SpawnRequest` | `SpawnEvent` |
@@ -300,12 +300,11 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | 18 | `HitStateComponent` | 浮空值/重量/疲劳/受击计数、硬直 ms、待处理受击请求 `{hitDefId, towardX, kind}`、受击保护、最近攻击者与伤害记录（供 AI 仇恨）、接触点、`hitType`(0 击退/1 击倒/2 击飞/−1 无受击)、`enterPending`(顿帧推迟 enter) | Combat（请求与记录）、HitReaction（计时）、FSM（消费请求） | FSM、AI、条件 |
 | 19 | `ComboMeterComponent` | `{count, maxCount, grade, maxGrade, exp, timerMs, killedTargets}`。`VitalsTickSystem` 负责连击超时清零与评价经验衰减；`CombatSystem` 在命中时按 `EffectDef.comboExp` 与 `BuffStat::ComboExpScale` 累加连击数/评价经验并维护本局最高 `maxCount` / `maxGrade` | Combat（命中）、Death（击杀目标）、Vitals（超时衰减） | Buff 条件、view |
 | 20 | `TauntTableComponent` | `{applicator, weight}[]`（首次出现顺序） | `buff::rules` | AI |
-| 21 | `RageStateComponent` | `rage`、`freezeMs`/`maxFreezeMs`（变身冻结）、`transformed`（变身态，伙伴 107） | Combat（命中 grant）、Skill（施法收束进变身）、Vitals（冻结递减、Idle/移动回退） | Skill、view |
 | 22 | `SummonComponent` | `owner`（直接主人）、`root`（最终主人，主人也是召唤时取其根）、`remainingMs` | EntityFactory、Vitals | 伤害（标准伤害取根）、Death |
 | 23 | `TransformLinkComponent` | `members[]`（全部形态实体）、`index` | TransformSystem | Death、Despawn |
 | 24 | `RoleStateComponent` | `state`(RoleStateId)、`prev`、`stateMs`、`data`（小型 variant）、`deathRequested`、`reviveRequested` | RoleFsm（唯一转移者）；Death/Room 只写请求位 | 多数 |
 | 25 | `SkillBookComponent` | 技能运行数据[]{configId, 地址, cd, 次数, 缩放, SkillAi 状态, 禁用计数}、槽位表、技能组/变化、曝气、晶体、目标、全局修正登记 | SkillRequest、Cooldown、`skill::rules`；`buff::rules`（技能修正） | Skill、AI、view |
-| 26 | `SkillCastComponent` | 当前施法{技能下标, 方向列, 管线}、缓存下一招、允许打断/至尊打断、`switch`（取消窗切招到下一帧）、`nextRun`、`interrupted`、`crazy`(曝气)、伙伴怒气待领取 `partnerRagePendingGain(+Active)` 与回退位 `partnerRageRecoverPending` | `skill::rules`（SkillRequest、FSM、时间轴、Combat 强制打断） | 时间轴、FSM、条件 |
+| 26 | `SkillCastComponent` | 当前施法{技能下标, 方向列, 管线}、缓存下一招、允许打断/至尊打断、`switch`（取消窗切招到下一帧）、`nextRun`、`interrupted`、`crazy`(曝气) | `skill::rules`（SkillRequest、FSM、时间轴、Combat 强制打断） | 时间轴、FSM、条件 |
 | 27 | `ActionTimelineComponent` | 片段 id 列表、当前下标、片段时间 ms、尾延时 ms、下一个 cue 下标、片段 Buff 实例序号[]、召唤/定身/变身已触发位、定身复位时间 | TimelineSystem | FSM（完成位） |
 | 28 | `EffectInfoComponent` | `configId`、`owner`、来源上下文{skillId, baseSkillId, slot, artifactId, artifactIndex}、`capabilityTrigger` | EntityFactory | Combat、Despawn |
 | 29 | `HitTrackerComponent` | 本帧命中数、命中间隔剩余、已命中目标[] | Combat | Combat |
@@ -803,7 +802,7 @@ BuffDef
 | `aiGate` | `skillAiId` | SkillAi 闸门配置 |
 | 丢弃 | `upActionIds`、`skillType`、`pressTime` | 数据中 `skillType` 全为 0，抬起释放不实现 |
 
-槽位与技能簿：`SkillBookComponent` 由出生装配（玩家技能配置、怪物 AI 技能组、`skill_change_system` 展开）构建，槽位名沿用旧实现（A 普攻、B/C/D、F 闪避、G/H 招式、I/J/K 奥义、L 挣脱、Y 冲刺、`n+` 搓招、`X+` 曝气版、P 怒气变身；搓招失败回退 A），移植自旧实现 `SkillLoadout`/`SkillLoad`。`SkillRuntime` 增加 `link`（同槽链序号，1 起）与 `mode`（同链模式号）；`B_2` 表示 B 槽第 2 模式，JOYB/JOYC/JOYD 分别映射到 `B_2`/`C_2`/`D_2`。offlineKit 按职业展开：普通职业 kOrdered 10 槽（Attack/Sprint/Dodge/Crazy/A/B/C/EA/EB/SUA），溢出叶子依次填入 J/K/L/P 槽，`leafBuffId` 追加到溢出；`leafRubId` 有 rock 用 `n+`（SA/SB/SC），否则落到被动 M/N/O（SAP/SBP/SCP）。伙伴职业走独立 9 槽 + 2 招式槽装配，不套 kOrdered。
+槽位与技能簿：`SkillBookComponent` 由出生装配（玩家技能配置、怪物 AI 技能组、`skill_change_system` 展开）构建，槽位名沿用旧实现（A 普攻、B/C/D、F 闪避、G/H 招式、I/J/K 奥义、L 挣脱、Y 冲刺、`n+` 搓招、`X+` 曝气版；搓招失败回退 A），移植自旧实现 `SkillLoadout`/`SkillLoad`。`SkillRuntime` 增加 `link`（同槽链序号，1 起）与 `mode`（同链模式号）；`B_2` 表示 B 槽第 2 模式，JOYB/JOYC/JOYD 分别映射到 `B_2`/`C_2`/`D_2`。offlineKit 按职业展开：普通职业 kOrdered 10 槽（Attack/Sprint/Dodge/Crazy/A/B/C/EA/EB/SUA），溢出叶子依次填入 J/K/L/P 槽，`leafBuffId` 追加到溢出；`leafRubId` 有 rock 用 `n+`（SA/SB/SC），否则落到被动 M/N/O（SAP/SBP/SCP）。
 
 `SkillRequestSystem`（4.1）每个按键意图的处理顺序（移植自旧实现 `SkillInput`/`SkillCastComponent`，对应参照文档“施法通路”）：
 
@@ -818,8 +817,8 @@ BuffDef
 
 | 动作 | 内容 |
 |---|---|
-| `beginCast` | 新一招首段（step=1）触发 BeforeNextSkill；开始 CD（`cdMs = pvp ? pvpCdMs : cdMs` × 修正）；次数 −1；step=1 时同槽同链异模式同步次数与 CD；link/step>1 时给该槽 link=1 的技能追加 CD；扣费（MP×消耗倍率、EP，曝气中不扣 MP/EP；晶体不扣）；触发 UseTp/UseEp/SkillColdStart；按摇杆选方向列（首批取第 0 列，方向列有意未做）；处理技能组/技能变化（有意未做）；记伙伴怒气首段待领取值（`SkillCastComponent`）；触发 BeforeCastSkill；启动 `ActionTimelineComponent` |
-| `endCast` | 触发 AfterCastSkill（末段再触发 AfterNextSkill）；怒气槽 P 收束时若怒气满且未变身则进入变身（`RageStateComponent.transformed` + 冻结 ms）；若当前施法仍是本技能，切换到缓存的下一招 |
+| `beginCast` | 新一招首段（step=1）触发 BeforeNextSkill；开始 CD（`cdMs = pvp ? pvpCdMs : cdMs` × 修正）；次数 −1；step=1 时同槽同链异模式同步次数与 CD；link/step>1 时给该槽 link=1 的技能追加 CD；扣费（MP×消耗倍率、EP，曝气中不扣 MP/EP；晶体不扣）；触发 UseTp/UseEp/SkillColdStart；按摇杆选方向列（首批取第 0 列，方向列有意未做）；处理技能组/技能变化（有意未做）；触发 BeforeCastSkill；启动 `ActionTimelineComponent` |
+| `endCast` | 触发 AfterCastSkill（末段再触发 AfterNextSkill）；若当前施法仍是本技能，切换到缓存的下一招 |
 | `forceInterrupt` | 清空当前与缓存施法，本技能 `autoRelease=0` 的特效立即 `DespawningComponent`（R5）；片段退出动作（移除片段 Buff、AfterRoleSkillAction）在下一次未暂停的帧执行 |
 
 ### 6.2 时间轴格式
@@ -948,7 +947,7 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 | 8 | 伤害公式（移植旧实现 `Damage.h`）：攻防类型 → PVP 攻防缩放 → `standHurt × atk/(atk+def) × hurt_rate × (1+addition)` → 暴击 → `(1+AddHurt)(1−AvoidHurt)` → 神器/能力来源 ×`(1+AddArtifactHit)` → 浮动 → 下限 0、取整 | 抽样 Crit、Float |
 | 9 | 扣血（`health::rules`）：伤害许可 `hit_restrain` → 护盾（消耗倍率、层数，破裂触发 ShieldClean）→ 锁血 → 写 hp；hp≤0 → BeforeDeath → 仍死亡则 `dead` 与 `DeathRequest`（R6） | 触发 ShieldClean / BeforeDeath / HpChange |
 | 10 | 受击反应：霸体 → 只做受击保护（落地且已死 → 死亡请求）；否则写顿帧（攻击者、特效覆盖写；受击者经延迟写入，R13）、受击者朝向攻击来源、硬直；已在受击族 → 写追击请求（浮空值耗尽时受击计数 +1）；已死 → 死亡请求；否则 `forceInterrupt` + 受击请求 | — |
-| 11 | 怒气与伙伴怒气结算：命中后把施法管线待领取的伙伴怒气 grant 到攻击方 `RageStateComponent`（`rage` 封顶）；受击命中数（autoRelease 2/3）回收不在本步，改在 P4 特效遍末尾统一执行 | — |
+| 11 | 受击命中数（autoRelease 2/3）回收不在本步，改在 P4 特效遍末尾统一执行 | — |
 | 12 | 受击方 AfterToBeHit（伤害数字、受击回 EP、能力）；攻击方 AfterHit（命中回 EP，Boss ×1.5；连击经验 `combo_exp × ComboExpScale`） | 触发 AfterToBeHit / AfterHit |
 | 13 | 特效 `debuff_id` 给目标（目标不在闪避时），同步准入 | — |
 | 14 | 受击特效 `hit_effect_ids` → `SpawnRequest`（同目标身上已有同 id 则复用） | — |
@@ -1073,7 +1072,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 | 接口 | 内容 | 使用者 |
 |---|---|---|
-| `PresentationEvent` 队列 | 载荷沿用旧版（Sound、CameraShake、DisplaySpine、HurtNumber、Ghost、Bubble、Tips、RoomStateChanged、Victory、Failure、RoleDeath、RoleIntensity、WhiteFrame、PartnerRageChanged、BuffSpine、RoomWarning、PvpRoundEnd），新增 EntitySpawned、EntityDespawned、TransformSwap、StealthView、SuperArmorBorder | `WorldPresenter`、`RollbackSession` 去重 |
+| `PresentationEvent` 队列 | 载荷沿用旧版（Sound、CameraShake、DisplaySpine、HurtNumber、Ghost、Bubble、Tips、RoomStateChanged、Victory、Failure、RoleDeath、RoleIntensity、WhiteFrame、BuffSpine、RoomWarning、PvpRoundEnd），新增 EntitySpawned、EntityDespawned、TransformSwap、StealthView、SuperArmorBorder | `WorldPresenter`、`RollbackSession` 去重 |
 | `view::WorldView` | 遍历可视实体：`{entity, kind, configId, position, towardX, scale, motion{file, name, entry, timeMs, rate, loop}, flags(隐身/休眠/白框), appearanceKey}` | `WorldPresenter` |
 | `view::HudView` | 玩家 HUD：生命/MP/EP/护盾、技能槽（CD、次数、禁用、可施放）、Buff 图标（id、层数、剩余时间）、连击与评价、怒气 | `BattleHudPanel`、`SkillLocalState` |
 | `view::BattleResultView` / `RoomOutcomeView` | 副本/房间结算只读摘要：`copyId, roomId, elapsedSec, hasNextRoom, victory, failure, maxCombo, maxEvaluate`。由 `HudView` 或 `WorldView` 提供，供 `LocalBattleMode` / `BattleResultPanel` 在胜利（无下一房）或失败时锁存；不直读 `RoomState` 或 `ComboMeterComponent` | `LocalBattleMode`、`BattleResultPanel` |
@@ -1147,7 +1146,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | S0 脚手架 ✅ | 机械改名 `sim/` → `sim_legacy/`（目录、命名空间、include、CMake、全部使用方）；`core/ecs` 增补；新 sim 骨架（World、Schedule、Components、Singletons、Events、空系统）；附录 A 格式；导出工具（独立通道）与比对工具；场景清单 | 旧测试全绿且结果不变；空世界 1000 帧哈希稳定、快照往返一致；导出工具对至少 3 个现有场景产出摘要；比对工具自检（与自身比对通过，人为注入偏差时报错） |
 | S1 垂直切片 1 ✅ | 一个 PVP 英雄（建议职业 1 / role 101）对木桩：出生、走跑、朝向、地图边界；A 普攻连段（技能 → 时间轴 → 特效 → 碰撞 → 伤害）；受击状态机（至少 Hit/HitSwitch；A 段若有击飞则含 HitUp→Wake）；顿帧；一个 Buff（建议动作片段霸体 BuffSuperArmor，或命中挂 BuffBurn） | 场景“职业 1 A 连段打木桩”在暴击 0%/100% 两种 DrawPolicy 下：cast/action/hit/stop/state 帧 ±1；每次伤害相等；Buff 加/移 ±1；位移终点在容差内。另：同输入两次运行哈希一致、快照往返一致、`check_rules` 通过 |
 | S2 Buff 引擎 ✅ | 准入、生命周期、触发点、谓词、op 解释器、修正栈、特殊能力；转换器 `BuffDef`/`AbilityDef` 降级 | 9335 行全部降级或在报告中显式列出；每种 op 与谓词有单测；旧实现已移植的 79 类：每类至少一个 golden 场景比对通过；64 类新实现规则：按参照语义的单测（无 golden） |
-| S3 技能与时间轴完整 ✅ | 首批英雄全部槽位（B/C/D、冲刺、闪避 F、挣脱 L、曝气、搓招、奥义、伙伴怒气）；取消窗口（普通/至尊）、sorder、次数/链/模式、消耗；特效全部寿命语义；召唤；攻击变身 | **已完成**：`class1_swordman`/`class2_ranger`/`class4_mage`/`copy_room_class1` 及全部 buff 场景 min/max 比对通过（34 场景 ×2 = 68 摘要全 PASS）；召唤/变身有专门单测（`SummonTest`/`TransformTest`，另有 `SkillCancelTest`/`SkillLineCTest`/`ClipControlTest`/`FollowTest`/`TimelineFloorEndClipTest`）。有意未做：技能组/变化、摇杆方向列、变身 motionFile 外观；首批 no-op：晶体、神器、可控特效 |
+| S3 技能与时间轴完整 ✅ | 首批英雄全部槽位（B/C/D、冲刺、闪避 F、挣脱 L、曝气、搓招、奥义）；取消窗口（普通/至尊）、sorder、次数/链/模式、消耗；特效全部寿命语义；召唤；攻击变身 | **已完成**：`class1_swordman`/`class2_ranger`/`class4_mage`/`copy_room_class1` 及全部 buff 场景 min/max 比对通过（34 场景 ×2 = 68 摘要全 PASS）；召唤/变身有专门单测（`SummonTest`/`TransformTest`，另有 `SkillCancelTest`/`SkillLineCTest`/`ClipControlTest`/`FollowTest`/`TimelineFloorEndClipTest`）。有意未做：技能组/变化、摇杆方向列、变身 motionFile 外观；首批 no-op：晶体、神器、可控特效 |
 | S4 AI 与 PVE 关卡 ✅ | AiSystem；怪物；一个 PVE 关卡完整流程（房间状态、波次、障碍、物品、传送门、死亡、掉落、KO 慢放、复活） | **已完成**：`mugen_sim_tests` 236 通过、`mugen_tests` 375 通过；`compare-scenario --all` 72 个中 70 PASS（`copy_room_class1` min/max 两项为已知设计差异，见 `known_deviations.txt`）；`mugen_sim_cli run-ai-room 2010101 --frames 3000` 判 victory；`check_rules.ps1` 退出 0。遗留：角色挂起未实现（开场/警告/等复活；RoomDirectorSystem 在 Enter 态把玩家切回 stand 的临时处理待挂起实现后移除）；障碍死亡未走 deathDisplacement；defense_wave 只验收第 1 波；死亡/复活/失败由新 sim 单测覆盖（legacy 无法导出）；2071601 开 AI 因 1 级英雄打不过高级怪判负属预期 |
 | S4.5 战斗行为补漏 ✅ | 1. 怪物死亡尸体落地销毁修复：`RoleFsmSystem::enterDeath` 检查位移配置存在性，缺失时置 `displacementId = -1` 避免无限等待落地；`updateDeath` 增加贴地且竖直速度 `<= 0` 的落地兜底并推进 `stateMs`；`DeathSystem` 对非英雄角色统一等待 `animationEnd && (displacementEnd 或 displacementId <= 0) && stateMs > kRoleDeathTime` 后入队 `Despawn`，补齐 3 条回归单测。<br>2. 命中反馈补漏（`CombatRules::settleHitFeedback`）：连击计数与评价等级（`ComboMeterComponent` + `BuffStat::ComboExpScale` 累加、超时清零、评价阶段衰减、`maxCount`/`maxGrade`）、受击/命中 EP 回复、AI 仇恨 `addThreat` 全部补齐。 | **已完成**：`HitStateTest` 新增 3 条怪物死亡落地销毁单测、`ComboMeterTest` 覆盖连击累加/超时/衰减/最高值/EP/仇恨，全部通过 |
 | S5 渲染接入 ✅ | `sim/present/`（`PresentationEvent.h` 全量载荷、`PresentationSystem` 消费事实事件生成表现事件）；`sim/view/`（`WorldView`、`HudView` 含 `BattleRoomView`/`offlineKitRows`、`DebugView`）；`sim/input/ControlManagerCore`（含搓招越界防护）；`sim/replay/Replay`（`.mgrp` v5）；客户端 `CMakeLists.txt` 增加 `option(MG_NEW_SIM ... OFF)` 互斥链接 `sim/` 或 `sim_legacy/`；`mugen/render/battle/*`、`LocalBattleMode`（含结算面板 `BattleResultPanel`）、`BattleHudPanel`、`BattleDebugPanel`、`TownScreen`/`TownSync`、`SkillLocalState`、`RoleEffectHelper`、`VirtualJoystick`、`GameScreen` 全部接入 `MG_NEW_SIM` 分支并严守 P-7 依赖边界 | **已完成**：`MG_NEW_SIM=ON` 与 `MG_NEW_SIM=OFF` 客户端构建均通过；`PresentationTest` 与 `ViewAndTownTest` 覆盖表现事件、只读视图、Town 木偶同步与 `.mgrp` v5 往返；`check_rules.ps1`（含 P-7 边界与系统隔离检查）退出 0 |

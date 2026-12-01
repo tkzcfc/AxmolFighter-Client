@@ -24,8 +24,6 @@ const char* toString(FeatureId id)
         return "Weapon";
     case FeatureId::Equip:
         return "Equip";
-    case FeatureId::Partner:
-        return "Partner";
     case FeatureId::Skill:
         return "Skill";
     case FeatureId::Pet:
@@ -76,7 +74,6 @@ std::weak_ptr<UIWidget> FeatureEntry::open(FeatureId id, std::any params)
     case FeatureId::Pet:
         return uiManager->open<PetMainPanel>();
     case FeatureId::Equip:
-    case FeatureId::Partner:
         AXLOGI("FeatureEntry: {} not implemented", toString(id));
         return {};
     }

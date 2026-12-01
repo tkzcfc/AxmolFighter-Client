@@ -4,7 +4,7 @@
 #include "DungeonSelectScreen.h"
 #include "GameScreen.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "AppContext.h"
 #include "core/event/EventDispatcher.h"
@@ -252,6 +252,7 @@ void TownScreen::layoutMainMenu(bool offscreen)
 
 void TownScreen::bindMainMenuFeatureButtons()
 {
+    m_mainMenu->getChild("partnerButton")->setVisible(false);
     auto bind = [this](const char* childName, FeatureId featureId) {
         auto* button = m_mainMenu->getChild(childName)->as<GComponent>();
         AXASSERT(button, ("MainMenu child not found: " + std::string(childName)).c_str());
@@ -266,7 +267,6 @@ void TownScreen::bindMainMenuFeatureButtons()
     bind("dressButton", FeatureId::Dress);
     bind("weaponButton", FeatureId::Weapon);
     bind("equipButton", FeatureId::Equip);
-    bind("partnerButton", FeatureId::Partner);
     bind("skillButton", FeatureId::Skill);
     bind("petButton", FeatureId::Pet);
 }
@@ -357,12 +357,17 @@ bool TownScreen::initTown()
     const auto* town = conf::Config::instance().find<conf::TownConfig>(m_boot.townId);
     const int32_t spawnX = m_boot.spawnX >= 0 ? m_boot.spawnX : town->actorPosX;
     const int32_t spawnZ = m_boot.spawnZ >= 0 ? m_boot.spawnZ : town->actorPosZ;
-    const int32_t localRoleId = resolveLocalPlayerRoleId();
-    m_roleRadius              = Fixed::fromInt(conf::Config::instance().getById<conf::battle::RoleDef>(localRoleId).radius);
+    const auto localRoleId = resolveLocalPlayerRoleId();
+    if (!localRoleId)
+    {
+        AXLOGE("TownScreen: cannot resolve local player role");
+        return false;
+    }
+    m_roleRadius              = Fixed::fromInt(conf::Config::instance().getById<conf::battle::RoleDef>(*localRoleId).radius);
     m_world.init({1, mugen::sim::WorldMode::Town, m_boot.townId, town->mapKey});
     const mugen::FixedVec3 spawnPos{Fixed::fromInt(spawnX), {}, Fixed::fromInt(spawnZ)};
     const int32_t facing = m_boot.facing < 0 ? -1 : 1;
-    m_localEntity        = mugen::sim::view::spawnTownRole(m_world, localRoleId, 1, spawnPos, facing, 0);
+    m_localEntity        = mugen::sim::view::spawnTownRole(m_world, *localRoleId, 1, spawnPos, facing, 0);
     auto* scene = ax::Director::getInstance()->getRunningScene();
     auto* root  = ax::Node::create();
     scene->addChild(root, 0);
@@ -530,8 +535,21 @@ void TownScreen::addMessagePushReceiver()
         params.opponentPlayerId = push.opponent_player_id();
         params.opponentName    = push.opponent_name();
         for (const int32_t classId : push.class_ids())
-            params.roleIds.push_back(
-                mugen::type_conversions::toRoleConfigId(static_cast<mugen::CharacterClass>(classId)));
+        {
+            const auto cls = mugen::character_class::fromId(classId);
+            if (!cls)
+            {
+                AXLOGE("TownScreen: refusing duel with invalid class {}", classId);
+                return;
+            }
+            const auto roleId = mugen::character_class::defaultRoleId(*cls);
+            if (!roleId)
+            {
+                AXLOGE("TownScreen: refusing duel class without default role");
+                return;
+            }
+            params.roleIds.push_back(*roleId);
+        }
         AXLOGI("TownScreen: duel started, entering net battle {}", params.battleId);
         getScreenManager()->switchScreen<GameScreen>(params);
     });

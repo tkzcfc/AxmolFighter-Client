@@ -18,7 +18,7 @@ void buildSkillBook(World& world, Entity entity, CharacterClass occupation);
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate);
 // 由输入槽位解析下一个可施放技能下标；次数用尽后跨到下一段，链结束返回 kNoSkill。
 int32_t getFightSkill(World& world, Entity entity, std::string_view slot);
-// 检查技能是否可施放（受击/挣脱、沉默、槽禁用、冷却、资源、曝气 E、伙伴怒气 P；autoCast 时再检 SkillAi）。
+// 检查技能是否可施放（受击/挣脱、沉默、槽禁用、冷却、资源、曝气 E；autoCast 时再检 SkillAi）。
 bool isAllowCast(World& world, Entity entity, int32_t index, bool autoCast = false);
 // 解析槽位并预检下一招；失败返回 kNoSkill。
 int32_t prepareSlotCast(World& world, Entity entity, std::string_view baseSlot, bool autoCast);
@@ -28,8 +28,6 @@ bool commitPreparedCast(World& world, Entity entity, int32_t next);
 bool isCastingSlot(World& world, Entity entity, std::string_view slot);
 // 目标是否正在放闪避（F 槽）。
 bool isDodging(World& world, Entity entity);
-// 命中成立时把待领取伙伴怒气累加到攻击方。
-void grantPartnerRageOnHit(World& world, Entity entity);
 // sorder 优先级：任一方为 −1，或 next ≥ current。
 bool isPriority(World& world, Entity entity, int32_t next, int32_t current);
 // 至尊窗：当前技能普通窗已开且含控制 1，或下一招至尊窗已开且含控制 2。

@@ -4,7 +4,6 @@
 #include "tables/ActionTables.h"
 #include "tables/ArmamentTables.h"
 #include "tables/PetTables.h"
-#include "tables/PartnerTables.h"
 #include "tables/CreateRoleTables.h"
 #include "tables/AvatarClassTables.h"
 #include "tables/EntityTables.h"

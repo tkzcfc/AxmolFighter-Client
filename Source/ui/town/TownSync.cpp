@@ -1,6 +1,6 @@
 #include "ui/town/TownSync.h"
 
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/sim/view/WorldView.h"
 #include "ui/progress/SessionFashionAppearance.h"
 #include "ui/town/TownFixed.h"
@@ -160,12 +160,22 @@ void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
     }
 
     const auto& appearance = info.appearance();
-    const int32_t roleId =
-        mugen::type_conversions::toRoleConfigId(static_cast<mugen::CharacterClass>(appearance.class_id()));
+    const auto cls = mugen::character_class::fromId(appearance.class_id());
+    if (!cls)
+    {
+        AXLOGE("TownSync: refusing remote player with invalid class {}", appearance.class_id());
+        return;
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("TownSync: refusing remote player without default role");
+        return;
+    }
     const int32_t toward = info.movement().facing() == 0 ? -1 : 1;
 
     const mugen::Entity entity =
-        mugen::sim::view::spawnTownPuppet(m_world, info.player_id(), roleId, movementPos(info.movement()), toward);
+        mugen::sim::view::spawnTownPuppet(m_world, info.player_id(), *roleId, movementPos(info.movement()), toward);
     if (entity.value == 0)
         return;
 

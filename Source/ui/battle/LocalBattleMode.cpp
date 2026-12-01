@@ -2,7 +2,6 @@
 
 #include "axmol.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "AppContext.h"
 #include "core/event/EventDispatcher.h"
@@ -91,7 +90,17 @@ bool LocalBattleMode::init()
         std::exit(1);
         return false;
     }
-    const int32_t roleId         = m_roleId > 0 ? m_roleId : resolveLocalPlayerRoleId();
+    int32_t roleId = m_roleId;
+    if (roleId <= 0)
+    {
+        const auto resolvedRoleId = resolveLocalPlayerRoleId();
+        if (!resolvedRoleId)
+        {
+            AXLOGE("LocalBattleMode: cannot resolve local player role");
+            return false;
+        }
+        roleId = *resolvedRoleId;
+    }
     const auto [stageId, copyId] = resolveStageAndCopy(m_roomId);
     mugen::sim::WorldSetup setup;
     setup.seed      = 1;

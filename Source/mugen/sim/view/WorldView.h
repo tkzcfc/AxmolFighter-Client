@@ -58,8 +58,6 @@ struct VisualEntityView
     Fixed timeMs;
     // 动作播放倍率；顿帧或定身时为 0。
     Fixed actionScale = Fixed::fromInt(1);
-    // 伙伴怒气是否处于变身。
-    bool partnerRageTransformed = false;
 };
 
 // 实体角色身份只读摘要。
@@ -73,8 +71,6 @@ struct EntityRoleInfoView
     int32_t roleType = 0;
     // 阵营。
     int32_t camp = 0;
-    // 伙伴怒气是否处于变身。
-    bool partnerRageTransformed = false;
 };
 
 // 城镇角色移动只读摘要。

@@ -133,7 +133,6 @@ void runCombat(World& world)
         }
         else if (world.ecs().has<HealthComponent>(ctx.target) && !world.ecs().get<HealthComponent>(ctx.target).dead)
             initHitProtect(world, ctx.target);
-        skill::rules::grantPartnerRageOnHit(world, ctx.attacker);
         combat::rules::settleHitFeedback(world, ctx);
         const bool dead = world.ecs().has<HealthComponent>(ctx.target) && world.ecs().get<HealthComponent>(ctx.target).dead;
         hitCtx.targetDead = dead;

@@ -6,7 +6,7 @@
 #include "mugen/sim/ai/AiComponents.h"
 #include "mugen/sim/role/RoleState.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
@@ -43,7 +43,7 @@ World makeAiWorld()
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
     player.level  = 1000;
     player.camp   = 2;
     player.slot   = 0;

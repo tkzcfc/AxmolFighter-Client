@@ -77,7 +77,6 @@ bool WorldPresenter::refreshLocalPlayerAppearance(sim::World& world)
     FashionAppearance appearance = gameui::buildSessionFashionAppearance();
     if (appearance.roleId == 0)
         appearance.roleId = info.roleId;
-    appearance.transformed = info.partnerRageTransformed;
     return setEntityAppearance(local, appearance);
 }
 
@@ -145,8 +144,6 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
         m_hurtNumbers.consume(event, world);
         if (const auto* intensity = std::get_if<sim::RoleIntensity>(&event.payload))
             m_avatars.setEntityIntensity(event.entity.value, intensity->value.toFloatForRender());
-        if (const auto* partnerRage = std::get_if<sim::PartnerRageChanged>(&event.payload))
-            m_avatars.onPartnerRageChanged(world, event.entity, partnerRage->active);
         if (dedupeBySeq)
             m_lastEventSequence = event.seq + 1;
     }

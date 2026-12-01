@@ -2,7 +2,7 @@
 
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/tables/ArmamentTables.h"
 #include "ui/widgets/weapon/WeaponLocalState.h"
 
@@ -23,8 +23,19 @@ int32_t armamentWeaponSpineId(int32_t armamentId, mugen::CharacterClass cls)
 mugen::FashionAppearance fashionAppearanceFromTown(const PB::Types::TownAppearance& appearance)
 {
     mugen::FashionAppearance fa;
-    const auto cls = static_cast<mugen::CharacterClass>(appearance.class_id());
-    fa.roleId      = mugen::type_conversions::toRoleConfigId(cls);
+    const auto cls = mugen::character_class::fromId(appearance.class_id());
+    if (!cls)
+    {
+        AXLOGE("fashionAppearanceFromTown: invalid class {}", appearance.class_id());
+        return {};
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("fashionAppearanceFromTown: class has no default role");
+        return {};
+    }
+    fa.roleId = *roleId;
     for (int i = 0; i < appearance.base_skins_size(); ++i)
     {
         const auto& skin = appearance.base_skins(i);
@@ -39,7 +50,7 @@ mugen::FashionAppearance fashionAppearanceFromTown(const PB::Types::TownAppearan
             continue;
         fa.equipFashion[static_cast<mugen::FashionPosition>(item.position())] = item.config_id();
     }
-    const int32_t weapon = armamentWeaponSpineId(appearance.armament_id(), cls);
+    const int32_t weapon = armamentWeaponSpineId(appearance.armament_id(), *cls);
     if (weapon > 0)
         fa.baseFashion[mugen::FashionPosition::kWeapon] = weapon;
     return fa;
@@ -52,8 +63,19 @@ mugen::FashionAppearance buildSessionFashionAppearance()
     if (!session || session->selectedCharacter.characterID == 0)
         return appearance;
 
-    const auto cls    = static_cast<mugen::CharacterClass>(session->selectedCharacter.classID);
-    appearance.roleId = mugen::type_conversions::toRoleConfigId(cls);
+    const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID);
+    if (!cls)
+    {
+        AXLOGE("buildSessionFashionAppearance: selected class is invalid");
+        return {};
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("buildSessionFashionAppearance: selected class has no default role");
+        return {};
+    }
+    appearance.roleId = *roleId;
 
     for (const auto& skin : session->selectedCharacter.defaultSkins)
     {
@@ -74,7 +96,7 @@ mugen::FashionAppearance buildSessionFashionAppearance()
         const int32_t appId = weapons->appearanceId();
         if (appId > 0)
         {
-            const int32_t weapon = armamentWeaponSpineId(appId, cls);
+            const int32_t weapon = armamentWeaponSpineId(appId, *cls);
             if (weapon > 0)
                 appearance.baseFashion[mugen::FashionPosition::kWeapon] = weapon;
         }

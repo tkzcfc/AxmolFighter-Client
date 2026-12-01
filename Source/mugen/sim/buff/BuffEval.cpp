@@ -573,7 +573,7 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
                    Fixed::fromInt(world.ecs().get<ComboMeterComponent>(who).grade) >= need;
         }
         case MiscCheck::RageTransform:
-            return world.ecs().has<RageStateComponent>(who) && world.ecs().get<RageStateComponent>(who).transformed;
+            return false;
         case MiscCheck::Never:
             return false;
         default:

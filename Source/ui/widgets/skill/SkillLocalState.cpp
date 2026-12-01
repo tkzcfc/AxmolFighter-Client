@@ -6,7 +6,6 @@
 
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/SkillTables.h"
-#include "mugen/conf/TypeConversions.h"
 
 #include <algorithm>
 

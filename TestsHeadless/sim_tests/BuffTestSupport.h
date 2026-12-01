@@ -197,7 +197,6 @@ inline Entity spawnActor(World& world, int32_t roleType, int32_t camp, int32_t h
     world.ecs().add(entity, AbilityListComponent{});
     world.ecs().add(entity, TauntTableComponent{});
     world.ecs().add(entity, ComboMeterComponent{});
-    world.ecs().add(entity, RageStateComponent{});
     world.ecs().add(entity, SkillBookComponent{});
     world.ecs().add(entity, SkillCastComponent{});
     world.ecs().add(entity, ActionTimelineComponent{});

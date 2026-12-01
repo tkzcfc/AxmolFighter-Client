@@ -180,9 +180,6 @@ void runPresentation(World& world)
         case CueKind::TransformSwap:
             emit(world, ev.entity, ordinal, TransformSwap{ev.entity, Entity{static_cast<uint32_t>(ev.param)}});
             break;
-        case CueKind::PartnerRage:
-            emit(world, ev.entity, ordinal, PartnerRageChanged{ev.param != 0});
-            break;
         case CueKind::InkScreen:
             break;
         }

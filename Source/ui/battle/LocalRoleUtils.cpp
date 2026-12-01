@@ -1,31 +1,39 @@
 #include "ui/battle/LocalRoleUtils.h"
 
 #include "AppContext.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 
 namespace gameui
 {
 
-namespace
-{
-// 英雄 role 101（resSpineId=88101），选不到角色或角色没配置时的兜底
-constexpr int32_t kPilotRoleId = 101;
-}  // namespace
-
-int32_t resolveLocalPlayerRoleId()
+std::optional<int32_t> resolveLocalPlayerRoleId()
 {
     auto* session = AppContext::get().gameSession();
-    if (session && session->selectedCharacter.characterID != 0)
+    if (!session || session->selectedCharacter.characterID == 0)
     {
-        const int32_t roleId = mugen::type_conversions::toRoleConfigId(
-            static_cast<mugen::CharacterClass>(session->selectedCharacter.classID));
-        if (mugen::conf::Config::instance().find<mugen::conf::battle::RoleDef>(roleId))
-            return roleId;
-
-        AXLOGW("resolveLocalPlayerRoleId: role {} missing config, fallback to pilot role {}", roleId, kPilotRoleId);
+        AXLOGE("resolveLocalPlayerRoleId: no selected character");
+        return std::nullopt;
     }
-    return kPilotRoleId;
+
+    const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID);
+    if (!cls)
+    {
+        AXLOGE("resolveLocalPlayerRoleId: selected class {} is invalid", session->selectedCharacter.classID);
+        return std::nullopt;
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("resolveLocalPlayerRoleId: selected class has no default role");
+        return std::nullopt;
+    }
+    if (!mugen::conf::Config::instance().find<mugen::conf::battle::RoleDef>(*roleId))
+    {
+        AXLOGE("resolveLocalPlayerRoleId: role {} is missing config", *roleId);
+        return std::nullopt;
+    }
+    return roleId;
 }
 
 }  // namespace gameui

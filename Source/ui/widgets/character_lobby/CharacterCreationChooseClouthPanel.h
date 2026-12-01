@@ -43,7 +43,7 @@ private:
     GList* m_choiceHairList          = nullptr;
     GList* m_choiceClothingList      = nullptr;
     GTextInput* m_inputTextName      = nullptr;
-    mugen::CharacterClass m_curClass = mugen::kUnknown;
+    mugen::CharacterClass m_curClass = mugen::CharacterClass::kUnknown;
 
     bool m_choiceHairListScrollEnd     = true;
     bool m_choiceClothingListScrollEnd = true;

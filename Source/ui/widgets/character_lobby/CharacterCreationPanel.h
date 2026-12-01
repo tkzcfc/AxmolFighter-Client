@@ -3,7 +3,7 @@
 #include "ui/widgets/common/Panel.h"
 #include "mugen/conf/GameDef.h"
 
-#include <array>
+#include <vector>
 
 namespace gameui
 {
@@ -40,7 +40,8 @@ protected:
 
 private:
     GComponent* m_roleTypeSelector = nullptr;
-    std::array<GButton*, mugen::CharacterClass::kCount> m_roleTypeButtons{};
+    std::vector<GButton*> m_roleTypeButtons;
+    std::vector<mugen::CharacterClass> m_selectableClasses;
 
     int32_t m_curRoleTypeIndex = 0;
 };

@@ -81,26 +81,6 @@ struct PlayerHudView
 // 读取玩家生命、魔法和能量。
 PlayerHudView readPlayerHud(const World& world, Entity player);
 
-// 伙伴怒气 HUD 只读摘要。
-struct PartnerRageHudView
-{
-    // 是否持有怒气组件。
-    bool hasRage = false;
-    // 当前怒气。
-    Fixed anger;
-    // 冻结剩余毫秒。
-    Fixed freezeMs;
-    // 冻结上限毫秒。
-    Fixed maxFreezeMs;
-    // 是否处于变身。
-    bool transformed = false;
-    // 冻结结束后是否等待回退变身。
-    bool recoverPending = false;
-};
-
-// 读取伙伴怒气与变身冻结。
-PartnerRageHudView readPartnerRageHud(const World& world, Entity player);
-
 // 技能槽冷却只读摘要。
 struct SkillCooldownView
 {

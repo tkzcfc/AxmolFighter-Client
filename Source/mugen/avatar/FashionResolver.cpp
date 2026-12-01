@@ -1,6 +1,6 @@
 #include "FashionResolver.h"
 #include "mugen/avatar/AvatarPaths.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 
 #include <unordered_set>
@@ -39,15 +39,8 @@ bool isAccessoryPosition(FashionPosition pos)
     return pos == FashionPosition::kWeapon || pos == FashionPosition::kWing || pos == FashionPosition::kHalo;
 }
 
-// 伙伴职业（风/女王/狂暴）走伙伴时装替换规则。
-bool isPartnerCharacterClass(CharacterClass cls)
-{
-    return cls == CharacterClass::kPartnerWind || cls == CharacterClass::kPartnerQueen ||
-           cls == CharacterClass::kPartnerRage;
-}
-
-// 解析时装图集路径：支持单 atlas 或双形态 atlas 列表。
-std::string pickResFashionAtlas(const conf::ResFashionConfig& cfg, bool transformed)
+// 解析时装图集路径。
+std::string pickResFashionAtlas(const conf::ResFashionConfig& cfg)
 {
     if (const auto* atlas = std::get_if<std::string>(&cfg.spine))
         return *atlas;
@@ -56,9 +49,6 @@ std::string pickResFashionAtlas(const conf::ResFashionConfig& cfg, bool transfor
     if (!atlasList || atlasList->empty())
         return {};
 
-    const size_t index = transformed ? 1u : 0u;
-    if (index < atlasList->size() && !(*atlasList)[index].empty())
-        return (*atlasList)[index];
     if (!atlasList->front().empty())
         return atlasList->front();
     return {};
@@ -102,11 +92,9 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
         return false;
     }
 
-    out.characterClass = type_conversions::toCharacterClass(roleId);
+    out.characterClass = character_class::fromRoleId(roleId).value_or(CharacterClass::kUnknown);
 
-    int32_t resSpineId = role->resSpineId;
-    if (appearance.transformed && role->resSpineIdExt > 0)
-        resSpineId = role->resSpineIdExt;
+    const int32_t resSpineId = role->resSpineId;
 
     const auto* spine = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
     if (!spine || spine->fileName.empty())
@@ -164,17 +152,12 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
     out.motionFile     = AvatarPaths::motionFileFromSpine(out.skeleton);
 
     const int32_t haloId = pick(equipAccessory, FashionPosition::kHalo);
-    int32_t weaponId = pick(equipAccessory, FashionPosition::kWeapon);
-    if (appearance.transformed && out.characterClass == CharacterClass::kPartnerRage)
-        weaponId = 0;
+    const int32_t weaponId = pick(equipAccessory, FashionPosition::kWeapon);
     out.setAccessory(AvatarAccessorySlot::kWeapon, weaponId);
     out.setAccessory(AvatarAccessorySlot::kWing, pick(equipAccessory, FashionPosition::kWing));
     out.setAccessory(AvatarAccessorySlot::kHaloBack, haloId);
     out.setAccessory(AvatarAccessorySlot::kHaloFront, haloId);
 
-    const bool partnerClass = isPartnerCharacterClass(out.characterClass);
-    const bool hasClothesEquipped =
-        equipBody.find(FashionPosition::kClothes) != equipBody.end();
     std::unordered_set<std::string> atlasSet;
 
     for (int i = 0; i < static_cast<int>(FashionPosition::kCount); ++i)
@@ -182,9 +165,6 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
         const auto pos = static_cast<FashionPosition>(i);
         if (isAccessoryPosition(pos))
             continue;
-        if (partnerClass && hasClothesEquipped && pos == FashionPosition::kBody)
-            continue;
-
         const int32_t id = pick(equipBody, pos);
         if (id == 0)
             continue;
@@ -195,7 +175,7 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
             MG_LOG_W("FashionResolver: ResFashion {} missing for position {}", id, i);
             continue;
         }
-        const std::string atlas = pickResFashionAtlas(*cfg, appearance.transformed);
+        const std::string atlas = pickResFashionAtlas(*cfg);
         if (atlas.empty())
         {
             MG_LOG_W("FashionResolver: ResFashion {} missing for position {}", id, i);

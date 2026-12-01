@@ -5,7 +5,7 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/present/PresentationEvent.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include <variant>
@@ -42,7 +42,7 @@ World makeWorld(int32_t roomId)
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
     player.level  = 1000;
     player.camp   = 2;
     player.slot   = 0;
@@ -217,9 +217,9 @@ TEST_CASE("presentation buff spine and visual cues")
     CHECK(border->enabled);
 }
 
-TEST_CASE("presentation snapshot roundtrips PresentationEvents at version 9")
+TEST_CASE("presentation snapshot roundtrips PresentationEvents at version 10")
 {
-    CHECK(kWorldSnapshotVersion == 9);
+    CHECK(kWorldSnapshotVersion == 10);
     Harness h;
     CueEvent white;
     white.entity = h.self;

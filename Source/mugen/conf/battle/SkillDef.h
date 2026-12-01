@@ -32,7 +32,6 @@ struct SkillDef
     int32_t costMp = 0;
     int32_t costEp = 0;
     int32_t costCrystal = 0;
-    int32_t costRage = 0;
     // 打断优先级（sorder）。
     int32_t sorder = 0;
     // 无视优先级的位掩码（sorderControlType）。
@@ -57,7 +56,6 @@ struct SkillDef
                costMp,
                costEp,
                costCrystal,
-               costRage,
                sorder,
                sorderControl,
                aiGate,

@@ -31,6 +31,7 @@
 #include "ui/screens/LaunchScreen.h"
 #include "LaunchOptions.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/tables/PetTables.h"
 
 #include <charconv>
@@ -90,21 +91,49 @@ bool MainScene::parseOfflineLaunch()
     const std::string_view role = LaunchOptions::get("offline-role");
     if (!role.empty())
     {
-        if (!parseInt(role, m_offline.roleId))
+        int32_t value = 0;
+        if (parseInt(role, value))
         {
-            if (role == "swordman")
-                m_offline.roleId = 101;
-            else if (role == "ranger")
-                m_offline.roleId = 102;
-            else if (role == "fighter")
-                m_offline.roleId = 103;
-            else if (role == "mage")
-                m_offline.roleId = 104;
+            const auto roleClass = mugen::character_class::fromRoleId(value);
+            if (roleClass)
+                m_offline.roleId = value;
+            else if (const auto classId = mugen::character_class::fromId(value))
+            {
+                const auto roleId = mugen::character_class::defaultRoleId(*classId);
+                if (!roleId)
+                {
+                    AXLOGE("Offline role class has no default role");
+                    return false;
+                }
+                m_offline.roleId = *roleId;
+            }
             else
             {
                 AXLOGE("Invalid offline role argument");
                 return false;
             }
+        }
+        else
+        {
+            mugen::CharacterClass cls = mugen::CharacterClass::kUnknown;
+            if (role == "swordman")
+                cls = mugen::CharacterClass::kSwordman;
+            else if (role == "ranger")
+                cls = mugen::CharacterClass::kRanger;
+            else if (role == "mage")
+                cls = mugen::CharacterClass::kMage;
+            else
+            {
+                AXLOGE("Invalid offline role argument");
+                return false;
+            }
+            const auto roleId = mugen::character_class::defaultRoleId(cls);
+            if (!roleId)
+            {
+                AXLOGE("Offline role class has no default role");
+                return false;
+            }
+            m_offline.roleId = *roleId;
         }
     }
     const std::string_view frames = LaunchOptions::get("autotest-frames");

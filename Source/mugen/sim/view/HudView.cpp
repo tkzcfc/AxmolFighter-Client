@@ -23,13 +23,6 @@ struct OfflineResolvedSkill
     int32_t rockId = -1;
 };
 
-// 伙伴职业走独立装配表。
-bool isPartnerClass(CharacterClass occupation)
-{
-    return occupation == CharacterClass::kPartnerWind || occupation == CharacterClass::kPartnerQueen ||
-           occupation == CharacterClass::kPartnerRage;
-}
-
 // 按职业取主动技能树（优先 treeType=1）。
 const conf::SkillTreeConfig* findProfessionTree(int32_t profession)
 {
@@ -126,62 +119,6 @@ std::vector<OfflineResolvedSkill> buildClassicOfflineRows(const conf::SkillTreeC
     return result;
 }
 
-// 伙伴职业遵循独立槽位表。
-std::vector<OfflineResolvedSkill> buildPartnerOfflineRows(const conf::SkillTreeConfig& tree)
-{
-    std::vector<OfflineResolvedSkill> result;
-    constexpr std::array<EnumSkillSlot, 9> kPrimary = {
-        EnumSkillSlot::Attack, EnumSkillSlot::Sprint, EnumSkillSlot::Dodge, EnumSkillSlot::A, EnumSkillSlot::B,
-        EnumSkillSlot::C,      EnumSkillSlot::SA,     EnumSkillSlot::SB,    EnumSkillSlot::SC,
-    };
-    constexpr std::array<EnumSkillSlot, 2> kBuffSlots = {EnumSkillSlot::EA, EnumSkillSlot::EB};
-
-    for (size_t i = 0; i < tree.leafIds.size() && i < kPrimary.size(); ++i)
-    {
-        const int32_t leafId = tree.leafIds[i];
-        if (leafId <= 0)
-            continue;
-        const int32_t skillId = leafSkillId(leafId);
-        if (skillId <= 0)
-        {
-            MG_LOG_W("Missing skill leaf {} for offline kit", leafId);
-            continue;
-        }
-        result.push_back({kPrimary[i], leafId, skillId, -1});
-    }
-    for (size_t i = 0; i < tree.leafBuffId.size() && i < kBuffSlots.size(); ++i)
-    {
-        const int32_t leafId = tree.leafBuffId[i];
-        if (leafId <= 0)
-            continue;
-        const int32_t skillId = leafSkillId(leafId);
-        if (skillId <= 0)
-        {
-            MG_LOG_W("Missing skill leaf {} for offline kit", leafId);
-            continue;
-        }
-        result.push_back({kBuffSlots[i], leafId, skillId, -1});
-    }
-    for (size_t i = 0; i < tree.leafRubId.size(); ++i)
-    {
-        const int32_t leafId = tree.leafRubId[i];
-        if (leafId <= 0)
-            continue;
-        const int32_t slotValue = i < tree.leafRubPlace.size() ? tree.leafRubPlace[i] : 0;
-        if (slotValue <= static_cast<int32_t>(EnumSkillSlot::None) ||
-            slotValue > static_cast<int32_t>(EnumSkillSlot::Anger))
-            continue;
-        const int32_t skillId = leafSkillId(leafId);
-        if (skillId <= 0)
-        {
-            MG_LOG_W("Missing skill leaf {} for offline kit", leafId);
-            continue;
-        }
-        result.push_back({static_cast<EnumSkillSlot>(slotValue), leafId, skillId, -1});
-    }
-    return result;
-}
-
 // 按职业树生成离线装配行。
 std::vector<OfflineResolvedSkill> buildOfflineRows(CharacterClass occupation)
 {
@@ -194,7 +131,7 @@ std::vector<OfflineResolvedSkill> buildOfflineRows(CharacterClass occupation)
         MG_LOG_W("No profession skill tree for occupation {}", profession);
         return {};
     }
-    return isPartnerClass(occupation) ? buildPartnerOfflineRows(*tree) : buildClassicOfflineRows(*tree);
+    return buildClassicOfflineRows(*tree);
 }
 
 // 返回技能槽位枚举对应的调试面板名称。
@@ -449,26 +386,6 @@ PlayerHudView readPlayerHud(const World& world, Entity player)
     view.maxMp  = health->maxMp;
     view.ep     = health->ep;
     view.maxEp  = health->maxEp;
-    return view;
-}
-
-// 读取伙伴怒气与变身冻结。
-PartnerRageHudView readPartnerRageHud(const World& world, Entity player)
-{
-    PartnerRageHudView view;
-    const auto& ecs = world.ecs();
-    if (!ecs.alive(player) || hidden(ecs, player))
-        return view;
-    const auto* rage = ecs.tryGet<RageStateComponent>(player);
-    if (!rage)
-        return view;
-    view.hasRage     = true;
-    view.anger       = rage->rage;
-    view.freezeMs    = rage->freezeMs;
-    view.maxFreezeMs = rage->maxFreezeMs;
-    view.transformed = rage->transformed;
-    if (const auto* cast = ecs.tryGet<SkillCastComponent>(player))
-        view.recoverPending = cast->partnerRageRecoverPending;
     return view;
 }
 

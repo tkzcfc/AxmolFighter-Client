@@ -96,15 +96,8 @@ struct SkillCastComponent
     bool interrupted = false;
     // 是否处于曝气。
     bool crazy = false;
-    // 当前施法管线待领取的伙伴怒气。
-    Fixed partnerRagePendingGain;
-    // 待领取怒气是否有效。
-    bool partnerRagePendingGainActive = false;
-    // 冻结结束后等待回退变身。
-    bool partnerRageRecoverPending = false;
     MG_REFLECT(SkillCastComponent, skill, nextSkill, nextRun, allowInterrupt, allowExtraInterrupt, switched,
-               interrupted, crazy, partnerRagePendingGain, partnerRagePendingGainActive,
-               partnerRageRecoverPending)
+               interrupted, crazy)
 };
 // 角色 / 特效的动作时间轴（片段列表与逐片段运行状态）。
 struct ActionTimelineComponent

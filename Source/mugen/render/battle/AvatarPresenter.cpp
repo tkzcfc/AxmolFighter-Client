@@ -4,7 +4,7 @@
 
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/conf/ReflectedConfig.h"
-#    include "mugen/conf/TypeConversions.h"
+#    include "mugen/conf/CharacterClassRules.h"
 #    include "ui/progress/SessionFashionAppearance.h"
 
 #    include <algorithm>
@@ -50,7 +50,7 @@ AvatarLook resolveLook(sim::VisualEntityKind kind, int32_t configId)
     {
         AvatarLook look     = lookFromRow(config.get<conf::battle::RoleDef>(configId));
         look.roleId         = configId;
-        look.characterClass = type_conversions::toCharacterClass(configId);
+        look.characterClass = character_class::fromRoleId(configId).value_or(CharacterClass::kUnknown);
         return look;
     }
     case sim::VisualEntityKind::Effect:
@@ -73,8 +73,7 @@ AvatarLook resolveLook(sim::VisualEntityKind kind, int32_t configId)
 Avatar* createAvatar(const AvatarLook& look,
                      const SpineInfo& spine,
                      const std::string& motionFile,
-                     bool useSessionFashion,
-                     bool transformed)
+                     bool useSessionFashion)
 {
     if (look.characterClass != CharacterClass::kUnknown)
     {
@@ -87,7 +86,6 @@ Avatar* createAvatar(const AvatarLook& look,
         }
         else
             appearance.roleId = look.roleId;
-        appearance.transformed = transformed;
         return Avatar::create(appearance);
     }
     AvatarDesc desc;
@@ -148,8 +146,6 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             // 只有被镜头跟随的本地玩家使用会话时装；对端玩家按各自职业默认外观创建。
             state.useSessionFashion = roleEntity && v.entity == m_followEntity;
             state.roleId            = look.roleId;
-            state.partnerRageTransformed = v.partnerRageTransformed;
-            state.partnerRageStateKnown  = state.fashionAvatar;
             // 无显式换装且非职业角色的节点按外观键复用；时装角色实例私有，不入池。
             const bool poolable = v.motionFile.empty() ||
                                   (!state.m_overrideAppearance.has_value() &&
@@ -166,12 +162,10 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
                     FashionAppearance appearance = *state.m_overrideAppearance;
                     if (appearance.roleId == 0)
                         appearance.roleId = look.roleId;
-                    appearance.transformed = v.partnerRageTransformed;
                     state.avatar          = Avatar::create(appearance);
                 }
                 else
-                    state.avatar = createAvatar(look, spine, v.motionFile, state.useSessionFashion,
-                                                v.partnerRageTransformed);
+                    state.avatar = createAvatar(look, spine, v.motionFile, state.useSessionFashion);
             }
             ax::Node* node = displayNode(state);
             if (!node)
@@ -182,9 +176,6 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         ax::Node* node = displayNode(state);
         if (!node)
             continue;
-        if (state.fashionAvatar &&
-            (!state.partnerRageStateKnown || state.partnerRageTransformed != v.partnerRageTransformed))
-            syncPartnerRageAppearance(v.entity.value, v, v.partnerRageTransformed, false);
         const bool motionChanged = state.motionName != v.motionName || state.entryId != v.entryId;
         if (motionChanged)
         {
@@ -325,7 +316,7 @@ void AvatarPresenter::applyCorrection(Entity entity, const VisualPos& shift)
         it->second.track.applyCorrection(shift);
 }
 
-FashionAppearance AvatarPresenter::buildRoleAppearance(const AvatarState& state, bool transformed)
+FashionAppearance AvatarPresenter::buildRoleAppearance(const AvatarState& state)
 {
     FashionAppearance appearance;
     if (state.m_overrideAppearance.has_value())
@@ -334,56 +325,7 @@ FashionAppearance AvatarPresenter::buildRoleAppearance(const AvatarState& state,
         appearance = gameui::buildSessionFashionAppearance();
     if (appearance.roleId == 0)
         appearance.roleId = state.roleId;
-    appearance.transformed = transformed;
     return appearance;
-}
-
-bool AvatarPresenter::syncPartnerRageAppearance(uint32_t entityValue, const sim::VisualEntityView& view,
-                                                bool transformed, bool force)
-{
-    auto it = m_avatars.find(entityValue);
-    if (it == m_avatars.end())
-        return false;
-    auto& state = it->second;
-    if (!state.avatar || !state.fashionAvatar)
-        return false;
-    if (!force && state.partnerRageStateKnown && state.partnerRageTransformed == transformed)
-        return true;
-    const FashionAppearance appearance = buildRoleAppearance(state, transformed);
-    if (!state.avatar->setAppearance(appearance))
-        return false;
-    state.partnerRageTransformed = transformed;
-    state.partnerRageStateKnown  = true;
-    // 换骨架后立即重放当前逻辑动作和时间，避免显示回到默认待机片段。
-    state.avatar->setMotion(view.motionName, view.entryId, view.loop);
-    state.avatar->seek(static_cast<int>(view.timeMs.toInt()));
-    state.motionName = view.motionName;
-    state.entryId    = view.entryId;
-    state.loop       = view.loop;
-    state.simMoving  = false;
-    return true;
-}
-
-void AvatarPresenter::onPartnerRageChanged(sim::World& world, Entity entity, bool active)
-{
-    const auto info = sim::view::readEntityRoleInfo(world, entity);
-    auto it = m_avatars.find(entity.value);
-    if (it == m_avatars.end())
-        return;
-    auto& state = it->second;
-    if (info.valid && state.roleId == 0)
-        state.roleId = info.roleId;
-    if (!state.avatar || !state.fashionAvatar)
-        return;
-    const FashionAppearance appearance = buildRoleAppearance(state, active);
-    if (!state.avatar->setAppearance(appearance))
-        return;
-    state.partnerRageTransformed = active;
-    state.partnerRageStateKnown  = true;
-    // 保留当前动作与播放时间，避免变身时跳回默认待机。
-    state.avatar->setMotion(state.motionName, state.entryId, state.loop);
-    state.avatar->seek(state.lastSimTimeMs);
-    state.simMoving = false;
 }
 
 void AvatarPresenter::setPet(int32_t petId, int32_t spineId)
@@ -543,11 +485,6 @@ bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionApp
         return true;
     if (!state.avatar->setAppearance(appearance))
         return false;
-    if (state.fashionAvatar)
-    {
-        state.partnerRageTransformed = appearance.transformed;
-        state.partnerRageStateKnown  = true;
-    }
     state.motionName.clear();
     state.entryId.clear();
     state.simMoving = false;

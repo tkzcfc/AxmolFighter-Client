@@ -374,8 +374,6 @@ TEST_CASE("buff predicate Misc")
     rage.kind    = PredKind::Misc;
     rage.subKind = static_cast<int32_t>(MiscCheck::RageTransform);
     CHECK_FALSE(firesWhen(h, rage));
-    h.world.ecs().get<RageStateComponent>(h.self).transformed = true;
-    CHECK(firesWhen(h, rage));
 
     Predicate never;
     never.kind    = PredKind::Misc;

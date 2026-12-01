@@ -554,14 +554,6 @@ void execOp(Exec& exec, const BuffOp& op)
             auto& health = world.ecs().get<HealthComponent>(self);
             health.ep  = std::clamp(health.ep + value, Fixed{}, health.maxEp);
         }
-        else if (op.res == ResourceId::Anger && world.ecs().has<RageStateComponent>(self))
-        {
-            auto& rage = world.ecs().get<RageStateComponent>(self);
-            if (op.transformFreeze && rage.transformed)
-                rage.freezeMs = std::clamp(rage.freezeMs + value, Fixed{}, rage.maxFreezeMs);
-            else
-                rage.rage = std::max(Fixed{}, rage.rage + value);
-        }
         break;
     }
     case BuffOpKind::Apply:

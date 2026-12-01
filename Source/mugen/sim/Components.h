@@ -104,7 +104,6 @@ struct DespawningComponent
     X(AbilityListComponent)    \
     X(TauntTableComponent)     \
     X(ComboMeterComponent)     \
-    X(RageStateComponent)      \
     X(SummonComponent)         \
     X(TransformLinkComponent)  \
     X(ObstacleStateComponent)  \

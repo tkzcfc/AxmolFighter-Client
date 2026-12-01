@@ -241,18 +241,17 @@ enum class EntityRoleType : int32_t
     kCrystal,
     kMax,
 };
-// 可选角色职业。
-enum CharacterClass : int8_t
+// 可选角色职业；编号 3、5、6、7 已废弃，永不复用。
+enum class CharacterClass : int32_t
 {
+    // 未知职业。
     kUnknown = 0,
-    kSwordman,
-    kRanger,
-    kFighter,
-    kMage,
-    kPartnerWind,
-    kPartnerQueen,
-    kPartnerRage,
-    kCount = 7
+    // 剑士。
+    kSwordman = 1,
+    // 游侠。
+    kRanger = 2,
+    // 法师。
+    kMage = 4,
 };
 // 时装可装备的外观部位。
 enum class FashionPosition : int32_t

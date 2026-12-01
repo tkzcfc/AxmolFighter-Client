@@ -6,7 +6,7 @@
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/avatar/AvatarPaths.h"
 #include <algorithm>
@@ -116,7 +116,6 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     ecs.add(entity, AbilityListComponent{});
     ecs.add(entity, TauntTableComponent{});
     ecs.add(entity, ComboMeterComponent{});
-    ecs.add(entity, RageStateComponent{});
 
     RoleStateComponent roleState;
     roleState.state = RoleStateId::Idle;
@@ -146,9 +145,9 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
         ecs.singleton<PlayerSlots>().entities[*identity.playerSlot] = entity;
     }
     // 玩家装配离线技能簿（职业 → skill_tree/skill_leaf）；怪物无技能簿，仅挂施法状态。
-    const CharacterClass occupation = type_conversions::toCharacterClass(request.configId);
-    if (occupation != CharacterClass::kUnknown)
-        skill::rules::buildSkillBook(world, entity, occupation);
+    const auto occupation = character_class::fromRoleId(request.configId);
+    if (occupation)
+        skill::rules::buildSkillBook(world, entity, *occupation);
     else
     {
         ecs.add(entity, SkillCastComponent{});

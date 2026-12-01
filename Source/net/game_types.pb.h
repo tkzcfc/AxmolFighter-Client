@@ -77,9 +77,6 @@ extern InventoryInfoDefaultTypeInternal _InventoryInfo_default_instance_;
 class ItemInfo;
 struct ItemInfoDefaultTypeInternal;
 extern ItemInfoDefaultTypeInternal _ItemInfo_default_instance_;
-class PartnerInfo;
-struct PartnerInfoDefaultTypeInternal;
-extern PartnerInfoDefaultTypeInternal _PartnerInfo_default_instance_;
 class PetInfo;
 struct PetInfoDefaultTypeInternal;
 extern PetInfoDefaultTypeInternal _PetInfo_default_instance_;
@@ -124,7 +121,6 @@ template<> ::PB::Types::EquipmentInfo* Arena::CreateMaybeMessage<::PB::Types::Eq
 template<> ::PB::Types::FashionInfo* Arena::CreateMaybeMessage<::PB::Types::FashionInfo>(Arena*);
 template<> ::PB::Types::InventoryInfo* Arena::CreateMaybeMessage<::PB::Types::InventoryInfo>(Arena*);
 template<> ::PB::Types::ItemInfo* Arena::CreateMaybeMessage<::PB::Types::ItemInfo>(Arena*);
-template<> ::PB::Types::PartnerInfo* Arena::CreateMaybeMessage<::PB::Types::PartnerInfo>(Arena*);
 template<> ::PB::Types::PetInfo* Arena::CreateMaybeMessage<::PB::Types::PetInfo>(Arena*);
 template<> ::PB::Types::SceneInfo* Arena::CreateMaybeMessage<::PB::Types::SceneInfo>(Arena*);
 template<> ::PB::Types::ServerConfig* Arena::CreateMaybeMessage<::PB::Types::ServerConfig>(Arena*);
@@ -1534,7 +1530,6 @@ class CharacterInfo final :
     kArmamentsFieldNumber = 11,
     kSkillSlotsFieldNumber = 13,
     kPetsFieldNumber = 14,
-    kPartnersFieldNumber = 16,
     kNameFieldNumber = 2,
     kCharacterIdFieldNumber = 1,
     kClassIdFieldNumber = 3,
@@ -1544,7 +1539,6 @@ class CharacterInfo final :
     kLevelFieldNumber = 5,
     kArmamentAppearanceIdFieldNumber = 12,
     kActivePetIdFieldNumber = 15,
-    kActivePartnerIdFieldNumber = 17,
   };
   // repeated .PB.Types.DefaultSkin default_skins = 8;
   int default_skins_size() const;
@@ -1654,24 +1648,6 @@ class CharacterInfo final :
   const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PetInfo >&
       pets() const;
 
-  // repeated .PB.Types.PartnerInfo partners = 16;
-  int partners_size() const;
-  private:
-  int _internal_partners_size() const;
-  public:
-  void clear_partners();
-  ::PB::Types::PartnerInfo* mutable_partners(int index);
-  ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PartnerInfo >*
-      mutable_partners();
-  private:
-  const ::PB::Types::PartnerInfo& _internal_partners(int index) const;
-  ::PB::Types::PartnerInfo* _internal_add_partners();
-  public:
-  const ::PB::Types::PartnerInfo& partners(int index) const;
-  ::PB::Types::PartnerInfo* add_partners();
-  const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PartnerInfo >&
-      partners() const;
-
   // string name = 2;
   void clear_name();
   const std::string& name() const;
@@ -1758,15 +1734,6 @@ class CharacterInfo final :
   void _internal_set_active_pet_id(int32_t value);
   public:
 
-  // int32 active_partner_id = 17;
-  void clear_active_partner_id();
-  int32_t active_partner_id() const;
-  void set_active_partner_id(int32_t value);
-  private:
-  int32_t _internal_active_partner_id() const;
-  void _internal_set_active_partner_id(int32_t value);
-  public:
-
   // @@protoc_insertion_point(class_scope:PB.Types.CharacterInfo)
  private:
   class _Internal;
@@ -1781,7 +1748,6 @@ class CharacterInfo final :
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArmamentInfo > armaments_;
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo > skill_slots_;
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PetInfo > pets_;
-    ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PartnerInfo > partners_;
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr name_;
     int64_t character_id_;
     int32_t class_id_;
@@ -1791,7 +1757,6 @@ class CharacterInfo final :
     int32_t level_;
     int32_t armament_appearance_id_;
     int32_t active_pet_id_;
-    int32_t active_partner_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -2277,158 +2242,6 @@ class PetInfo final :
 };
 // -------------------------------------------------------------------
 
-class PartnerInfo final :
-    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Types.PartnerInfo) */ {
- public:
-  inline PartnerInfo() : PartnerInfo(nullptr) {}
-  ~PartnerInfo() override;
-  explicit PROTOBUF_CONSTEXPR PartnerInfo(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
-
-  PartnerInfo(const PartnerInfo& from);
-  PartnerInfo(PartnerInfo&& from) noexcept
-    : PartnerInfo() {
-    *this = ::std::move(from);
-  }
-
-  inline PartnerInfo& operator=(const PartnerInfo& from) {
-    CopyFrom(from);
-    return *this;
-  }
-  inline PartnerInfo& operator=(PartnerInfo&& from) noexcept {
-    if (this == &from) return *this;
-    if (GetOwningArena() == from.GetOwningArena()
-  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
-        && GetOwningArena() != nullptr
-  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
-    ) {
-      InternalSwap(&from);
-    } else {
-      CopyFrom(from);
-    }
-    return *this;
-  }
-
-  static const PartnerInfo& default_instance() {
-    return *internal_default_instance();
-  }
-  static inline const PartnerInfo* internal_default_instance() {
-    return reinterpret_cast<const PartnerInfo*>(
-               &_PartnerInfo_default_instance_);
-  }
-  static constexpr int kIndexInFileMessages =
-    12;
-
-  friend void swap(PartnerInfo& a, PartnerInfo& b) {
-    a.Swap(&b);
-  }
-  inline void Swap(PartnerInfo* other) {
-    if (other == this) return;
-  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
-    if (GetOwningArena() != nullptr &&
-        GetOwningArena() == other->GetOwningArena()) {
-   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
-    if (GetOwningArena() == other->GetOwningArena()) {
-  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
-      InternalSwap(other);
-    } else {
-      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
-    }
-  }
-  void UnsafeArenaSwap(PartnerInfo* other) {
-    if (other == this) return;
-    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
-    InternalSwap(other);
-  }
-
-  // implements Message ----------------------------------------------
-
-  PartnerInfo* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
-    return CreateMaybeMessage<PartnerInfo>(arena);
-  }
-  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
-  void CopyFrom(const PartnerInfo& from);
-  void MergeFrom(const PartnerInfo& from);
-  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
-  bool IsInitialized() const final;
-
-  size_t ByteSizeLong() const final;
-  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
-  uint8_t* _InternalSerialize(
-      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
-  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
-
-  private:
-  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
-  void SharedDtor();
-  void SetCachedSize(int size) const;
-  void InternalSwap(PartnerInfo* other);
-
-  private:
-  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
-  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
-    return "PB.Types.PartnerInfo";
-  }
-  protected:
-  explicit PartnerInfo(::PROTOBUF_NAMESPACE_ID::Arena* arena,
-                       bool is_message_owned = false);
-  public:
-
-  std::string GetTypeName() const final;
-
-  // nested types ----------------------------------------------------
-
-  // accessors -------------------------------------------------------
-
-  enum : int {
-    kConfigIdFieldNumber = 1,
-    kLevelFieldNumber = 2,
-    kStarFieldNumber = 3,
-  };
-  // int32 config_id = 1;
-  void clear_config_id();
-  int32_t config_id() const;
-  void set_config_id(int32_t value);
-  private:
-  int32_t _internal_config_id() const;
-  void _internal_set_config_id(int32_t value);
-  public:
-
-  // int32 level = 2;
-  void clear_level();
-  int32_t level() const;
-  void set_level(int32_t value);
-  private:
-  int32_t _internal_level() const;
-  void _internal_set_level(int32_t value);
-  public:
-
-  // int32 star = 3;
-  void clear_star();
-  int32_t star() const;
-  void set_star(int32_t value);
-  private:
-  int32_t _internal_star() const;
-  void _internal_set_star(int32_t value);
-  public:
-
-  // @@protoc_insertion_point(class_scope:PB.Types.PartnerInfo)
- private:
-  class _Internal;
-
-  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
-  typedef void InternalArenaConstructable_;
-  typedef void DestructorSkippable_;
-  struct Impl_ {
-    int32_t config_id_;
-    int32_t level_;
-    int32_t star_;
-    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
-  };
-  union { Impl_ _impl_; };
-  friend struct ::TableStruct_game_5ftypes_2eproto;
-};
-// -------------------------------------------------------------------
-
 class TownVec3 final :
     public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Types.TownVec3) */ {
  public:
@@ -2468,7 +2281,7 @@ class TownVec3 final :
                &_TownVec3_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    13;
+    12;
 
   friend void swap(TownVec3& a, TownVec3& b) {
     a.Swap(&b);
@@ -2620,7 +2433,7 @@ class TownVel final :
                &_TownVel_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    14;
+    13;
 
   friend void swap(TownVel& a, TownVel& b) {
     a.Swap(&b);
@@ -2772,7 +2585,7 @@ class TownMovement final :
                &_TownMovement_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    15;
+    14;
 
   friend void swap(TownMovement& a, TownMovement& b) {
     a.Swap(&b);
@@ -2969,7 +2782,7 @@ class TownFashionItem final :
                &_TownFashionItem_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    16;
+    15;
 
   friend void swap(TownFashionItem& a, TownFashionItem& b) {
     a.Swap(&b);
@@ -3110,7 +2923,7 @@ class TownAppearance final :
                &_TownAppearance_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    17;
+    16;
 
   friend void swap(TownAppearance& a, TownAppearance& b) {
     a.Swap(&b);
@@ -3329,7 +3142,7 @@ class TownPlayerInfo final :
                &_TownPlayerInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    18;
+    17;
 
   friend void swap(TownPlayerInfo& a, TownPlayerInfo& b) {
     a.Swap(&b);
@@ -3499,7 +3312,7 @@ class SceneInfo final :
                &_SceneInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    19;
+    18;
 
   friend void swap(SceneInfo& a, SceneInfo& b) {
     a.Swap(&b);
@@ -3651,7 +3464,7 @@ class BattlePlayerSpec final :
                &_BattlePlayerSpec_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    20;
+    19;
 
   friend void swap(BattlePlayerSpec& a, BattlePlayerSpec& b) {
     a.Swap(&b);
@@ -3883,7 +3696,7 @@ class BattlePlayerResult final :
                &_BattlePlayerResult_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    21;
+    20;
 
   friend void swap(BattlePlayerResult& a, BattlePlayerResult& b) {
     a.Swap(&b);
@@ -5118,66 +4931,6 @@ inline void CharacterInfo::set_active_pet_id(int32_t value) {
   // @@protoc_insertion_point(field_set:PB.Types.CharacterInfo.active_pet_id)
 }
 
-// repeated .PB.Types.PartnerInfo partners = 16;
-inline int CharacterInfo::_internal_partners_size() const {
-  return _impl_.partners_.size();
-}
-inline int CharacterInfo::partners_size() const {
-  return _internal_partners_size();
-}
-inline void CharacterInfo::clear_partners() {
-  _impl_.partners_.Clear();
-}
-inline ::PB::Types::PartnerInfo* CharacterInfo::mutable_partners(int index) {
-  // @@protoc_insertion_point(field_mutable:PB.Types.CharacterInfo.partners)
-  return _impl_.partners_.Mutable(index);
-}
-inline ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PartnerInfo >*
-CharacterInfo::mutable_partners() {
-  // @@protoc_insertion_point(field_mutable_list:PB.Types.CharacterInfo.partners)
-  return &_impl_.partners_;
-}
-inline const ::PB::Types::PartnerInfo& CharacterInfo::_internal_partners(int index) const {
-  return _impl_.partners_.Get(index);
-}
-inline const ::PB::Types::PartnerInfo& CharacterInfo::partners(int index) const {
-  // @@protoc_insertion_point(field_get:PB.Types.CharacterInfo.partners)
-  return _internal_partners(index);
-}
-inline ::PB::Types::PartnerInfo* CharacterInfo::_internal_add_partners() {
-  return _impl_.partners_.Add();
-}
-inline ::PB::Types::PartnerInfo* CharacterInfo::add_partners() {
-  ::PB::Types::PartnerInfo* _add = _internal_add_partners();
-  // @@protoc_insertion_point(field_add:PB.Types.CharacterInfo.partners)
-  return _add;
-}
-inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PartnerInfo >&
-CharacterInfo::partners() const {
-  // @@protoc_insertion_point(field_list:PB.Types.CharacterInfo.partners)
-  return _impl_.partners_;
-}
-
-// int32 active_partner_id = 17;
-inline void CharacterInfo::clear_active_partner_id() {
-  _impl_.active_partner_id_ = 0;
-}
-inline int32_t CharacterInfo::_internal_active_partner_id() const {
-  return _impl_.active_partner_id_;
-}
-inline int32_t CharacterInfo::active_partner_id() const {
-  // @@protoc_insertion_point(field_get:PB.Types.CharacterInfo.active_partner_id)
-  return _internal_active_partner_id();
-}
-inline void CharacterInfo::_internal_set_active_partner_id(int32_t value) {
-  
-  _impl_.active_partner_id_ = value;
-}
-inline void CharacterInfo::set_active_partner_id(int32_t value) {
-  _internal_set_active_partner_id(value);
-  // @@protoc_insertion_point(field_set:PB.Types.CharacterInfo.active_partner_id)
-}
-
 // -------------------------------------------------------------------
 
 // ArmamentInfo
@@ -5408,70 +5161,6 @@ inline void PetInfo::_internal_set_star(int32_t value) {
 inline void PetInfo::set_star(int32_t value) {
   _internal_set_star(value);
   // @@protoc_insertion_point(field_set:PB.Types.PetInfo.star)
-}
-
-// -------------------------------------------------------------------
-
-// PartnerInfo
-
-// int32 config_id = 1;
-inline void PartnerInfo::clear_config_id() {
-  _impl_.config_id_ = 0;
-}
-inline int32_t PartnerInfo::_internal_config_id() const {
-  return _impl_.config_id_;
-}
-inline int32_t PartnerInfo::config_id() const {
-  // @@protoc_insertion_point(field_get:PB.Types.PartnerInfo.config_id)
-  return _internal_config_id();
-}
-inline void PartnerInfo::_internal_set_config_id(int32_t value) {
-  
-  _impl_.config_id_ = value;
-}
-inline void PartnerInfo::set_config_id(int32_t value) {
-  _internal_set_config_id(value);
-  // @@protoc_insertion_point(field_set:PB.Types.PartnerInfo.config_id)
-}
-
-// int32 level = 2;
-inline void PartnerInfo::clear_level() {
-  _impl_.level_ = 0;
-}
-inline int32_t PartnerInfo::_internal_level() const {
-  return _impl_.level_;
-}
-inline int32_t PartnerInfo::level() const {
-  // @@protoc_insertion_point(field_get:PB.Types.PartnerInfo.level)
-  return _internal_level();
-}
-inline void PartnerInfo::_internal_set_level(int32_t value) {
-  
-  _impl_.level_ = value;
-}
-inline void PartnerInfo::set_level(int32_t value) {
-  _internal_set_level(value);
-  // @@protoc_insertion_point(field_set:PB.Types.PartnerInfo.level)
-}
-
-// int32 star = 3;
-inline void PartnerInfo::clear_star() {
-  _impl_.star_ = 0;
-}
-inline int32_t PartnerInfo::_internal_star() const {
-  return _impl_.star_;
-}
-inline int32_t PartnerInfo::star() const {
-  // @@protoc_insertion_point(field_get:PB.Types.PartnerInfo.star)
-  return _internal_star();
-}
-inline void PartnerInfo::_internal_set_star(int32_t value) {
-  
-  _impl_.star_ = value;
-}
-inline void PartnerInfo::set_star(int32_t value) {
-  _internal_set_star(value);
-  // @@protoc_insertion_point(field_set:PB.Types.PartnerInfo.star)
 }
 
 // -------------------------------------------------------------------
@@ -6773,8 +6462,6 @@ inline void BattlePlayerResult::set_win(bool value) {
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
-// -------------------------------------------------------------------
-
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------

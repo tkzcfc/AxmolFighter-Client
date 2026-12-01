@@ -147,10 +147,8 @@ enum class CueKind : uint8_t
     SuperArmorOutline = 8,
     // 墨汁屏。
     InkScreen = 9,
-    // 攻击变身切换显示。
+    // 通用变身实体切换显示。
     TransformSwap = 10,
-    // 伙伴怒气变身。
-    PartnerRage = 11
 };
 // 房间事件种类。
 enum class RoomEventKind : uint8_t

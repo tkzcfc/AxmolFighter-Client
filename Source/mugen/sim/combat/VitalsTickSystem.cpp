@@ -1,6 +1,6 @@
 // [2.3] VitalsTickSystem
-// 读：`HealthComponent`、`StatsComponent`、`RoleStateComponent`、`SkillCastComponent`、`IdentityComponent`、`RageStateComponent`、`SummonComponent`、`ComboMeterComponent`、`HitStateComponent`
-// 写：MP 回复、暴气 EP、`MoveClock`、生命/能量采样、`SkillCastComponent.crazy`、伙伴怒气冻结与回退、召唤寿命、`ComboMeterComponent`(超时与衰减)、`HitStateComponent`(受击保护)
+// 读：`HealthComponent`、`StatsComponent`、`RoleStateComponent`、`SkillCastComponent`、`IdentityComponent`、`SummonComponent`、`ComboMeterComponent`、`HitStateComponent`
+// 写：MP 回复、暴气 EP、`MoveClock`、生命/能量采样、`SkillCastComponent.crazy`、召唤寿命、`ComboMeterComponent`(超时与衰减)、`HitStateComponent`(受击保护)
 // 消费：—
 // 产生：同步触发 AfterCrazy（暴气能量耗尽）、`DeathRequest`(召唤到期)、`CueEvent`
 #include "mugen/sim/Systems.h"
@@ -68,34 +68,6 @@ void runVitalsTick(World& world)
                 buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterCrazy, ctx);
             }
         }
-        if (!world.ecs().has<RageStateComponent>(entity) || !world.ecs().has<SkillCastComponent>(entity))
-            return;
-        auto& rage = world.ecs().get<RageStateComponent>(entity);
-        auto& cast = world.ecs().get<SkillCastComponent>(entity);
-        rage.rage = std::clamp(rage.rage, Fixed{}, conf::kPartnerRageMaxAnger);
-        if (rage.transformed && rage.freezeMs > Fixed{})
-        {
-            rage.freezeMs = std::max(Fixed{}, rage.freezeMs - dtMs);
-            if (rage.freezeMs == Fixed{})
-                cast.partnerRageRecoverPending = true;
-        }
-        const bool canRecover = (state.state == RoleStateId::Idle || role::isMoveState(state.state)) &&
-                                state.state != RoleStateId::Death && state.state != RoleStateId::Revive &&
-                                state.state != RoleStateId::Jostled && !role::isTobeHit(state.state) &&
-                                !state.deathRequested;
-        if (!rage.transformed || !cast.partnerRageRecoverPending || !canRecover)
-            return;
-        rage.rage                          = {};
-        rage.freezeMs                      = {};
-        rage.transformed                   = false;
-        cast.partnerRageRecoverPending     = false;
-        CueEvent cue;
-        cue.entity = entity;
-        cue.kind   = CueKind::PartnerRage;
-        cue.param  = 0;
-        world.ecs().singleton<EventQueue<CueEvent>>().push(cue);
-        cast.partnerRagePendingGain        = {};
-        cast.partnerRagePendingGainActive  = false;
     });
     // 推进受击保护：超时清除阈值，跌破阈值则强制下落并挂保护 Buff。
     world.ecs().each<HitStateComponent, HealthComponent, RoleStateComponent, IdentityComponent>(

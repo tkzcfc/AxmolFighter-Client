@@ -37,8 +37,6 @@ public:
     void setEntityLayer(ax::Node& layer);
     // Re-apply fashion on an already-created exclusive Avatar (town/battle local player).
     bool setEntityAppearance(uint32_t entityValue, const FashionAppearance& appearance);
-    // 根据怒气变身事件刷新实体外观。
-    void onPartnerRageChanged(sim::World& world, Entity entity, bool active);
     // 清空节点复用池（换图时调用，池内骨架按外观分组，跨图基本不会再命中）。
     void clearPool();
     // 应用受击亮度到实体显示节点；返回是否命中已有实体。
@@ -88,10 +86,6 @@ private:
         int32_t roleId = 0;
         // 显式下发的外观（远端玩家换装），优先于会话/默认外观。
         std::optional<FashionAppearance> m_overrideAppearance;
-        // 最近一次已应用到 Avatar 的变身状态。
-        bool partnerRageTransformed = false;
-        // 是否已记录过 partnerRageTransformed。
-        bool partnerRageStateKnown = false;
         std::string motionName;
         std::string entryId;
         // 当前动作是否循环。
@@ -139,10 +133,7 @@ private:
     // 读取实体当前插值姿态，失败时返回 false。
     bool samplePose(uint32_t entityValue, float alpha, RenderPose* out) const;
     // 按缓存角色信息构造当前应应用的外观。
-    static FashionAppearance buildRoleAppearance(const AvatarState& state, bool transformed);
-    // 刷新角色怒气变身外观并重放当前动作时间。
-    bool syncPartnerRageAppearance(uint32_t entityValue, const sim::VisualEntityView& view, bool transformed,
-                                   bool force);
+    static FashionAppearance buildRoleAppearance(const AvatarState& state);
     // 驱动 Avatar 时间：平时按渲染帧推进，跳转时 seek。
     void driveAvatarTime(AvatarState& state, const sim::VisualEntityView& view, float renderDelta, uint64_t frame,
                          Fixed worldDtMs, Fixed logicDt, bool motionChanged);

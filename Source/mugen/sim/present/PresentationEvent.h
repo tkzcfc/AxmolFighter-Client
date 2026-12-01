@@ -147,14 +147,6 @@ struct WhiteFrame
     MG_REFLECT(WhiteFrame, enabled)
 };
 
-// 通知表现层伙伴怒气变身状态切换。
-struct PartnerRageChanged
-{
-    // 是否进入变身态。
-    bool active = false;
-    MG_REFLECT(PartnerRageChanged, active)
-};
-
 // Buff 骨骼阶段事件：一出现、二持续、三消失、零删除。
 struct BuffSpine
 {
@@ -260,8 +252,7 @@ using PresentationPayload = std::variant<Sound,
                                          RoleDeath,
                                          RoleIntensity,
                                          WhiteFrame,
-                                         PartnerRageChanged,
-                                         BuffSpine,
+                                          BuffSpine,
                                          RoomWarning,
                                          PvpRoundEnd,
                                          EntitySpawned,

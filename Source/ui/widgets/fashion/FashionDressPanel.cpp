@@ -6,7 +6,7 @@
 
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "fairygui/GLoader3D.h"
 #include "fairygui/UIPackage.h"
 
@@ -152,7 +152,19 @@ int32_t FashionDressPanel::occupation() const
 
 int32_t FashionDressPanel::roleId() const
 {
-    return mugen::type_conversions::toRoleConfigId(static_cast<mugen::CharacterClass>(occupation()));
+    const auto cls = mugen::character_class::fromId(occupation());
+    if (!cls)
+    {
+        AXLOGE("FashionDressPanel: selected class is invalid");
+        return 0;
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("FashionDressPanel: selected class has no default role");
+        return 0;
+    }
+    return *roleId;
 }
 
 const mugen::conf::FashionConfig* FashionDressPanel::findFashion(int32_t fashionId) const
@@ -418,6 +430,8 @@ void FashionDressPanel::refreshAvatar()
 
     mugen::FashionAppearance appearance;
     appearance.roleId = roleId();
+    if (appearance.roleId <= 0)
+        return;
     for (const auto& skin : session->selectedCharacter.defaultSkins)
         appearance.baseFashion[static_cast<mugen::FashionPosition>(skin.position)] = skin.resFashionId;
     for (const auto& kv : m_draftEquip)

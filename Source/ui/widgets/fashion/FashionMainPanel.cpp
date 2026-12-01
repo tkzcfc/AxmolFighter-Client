@@ -5,7 +5,7 @@
 
 #include "ui/utils/UiQualityRes.h"
 #include "mugen/avatar/render/Avatar.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "fairygui/GLoader3D.h"
 
@@ -146,9 +146,20 @@ void FashionMainPanel::refreshAvatar()
     if (!session || !m_avatarLoader)
         return;
 
+    const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID);
+    if (!cls)
+    {
+        AXLOGE("FashionMainPanel: selected class {} is invalid", session->selectedCharacter.classID);
+        return;
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("FashionMainPanel: selected class has no default role");
+        return;
+    }
     mugen::FashionAppearance appearance;
-    appearance.roleId = mugen::type_conversions::toRoleConfigId(
-        static_cast<mugen::CharacterClass>(session->selectedCharacter.classID));
+    appearance.roleId = *roleId;
     for (const auto& skin : session->selectedCharacter.defaultSkins)
         appearance.baseFashion[static_cast<mugen::FashionPosition>(skin.position)] = skin.resFashionId;
     for (const auto& f : session->selectedCharacter.fashions)

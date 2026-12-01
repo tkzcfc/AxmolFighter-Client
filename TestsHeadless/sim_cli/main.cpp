@@ -4,7 +4,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
 #include <charconv>
@@ -97,7 +97,10 @@ World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t lev
     World world;
     auto setup = roomSetup(roomId, seed);
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(static_cast<CharacterClass>(occupation));
+    const auto characterClass = character_class::fromId(occupation);
+    if (!characterClass)
+        throw std::invalid_argument("Unknown character class: " + std::to_string(occupation));
+    player.roleId = *character_class::defaultRoleId(*characterClass);
     player.level  = level;
     player.camp   = 2;
     player.slot   = 0;
@@ -119,7 +122,10 @@ World combatWorldAi(int32_t roomId, uint64_t seed, int32_t occupation, int32_t l
     World world;
     auto setup = roomSetup(roomId, seed);
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(static_cast<CharacterClass>(occupation));
+    const auto characterClass = character_class::fromId(occupation);
+    if (!characterClass)
+        throw std::invalid_argument("Unknown character class: " + std::to_string(occupation));
+    player.roleId = *character_class::defaultRoleId(*characterClass);
     player.level  = level;
     player.camp   = 2;
     player.slot   = 0;

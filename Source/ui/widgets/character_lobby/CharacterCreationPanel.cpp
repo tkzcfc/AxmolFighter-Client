@@ -2,6 +2,7 @@
 #include "ui/widgets/common/MessageDialog.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "core/audio/AudioManager.h"
 #include "CharacterCreationChooseClouthPanel.h"
 #include "fairygui/GLoader3D.h"
@@ -14,22 +15,25 @@ namespace gameui
 namespace
 {
 
-constexpr int32_t kRoleTypeCount = mugen::CharacterClass::kCount;
-
-int32_t classIdFromIndex(int32_t index)
+const mugen::conf::CreateRoleConfig* findCreateRole(mugen::CharacterClass cls)
 {
-    return index + 1;
+    return mugen::conf::Config::instance().find<mugen::conf::CreateRoleConfig>(static_cast<int32_t>(cls));
 }
 
-const mugen::conf::CreateRoleConfig* findCreateRole(int32_t classId)
+const char* roleButtonName(mugen::CharacterClass cls)
 {
-    return mugen::conf::Config::instance().find<mugen::conf::CreateRoleConfig>(classId);
-}
-
-bool isCreateRoleEnabled(int32_t classId)
-{
-    const auto* row = findCreateRole(classId);
-    return row && row->enabled;
+    switch (cls)
+    {
+    case mugen::CharacterClass::kSwordman:
+        return "n0";
+    case mugen::CharacterClass::kRanger:
+        return "n1";
+    case mugen::CharacterClass::kMage:
+        return "n3";
+    case mugen::CharacterClass::kUnknown:
+        return nullptr;
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -44,18 +48,30 @@ void CharacterCreationPanel::onCreate()
     auto container = this->getChild<GLoader>("container")->getComponent();
 
     m_roleTypeSelector = container->getChild("roleTypeSelector")->as<GComponent>();
-    for (int32_t i = 0; i < kRoleTypeCount; ++i)
+    m_selectableClasses = mugen::character_class::selectableClasses();
+    m_roleTypeButtons.assign(m_selectableClasses.size(), nullptr);
+    // 先隐藏全部职业按钮（n0..nN），再只显示配置中启用的职业。
+    for (int32_t i = 0; i < m_roleTypeSelector->numChildren(); ++i)
     {
-        auto* child                               = m_roleTypeSelector->getChild("n" + std::to_string(i));
-        auto* btn                                 = dynamic_cast<GButton*>(child);
-        m_roleTypeButtons[static_cast<size_t>(i)] = btn;
-        // 不存在的按钮则表示该职业暂未开放，忽略
+        auto* child = m_roleTypeSelector->getChildAt(i);
+        if (!child->name.empty() && child->name[0] == 'n' && dynamic_cast<GButton*>(child))
+            child->setVisible(false);
+    }
+    for (size_t i = 0; i < m_selectableClasses.size(); ++i)
+    {
+        const char* buttonName = roleButtonName(m_selectableClasses[i]);
+        auto* btn = buttonName ? dynamic_cast<GButton*>(m_roleTypeSelector->getChild(buttonName)) : nullptr;
         if (!btn)
         {
-            AXLOGW("CharacterCreationPanel: hero role button n{} is missing in UI package", i);
+            AXLOGE("CharacterCreationPanel: no role button exists for class {}",
+                   static_cast<int32_t>(m_selectableClasses[i]));
             continue;
         }
-        this->addClickListener(btn, [this, i](EventContext* context) { this->onClickRoleTypeButton(context, i); });
+        m_roleTypeButtons[i] = btn;
+        btn->setVisible(true);
+        this->addClickListener(btn, [this, i](EventContext* context) {
+            this->onClickRoleTypeButton(context, static_cast<int32_t>(i));
+        });
     }
 
     // 创建角色按钮
@@ -72,7 +88,7 @@ void CharacterCreationPanel::onDestroy()
 
 void CharacterCreationPanel::updateUI()
 {
-    for (int32_t i = 0; i < kRoleTypeCount; ++i)
+    for (int32_t i = 0; i < static_cast<int32_t>(m_roleTypeButtons.size()); ++i)
     {
         auto* btn = m_roleTypeButtons[static_cast<size_t>(i)];
         if (!btn || !btn->isVisible())
@@ -81,11 +97,16 @@ void CharacterCreationPanel::updateUI()
         btn->setSelected(i == m_curRoleTypeIndex);
     }
 
-    const int32_t classId = classIdFromIndex(m_curRoleTypeIndex);
-    const auto* row       = findCreateRole(classId);
+    if (m_curRoleTypeIndex < 0 || m_curRoleTypeIndex >= static_cast<int32_t>(m_selectableClasses.size()))
+    {
+        AXLOGE("CharacterCreationPanel: selected class index is invalid");
+        return;
+    }
+    const auto cls = m_selectableClasses[static_cast<size_t>(m_curRoleTypeIndex)];
+    const auto* row = findCreateRole(cls);
     if (!row)
     {
-        AXLOGW("CharacterCreationPanel: create_role row missing for class {}", classId);
+        AXLOGE("CharacterCreationPanel: create_role row missing for selected class");
         return;
     }
 
@@ -126,7 +147,7 @@ void CharacterCreationPanel::updateUI()
         if (roleTypeIndex != m_curRoleTypeIndex)
             return;
 
-        const auto* loadedRow = findCreateRole(classIdFromIndex(m_curRoleTypeIndex));
+        const auto* loadedRow = findCreateRole(m_selectableClasses[static_cast<size_t>(m_curRoleTypeIndex)]);
         if (!loadedRow)
             return;
 
@@ -159,14 +180,13 @@ void CharacterCreationPanel::updateUI()
 
 void CharacterCreationPanel::onClickCreateButton(EventContext* context)
 {
-    const int32_t classId = classIdFromIndex(m_curRoleTypeIndex);
-    if (!isCreateRoleEnabled(classId))
+    if (m_curRoleTypeIndex < 0 || m_curRoleTypeIndex >= static_cast<int32_t>(m_selectableClasses.size()))
     {
-        MessageDialog::show("敬请期待");
+        AXLOGE("CharacterCreationPanel: refusing creation for invalid class selection");
         return;
     }
 
-    getUIManager()->open<CharacterCreationChooseClouthPanel>(static_cast<mugen::CharacterClass>(classId));
+    getUIManager()->open<CharacterCreationChooseClouthPanel>(m_selectableClasses[static_cast<size_t>(m_curRoleTypeIndex)]);
     this->close();
 }
 
@@ -177,9 +197,9 @@ void CharacterCreationPanel::onClickBackButton(EventContext* context)
 
 void CharacterCreationPanel::onClickRoleTypeButton(EventContext* context, int32_t index)
 {
-    if (index < 0 || index >= kRoleTypeCount || !isCreateRoleEnabled(classIdFromIndex(index)))
+    if (index < 0 || index >= static_cast<int32_t>(m_selectableClasses.size()))
     {
-        MessageDialog::show("敬请期待");
+        AXLOGE("CharacterCreationPanel: refusing invalid class selection");
         return;
     }
 

@@ -1,7 +1,7 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/World.h"
@@ -90,7 +90,7 @@ WorldSetup duelSetup(int playerCount, uint64_t seed)
     {
         PlayerSetup player;
         player.slot   = static_cast<uint32_t>(slot);
-        player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+        player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
         player.level  = 100;
         player.camp   = slot == 0 ? 2 : 8;
         player.isAi   = false;
@@ -194,7 +194,7 @@ TEST_CASE("Net codec round-trips setup, input and frame")
     REQUIRE(decodeWorldSetup(set, decoded));
     CHECK(decoded.players.size() == 2);
     CHECK(decoded.players[0].slot == 0);
-    CHECK(decoded.players[0].roleId == type_conversions::toRoleConfigId(CharacterClass::kSwordman));
+    CHECK(decoded.players[0].roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(decoded.players[1].camp == 8);
     CHECK(decoded.pvp);
     CHECK(encodeWorldSetup(decoded) == set);

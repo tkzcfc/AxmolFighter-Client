@@ -6,7 +6,7 @@
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
 using namespace mugen;
@@ -46,7 +46,7 @@ TEST_CASE("Room 20002 portals keep an empty motion file and a radius damage box"
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
     player.level  = 1000;
     player.camp   = 2;
     player.slot   = 0;
@@ -84,7 +84,7 @@ TEST_CASE("dungeon portal motion follows close, active, then transfer")
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
     player.level  = 1000;
     player.camp   = 2;
     player.slot   = 0;

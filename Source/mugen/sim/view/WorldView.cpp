@@ -6,7 +6,7 @@
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/AbilityDef.h"
 #include "mugen/conf/battle/AiDef.h"
 #include "mugen/conf/battle/BuffDef.h"
@@ -88,10 +88,10 @@ public:
         for (const int32_t buffId : role->buffIds)
             addBuff(buffId);
 
-        const auto occupation = type_conversions::toCharacterClass(roleId);
-        if (occupation != CharacterClass::kUnknown)
+        const auto occupation = character_class::fromRoleId(roleId);
+        if (occupation)
         {
-            for (const auto& [slot, skillId] : skill::rules::offlineKit(occupation))
+            for (const auto& [slot, skillId] : skill::rules::offlineKit(*occupation))
                 addSkill(skillId);
         }
         else if (!role->aiId.empty())
@@ -357,8 +357,6 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
         }
         if (const auto* pause = ecs.tryGet<PauseComponent>(entity); pause && pause->paused)
             view.actionScale = {};
-        if (const auto* rage = ecs.tryGet<RageStateComponent>(entity))
-            view.partnerRageTransformed = rage->transformed;
         out.push_back(std::move(view));
     });
 }
@@ -421,8 +419,6 @@ EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity)
     view.roleId   = identity->configId;
     view.roleType = identity->roleType;
     view.camp     = identity->camp;
-    if (const auto* rage = ecs.tryGet<RageStateComponent>(entity))
-        view.partnerRageTransformed = rage->transformed;
     return view;
 }
 

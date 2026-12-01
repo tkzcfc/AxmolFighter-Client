@@ -4,7 +4,7 @@
 
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/tables/SkillTables.h"
 #include "fairygui/UIPackage.h"
 
@@ -99,15 +99,17 @@ int32_t SkillConfigPanel::occupation() const
 {
     auto* session = AppContext::get().gameSession();
     if (!session)
-        return static_cast<int32_t>(mugen::CharacterClass::kSwordman);
+    {
+        AXLOGE("SkillConfigPanel: no game session");
+        return 0;
+    }
 
-    int32_t classId = session->selectedCharacter.classID;
-    if (classId >= 101 && classId <= 107)
-        classId = static_cast<int32_t>(mugen::type_conversions::toCharacterClass(classId));
-    if (classId < static_cast<int32_t>(mugen::CharacterClass::kSwordman) ||
-        classId > static_cast<int32_t>(mugen::CharacterClass::kPartnerRage))
-        return static_cast<int32_t>(mugen::CharacterClass::kSwordman);
-    return classId;
+    if (const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID))
+        return static_cast<int32_t>(*cls);
+    if (const auto cls = mugen::character_class::fromRoleId(session->selectedCharacter.classID))
+        return static_cast<int32_t>(*cls);
+    AXLOGE("SkillConfigPanel: invalid selected class or role {}", session->selectedCharacter.classID);
+    return 0;
 }
 
 std::string SkillConfigPanel::iconUrlForLeaf(int32_t leafId) const

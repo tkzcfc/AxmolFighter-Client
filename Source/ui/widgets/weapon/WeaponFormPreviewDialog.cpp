@@ -2,7 +2,7 @@
 
 #include "AppContext.h"
 #include "mugen/avatar/AvatarAccessoryRules.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/GameDef.h"
 #include "ui/utils/FGUIUtils.h"
 
@@ -64,11 +64,22 @@ void WeaponFormPreviewDialog::refreshPreview()
 
     clearPreview();
 
-    const auto cls = static_cast<mugen::CharacterClass>(session->selectedCharacter.classID);
+    const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID);
+    if (!cls)
+    {
+        AXLOGE("WeaponFormPreviewDialog: selected class is invalid");
+        return;
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("WeaponFormPreviewDialog: selected class has no default role");
+        return;
+    }
 
     // Body fashion only — force occupational hand-weapon off (0).
     mugen::FashionAppearance appearance;
-    appearance.roleId = mugen::type_conversions::toRoleConfigId(cls);
+    appearance.roleId = *roleId;
     for (const auto& skin : session->selectedCharacter.defaultSkins)
     {
         const auto pos = static_cast<mugen::FashionPosition>(skin.position);
@@ -112,7 +123,7 @@ void WeaponFormPreviewDialog::refreshPreview()
     // with the same scale factor — not a far offset in UI space.
     const int32_t spineId   = m_armamentSpineId;
     const std::string anim  = m_spineAnim;
-    const int zOrder        = mugen::AvatarAccessoryRules::rule(mugen::AvatarAccessorySlot::kWeapon, cls).zOrder;
+    const int zOrder = mugen::AvatarAccessoryRules::rule(mugen::AvatarAccessorySlot::kWeapon, *cls).zOrder;
     auto weakThis           = weak_from_this();
 
     mugen::MgSkeletonAnimation::createFromCacheAsync(

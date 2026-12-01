@@ -232,17 +232,4 @@ struct ComboMeterComponent
     MG_REFLECT(ComboMeterComponent, grade, count, maxCount, maxGrade, exp, timerMs, killedTargets)
 };
 
-// 怒气。
-struct RageStateComponent
-{
-    // 当前怒气。
-    Fixed rage;
-    // 冻结剩余毫秒。
-    Fixed freezeMs;
-    // 冻结上限。
-    Fixed maxFreezeMs;
-    // 是否处于变身。
-    bool transformed = false;
-    MG_REFLECT(RageStateComponent, rage, freezeMs, maxFreezeMs, transformed)
-};
 }  // namespace mugen::sim

@@ -14,7 +14,6 @@ enum class FeatureId
     Dress,    // 装扮
     Weapon,   // 武装
     Equip,    // 装备
-    Partner,  // 伙伴
     Skill,    // 技能
     Pet,      // 宠物
 };

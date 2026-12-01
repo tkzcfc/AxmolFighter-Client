@@ -3,7 +3,7 @@
 #include "ui/widgets/common/MessageDialog.h"
 #include "mugen/avatar/render/Avatar.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "AppContext.h"
 #include <net/client_game.pb.h>
 #include "CharacterCreationPanel.h"
@@ -18,6 +18,22 @@ namespace
 const mugen::conf::CreateRoleConfig* findCreateRole(mugen::CharacterClass cls)
 {
     return mugen::conf::Config::instance().find<mugen::conf::CreateRoleConfig>(static_cast<int32_t>(cls));
+}
+
+int32_t classControllerIndex(mugen::CharacterClass cls)
+{
+    switch (cls)
+    {
+    case mugen::CharacterClass::kSwordman:
+        return 0;
+    case mugen::CharacterClass::kRanger:
+        return 1;
+    case mugen::CharacterClass::kMage:
+        return 3;
+    case mugen::CharacterClass::kUnknown:
+        return -1;
+    }
+    return -1;
 }
 
 }  // namespace
@@ -64,7 +80,9 @@ void CharacterCreationChooseClouthPanel::onCreate()
             this->updateUI();
         });
 
-        container->getController("c1")->setSelectedIndex(static_cast<int>(m_curClass) - 1);
+        const int32_t controllerIndex = classControllerIndex(m_curClass);
+        if (controllerIndex >= 0)
+            container->getController("c1")->setSelectedIndex(controllerIndex);
     }
 
     m_inputTextName = container->getChild("inputTextName")->as<GTextInput>();
@@ -122,7 +140,13 @@ void CharacterCreationChooseClouthPanel::updateUI()
     auto loaderAvatar = container->getChild("loaderAvatar")->as<GLoader3D>();
 
     mugen::FashionAppearance appearance;
-    appearance.roleId = mugen::type_conversions::toRoleConfigId(m_curClass);
+    const auto roleId = mugen::character_class::defaultRoleId(m_curClass);
+    if (!roleId)
+    {
+        AXLOGE("CharacterCreationChooseClouthPanel: selected class has no default role");
+        return;
+    }
+    appearance.roleId = *roleId;
 
     if (canSelectFashion())
     {

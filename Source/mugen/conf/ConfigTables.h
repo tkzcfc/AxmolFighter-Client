@@ -45,7 +45,6 @@
 // item_base -> ItemBaseConfig -> tables/ItemTables.h
 // armament -> ArmamentConfig -> tables/ArmamentTables.h
 // pet -> PetConfig -> tables/PetTables.h
-// partner -> PartnerConfig -> tables/PartnerTables.h
 // create_role -> CreateRoleConfig -> tables/CreateRoleTables.h
 // avatar_class -> AvatarClassConfig -> tables/AvatarClassTables.h
 
@@ -83,7 +82,6 @@ struct ResFashionConfig;
 struct ItemBaseConfig;
 struct ArmamentConfig;
 struct PetConfig;
-struct PartnerConfig;
 struct CreateRoleConfig;
 struct AvatarClassConfig;
 namespace battle
@@ -165,7 +163,6 @@ struct KeyByOrdinal
     X(item_base, ItemBaseConfig, KeyById)                    \
     X(armament, ArmamentConfig, KeyByIdAndOccupation)        \
     X(pet, PetConfig, KeyById)                               \
-    X(partner, PartnerConfig, KeyById)                       \
     X(create_role, CreateRoleConfig, KeyById)                \
     X(avatar_class, AvatarClassConfig, KeyById)              \
     X(battle_skill, battle::SkillDef, KeyById)               \

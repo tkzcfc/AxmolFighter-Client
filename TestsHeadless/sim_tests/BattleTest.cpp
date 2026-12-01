@@ -8,7 +8,7 @@
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
 #include <algorithm>
@@ -44,7 +44,7 @@ World makeWorld()
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;

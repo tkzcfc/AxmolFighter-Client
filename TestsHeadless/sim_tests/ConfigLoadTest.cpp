@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/tables/ArmamentTables.h"
 #include "mugen/avatar/FashionResolver.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -92,7 +93,7 @@ TEST_CASE("ConfigLoad selects occupation specific fashion when ids overlap")
     REQUIRE(mugen::test::ensureContentVfs());
     mugen::conf::Config config;
     REQUIRE(config.load("/mugen/config/config.bin"));
-    for (int32_t occupation : {1, 2, 3, 4})
+    for (int32_t occupation : {1, 2, 4})
     {
         // When the full composite key is requested.
         const auto* fashion = config.find<mugen::conf::FashionConfig>({6001, occupation});
@@ -196,79 +197,18 @@ TEST_CASE("FashionResolver uses baseFashion weapon ResSpine as weapon accessory"
     CHECK(desc.accessory(mugen::AvatarAccessorySlot::kWeapon) == arm->spineId);
 }
 
-TEST_CASE("FashionResolver resolves partner roles with hero spine atlas and motion")
+TEST_CASE("CharacterClassRules accepts enabled classes and rejects retired classes")
 {
     REQUIRE(mugen::test::ensureContentVfs());
     REQUIRE(mugen::conf::Config::instance().load("/mugen/config/config.bin"));
-
-    struct Expectation
+    for (const int32_t id : {0, 3, 5, 6, 7, 999})
+        CHECK_FALSE(mugen::character_class::fromId(id).has_value());
+    for (const int32_t id : {1, 2, 4})
+        CHECK(mugen::character_class::fromId(id).has_value());
+    for (const auto characterClass : mugen::character_class::selectableClasses())
     {
-        int32_t roleId;
-        const char* skeleton;
-        const char* atlas;
-        const char* motion;
-    };
-    const Expectation expects[] = {
-        {105, "/mugen/spine/hero/mx_huoban_01xueshi.skel", "/mugen/spine/hero/mx_huoban_01xueshi.atlas",
-         "/mugen/motion/hero/mx_huoban_01xueshi.motion"},
-        {106, "/mugen/spine/hero/mx_huoban04_heiyan.skel", "/mugen/spine/hero/mx_huoban04_heiyan.atlas",
-         "/mugen/motion/hero/mx_huoban04_heiyan.motion"},
-        {107, "/mugen/spine/hero/mx_huoban05_ailin.skel", "/mugen/spine/hero/mx_huoban05_ailin.atlas",
-         "/mugen/motion/hero/mx_huoban05_ailin.motion"},
-    };
-
-    for (const auto& it : expects)
-    {
-        mugen::FashionAppearance appearance;
-        appearance.roleId = it.roleId;
-        mugen::AvatarDesc desc;
-        REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
-        CHECK(desc.skeleton == it.skeleton);
-        CHECK(desc.motionFile == it.motion);
-        CHECK_FALSE(desc.atlases.empty());
-        CHECK(std::find(desc.atlases.begin(), desc.atlases.end(), it.atlas) != desc.atlases.end());
+        const auto roleId = mugen::character_class::defaultRoleId(characterClass);
+        REQUIRE(roleId.has_value());
+        CHECK(mugen::character_class::fromRoleId(*roleId) == characterClass);
     }
-}
-
-TEST_CASE("FashionResolver partner clothes replace body atlas and transformed form uses ext skeleton")
-{
-    REQUIRE(mugen::test::ensureContentVfs());
-    REQUIRE(mugen::conf::Config::instance().load("/mugen/config/config.bin"));
-
-    struct ClothesExpectation
-    {
-        int32_t roleId;
-        int32_t fashionId;
-        const char* atlas;
-    };
-    const ClothesExpectation clothes[] = {
-        {105, 220001, "/mugen/spine/hero/mx_huoban_01xueshi_skin1.atlas"},
-        {106, 220003, "/mugen/spine/hero/mx_huoban_01heiyan_skin1.atlas"},
-        {107, 220021, "/mugen/spine/hero/mx_huoban05_ailin_skin1.atlas"},
-    };
-
-    for (const auto& it : clothes)
-    {
-        mugen::FashionAppearance appearance;
-        appearance.roleId = it.roleId;
-        appearance.equipFashion[mugen::FashionPosition::kClothes] = it.fashionId;
-        mugen::AvatarDesc desc;
-        REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
-        CHECK(desc.atlases.size() == 1);
-        REQUIRE_FALSE(desc.atlases.empty());
-        CHECK(desc.atlases.front() == it.atlas);
-    }
-
-    mugen::FashionAppearance transformed;
-    transformed.roleId = 107;
-    transformed.transformed = true;
-    transformed.equipFashion[mugen::FashionPosition::kClothes] = 220021;
-
-    mugen::AvatarDesc transformedDesc;
-    REQUIRE(mugen::FashionResolver::resolve(transformed, transformedDesc));
-    CHECK(transformedDesc.skeleton == "/mugen/spine/hero/mx_huoban05_ailinrobot.skel");
-    CHECK(transformedDesc.motionFile == "/mugen/motion/hero/mx_huoban05_ailinrobot.motion");
-    CHECK(transformedDesc.atlases.size() == 1);
-    REQUIRE_FALSE(transformedDesc.atlases.empty());
-    CHECK(transformedDesc.atlases.front() == "/mugen/spine/hero/mx_huoban05_ailinrobot.atlas");
 }

@@ -6,7 +6,7 @@
 
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "fairygui/UIPackage.h"
@@ -106,19 +106,19 @@ int32_t WeaponMainPanel::occupation() const
 {
     auto* session = AppContext::get().gameSession();
     if (!session)
-        return static_cast<int32_t>(mugen::CharacterClass::kSwordman);
-
-    // classID is CharacterClass (1..4). Tolerate accidental roleConfigId (101..104).
-    int32_t classId = session->selectedCharacter.classID;
-    if (classId >= 101 && classId <= 104)
-        classId = static_cast<int32_t>(mugen::type_conversions::toCharacterClass(classId));
-    if (classId < static_cast<int32_t>(mugen::CharacterClass::kSwordman) ||
-        classId > static_cast<int32_t>(mugen::CharacterClass::kMage))
     {
-        AXLOGW("WeaponMainPanel: invalid classID={}, defaulting to swordman", session->selectedCharacter.classID);
-        return static_cast<int32_t>(mugen::CharacterClass::kSwordman);
+        AXLOGE("WeaponMainPanel: no game session");
+        return 0;
     }
-    return classId;
+
+    if (const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID))
+        return static_cast<int32_t>(*cls);
+    if (const auto cls = mugen::character_class::fromRoleId(session->selectedCharacter.classID))
+        return static_cast<int32_t>(*cls);
+    {
+        AXLOGE("WeaponMainPanel: invalid selected class or role {}", session->selectedCharacter.classID);
+        return 0;
+    }
 }
 
 const mugen::conf::ArmamentConfig* WeaponMainPanel::findConfig(int32_t armamentId) const

@@ -18,7 +18,7 @@ Source/mugen/
              12 source-only battle tables live in AxmolFighter-Tools/config_converter/source/ (MG_SOURCE_TABLES).
   avatar/    MotionPlayer and avatar/data (.motion, .box, avatar.bin). No engine headers.
   render/    Client only. The whole tree is inside #ifdef RUNTIME_IN_AXMOL. Battle presenters live in render/battle/ (one class per .h/.cpp). Roles attach under the map entity layer.
-  sim/       namespace mugen::sim. Sole ECS battle and town simulation (DESIGN.md, slices S0–S8 all completed). kWorldSnapshotVersion = 9; .mgrp replay v5.
+  sim/       namespace mugen::sim. Sole ECS battle and town simulation (DESIGN.md, slices S0–S8 all completed). kWorldSnapshotVersion = 10; .mgrp replay v6.
 ```
 
 Headless targets (`AxmolFighter-Client/TestsHeadless`): `mugen_sim_tests` (354 unit tests covering core math/reflect/ECS, config/avatar, sim systems, buffs, skills, AI, rooms, combo, presentation/views/town, rollback/lockstep/net sync) and `mugen_sim_cli` (`run-summary`, `compare-summary`, `compare-scenario`, `run-ai-room`). Golden regression baselines in `TestsHeadless/data/golden_summaries/` are compared with `mugen_sim_cli compare-scenario --all` (run from `TestsHeadless`; format in DESIGN.md appendix A).

@@ -233,7 +233,6 @@ TEST_CASE("buff op Resource Hp Mp Ep Anger")
     health.hp = Fixed::fromInt(5000);
     health.mp = Fixed::fromInt(40);
     health.ep = Fixed::fromInt(100);
-    h.world.ecs().get<RageStateComponent>(h.self).rage = Fixed::fromInt(3);
 
     SUBCASE("Hp")
     {
@@ -261,7 +260,7 @@ TEST_CASE("buff op Resource Hp Mp Ep Anger")
         BuffDef def = makeBuff(nextBuffId());
         def.onEnter.push_back(resourceOp(ResourceId::Anger, constVal(Fixed::fromInt(4))));
         h.admit(h.add(def));
-        CHECK(h.world.ecs().get<RageStateComponent>(h.self).rage == Fixed::fromInt(7));
+        CHECK(health.hp == Fixed::fromInt(5000));
     }
 }
 

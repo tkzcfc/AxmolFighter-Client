@@ -53,8 +53,12 @@ void GameScreen::onPrepareLoad()
     if (!m_local)
         return;
 
-    const int32_t playerRole = m_local->roleId > 0 ? m_local->roleId : resolveLocalPlayerRoleId();
-    gameres::addRoleEffects(loader, playerRole, difficulty);
+    if (m_local->roleId > 0)
+        gameres::addRoleEffects(loader, m_local->roleId, difficulty);
+    else if (const auto playerRole = resolveLocalPlayerRoleId())
+        gameres::addRoleEffects(loader, *playerRole, difficulty);
+    else
+        AXLOGE("GameScreen: cannot preload local player role");
     for (const int32_t monsterId : room->monsterIds)
         if (monsterId > 0)
             gameres::addRoleEffects(loader, monsterId, difficulty);

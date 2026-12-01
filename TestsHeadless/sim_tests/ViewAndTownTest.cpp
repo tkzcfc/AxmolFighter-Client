@@ -8,7 +8,7 @@
 #include "mugen/sim/view/DebugView.h"
 #include "mugen/sim/buff/BuffRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/RoleDef.h"
 
 #include <algorithm>
@@ -153,7 +153,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     world.ecs().singleton<MapRegion>().moveRanges = {{"-10000"_fx, "-10000"_fx, "20000"_fx, "20000"_fx}};
 
     const Entity hero =
-        spawnTownRole(world, type_conversions::toRoleConfigId(CharacterClass::kSwordman), 1, {"10"_fx, {}, {}}, 1, 0);
+        spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {"10"_fx, {}, {}}, 1, 0);
     REQUIRE(world.ecs().alive(hero));
     CHECK(world.ecs().has<PlayerControlComponent>(hero));
 
@@ -167,7 +167,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     CHECK(moved.position.x > startX);
     CHECK(moved.moving);
 
-    const Entity puppet = spawnTownPuppet(world, 1001, type_conversions::toRoleConfigId(CharacterClass::kSwordman),
+    const Entity puppet = spawnTownPuppet(world, 1001, *character_class::defaultRoleId(CharacterClass::kSwordman),
                                          {"100"_fx, {}, "20"_fx}, -1);
     REQUIRE(world.ecs().alive(puppet));
     FrameInput puppetInput;
@@ -233,12 +233,12 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     setup.mode = WorldMode::Town;
     world.init(setup);
     const Entity player =
-        spawnTownRole(world, type_conversions::toRoleConfigId(CharacterClass::kSwordman), 1, {}, 1, 0);
+        spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {}, 1, 0);
     REQUIRE(world.ecs().alive(player));
 
     const auto hud = readPlayerHud(world, player);
     CHECK(hud.valid);
-    CHECK(hud.roleId == type_conversions::toRoleConfigId(CharacterClass::kSwordman));
+    CHECK(hud.roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(hud.maxHp > Fixed{});
 
     const auto cd = readSlotCooldown(world, player, "A");
@@ -274,7 +274,7 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     setup.mode = WorldMode::Town;
     world.init(setup);
     const Entity player =
-        spawnTownRole(world, type_conversions::toRoleConfigId(CharacterClass::kSwordman), 1, {"5"_fx, {}, {}}, 1, 0);
+        spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {"5"_fx, {}, {}}, 1, 0);
     REQUIRE(playerEntity(world, 0) == player);
 
     std::vector<ColliderDebugView> colliders;
@@ -285,7 +285,7 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     std::vector<RoleDebugView> roles;
     collectRoleDebug(world, roles);
     REQUIRE_FALSE(roles.empty());
-    CHECK(roles.front().roleId == type_conversions::toRoleConfigId(CharacterClass::kSwordman));
+    CHECK(roles.front().roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(roles.front().position.x == "5"_fx);
 
     const auto ids = collectRoleEffectSpineIds(101);

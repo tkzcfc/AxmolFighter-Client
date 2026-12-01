@@ -6,8 +6,7 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
-#include "mugen/conf/BattleConst.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/EffectDef.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -41,7 +40,7 @@ World makeWorld(bool pvp = false)
     REQUIRE(room != nullptr);
     setup.mapKey = room->mapKey;
     PlayerSetup player;
-    player.roleId = type_conversions::toRoleConfigId(CharacterClass::kSwordman);
+    player.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
     player.level  = 1000;
     player.camp   = 2;
     player.slot   = 0;
@@ -183,7 +182,7 @@ TEST_CASE("skill beginCast uses pvpCd and syncs other-mode cooldown")
     CHECK(book.skills[static_cast<size_t>(other)].coldMaxTime == book.skills[static_cast<size_t>(a)].coldMaxTime);
 }
 
-TEST_CASE("skill isAllowCast gates hit L silence disable crazy and P")
+TEST_CASE("skill isAllowCast gates hit L silence disable and crazy")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
@@ -193,11 +192,9 @@ TEST_CASE("skill isAllowCast gates hit L silence disable crazy and P")
     const int32_t sampleId = book.skills[static_cast<size_t>(a)].configId;
     const int32_t l        = ensureSlot(book, "L", sampleId);
     const int32_t e        = ensureSlot(book, "E", sampleId);
-    const int32_t p        = ensureSlot(book, "P", sampleId);
     auto& state            = world.ecs().get<RoleStateComponent>(hero);
     auto& flags            = world.ecs().get<StatusFlagsComponent>(hero);
     auto& cast             = world.ecs().get<SkillCastComponent>(hero);
-    auto& rage             = world.ecs().get<RageStateComponent>(hero);
 
     state.state = RoleStateId::Hit;
     CHECK_FALSE(skill::rules::isAllowCast(world, hero, a));
@@ -224,12 +221,6 @@ TEST_CASE("skill isAllowCast gates hit L silence disable crazy and P")
     CHECK_FALSE(skill::rules::isAllowCast(world, hero, e));
     cast.crazy = false;
 
-    rage.rage = {};
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, p));
-    rage.rage = conf::kPartnerRageMaxAnger;
-    CHECK(skill::rules::isAllowCast(world, hero, p));
-    rage.transformed = true;
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, p));
 }
 
 TEST_CASE("skill L break leaves Hit into Attack")
@@ -302,53 +293,4 @@ TEST_CASE("skill F dodge evades without invincible gate")
         if (event.target == hero && event.result == HitResult::Evade)
             evaded = true;
     CHECK(evaded);
-}
-
-TEST_CASE("skill partner rage pending grant and P transform")
-{
-    World world       = makeWorld();
-    const Entity hero = roleByConfig(world, 101);
-    auto& book        = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t a   = findSlotIndex(book, "A");
-    REQUIRE(a != kNoSkill);
-    int32_t rageSkill = kNoSkill;
-    for (int32_t i = 0; i < static_cast<int32_t>(book.skills.size()); ++i)
-    {
-        const auto* def =
-            conf::Config::instance().find<conf::battle::SkillDef>(book.skills[static_cast<size_t>(i)].configId);
-        if (def && def->costRage > 0)
-        {
-            rageSkill = i;
-            break;
-        }
-    }
-    if (rageSkill == kNoSkill)
-    {
-        auto extra     = book.skills[static_cast<size_t>(a)];
-        extra.configId = book.skills[static_cast<size_t>(a)].configId;
-        book.skills.push_back(extra);
-        rageSkill = static_cast<int32_t>(book.skills.size() - 1);
-    }
-    skill::rules::beginCast(world, hero, rageSkill);
-    auto& cast = world.ecs().get<SkillCastComponent>(hero);
-    const auto* def =
-        conf::Config::instance().find<conf::battle::SkillDef>(book.skills[static_cast<size_t>(rageSkill)].configId);
-    REQUIRE(def != nullptr);
-    if (def->costRage > 0)
-    {
-        CHECK(cast.partnerRagePendingGainActive);
-        CHECK(cast.partnerRagePendingGain == Fixed::fromInt(def->costRage));
-        skill::rules::grantPartnerRageOnHit(world, hero);
-        CHECK(world.ecs().get<RageStateComponent>(hero).rage == Fixed::fromInt(def->costRage));
-        CHECK_FALSE(cast.partnerRagePendingGainActive);
-    }
-
-    const int32_t p = ensureSlot(book, "P", book.skills[static_cast<size_t>(a)].configId);
-    auto& rage      = world.ecs().get<RageStateComponent>(hero);
-    rage.rage     = conf::kPartnerRageMaxAnger;
-    rage.maxFreezeMs = Fixed::fromInt(1000);
-    skill::rules::beginCast(world, hero, p);
-    skill::rules::endCast(world, hero);
-    CHECK(world.ecs().get<RageStateComponent>(hero).transformed);
-    CHECK(world.ecs().get<RageStateComponent>(hero).freezeMs == Fixed::fromInt(1000));
 }

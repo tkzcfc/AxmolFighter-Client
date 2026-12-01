@@ -33,11 +33,13 @@ struct CreateRoleClothLookConfig
     MG_REFLECT(CreateRoleClothLookConfig, icon, id, skinId)
 };
 
-// 创角职业列表行，id 为 CharacterClass。
+// 创角职业列表行，id 为 CharacterClass，roleId 为默认角色配置 id。
 struct CreateRoleConfig
 {
     // 职业 id，等于 CharacterClass。
     int32_t id = 0;
+    // 该职业使用的默认角色配置 id。
+    int32_t roleId = 0;
     // 是否可在创角界面点选。
     bool enabled = true;
     // 职业名称。
@@ -67,6 +69,7 @@ struct CreateRoleConfig
 
     MG_REFLECT(CreateRoleConfig,
                id,
+               roleId,
                enabled,
                name,
                description,

@@ -1,8 +1,7 @@
 #include "ui/battle/BattleHudPanel.h"
 
-#include "mugen/conf/BattleConst.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/TypeConversions.h"
 #include "mugen/sim/input/ControlManagerCore.h"
 #include "mugen/sim/view/HudView.h"
 #include "ui/battle/BattleMode.h"
@@ -51,18 +50,6 @@ void setProgress(GProgressBar* bar, mugen::Fixed value, mugen::Fixed max)
     bar->setValue(std::max(0.0, static_cast<double>(value.toFloatForRender())));
 }
 
-void styleRageBar(GProgressBar* bar, bool transformed)
-{
-    if (auto* ctrl = bar->getController("mode"))
-        ctrl->setSelectedIndex(transformed ? 1 : 0);
-    if (auto* barObj = bar->getChild("bar"))
-        if (auto* barImg = dynamic_cast<GImage*>(barObj))
-            barImg->setColor(transformed ? ax::Color3B(212, 107, 255) : ax::Color3B(255, 157, 46));
-    if (auto* titleObj = bar->getChild("title"))
-        if (auto* title = dynamic_cast<GTextField*>(titleObj))
-            title->setColor(transformed ? ax::Color3B(243, 217, 255) : ax::Color3B(255, 229, 184));
-}
-
 }  // namespace
 
 void BattleHudPanel::onCreate()
@@ -78,10 +65,11 @@ void BattleHudPanel::onCreate()
     m_targetBar->setVisible(false);
     m_bossBar->setVisible(false);
     m_buffList->removeChildrenToPool();
+    m_playerStatus->getChild("rageBar")->setVisible(false);
+    getChild<GComponent>("skillPad")->getChild("rageSkill")->setVisible(false);
 
     addClickListener(getChild<GButton>("pauseButton"), AX_CALLBACK_1(BattleHudPanel::onClickPause, this));
     bindSkillButtons();
-    bindRageHud();
     bindJoystick();
 }
 
@@ -91,16 +79,20 @@ void BattleHudPanel::onDestroy()
     for (const auto& binding : m_skillButtons)
         if (!binding.m_poolSlot.empty())
             m_battle.setInput(binding.m_controlKey, false);
-    if (!m_rageSkillButton.m_poolSlot.empty())
-        m_battle.setInput(m_rageSkillButton.m_controlKey, false);
 }
 
 void BattleHudPanel::bindSkillButtons()
 {
     const auto& world = m_battle.world();
     const auto player = m_battle.localPlayer();
-    const auto hud  = mugen::sim::view::readPlayerHud(world, player);
-    const auto rows = mugen::sim::view::offlineKitRows(mugen::type_conversions::toCharacterClass(hud.roleId));
+    const auto hud = mugen::sim::view::readPlayerHud(world, player);
+    const auto cls = mugen::character_class::fromRoleId(hud.roleId);
+    if (!cls)
+    {
+        AXLOGE("BattleHudPanel: role {} has no character class; skill buttons disabled", hud.roleId);
+        return;
+    }
+    const auto rows = mugen::sim::view::offlineKitRows(*cls);
     auto findRow    = [&rows](mugen::EnumSkillSlot slot) -> const mugen::sim::view::OfflineKitRow* {
         for (const auto& row : rows)
             if (row.slot == slot)
@@ -160,79 +152,6 @@ void BattleHudPanel::bindSkillButton(SkillButtonBinding& binding)
                                        [this, key](EventContext*) { m_battle.setInput(key, false); });
 }
 
-void BattleHudPanel::bindRageHud()
-{
-    auto* pad     = getChild<GComponent>("skillPad");
-    auto* rageBar = dynamic_cast<GProgressBar*>(m_playerStatus->getChild("rageBar"));
-    auto* rageBtn = dynamic_cast<GButton*>(pad->getChild("rageSkill"));
-    if (!rageBar || !rageBtn)
-    {
-        static bool s_warnedMissingRageHud = false;
-        if (!s_warnedMissingRageHud)
-        {
-            s_warnedMissingRageHud = true;
-            AXLOGW("BattleHudPanel: rageBar or rageSkill is missing in published Screen_Battle.fui; skipping partner rage HUD");
-        }
-        if (rageBar)
-            rageBar->setVisible(false);
-        if (rageBtn)
-            rageBtn->setVisible(false);
-        return;
-    }
-
-    m_playerRage               = rageBar;
-    m_rageSkillButton          = {};
-    m_rageSkillButton.m_button = rageBtn;
-    m_rageSkillButton.m_cdMask = dynamic_cast<GLoader*>(rageBtn->getChild("cdMask"));
-    m_rageSkillButton.m_cdText = dynamic_cast<GTextField*>(rageBtn->getChild("cd"));
-    if (m_rageSkillButton.m_cdMask)
-        m_rageSkillButton.m_cdMask->setVisible(false);
-    if (m_rageSkillButton.m_cdText)
-        m_rageSkillButton.m_cdText->setText("");
-
-    const auto& world = m_battle.world();
-    const auto player = m_battle.localPlayer();
-    const auto rageHud = mugen::sim::view::readPartnerRageHud(world, player);
-    const bool hasRage = rageHud.hasRage;
-    m_playerRage->setVisible(hasRage);
-    rageBtn->setVisible(hasRage);
-    if (!hasRage)
-        return;
-
-    const auto hud  = mugen::sim::view::readPlayerHud(world, player);
-    const auto rows = mugen::sim::view::offlineKitRows(mugen::type_conversions::toCharacterClass(hud.roleId));
-    for (const auto& row : rows)
-    {
-        if (row.slot != mugen::EnumSkillSlot::Anger)
-            continue;
-        if (poolSlotToControlKey(row.poolSlot, m_rageSkillButton.m_controlKey))
-        {
-            m_rageSkillButton.m_poolSlot = row.poolSlot;
-            const auto* attack = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(row.skillId);
-            const std::string url = attack ? configIconString(attack->icon) : std::string();
-            if (!url.empty())
-                rageBtn->setIcon(url);
-        }
-        break;
-    }
-    if (m_rageSkillButton.m_poolSlot.empty())
-    {
-        m_rageSkillButton.m_poolSlot   = "P";
-        m_rageSkillButton.m_controlKey = static_cast<uint32_t>(ControlKey::AttackQ);
-    }
-
-    const uint32_t key = m_rageSkillButton.m_controlKey;
-    rageBtn->addEventListener(UIEventType::TouchBegin, [this, key](EventContext* context) {
-        if (!m_rageSkillEnabled)
-            return;
-        context->captureTouch();
-        m_battle.setInput(key, true);
-    });
-    rageBtn->addEventListener(UIEventType::TouchEnd, [this, key](EventContext*) { m_battle.setInput(key, false); });
-
-    updateRage(player);
-}
-
 void BattleHudPanel::bindJoystick()
 {
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
@@ -261,7 +180,6 @@ void BattleHudPanel::onUpdate(float /*dt*/)
     if (!mugen::sim::view::readPlayerHud(m_battle.world(), player).valid)
         return;
     updatePlayer(player);
-    updateRage(player);
     updateSkills(player);
     updateBuffs(player);
     updateTarget(player);
@@ -278,44 +196,6 @@ void BattleHudPanel::updatePlayer(mugen::Entity player)
     m_portraitRoleId = hud.roleId;
     if (const auto* role = mugen::conf::Config::instance().find<mugen::conf::battle::RoleDef>(hud.roleId))
         m_playerStatus->getChild("portrait")->setIcon(role->headImage);
-}
-
-void BattleHudPanel::updateRage(mugen::Entity player)
-{
-    if (!m_playerRage || !m_rageSkillButton.m_button)
-        return;
-
-    const auto rage    = mugen::sim::view::readPartnerRageHud(m_battle.world(), player);
-    const bool hasRage = rage.hasRage;
-    m_playerRage->setVisible(hasRage);
-    m_rageSkillButton.m_button->setVisible(hasRage);
-    if (!hasRage)
-    {
-        if (m_rageSkillEnabled)
-        {
-            m_rageSkillEnabled = false;
-            m_battle.setInput(m_rageSkillButton.m_controlKey, false);
-        }
-        return;
-    }
-
-    const bool draining = rage.freezeMs > mugen::Fixed{};
-    if (draining)
-        setProgress(m_playerRage, rage.freezeMs, rage.maxFreezeMs);
-    else
-        setProgress(m_playerRage, rage.anger, mugen::conf::kPartnerRageMaxAnger);
-    styleRageBar(m_playerRage, draining || rage.transformed);
-
-    const bool ready =
-        !rage.transformed && !rage.recoverPending && rage.anger >= mugen::conf::kPartnerRageMaxAnger;
-    if (!ready && m_rageSkillEnabled)
-        m_battle.setInput(m_rageSkillButton.m_controlKey, false);
-    m_rageSkillEnabled = ready;
-    m_rageSkillButton.m_button->setGrayed(!ready);
-    m_rageSkillButton.m_button->setTouchable(ready);
-    if (auto* bgObj = m_rageSkillButton.m_button->getChild("bg"))
-        if (auto* bgImg = dynamic_cast<GImage*>(bgObj))
-            bgImg->setColor(ready ? ax::Color3B(255, 204, 77) : ax::Color3B::WHITE);
 }
 
 void BattleHudPanel::updateSkills(mugen::Entity player)

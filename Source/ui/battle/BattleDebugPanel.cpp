@@ -1,6 +1,6 @@
 #include "ui/battle/BattleDebugPanel.h"
 
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "imgui.h"
 
 namespace gameui
@@ -24,8 +24,15 @@ void BattleDebugPanel::render(mugen::sim::World& world, bool& paused, bool& sing
     else
     {
         const auto info       = mugen::sim::view::readEntityRoleInfo(world, player);
-        const auto occupation = mugen::type_conversions::toCharacterClass(info.roleId);
-        const auto rows       = mugen::sim::view::offlineKitRows(occupation);
+        const auto occupation = mugen::character_class::fromRoleId(info.roleId);
+        if (!occupation)
+        {
+            AXLOGE("BattleDebugPanel: role {} has no character class", info.roleId);
+            ImGui::TextUnformatted(mugen::sim::view::kNoProfessionTree.data());
+            ImGui::End();
+            return;
+        }
+        const auto rows = mugen::sim::view::offlineKitRows(*occupation);
         if (rows.empty())
             ImGui::TextUnformatted(mugen::sim::view::kNoProfessionTree.data());
         else

@@ -4,7 +4,7 @@
 #include "GameScreen.h"
 #include "TownScreen.h"
 #include "mugen/avatar/render/Avatar.h"
-#include "mugen/conf/TypeConversions.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "ui/progress/SessionFashionAppearance.h"
 #include "ui/widgets/character_lobby/CharacterCreationPanel.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -92,9 +92,22 @@ void CharacterLobbyScreen::updateCharacterList()
 
         nameText->setText(fmt::format("Lv{} {}", c.level, c.name));
 
-        const auto cls = static_cast<mugen::CharacterClass>(c.classID);
+        const auto cls = mugen::character_class::fromId(c.classID);
+        if (!cls)
+        {
+            AXLOGE("CharacterLobbyScreen: character {} has invalid class {}", c.characterID, c.classID);
+            avatarLoader->setContent(nullptr);
+            continue;
+        }
         mugen::FashionAppearance appearance;
-        appearance.roleId = mugen::type_conversions::toRoleConfigId(cls);
+        const auto roleId = mugen::character_class::defaultRoleId(*cls);
+        if (!roleId)
+        {
+            AXLOGE("CharacterLobbyScreen: character {} has no default role", c.characterID);
+            avatarLoader->setContent(nullptr);
+            continue;
+        }
+        appearance.roleId = *roleId;
         for (const auto& skin : c.defaultSkins)
         {
             if (skin.resFashionId <= 0)
@@ -107,7 +120,7 @@ void CharacterLobbyScreen::updateCharacterList()
                 appearance.equipFashion[static_cast<mugen::FashionPosition>(f.position)] = f.configID;
         }
         // 与城镇 / 副本相同：武装外观覆盖职业默认武器挂件。
-        const int32_t weapon = armamentWeaponSpineId(c.armamentAppearanceId, cls);
+        const int32_t weapon = armamentWeaponSpineId(c.armamentAppearanceId, *cls);
         if (weapon > 0)
             appearance.baseFashion[mugen::FashionPosition::kWeapon] = weapon;
 
@@ -186,10 +199,27 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
             NetBattleParams params;
             params.battleId = resp->rejoin().battle_id();
             params.roomId   = resp->rejoin().room_id();
+            bool validClasses = true;
             for (const int32_t classId : resp->rejoin().class_ids())
-                params.roleIds.push_back(
-                    mugen::type_conversions::toRoleConfigId(static_cast<mugen::CharacterClass>(classId)));
-            rejoin          = params;
+            {
+                const auto cls = mugen::character_class::fromId(classId);
+                if (!cls)
+                {
+                    AXLOGE("CharacterLobbyScreen: refusing rejoin with invalid class {}", classId);
+                    validClasses = false;
+                    break;
+                }
+                const auto roleId = mugen::character_class::defaultRoleId(*cls);
+                if (!roleId)
+                {
+                    AXLOGE("CharacterLobbyScreen: refusing rejoin class without default role");
+                    validClasses = false;
+                    break;
+                }
+                params.roleIds.push_back(*roleId);
+            }
+            if (validClasses)
+                rejoin = params;
         }
 
         m_isWillEnterGame = true;

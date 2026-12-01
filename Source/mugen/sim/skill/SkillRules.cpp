@@ -76,13 +76,6 @@ std::string slotName(EnumSkillSlot slot)
     }
 }
 
-// 伙伴职业走独立装配表。
-bool isPartnerClass(CharacterClass occupation)
-{
-    return occupation == CharacterClass::kPartnerWind || occupation == CharacterClass::kPartnerQueen ||
-           occupation == CharacterClass::kPartnerRage;
-}
-
 // 按职业取主动技能树（优先 treeType=1）。
 const conf::SkillTreeConfig* findProfessionTree(int32_t profession)
 {
@@ -178,44 +171,6 @@ void addColdTime(SkillRuntime& skill, Fixed time)
     skill.timing = true;
     skill.cd += time;
     skill.coldMaxTime += time;
-}
-
-// 施法开始时记录首段技能的伙伴怒气增量。
-void beginPartnerRageCast(World& world, Entity entity, const SkillBookComponent& book, int32_t firstIndex)
-{
-    auto& cast                      = world.ecs().get<SkillCastComponent>(entity);
-    cast.partnerRagePendingGain   = {};
-    cast.partnerRagePendingGainActive = false;
-    if (firstIndex < 0 || static_cast<size_t>(firstIndex) >= book.skills.size())
-        return;
-    const int32_t firstId = book.skills[static_cast<size_t>(firstIndex)].configId;
-    if (const auto* skill = conf::Config::instance().find<conf::battle::SkillDef>(firstId))
-    {
-        cast.partnerRagePendingGain       = Fixed::fromInt(std::max(0, skill->costRage));
-        cast.partnerRagePendingGainActive = cast.partnerRagePendingGain > Fixed{};
-    }
-}
-
-// 怒气技能收束时进入变身。动作文件切换由变身切片负责。
-void finishPartnerRageCast(World& world, Entity entity, const SkillBookComponent& book, const SkillRuntime& skill)
-{
-    auto& cast                      = world.ecs().get<SkillCastComponent>(entity);
-    cast.partnerRagePendingGain   = {};
-    cast.partnerRagePendingGainActive = false;
-    if (slotOf(book, skill) != "P" || !world.ecs().has<RageStateComponent>(entity))
-        return;
-    auto& rage = world.ecs().get<RageStateComponent>(entity);
-    if (rage.transformed || cast.partnerRageRecoverPending || rage.rage < conf::kPartnerRageMaxAnger)
-        return;
-    rage.rage        = {};
-    rage.freezeMs    = rage.maxFreezeMs;
-    rage.transformed = true;
-    cast.partnerRageRecoverPending = rage.freezeMs <= Fixed{};
-    CueEvent cue;
-    cue.entity = entity;
-    cue.kind   = CueKind::PartnerRage;
-    cue.param  = 1;
-    world.ecs().singleton<EventQueue<CueEvent>>().push(cue);
 }
 
 // 目标是否可作为 SkillAi 对手：存活、有坐标、未回收。
@@ -437,27 +392,6 @@ std::vector<std::pair<std::string, int32_t>> offlineKit(CharacterClass occupatio
         result.emplace_back(name, skillId);
     };
 
-    if (isPartnerClass(occupation))
-    {
-        constexpr std::array<EnumSkillSlot, 9> kPrimary = {
-            EnumSkillSlot::Attack, EnumSkillSlot::Sprint, EnumSkillSlot::Dodge, EnumSkillSlot::A, EnumSkillSlot::B,
-            EnumSkillSlot::C,      EnumSkillSlot::SA,     EnumSkillSlot::SB,    EnumSkillSlot::SC};
-        constexpr std::array<EnumSkillSlot, 2> kBuffSlots = {EnumSkillSlot::EA, EnumSkillSlot::EB};
-        for (size_t i = 0; i < tree->leafIds.size() && i < kPrimary.size(); ++i)
-            push(kPrimary[i], leafSkillId(tree->leafIds[i]), -1);
-        for (size_t i = 0; i < tree->leafBuffId.size() && i < kBuffSlots.size(); ++i)
-            push(kBuffSlots[i], leafSkillId(tree->leafBuffId[i]), -1);
-        for (size_t i = 0; i < tree->leafRubId.size(); ++i)
-        {
-            const int32_t slotValue = i < tree->leafRubPlace.size() ? tree->leafRubPlace[i] : 0;
-            if (slotValue <= static_cast<int32_t>(EnumSkillSlot::None) ||
-                slotValue > static_cast<int32_t>(EnumSkillSlot::Anger))
-                continue;
-            push(static_cast<EnumSkillSlot>(slotValue), leafSkillId(tree->leafRubId[i]), -1);
-        }
-        return result;
-    }
-
     constexpr std::array<EnumSkillSlot, 10> kOrdered = {
         EnumSkillSlot::Attack, EnumSkillSlot::Sprint, EnumSkillSlot::Dodge, EnumSkillSlot::Crazy, EnumSkillSlot::A,
         EnumSkillSlot::B,      EnumSkillSlot::C,      EnumSkillSlot::EA,    EnumSkillSlot::EB,    EnumSkillSlot::SUA};
@@ -626,10 +560,6 @@ bool isAllowCast(World& world, Entity entity, int32_t index, bool autoCast)
     const auto& cast = world.ecs().get<SkillCastComponent>(entity);
     if (slot == "E" && cast.crazy)
         return false;
-    if (slot == "P")
-        if (const auto* rage = world.ecs().tryGet<RageStateComponent>(entity);
-            rage && (rage->transformed || cast.partnerRageRecoverPending || rage->rage < conf::kPartnerRageMaxAnger))
-            return false;
     if (autoCast && !checkSkillAi(world, entity, skill))
         return false;
     return true;
@@ -651,20 +581,6 @@ bool isCastingSlot(World& world, Entity entity, std::string_view slot)
 bool isDodging(World& world, Entity entity)
 {
     return isCastingSlot(world, entity, "F");
-}
-
-// 命中成立时把待领取伙伴怒气累加到攻击方。
-void grantPartnerRageOnHit(World& world, Entity entity)
-{
-    if (!world.ecs().has<SkillCastComponent>(entity) || !world.ecs().has<RageStateComponent>(entity))
-        return;
-    auto& cast = world.ecs().get<SkillCastComponent>(entity);
-    if (!cast.partnerRagePendingGainActive)
-        return;
-    auto& rage = world.ecs().get<RageStateComponent>(entity);
-    rage.rage = std::clamp(rage.rage + cast.partnerRagePendingGain, Fixed{}, conf::kPartnerRageMaxAnger);
-    cast.partnerRagePendingGain       = {};
-    cast.partnerRagePendingGainActive = false;
 }
 
 // sorder 优先级：任一方为 −1，或 next ≥ current。
@@ -873,11 +789,6 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
             buff::rules::fire(world, entity, conf::battle::TriggerPoint::UseEp, castCtx);
         }
     }
-    const std::string slotName(slotOf(book, skill));
-    int32_t first = book.find(slotName, 1, skill.link, skill.mode);
-    if (first == kNoSkill)
-        first = index;
-    beginPartnerRageCast(world, entity, book, first);
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::SkillColdStart, castCtx);
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeCastSkill, castCtx);
     // 建立动作时间轴（B2 无摇杆，取第 0 方向列）并同步进入首片段。
@@ -910,7 +821,6 @@ void endCast(World& world, Entity entity, bool deferNext)
     BuffContext castCtx;
     castCtx.target  = entity;
     castCtx.skillId = skill.configId;
-    finishPartnerRageCast(world, entity, book, skill);
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterCastSkill, castCtx);
     if (skill.finally || skill.step >= skill.stepCount)
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterNextSkill, castCtx);
