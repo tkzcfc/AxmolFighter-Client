@@ -143,6 +143,8 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     auto& health = h.world.ecs().get<HealthComponent>(h.self);
     int32_t index = 0;
     CastAvailability expected = CastAvailability::Ok;
+    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
+    const bool savedCastWhileHit = leaf.castWhileHit;
 
     SUBCASE("available") {}
     SUBCASE("missing skill")
@@ -170,6 +172,8 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     SUBCASE("cannot break")
     {
         book.entries[0] = SkillEntryKey{SkillEntryKind::Hotbar, 9};
+        skill.leafId = leaf.id;
+        leaf.castWhileHit = true;
         state.state = RoleStateId::GetUp;
         expected = CastAvailability::CannotBreak;
     }
@@ -193,7 +197,8 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     {
         SkillMod mod;
         mod.field = static_cast<int32_t>(SkillModField::DisableSlot);
-        mod.slot = 0;
+        mod.scope = static_cast<int32_t>(SkillScope::Slots);
+        mod.target = book.entries[0];
         mod.value = Fixed::fromInt(1);
         book.mods.push_back(mod);
         expected = CastAvailability::SlotDisabled;
@@ -221,6 +226,31 @@ TEST_CASE("cast API query reports each rejection without changing the world")
         CHECK(skill::rules::queryCastAvailability(h.world, h.self, index, CastSource::AiDirect) == expected);
     CHECK(h.world.hash() == hash);
     CHECK(h.world.ecs().singleton<EventQueue<CastEvent>>().items.empty());
+    leaf.castWhileHit = savedCastWhileHit;
+}
+
+TEST_CASE("castWhileHit follows the leaf on hotbar and command entries")
+{
+    buff_test::Harness h;
+    SkillDefScope def;
+    addSkill(h.world, h.self, def.id());
+    auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
+    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
+    const bool saved = leaf.castWhileHit;
+    book.skills.front().leafId = leaf.id;
+    h.world.ecs().get<RoleStateComponent>(h.self).state = RoleStateId::Hit;
+    for (const SkillEntryKey key : {SkillEntryKey{SkillEntryKind::Hotbar, 9},
+                                    SkillEntryKey{SkillEntryKind::Hotbar, 2},
+                                    SkillEntryKey{SkillEntryKind::Command, leaf.id}})
+    {
+        book.entries[0] = key;
+        leaf.castWhileHit = false;
+        CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::PlayerKey) == CastAvailability::HitRestricted);
+        leaf.castWhileHit = true;
+        CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::PlayerKey) == CastAvailability::Ok);
+        CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::Command) == CastAvailability::Ok);
+    }
+    leaf.castWhileHit = saved;
 }
 
 TEST_CASE("cast API PVP restriction rejects before preparation")

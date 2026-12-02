@@ -41,6 +41,13 @@ struct SkillEntryKey
     MG_REFLECT(SkillEntryKey, kind, value)
 };
 
+// 目标中的 Command 值 0 表示任意未装配指令条目，其余目标精确匹配。
+constexpr bool matchesSkillEntry(SkillEntryKey target, SkillEntryKey entry)
+{
+    return target == entry || (target.kind == SkillEntryKind::Command && target.value == 0 &&
+                               entry.kind == SkillEntryKind::Command);
+}
+
 // 固定动作的条目键。
 constexpr SkillEntryKey basicActionKey(conf::EnumBasicAction action)
 {

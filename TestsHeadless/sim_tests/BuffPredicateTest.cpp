@@ -282,6 +282,7 @@ TEST_CASE("buff predicate Skill")
         pred.subKind = static_cast<int32_t>(kind);
         pred.id      = id;
         pred.ids     = std::move(ids);
+        if (kind == SkillCheck::SlotList) pred.targets = {book.entries[0]};
         return firesWhen(h, pred);
     };
 
@@ -291,8 +292,7 @@ TEST_CASE("buff predicate Skill")
     CHECK_FALSE(check(SkillCheck::ChainLast));
     CHECK(check(SkillCheck::ChainNotLast));
     CHECK(check(SkillCheck::DifferentSlot));
-    CHECK(check(SkillCheck::SlotList, 0, {0}));
-    CHECK(check(SkillCheck::JudgeTable, 3));
+    CHECK(check(SkillCheck::SlotList));
     CHECK(check(SkillCheck::SkillId, 920000));
     CHECK(check(SkillCheck::ActionId, 55));
     CHECK(check(SkillCheck::OnCooldown, 11));

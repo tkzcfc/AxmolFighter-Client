@@ -226,7 +226,7 @@ TEST_CASE("skill beginCast uses pvpCd and syncs other-mode cooldown")
     CHECK(book.skills[static_cast<size_t>(other)].coldMaxTime == book.skills[static_cast<size_t>(a)].coldMaxTime);
 }
 
-TEST_CASE("skill availability gates hit hotbar9 silence disable and crazy")
+TEST_CASE("skill availability gates configured break silence disable and crazy")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
@@ -242,9 +242,15 @@ TEST_CASE("skill availability gates hit hotbar9 silence disable and crazy")
 
     state.state = RoleStateId::Hit;
     CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::HitRestricted);
+    CHECK(skill::rules::queryCastAvailability(world, hero, l, CastSource::PlayerKey) == skill::rules::CastAvailability::HitRestricted);
+    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(book.skills[static_cast<size_t>(a)].leafId));
+    const bool savedCastWhileHit = leaf.castWhileHit;
+    leaf.castWhileHit = true;
+    book.skills[static_cast<size_t>(l)].leafId = leaf.id;
     CHECK(skill::rules::queryCastAvailability(world, hero, l, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
     state.state = RoleStateId::GetUp;
     CHECK(skill::rules::queryCastAvailability(world, hero, l, CastSource::PlayerKey) == skill::rules::CastAvailability::CannotBreak);
+    leaf.castWhileHit = savedCastWhileHit;
     state.state = RoleStateId::Idle;
     CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
 
@@ -254,7 +260,8 @@ TEST_CASE("skill availability gates hit hotbar9 silence disable and crazy")
 
     SkillMod disable;
     disable.field = static_cast<int32_t>(conf::battle::SkillModField::DisableSlot);
-    disable.slot  = book.skills[static_cast<size_t>(a)].slot;
+    disable.scope = static_cast<int32_t>(conf::battle::SkillScope::Slots);
+    disable.target = entryOf(book, a);
     disable.value = Fixed::fromInt(1);
     book.mods.push_back(disable);
     CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::SlotDisabled);
@@ -264,28 +271,33 @@ TEST_CASE("skill availability gates hit hotbar9 silence disable and crazy")
     cast.crazy = true;
     CHECK(skill::rules::queryCastAvailability(world, hero, e, CastSource::PlayerKey) == skill::rules::CastAvailability::CrazyActive);
     cast.crazy = false;
+    leaf.castWhileHit = savedCastWhileHit;
 
 }
 
-TEST_CASE("skill hotbar9 break leaves Hit into Attack")
+TEST_CASE("skill castWhileHit breaks Hit from another hotbar position")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
     const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
-    const int32_t l   = ensureSlot(book, SkillEntryKey{SkillEntryKind::Hotbar, 9}, book.skills[static_cast<size_t>(a)].configId);
-    (void)l;
+    const int32_t l   = ensureSlot(book, SkillEntryKey{SkillEntryKind::Hotbar, 2}, book.skills[static_cast<size_t>(a)].configId);
+    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(book.skills[static_cast<size_t>(a)].leafId));
+    const bool savedCastWhileHit = leaf.castWhileHit;
+    leaf.castWhileHit = true;
+    book.skills[static_cast<size_t>(l)].leafId = leaf.id;
     auto& state                 = world.ecs().get<RoleStateComponent>(hero);
     auto& hit                   = world.ecs().get<HitStateComponent>(hero);
     state.state               = RoleStateId::Hit;
     hit.pendingHitDefId       = 0;
     hit.animationEnd          = false;
-    world.tick(cmdInput(1, InputKey::Hotbar9, 1));
+    world.tick(cmdInput(1, InputKey::Hotbar2, 1));
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Attack);
     const auto& cast = world.ecs().get<SkillCastComponent>(hero);
     REQUIRE(cast.skill != kNoSkill);
-    CHECK(entryOf(world.ecs().get<SkillBookComponent>(hero), cast.skill) == SkillEntryKey{SkillEntryKind::Hotbar, 9});
+    CHECK(entryOf(world.ecs().get<SkillBookComponent>(hero), cast.skill) == SkillEntryKey{SkillEntryKind::Hotbar, 2});
+    leaf.castWhileHit = savedCastWhileHit;
 }
 
 TEST_CASE("skill basic dodge evades without invincible gate")
@@ -455,7 +467,7 @@ TEST_CASE("skill cooldown and MP modifiers honor their skill scope")
     SkillMod scale;
     scale.field = static_cast<int32_t>(conf::battle::SkillModField::CdScale);
     scale.scope = static_cast<int32_t>(conf::battle::SkillScope::Slots);
-    scale.slot = excludedSlot;
+    scale.target = book.entries[static_cast<size_t>(excludedSlot)];
     scale.value = Fixed::fromInt(1);
     book.mods.push_back(scale);
     SkillMod mpScale = scale;

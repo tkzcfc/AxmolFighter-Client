@@ -2,6 +2,7 @@
 
 #include "mugen/conf/GameDef.h"
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/sim/skill/SkillEntryKey.h"
 
 #include <cstdint>
 #include <string>
@@ -258,7 +259,6 @@ enum class SkillCheck : int32_t
     SameSlotNext = 6,
     DifferentSlot = 7,
     SlotList = 8,
-    JudgeTable = 9,
     SkillId = 10,
     ActionId = 11,
     OnCooldown = 12,
@@ -324,7 +324,6 @@ enum class SkillScope : int32_t
     Demand = 3,
     Slots = 4,
     Global = 5,
-    BaseSlotsCrazyPlus = 6,
     ArtifactSlots = 7,
 };
 
@@ -383,7 +382,7 @@ enum class CdTarget : int32_t
     Bound = 3,
     Demand = 4,
     ArtifactSlots = 5,
-    BaseSlotsCrazyPlus = 6,
+    BaseSkills = 6,  // 目标技能的来源叶子属于普通技能组，与装配位置无关。
 };
 
 // 冷却操作模式。
@@ -542,6 +541,8 @@ struct Predicate
     Fixed max;
     // 多 id：规则、类型、槽位、技能、标记。
     std::vector<int32_t> ids;
+    // SlotList 在转换期解析完成的条目目标。
+    std::vector<sim::SkillEntryKey> targets;
     // RoleCheck::Sign 要求目标至少带有其中一个标记。
     RoleTag roleTags = kNoRoleTag;
     // 空作用标记（神器谓词、晶体谓词）。
@@ -563,6 +564,7 @@ struct Predicate
                min,
                max,
                ids,
+               targets,
                roleTags,
                effect,
                sourceId)
@@ -640,6 +642,8 @@ struct BuffOp
     Fixed f1;
     // id 列表：子 Buff、槽位、规则、类型、特效。
     std::vector<int32_t> ids;
+    // 技能范围 / 冷却操作的条目目标；与逐槽参数保持同序。
+    std::vector<sim::SkillEntryKey> targets;
     // 并列整数：逐槽基准、逐 id 层数、Choice 每支长度。
     std::vector<int32_t> ids2;
     // 权重、逐槽阈值或 Choice 权重。
@@ -684,6 +688,7 @@ struct BuffOp
                f0,
                f1,
                ids,
+               targets,
                ids2,
                table,
                extra,

@@ -1,5 +1,6 @@
 #include "mugen/sim/buff/BuffInternal.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/sim/skill/SkillRules.h"
 #include <algorithm>
 
 namespace mugen::sim::buff::detail
@@ -81,7 +82,7 @@ int32_t countTypes(World& world, Entity entity, const std::vector<int32_t>& type
 }
 
 // 冷却中的基础槽数。
-int32_t coolingBaseSlots(World& world, Entity entity)
+int32_t coolingBaseSkills(World& world, Entity entity)
 {
     if (!world.ecs().has<SkillBookComponent>(entity))
         return 0;
@@ -91,11 +92,7 @@ int32_t coolingBaseSlots(World& world, Entity entity)
     {
         if (!skill.timing || skill.cd <= Fixed{})
             continue;
-        if (skill.slot < 0 || static_cast<size_t>(skill.slot) >= book.entries.size())
-            continue;
-        const auto& key = book.entries[static_cast<size_t>(skill.slot)];
-        if ((key.kind == SkillEntryKind::BasicAction && key.value != static_cast<int32_t>(conf::EnumBasicAction::None)) ||
-            (key.kind == SkillEntryKind::Hotbar && key.value >= 1 && key.value <= 3))
+        if (skill::rules::isBaseSkill(skill))
             ++count;
     }
     return count;
@@ -193,7 +190,7 @@ bool evalSkill(World& world, Entity entity, const Predicate& pred, const BuffIns
         return false;
     }
     if (!skill)
-        return kind == SkillCheck::JudgeTable && pred.id == -1;
+        return false;
     const auto key = entryKey(world, entity, skill->slot);
     switch (kind)
     {
@@ -212,115 +209,9 @@ bool evalSkill(World& world, Entity entity, const Predicate& pred, const BuffIns
     case SkillCheck::DifferentSlot:
         return inst.boundSkill <= 0 || skill->configId != inst.boundSkill;
     case SkillCheck::SlotList:
-    {
-        // 此处仍保留零基编码与运行下标的并集语义，编码统一在后续迁移中处理。
-        for (const int32_t id : pred.ids)
-        {
-            switch (id)
-            {
-            case 0:
-                if (key == basicActionKey(conf::EnumBasicAction::Attack))
-                    return true;
-                break;
-            case 1:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(1)))
-                    return true;
-                break;
-            case 2:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(2)))
-                    return true;
-                break;
-            case 3:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(3)))
-                    return true;
-                break;
-            case 4:
-                if (key == basicActionKey(conf::EnumBasicAction::Crazy))
-                    return true;
-                break;
-            case 5:
-                if (key == basicActionKey(conf::EnumBasicAction::Dodge))
-                    return true;
-                break;
-            case 6:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(4)))
-                    return true;
-                break;
-            case 7:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(5)))
-                    return true;
-                break;
-            case 8:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(6)))
-                    return true;
-                break;
-            case 9:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(7)))
-                    return true;
-                break;
-            case 10:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(8)))
-                    return true;
-                break;
-            case 11:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(9)))
-                    return true;
-                break;
-            case 12:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(10)))
-                    return true;
-                break;
-            case 13:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(11)))
-                    return true;
-                break;
-            case 14:
-                if (key == hotbarEntryKey(static_cast<conf::HotbarSlotId>(12)))
-                    return true;
-                break;
-            case 22:
-                if (key == monsterSpecialKey(EnumMonsterSpecialSkill::Backup))
-                    return true;
-                break;
-            case 23:
-                if (key == monsterSpecialKey(EnumMonsterSpecialSkill::Wake))
-                    return true;
-                break;
-            case 24:
-                if (key == basicActionKey(conf::EnumBasicAction::Sprint))
-                    return true;
-                break;
-            case 25:
-                if (key == monsterSpecialKey(EnumMonsterSpecialSkill::Idle))
-                    return true;
-                break;
-            }
-        }
-        return std::find(pred.ids.begin(), pred.ids.end(), skill->slot) != pred.ids.end();
-    }
-    case SkillCheck::JudgeTable:
-        if (pred.id == -1)
-            return true;
-        if (pred.id == 1)
-        {
-            // 第六个指令条目的现有判定先保留，条目身份本身只使用叶子 id。
-            int32_t commandIndex = 0;
-            for (const auto& entry : world.ecs().get<SkillBookComponent>(entity).entries)
-                if (entry.kind == SkillEntryKind::Command)
-                {
-                    ++commandIndex;
-                    if (entry == key && commandIndex == 6)
-                        return true;
-                }
-            return key == basicActionKey(conf::EnumBasicAction::Dodge);
-        }
-        if (pred.id == 2)
-            return key == basicActionKey(conf::EnumBasicAction::Sprint) || key == basicActionKey(conf::EnumBasicAction::Crazy) ||
-                   key.kind == SkillEntryKind::Command || key.kind == SkillEntryKind::Monster;
-        if (pred.id == 3)
-            return key == basicActionKey(conf::EnumBasicAction::Attack) || key.kind == SkillEntryKind::Command ||
-                   key.kind == SkillEntryKind::Monster;
-        return false;
+        return std::any_of(pred.targets.begin(), pred.targets.end(), [key](SkillEntryKey target) {
+            return matchesSkillEntry(target, key);
+        });
     case SkillCheck::SkillId:
         return skill->configId == pred.id ||
                std::find(pred.ids.begin(), pred.ids.end(), skill->configId) != pred.ids.end();
@@ -437,12 +328,12 @@ Fixed evalValue(Exec& exec, const ValueExpr& expr)
     }
     case ValueKind::CoolingSlots:
     {
-        const Fixed counted = expr.a * Fixed::fromInt(coolingBaseSlots(world, self));
+        const Fixed counted = expr.a * Fixed::fromInt(coolingBaseSkills(world, self));
         return expr.b > Fixed{} ? std::min(counted, expr.b) : counted;
     }
     case ValueKind::CoolingSlotTable:
     {
-        const auto index = coolingBaseSlots(world, self);
+        const auto index = coolingBaseSkills(world, self);
         if (index < 0 || static_cast<size_t>(index) >= expr.table.size())
             return {};
         return expr.table[static_cast<size_t>(index)];

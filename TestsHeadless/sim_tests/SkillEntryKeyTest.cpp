@@ -35,16 +35,20 @@ TEST_CASE("SkillEntryKey names distinguish sources and monster special meanings"
     CHECK(SkillEntryKey{SkillEntryKind::Command, 1} != SkillEntryKey{SkillEntryKind::Hotbar, 1});
 }
 
-TEST_CASE("SkillEntryKey snapshot v16 preserves every entry category and cast identity")
+TEST_CASE("SkillEntryKey snapshot v17 preserves every entry category and cast identity")
 {
-    CHECK(kWorldSnapshotVersion == 16);
+    CHECK(kWorldSnapshotVersion == 17);
     World world;
     const Entity entity = world.ecs().create();
     SkillBookComponent book;
     book.entries = {basicActionKey(conf::EnumBasicAction::Attack), {SkillEntryKind::Hotbar, 12},
                     {SkillEntryKind::Command, 11012}, {SkillEntryKind::Monster, 0},
                     monsterSpecialKey(EnumMonsterSpecialSkill::Wake), monsterSpecialKey(EnumMonsterSpecialSkill::Backup),
-                    monsterSpecialKey(EnumMonsterSpecialSkill::Idle)};
+                     monsterSpecialKey(EnumMonsterSpecialSkill::Idle)};
+    SkillMod modifier;
+    modifier.target = {SkillEntryKind::Command, 0};
+    modifier.value = Fixed::fromInt(1);
+    book.mods.push_back(modifier);
     world.ecs().add(entity, book);
     CastEvent cast;
     cast.entity = entity;
@@ -56,15 +60,16 @@ TEST_CASE("SkillEntryKey snapshot v16 preserves every entry category and cast id
     World restored;
     REQUIRE(restored.deserialize(buffer));
     CHECK(restored.ecs().get<SkillBookComponent>(entity).entries == book.entries);
+    CHECK(restored.ecs().get<SkillBookComponent>(entity).mods.front().target == modifier.target);
     CHECK(restored.ecs().singleton<EventQueue<CastEvent>>().items.front().slot == cast.slot);
     CHECK(restored.hash() == world.hash());
     restored.ecs().get<SkillBookComponent>(entity).entries[2].value = 11013;
     CHECK(restored.hash() != world.hash());
 }
 
-TEST_CASE("SkillEntryKey replay v10 roundtrips the world hash")
+TEST_CASE("SkillEntryKey replay v11 roundtrips the world hash")
 {
-    CHECK(kReplayVersion == 10);
+    CHECK(kReplayVersion == 11);
     Replay replay;
     replay.configSchemaHash = 37;
     replay.finalWorldHash = 1234;

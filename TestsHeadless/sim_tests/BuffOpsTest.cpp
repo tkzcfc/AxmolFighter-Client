@@ -898,10 +898,12 @@ TEST_CASE("buff ValueExpr kinds")
         book.entries = {basicActionKey(conf::EnumBasicAction::Attack), SkillEntryKey{SkillEntryKind::Hotbar, 1}};
         SkillRuntime a;
         a.slot   = 0;
+        a.leafId = baseSkillLeafId();
         a.timing = true;
         a.cd     = Fixed::fromInt(1);
         SkillRuntime b;
         b.slot   = 1;
+        b.leafId = baseSkillLeafId();
         b.timing = true;
         b.cd     = Fixed::fromInt(1);
         book.skills = {a, b};
@@ -917,6 +919,7 @@ TEST_CASE("buff ValueExpr kinds")
         book.entries = {basicActionKey(conf::EnumBasicAction::Attack)};
         SkillRuntime a;
         a.slot   = 0;
+        a.leafId = baseSkillLeafId();
         a.timing = true;
         a.cd     = Fixed::fromInt(1);
         book.skills = {a};

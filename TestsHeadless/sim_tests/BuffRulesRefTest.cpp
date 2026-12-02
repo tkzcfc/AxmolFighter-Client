@@ -213,12 +213,13 @@ const BuffOp* firstKind(const std::vector<BuffOp>& ops, BuffOpKind kind)
 void seedBaseSlots(Harness& h, int32_t cooling = 1)
 {
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.entries = {basicActionKey(conf::EnumBasicAction::Attack), SkillEntryKey{SkillEntryKind::Hotbar, 1}, SkillEntryKey{SkillEntryKind::Hotbar, 2}, SkillEntryKey{SkillEntryKind::Hotbar, 3}, basicActionKey(conf::EnumBasicAction::Crazy), basicActionKey(conf::EnumBasicAction::Dodge), basicActionKey(conf::EnumBasicAction::Sprint)};
+    book.entries = {SkillEntryKey{SkillEntryKind::Hotbar, 1}, SkillEntryKey{SkillEntryKind::Hotbar, 2}, SkillEntryKey{SkillEntryKind::Hotbar, 3}, SkillEntryKey{SkillEntryKind::Hotbar, 9}, basicActionKey(conf::EnumBasicAction::Crazy), basicActionKey(conf::EnumBasicAction::Dodge), basicActionKey(conf::EnumBasicAction::Sprint)};
     book.skills.clear();
     for (int32_t i = 0; i < 7; ++i)
     {
         SkillRuntime skill;
         skill.slot        = i;
+        skill.leafId      = i < 3 ? baseSkillLeafId() : 0;
         skill.configId    = 920000;
         skill.cd          = Fixed::fromInt(4000);
         skill.coldMaxTime = Fixed::fromInt(8000);
@@ -874,14 +875,10 @@ TEST_CASE("buff rule BuffModifyCDSkillNew PerSlot")
     REQUIRE(op != nullptr);
     CHECK(op->cdMode == CdMode::PerSlot);
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    for (const int32_t slot : op->ids)
+    for (const auto target : op->targets)
     {
-        bool have = false;
-        for (const auto& skill : book.skills)
-            if (skill.slot == slot)
-                have = true;
-        if (have)
-            continue;
+        const int32_t slot = static_cast<int32_t>(book.entries.size());
+        book.entries.push_back(target);
         SkillRuntime skill;
         skill.slot        = slot;
         skill.configId    = 920000;
@@ -890,7 +887,8 @@ TEST_CASE("buff rule BuffModifyCDSkillNew PerSlot")
         skill.timing      = true;
         book.skills.push_back(skill);
     }
-    const int32_t targetSlot = op->ids.empty() ? 0 : op->ids.front();
+    REQUIRE_FALSE(op->targets.empty());
+    const int32_t targetSlot = static_cast<int32_t>(book.entries.size() - op->targets.size());
     Fixed before{};
     for (const auto& skill : book.skills)
         if (skill.slot == targetSlot)

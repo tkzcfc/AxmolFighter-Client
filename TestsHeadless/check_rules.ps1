@@ -294,20 +294,13 @@ function Test-ForbiddenTokens {
             $line -cmatch '\b(PlayerCommand|ControlEvent|ControlManagerCore|ControlKey)\b|\bCTR_[A-Z]|\bJOY[0-9A-Z]') {
             Add-Violation $File.FullName $lineNo 'removed event-code input (PlayerCommand|ControlEvent|ControlManagerCore|ControlKey|CTR_|JOY)'
         }
-        # 死结构不得回流；槽位编码枚举仅保留现有定义和冷却映射，随显式编码映射一起删除。
+        # 已删除的结构和槽位解释入口不得回流。
         if ($full -match '/mugen/(sim|conf)/|/Source/ui/') {
-            if ($line -match '\b(SkillRockConfig|skill_rock|EntitySkillGroup|EntitySkillChange)\b') {
+            if ($line -match '\b(SkillRockConfig|skill_rock|EnumSkillSlot|EntitySkillGroup|EntitySkillChange)\b') {
                 Add-Violation $File.FullName $lineNo 'removed skill structure'
             }
-            if ($line -match '\b(keySlot|poolSlot|hasNamedSlot|debugCastSlot|slotLetter)\b') {
+            if ($line -match '\b(keySlot|poolSlot|hasNamedSlot|debugCastSlot|slotLetter|cdSlotName|cdSlotEntry|cdSkillInSlot|coolingBaseSlots|BaseSlotsCrazyPlus|baseGroup)\b') {
                 Add-Violation $File.FullName $lineNo 'removed string skill-entry API'
-            }
-            $retainedSlotEnum =
-                ($full -match '/mugen/conf/GameDef\.h$' -and $line -match '^enum class EnumSkillSlot : int32_t$') -or
-                ($full -match '/mugen/sim/buff/BuffOps\.cpp$' -and
-                 $line -match '^\s*(switch \(static_cast<EnumSkillSlot>\(slot\)\)|case EnumSkillSlot::[A-Za-z]+:)$')
-            if ($line -match '\bEnumSkillSlot\b' -and -not $retainedSlotEnum) {
-                Add-Violation $File.FullName $lineNo 'legacy skill-slot enum outside retained cooldown mapping'
             }
         }
         # 施放查询、准备和提交各有唯一入口，旧的混合接口与布尔来源不得回流。

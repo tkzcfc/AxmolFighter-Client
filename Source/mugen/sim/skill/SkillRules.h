@@ -33,6 +33,10 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup);
 void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup);
 // 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate);
+// 普通技能组是来源叶子的属性，连段及爆气变体继承同一来源。
+bool isBaseSkill(const SkillRuntime& skill);
+// 受击施放权限来自来源叶子，不依赖技能条目所在位置。
+bool canCastWhileHit(const SkillRuntime& skill);
 // 施放查询结果；按规则检查顺序报告首个失败原因。
 enum class CastAvailability : uint8_t
 {

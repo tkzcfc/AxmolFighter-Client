@@ -623,8 +623,9 @@ void runRoleFsm(World& world)
             // 受击族：挣脱 > 计时完成 > 追击 > 自然推进（原版 dealWithTime 先于 dealWithDoubleHit）。
             if (role::isHitState(state.state))
             {
-                // 挣脱：可挣脱状态下开始了 L 槽施法 → Attack（清位移与硬直）。
-                if (role::isCanBreak(state.state) && skill::rules::isCastingEntry(world, entity, hotbarEntryKey(static_cast<conf::HotbarSlotId>(9))))
+                // 挣脱权限随来源叶子移动；开始施法后清除受击位移与硬直。
+                if (role::isCanBreak(state.state) && cast.skill != kNoSkill &&
+                    skill::rules::canCastWhileHit(world.ecs().get<SkillBookComponent>(entity).skills[static_cast<size_t>(cast.skill)]))
                 {
                     displacement::rules::reset(world, entity);
                     hit.stiffTime       = {};

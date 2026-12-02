@@ -81,8 +81,12 @@ struct SkillLeafConfig
     int32_t attackType = 0;
     // 占用的固定按键动作；None 表示进装配栏。
     EnumBasicAction basicAction = EnumBasicAction::None;
+    // 原游戏普通技能组，供冷却重置与冷却计数 Buff 使用；不随装配位置改变。
+    bool baseSkill = false;
     // 主动条目的释放方式；被动条目为 0。
     EnumSkillCastMode castMode = EnumSkillCastMode::Press;
+    // 受击时允许破招；随技能条目移动，不随装配位置改变。
+    bool castWhileHit = false;
     // 连段与碎片列表。碎片表未导入。
     int32_t chain = 0;
     std::vector<int32_t> chipIds;
@@ -120,7 +124,9 @@ struct SkillLeafConfig
                activation,
                attackType,
                basicAction,
+               baseSkill,
                castMode,
+               castWhileHit,
                chain,
                chipIds,
                command,

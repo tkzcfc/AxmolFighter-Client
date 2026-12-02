@@ -536,6 +536,17 @@ bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
 
 namespace skill::rules
 {
+// 来源叶子是普通技能组的唯一权威，位置、步骤和模式不影响归属。
+bool isBaseSkill(const SkillRuntime& skill)
+{
+    return skill.leafId != 0 && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).baseSkill;
+}
+
+bool canCastWhileHit(const SkillRuntime& skill)
+{
+    return skill.leafId != 0 && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).castWhileHit;
+}
+
 // 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate)
 {
@@ -684,13 +695,13 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
     const auto& book  = world.ecs().get<SkillBookComponent>(entity);
     const auto& skill = book.skills[static_cast<size_t>(index)];
     const auto* def   = conf::Config::instance().find<conf::battle::SkillDef>(skill.configId);
-    const auto slot   = slotOf(book, skill);
     const auto& state = world.ecs().get<RoleStateComponent>(entity);
     if (def && def->type == -1)
     {
-        if (role::isTobeHit(state.state) && slot != hotbarEntryKey(static_cast<conf::HotbarSlotId>(9)))
+        const bool castWhileHit = canCastWhileHit(skill);
+        if (role::isTobeHit(state.state) && !castWhileHit)
             return CastAvailability::HitRestricted;
-        if (slot == hotbarEntryKey(static_cast<conf::HotbarSlotId>(9)) && !role::isCanBreak(state.state))
+        if (castWhileHit && !role::isCanBreak(state.state))
             return CastAvailability::CannotBreak;
     }
     if (world.ecs().has<StatusFlagsComponent>(entity))
@@ -705,7 +716,7 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
         return CastAvailability::Cooldown;
     for (const auto& mod : book.mods)
         if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::DisableSlot) && mod.value > Fixed{} &&
-            (mod.slot < 0 || mod.slot == skill.slot))
+            buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
             return CastAvailability::SlotDisabled;
     const auto& health = world.ecs().get<HealthComponent>(entity);
     if (def)

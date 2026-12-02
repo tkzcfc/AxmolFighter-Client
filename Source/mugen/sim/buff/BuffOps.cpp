@@ -177,92 +177,28 @@ void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, c
     auto& book = world.ecs().get<SkillBookComponent>(entity);
     for (auto& skill : book.skills)
     {
-        SkillMod probe;
-        probe.scope = static_cast<int32_t>(op.cdTarget == CdTarget::Bound              ? SkillScope::Bound
-                                             : op.cdTarget == CdTarget::ArtifactSlots     ? SkillScope::ArtifactSlots
-                                             : op.cdTarget == CdTarget::BaseSlotsCrazyPlus ? SkillScope::BaseSlotsCrazyPlus
-                                             : op.cdTarget == CdTarget::Slots              ? SkillScope::Slots
-                                                                                             : SkillScope::All);
-        probe.slot  = op.i0;
-        if (op.cdTarget == CdTarget::Slots || op.cdTarget == CdTarget::ArtifactSlots)
+        const auto key = book.entries[static_cast<size_t>(skill.slot)];
+        if (op.cdTarget == CdTarget::Slots)
         {
-            for (const int32_t slot : op.ids)
-            {
-                probe.slot = slot;
-                if (rules::skillInScope(book, skill, probe, bound))
-                    fn(skill);
-            }
-            continue;
+            if (std::any_of(op.targets.begin(), op.targets.end(), [key](SkillEntryKey target) {
+                    return matchesSkillEntry(target, key);
+                }))
+                fn(skill);
         }
-        if (rules::skillInScope(book, skill, probe, bound))
+        else if (op.cdTarget == CdTarget::All || op.cdTarget == CdTarget::Demand ||
+                 (op.cdTarget == CdTarget::BaseSkills && skill::rules::isBaseSkill(skill)) ||
+                 (op.cdTarget == CdTarget::Bound && bound > 0 && skill.configId == bound))
             fn(skill);
     }
-}
-
-// 保留现有冷却编码的解释；编码修复与本次条目身份迁移分开。
-std::optional<SkillEntryKey> cdSlotEntry(int32_t slot)
-{
-    switch (static_cast<EnumSkillSlot>(slot))
-    {
-    case EnumSkillSlot::Attack:
-        return basicActionKey(conf::EnumBasicAction::Attack);
-    case EnumSkillSlot::Sprint:
-        return basicActionKey(conf::EnumBasicAction::Sprint);
-    case EnumSkillSlot::Dodge:
-        return basicActionKey(conf::EnumBasicAction::Dodge);
-    case EnumSkillSlot::Crazy:
-        return basicActionKey(conf::EnumBasicAction::Crazy);
-    case EnumSkillSlot::A:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(1));
-    case EnumSkillSlot::B:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(2));
-    case EnumSkillSlot::C:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(3));
-    case EnumSkillSlot::EA:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(4));
-    case EnumSkillSlot::EB:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(5));
-    case EnumSkillSlot::SUA:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(6));
-    case EnumSkillSlot::SUB:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(7));
-    case EnumSkillSlot::SUC:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(8));
-    case EnumSkillSlot::Break:
-        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(9));
-    case EnumSkillSlot::Anger:
-        return std::nullopt;
-    case EnumSkillSlot::None:
-    case EnumSkillSlot::SA:
-    case EnumSkillSlot::SB:
-    case EnumSkillSlot::SC:
-    case EnumSkillSlot::SAP:
-    case EnumSkillSlot::SBP:
-    case EnumSkillSlot::SCP:
-        return std::nullopt;
-    }
-    return std::nullopt;
-}
-
-// 技能是否落在该配置槽上：直接比运行下标，或按现有冷却编码映射。
-bool cdSkillInSlot(const SkillBookComponent& book, const SkillRuntime& skill, int32_t slot)
-{
-    if (skill.slot == slot)
-        return true;
-    const auto key = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.entries.size()
-                          ? book.entries[static_cast<size_t>(skill.slot)]
-                          : SkillEntryKey{};
-    const auto mapped = cdSlotEntry(slot);
-    return mapped && key == *mapped;
 }
 
 // 按槽改 CD：先按随机/顺序取 n 个槽，再用对应阈值/基准/增量。
 void applyPerSlotCd(World& world, Entity entity, const BuffOp& op)
 {
-    if (!world.ecs().has<SkillBookComponent>(entity) || op.ids.empty())
+    if (!world.ecs().has<SkillBookComponent>(entity) || op.targets.empty())
         return;
     auto& book          = world.ecs().get<SkillBookComponent>(entity);
-    const int32_t total = static_cast<int32_t>(op.ids.size());
+    const int32_t total = static_cast<int32_t>(op.targets.size());
     int32_t n           = op.i0;
     if (n > total)
         n = total;
@@ -290,7 +226,7 @@ void applyPerSlotCd(World& world, Entity entity, const BuffOp& op)
     for (int32_t i = 0; i < n; ++i)
     {
         const int32_t index       = order[static_cast<size_t>(i)];
-        const int32_t slot        = op.ids[static_cast<size_t>(index)];
+        const auto target         = op.targets[static_cast<size_t>(index)];
         const Fixed threshold     = static_cast<size_t>(index) < op.table.size()
                                         ? op.table[static_cast<size_t>(index)]
                                         : Fixed{};
@@ -303,7 +239,7 @@ void applyPerSlotCd(World& world, Entity entity, const BuffOp& op)
         const Fixed absAmount     = amount < Fixed{} ? -amount : amount;
         for (auto& skill : book.skills)
         {
-            if (!cdSkillInSlot(book, skill, slot))
+            if (!matchesSkillEntry(target, book.entries[static_cast<size_t>(skill.slot)]))
                 continue;
             const Fixed time = skill.cd;
             if (time == Fixed{})
@@ -437,15 +373,15 @@ void execOp(Exec& exec, const BuffOp& op)
         if (world.ecs().has<SkillBookComponent>(self))
         {
             auto& book = world.ecs().get<SkillBookComponent>(self);
-            if (op.scope == SkillScope::Slots || op.scope == SkillScope::ArtifactSlots)
+            if (op.scope == SkillScope::Slots)
             {
-                for (const int32_t slot : op.ids)
+                for (const auto target : op.targets)
                     book.mods.push_back(
-                        {static_cast<int32_t>(op.field), static_cast<int32_t>(op.scope), slot, value, serial});
+                        {static_cast<int32_t>(op.field), static_cast<int32_t>(op.scope), target, value, serial});
             }
             else
                 book.mods.push_back(
-                    {static_cast<int32_t>(op.field), static_cast<int32_t>(op.scope), op.i0, value, serial});
+                    {static_cast<int32_t>(op.field), static_cast<int32_t>(op.scope), {}, value, serial});
         }
         break;
     case BuffOpKind::Immune:

@@ -365,11 +365,9 @@ bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, con
     case SkillScope::Bound:
         return bound > 0 && skill.configId == bound;
     case SkillScope::Slots:
+        return matchesSkillEntry(mod.target, key);
     case SkillScope::ArtifactSlots:
-        return mod.slot == skill.slot;
-    case SkillScope::BaseSlotsCrazyPlus:
-        return (key.kind == SkillEntryKind::BasicAction && key.value != static_cast<int32_t>(conf::EnumBasicAction::None)) ||
-            (key.kind == SkillEntryKind::Hotbar && key.value >= 1 && key.value <= 3);
+        return false;
     default:
         return true;
     }

@@ -59,13 +59,13 @@ struct SkillMod
     int32_t field = 0;
     // SkillScope 数值。
     int32_t scope = 0;
-    // 槽位下标；非逐槽时为 −1。
-    int32_t slot = -1;
+    // 逐条目范围的类型化目标；其它范围不读取。
+    SkillEntryKey target;
     // 已求值的增量。
     Fixed value;
     // 来源实例序号。
     uint32_t source = 0;
-    MG_REFLECT(SkillMod, field, scope, slot, value, source)
+    MG_REFLECT(SkillMod, field, scope, target, value, source)
 };
 // 一条指令候选：命中后按 slot 的条目键施放。
 struct CommandCandidate
