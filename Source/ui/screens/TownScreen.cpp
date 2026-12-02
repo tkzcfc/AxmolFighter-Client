@@ -610,7 +610,7 @@ bool TownScreen::initInput()
         AXLOGE("TownScreen: running scene is null");
         return false;
     }
-    m_keyBindings                     = KeyBindings::defaults();
+    m_keyBindings.load();
     m_keyboardListener                = ax::EventListenerKeyboard::create();
     m_keyboardListener->onKeyPressed  = AX_CALLBACK_2(TownScreen::onKeyPressed, this);
     m_keyboardListener->onKeyReleased = AX_CALLBACK_2(TownScreen::onKeyReleased, this);

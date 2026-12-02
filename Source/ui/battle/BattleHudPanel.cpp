@@ -8,6 +8,7 @@
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <variant>
 
@@ -47,7 +48,6 @@ void BattleHudPanel::onCreate()
     m_bossBar->setVisible(false);
     m_buffList->removeChildrenToPool();
     m_playerStatus->getChild("rageBar")->setVisible(false);
-    getChild<GComponent>("skillPad")->getChild("rageSkill")->setVisible(false);
 
     addClickListener(getChild<GButton>("pauseButton"), AX_CALLBACK_1(BattleHudPanel::onClickPause, this));
     bindSkillButtons();
@@ -57,16 +57,17 @@ void BattleHudPanel::onCreate()
 void BattleHudPanel::onDestroy()
 {
     m_joystick.release();
-    for (const auto& binding : m_skillButtons)
+    for (const auto& binding : m_fixedButtons)
         if (!binding.m_poolSlot.empty())
             m_battle.setKey(binding.m_key, false);
+    for (const InputKey key : m_pager.releaseAllHeld())
+        m_battle.setKey(key, false);
 }
 
 void BattleHudPanel::bindSkillButtons()
 {
     const auto& world = m_battle.world();
     const auto player = m_battle.localPlayer();
-    // 固定动作按钮取已学会的固定动作条目；技能按钮依次对应装配栏第 1 页的前 6 个栏位。
     const auto basicRows  = mugen::sim::view::basicActionRows(world, player);
     const auto hotbarRows = mugen::sim::view::hotbarRows(world, player);
     if (basicRows.empty() && hotbarRows.empty())
@@ -74,76 +75,99 @@ void BattleHudPanel::bindSkillButtons()
         AXLOGE("BattleHudPanel: local player has no loadout; skill buttons disabled");
         return;
     }
-    // 按钮来源：固定动作或装配栏下标，以及触屏按下/松开对应的逻辑键。
-    struct ButtonSource
-    {
-        // 按钮组件名。
-        const char* name;
-        // 固定动作；None 表示来源为装配栏。
-        mugen::conf::EnumBasicAction action;
-        // 装配栏下标（hotbar_slot 表顺序）。
-        size_t hotbarIndex;
-        // 按钮对应的逻辑键。
-        InputKey key;
-    };
+
     using Action = mugen::conf::EnumBasicAction;
-    using mugen::sim::hotbarKey;
-    const std::array<ButtonSource, 9> layout = {{{"attack", Action::Attack, 0, InputKey::Attack},
-                                                 {"jump", Action::Sprint, 0, InputKey::Jump},
-                                                 {"dodge", Action::Dodge, 0, InputKey::Dodge},
-                                                 {"skill0", Action::None, 0, hotbarKey(0)},
-                                                 {"skill1", Action::None, 1, hotbarKey(1)},
-                                                 {"skill2", Action::None, 2, hotbarKey(2)},
-                                                 {"skill3", Action::None, 3, hotbarKey(3)},
-                                                 {"skill4", Action::None, 4, hotbarKey(4)},
-                                                 {"skill5", Action::None, 5, hotbarKey(5)}}};
-    // 按钮绑定的技能簿槽位名与首段技能；没有来源时槽位名为空。
-    auto resolve = [&](const ButtonSource& source) -> std::pair<std::string, int32_t> {
-        if (source.action != Action::None)
-        {
-            for (const auto& row : basicRows)
-                if (row.action == source.action)
-                    return {row.poolSlot, row.skillId};
-            return {};
-        }
-        if (source.hotbarIndex < hotbarRows.size())
-            return {hotbarRows[source.hotbarIndex].poolSlot, hotbarRows[source.hotbarIndex].skillId};
+    struct FixedButtonSpec
+    {
+        const char* name;
+        Action action;
+        InputKey key;
+        const char* fallbackTitle;
+    };
+    const std::array<FixedButtonSpec, 4> fixedLayout = {{{"attack", Action::Attack, InputKey::Attack, ""},
+                                                         {"jump", Action::Sprint, InputKey::Jump, ""},
+                                                         {"dodge", Action::Dodge, InputKey::Dodge, ""},
+                                                         {"crazy", Action::Crazy, InputKey::Crazy, "爆气"}}};
+
+    auto resolveBasic = [&](Action action) -> std::pair<std::string, int32_t> {
+        for (const auto& row : basicRows)
+            if (row.action == action)
+                return {row.poolSlot, row.skillId};
         return {};
     };
 
     auto* pad = getChild<GComponent>("skillPad");
-    for (const auto& source : layout)
+    // 觉醒占位按钮：sim 暂未实现觉醒系统，保持隐藏。
+    pad->getChild("awaken")->setVisible(false);
+
+    for (const auto& spec : fixedLayout)
     {
         SkillButtonBinding binding;
-        binding.m_button = pad->getChild(source.name)->as<GButton>();
+        binding.m_button = pad->getChild(spec.name)->as<GButton>();
         binding.m_cdMask = binding.m_button->getChild("cdMask")->as<GLoader>();
         binding.m_cdText = binding.m_button->getChild("cd")->as<GTextField>();
         binding.m_cdMask->setVisible(false);
         binding.m_cdText->setText("");
-        const auto [poolSlot, skillId] = resolve(source);
+        const auto [poolSlot, skillId] = resolveBasic(spec.action);
         if (!poolSlot.empty())
         {
             binding.m_poolSlot = poolSlot;
-            binding.m_key      = source.key;
-            const auto* attack = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
-            const std::string url = attack ? configIconString(attack->icon) : std::string();
-            // 闪避按钮在原版使用固定的 HUD 图标，配置图标缺失时保留组件默认图标。
+            binding.m_key      = spec.key;
+            const auto* skill  = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
+            const std::string url = skill ? configIconString(skill->icon) : std::string();
+            // 闪避等按钮在无配置图标时保留模板默认图标；爆气无配置图标时展示文字标题。
             if (!url.empty())
+            {
                 binding.m_button->setIcon(url);
+                binding.m_button->setTitle("");
+            }
+            else if (spec.fallbackTitle[0] != '\0')
+            {
+                binding.m_button->setTitle(spec.fallbackTitle);
+            }
         }
         else
         {
             binding.m_button->setGrayed(true);
             binding.m_button->setTouchable(false);
         }
-        m_skillButtons.push_back(binding);
+        m_fixedButtons.push_back(binding);
     }
-    for (auto& binding : m_skillButtons)
+    for (auto& binding : m_fixedButtons)
         if (!binding.m_poolSlot.empty())
-            bindSkillButton(binding);
+            bindFixedButton(binding);
+
+    m_pager.reset(hotbarRows);
+    m_pageFlipButton = pad->getChild("pageFlip")->as<GButton>();
+    m_pageFlipButton->getChild("cdMask")->setVisible(false);
+    m_pageFlipButton->getChild("cd")->setText("");
+    if (m_pager.pageCount() <= 1)
+    {
+        m_pageFlipButton->setVisible(false);
+    }
+    else
+    {
+        m_pageFlipButton->setVisible(true);
+        addClickListener(m_pageFlipButton, AX_CALLBACK_1(BattleHudPanel::onClickPageFlip, this));
+    }
+
+    // 按弧形模板节点 skill0, skill1, ... 顺序绑定当前页装配栏。
+    for (size_t i = 0;; ++i)
+    {
+        GObject* child = pad->getChild(fmt::format("skill{}", i));
+        if (!child)
+            break;
+        SkillButtonBinding binding;
+        binding.m_button = child->as<GButton>();
+        binding.m_cdMask = binding.m_button->getChild("cdMask")->as<GLoader>();
+        binding.m_cdText = binding.m_button->getChild("cd")->as<GTextField>();
+        m_arcButtons.push_back(binding);
+        bindArcButton(m_arcButtons.size() - 1);
+    }
+    applyCurrentHotbarPage();
 }
 
-void BattleHudPanel::bindSkillButton(SkillButtonBinding& binding)
+void BattleHudPanel::bindFixedButton(SkillButtonBinding& binding)
 {
     const InputKey key = binding.m_key;
     binding.m_button->addEventListener(UIEventType::TouchBegin, [this, key](EventContext* context) {
@@ -152,6 +176,79 @@ void BattleHudPanel::bindSkillButton(SkillButtonBinding& binding)
     });
     binding.m_button->addEventListener(UIEventType::TouchEnd,
                                        [this, key](EventContext*) { m_battle.setKey(key, false); });
+}
+
+void BattleHudPanel::bindArcButton(size_t arcIndex)
+{
+    auto* button = m_arcButtons[arcIndex].m_button;
+    button->addEventListener(UIEventType::TouchBegin, [this, arcIndex](EventContext* context) {
+        context->captureTouch();
+        const auto& binding = m_arcButtons[arcIndex];
+        if (binding.m_poolSlot.empty() || binding.m_key == InputKey::None)
+            return;
+        m_pager.setHeld(binding.m_key, true);
+        m_battle.setKey(binding.m_key, true);
+    });
+    button->addEventListener(UIEventType::TouchEnd, [this, arcIndex](EventContext*) {
+        const auto& binding = m_arcButtons[arcIndex];
+        if (binding.m_key != InputKey::None && m_pager.setHeld(binding.m_key, false))
+            m_battle.setKey(binding.m_key, false);
+    });
+}
+
+void BattleHudPanel::applyCurrentHotbarPage()
+{
+    const auto& entries = m_pager.currentEntries();
+    for (size_t i = 0; i < m_arcButtons.size(); ++i)
+    {
+        auto& binding = m_arcButtons[i];
+        binding.m_cdMask->setVisible(false);
+        binding.m_cdText->setText("");
+        if (i >= entries.size())
+        {
+            binding.m_poolSlot.clear();
+            binding.m_key = InputKey::None;
+            binding.m_button->setVisible(false);
+            binding.m_button->setTouchable(false);
+            continue;
+        }
+        binding.m_button->setVisible(true);
+        const auto& entry = entries[i];
+        if (!entry.row.poolSlot.empty())
+        {
+            binding.m_poolSlot = entry.row.poolSlot;
+            binding.m_key      = entry.key;
+            binding.m_button->setGrayed(false);
+            binding.m_button->setTouchable(true);
+            const auto* skill = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(entry.row.skillId);
+            const std::string url = skill ? configIconString(skill->icon) : std::string();
+            binding.m_button->setIcon(url);
+        }
+        else
+        {
+            binding.m_poolSlot.clear();
+            binding.m_key = InputKey::None;
+            binding.m_button->setGrayed(true);
+            binding.m_button->setTouchable(false);
+            binding.m_button->setIcon("");
+        }
+    }
+    updatePageFlipLabel();
+}
+
+void BattleHudPanel::updatePageFlipLabel()
+{
+    if (!m_pageFlipButton || m_pager.pageCount() <= 1)
+        return;
+    m_pageFlipButton->setTitle(fmt::format("{}/{}", m_pager.currentPageIndex() + 1, m_pager.pageCount()));
+}
+
+void BattleHudPanel::onClickPageFlip(EventContext* /*context*/)
+{
+    for (const InputKey key : m_pager.switchToNextPage())
+        m_battle.setKey(key, false);
+    applyCurrentHotbarPage();
+    updateSkills(m_battle.localPlayer());
 }
 
 void BattleHudPanel::bindJoystick()
@@ -202,23 +299,28 @@ void BattleHudPanel::updatePlayer(mugen::Entity player)
 
 void BattleHudPanel::updateSkills(mugen::Entity player)
 {
-    for (auto& binding : m_skillButtons)
+    for (const auto& binding : m_fixedButtons)
+        updateSkillSlot(binding, player);
+    for (const auto& binding : m_arcButtons)
+        updateSkillSlot(binding, player);
+}
+
+void BattleHudPanel::updateSkillSlot(const SkillButtonBinding& binding, mugen::Entity player)
+{
+    if (binding.m_poolSlot.empty())
+        return;
+    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, binding.m_poolSlot);
+    binding.m_cdMask->setVisible(cooldown.cooling);
+    if (!cooldown.cooling)
     {
-        if (binding.m_poolSlot.empty())
-            continue;
-        const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, binding.m_poolSlot);
-        binding.m_cdMask->setVisible(cooldown.cooling);
-        if (!cooldown.cooling)
-        {
-            binding.m_cdText->setText("");
-            continue;
-        }
-        const float remainMs = cooldown.remainMs.toFloatForRender();
-        const float maxMs    = std::max(1.0f, cooldown.maxMs.toFloatForRender());
-        binding.m_cdMask->setFillAmount(std::clamp(remainMs / maxMs, 0.0f, 1.0f));
-        binding.m_cdText->setText(remainMs >= 1000.0f ? fmt::format("{}", static_cast<int>(std::ceil(remainMs / 1000.0f)))
-                                                      : fmt::format("{:.1f}", remainMs / 1000.0f));
+        binding.m_cdText->setText("");
+        return;
     }
+    const float remainMs = cooldown.remainMs.toFloatForRender();
+    const float maxMs    = std::max(1.0f, cooldown.maxMs.toFloatForRender());
+    binding.m_cdMask->setFillAmount(std::clamp(remainMs / maxMs, 0.0f, 1.0f));
+    binding.m_cdText->setText(remainMs >= 1000.0f ? fmt::format("{}", static_cast<int>(std::ceil(remainMs / 1000.0f)))
+                                                  : fmt::format("{:.1f}", remainMs / 1000.0f));
 }
 
 void BattleHudPanel::updateBuffs(mugen::Entity player)

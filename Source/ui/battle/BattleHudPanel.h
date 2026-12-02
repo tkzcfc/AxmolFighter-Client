@@ -1,10 +1,10 @@
 #pragma once
 
+#include "ui/battle/HotbarPaging.h"
 #include "ui/widgets/common/Panel.h"
 #include "ui/widgets/common/VirtualJoystick.h"
 #include "mugen/core/ecs/Entity.h"
 
-#include <array>
 #include <string>
 #include <vector>
 
@@ -48,12 +48,17 @@ private:
     };
 
     void bindSkillButtons();
-    void bindSkillButton(SkillButtonBinding& binding);
+    void bindFixedButton(SkillButtonBinding& binding);
+    void bindArcButton(size_t arcIndex);
+    void applyCurrentHotbarPage();
+    void updatePageFlipLabel();
+    void onClickPageFlip(EventContext* context);
     void bindJoystick();
     void onClickPause(EventContext* context);
 
     void updatePlayer(mugen::Entity player);
     void updateSkills(mugen::Entity player);
+    void updateSkillSlot(const SkillButtonBinding& binding, mugen::Entity player);
     void updateBuffs(mugen::Entity player);
     void updateTarget(mugen::Entity player);
 
@@ -65,10 +70,13 @@ private:
     GComponent* m_targetBar = nullptr;
     GComponent* m_bossBar = nullptr;
     GList* m_buffList = nullptr;
+    GButton* m_pageFlipButton = nullptr;
 
     VirtualJoystick m_joystick;
+    HotbarPager m_pager;
 
-    std::vector<SkillButtonBinding> m_skillButtons;
+    std::vector<SkillButtonBinding> m_fixedButtons;
+    std::vector<SkillButtonBinding> m_arcButtons;
     int32_t m_portraitRoleId = 0;
     int32_t m_targetRoleId = 0;
 };

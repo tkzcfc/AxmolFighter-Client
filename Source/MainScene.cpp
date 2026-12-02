@@ -89,6 +89,17 @@ bool MainScene::parseOfflineLaunch()
         return false;
     }
     const std::string_view role = LaunchOptions::get("offline-role");
+    const std::string_view pet = LaunchOptions::get("offline-pet");
+    // 职业默认角色与宠物校验都依赖配置表，启动参数解析早于常规资源加载
+    if (!role.empty() || !pet.empty())
+    {
+        auto& config = mugen::conf::Config::instance();
+        if (!config.loaded() && !config.load("/mugen/config/config.bin"))
+        {
+            AXLOGE("Offline launch validation failed to load config");
+            return false;
+        }
+    }
     if (!role.empty())
     {
         int32_t value = 0;
@@ -142,17 +153,10 @@ bool MainScene::parseOfflineLaunch()
         AXLOGE("Invalid autotest frame argument");
         return false;
     }
-    const std::string_view pet = LaunchOptions::get("offline-pet");
     if (!pet.empty())
     {
-        auto& config = mugen::conf::Config::instance();
-        if (!config.loaded() && !config.load("/mugen/config/config.bin"))
-        {
-            AXLOGE("Offline pet validation failed to load config");
-            return false;
-        }
         if (!parseInt(pet, m_offline.petId) || m_offline.petId <= 0 ||
-            !config.find<mugen::conf::PetConfig>(m_offline.petId))
+            !mugen::conf::Config::instance().find<mugen::conf::PetConfig>(m_offline.petId))
         {
             AXLOGE("Invalid offline pet argument");
             return false;

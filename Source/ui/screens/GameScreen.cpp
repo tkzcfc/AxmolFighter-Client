@@ -84,7 +84,7 @@ void GameScreen::onEnter()
         leaveTownScene();
     if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
         getScreenManager()->getUIManager()->open<BattleHudPanel>(*local);
-    m_keyBindings = KeyBindings::defaults();
+    m_keyBindings.load();
     AXLOGI("GameScreen: entered (localRoom={}, netBattle={})", m_local.has_value() ? m_local->roomId : 0,
            m_net.has_value() ? m_net->battleId : 0);
 }

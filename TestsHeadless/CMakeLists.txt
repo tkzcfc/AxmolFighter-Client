@@ -118,6 +118,7 @@ add_executable(mugen_sim_tests
     $<TARGET_OBJECTS:mugen_sim>
     ${MUGEN_SIM_TEST_SOURCES}
     ${SUMMARY_TEST_SOURCES}
+    "${CLIENT_SOURCE_DIR}/ui/input/KeyBindingsData.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")

@@ -1,39 +1,91 @@
 #include "ui/input/KeyBindings.h"
 
+#include <algorithm>
+#include <iterator>
+#include <string_view>
+#include <utility>
+
 namespace gameui
 {
-using mugen::sim::DirectionKey;
-using mugen::sim::InputKey;
+namespace
+{
+using Key = ax::EventKeyboard::KeyCode;
+
+// 持久化名字不随引擎枚举数值变化；别名统一为同一个物理键。
+constexpr std::pair<std::string_view, Key> kPhysicalKeys[] = {
+#define KEY_NAME(name) {#name, Key::name},
+#include "ui/input/KeyNames.inc"
+#undef KEY_NAME
+};
+
+constexpr const char* kStorageKey = "input.keyBindings";
+
+// 只接受已经通过纯数据层校验的整套键位。
+std::map<Key, BoundInput> runtimeBindings(const NamedKeyBindings& names)
+{
+    std::map<Key, BoundInput> bindings;
+    for (const auto& [name, code] : kPhysicalKeys)
+        if (const auto it = names.find(name); it != names.end())
+            bindings.emplace(code, it->second);
+    return bindings;
+}
+}  // namespace
 
 KeyBindings KeyBindings::defaults()
 {
-    using Key = ax::EventKeyboard::KeyCode;
     KeyBindings bindings;
-    auto direction = [&](Key code, DirectionKey key) { bindings.m_bindings[code] = {true, key, InputKey::None}; };
-    auto button    = [&](Key code, InputKey key) { bindings.m_bindings[code] = {false, DirectionKey::Left, key}; };
-    direction(Key::KEY_LEFT_ARROW, DirectionKey::Left);
-    direction(Key::KEY_RIGHT_ARROW, DirectionKey::Right);
-    direction(Key::KEY_UP_ARROW, DirectionKey::Up);
-    direction(Key::KEY_DOWN_ARROW, DirectionKey::Down);
-    button(Key::KEY_X, InputKey::Attack);
-    button(Key::KEY_C, InputKey::Jump);
-    button(Key::KEY_SPACE, InputKey::Skill);
-    button(Key::KEY_Z, InputKey::Dodge);
-    button(Key::KEY_V, InputKey::Crazy);
-    button(Key::KEY_B, InputKey::Awaken);
-    button(Key::KEY_A, InputKey::Hotbar1);
-    button(Key::KEY_S, InputKey::Hotbar2);
-    button(Key::KEY_D, InputKey::Hotbar3);
-    button(Key::KEY_F, InputKey::Hotbar4);
-    button(Key::KEY_G, InputKey::Hotbar5);
-    button(Key::KEY_H, InputKey::Hotbar6);
-    button(Key::KEY_Q, InputKey::Hotbar7);
-    button(Key::KEY_W, InputKey::Hotbar8);
-    button(Key::KEY_E, InputKey::Hotbar9);
-    button(Key::KEY_R, InputKey::Hotbar10);
-    button(Key::KEY_T, InputKey::Hotbar11);
-    button(Key::KEY_Y, InputKey::Hotbar12);
+    bindings.m_bindings = runtimeBindings(defaultKeyBindings());
     return bindings;
+}
+
+bool KeyBindings::save() const
+{
+    NamedKeyBindings names;
+    for (const auto& [code, input] : m_bindings)
+    {
+        const auto physical = std::find_if(std::begin(kPhysicalKeys), std::end(kPhysicalKeys),
+                                          [code](const auto& entry) { return entry.second == code; });
+        if (physical == std::end(kPhysicalKeys))
+        {
+            AXLOGE("KeyBindings: cannot save unknown physical key code {}", static_cast<int>(code));
+            return false;
+        }
+        names.emplace(physical->first, input);
+    }
+    std::string error;
+    const auto text = serializeKeyBindings(names, error);
+    if (!text)
+    {
+        AXLOGE("KeyBindings: cannot save bindings: {}", error);
+        return false;
+    }
+    auto* storage = ax::UserDefault::getInstance();
+    storage->setStringForKey(kStorageKey, *text);
+    storage->flush();
+    return true;
+}
+
+bool KeyBindings::load()
+{
+    // 缺少存储与损坏的空串分开处理；默认值也经过同一解析与校验路径。
+    std::string error;
+    const auto defaultText = serializeKeyBindings(defaultKeyBindings(), error);
+    const auto text        = ax::UserDefault::getInstance()->getStringForKey(kStorageKey, *defaultText);
+    auto result            = parseKeyBindings(text);
+    if (!result.error.empty())
+    {
+        AXLOGE("KeyBindings: rejected saved binding set: {}; resetting the entire set to defaults", result.error);
+        resetToDefault();
+        return false;
+    }
+    m_bindings = runtimeBindings(result.bindings);
+    return true;
+}
+
+void KeyBindings::resetToDefault()
+{
+    *this = defaults();
+    save();
 }
 
 std::optional<BoundInput> KeyBindings::find(ax::EventKeyboard::KeyCode code) const
