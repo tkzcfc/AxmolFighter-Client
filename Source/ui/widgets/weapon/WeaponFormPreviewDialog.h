@@ -8,8 +8,8 @@
 namespace gameui
 {
 
-// Popup: player Avatar + selected armament 神器 spine as sibling (heiyue UiGodWeaponRoleSpine /
-// CreateUIRoleWeapon). Does not stuff spineId into FashionPosition::kWeapon — that spine is the
+// Popup: player Avatar + selected armament spine as a sibling of the role node.
+// Does not stuff spineId into FashionPosition::kWeapon — that spine is the
 // artifact companion entity, not the occupational hand-weapon mesh.
 class WeaponFormPreviewDialog : public Dialog
 {

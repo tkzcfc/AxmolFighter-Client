@@ -66,7 +66,7 @@ void WeaponSkillPreviewDialog::playVideo()
         return;
     }
 
-    // Recreate each show (heiyue CREATEVIDEO style) so Mac AVPlayer does not keep a dead URL.
+    // Recreate the player each show so Mac AVPlayer does not keep a dead URL.
     if (m_mediaPlayer)
     {
         m_loaderVideo->setContent(nullptr);

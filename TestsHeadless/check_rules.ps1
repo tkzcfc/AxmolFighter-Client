@@ -5,6 +5,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $clientRoot = Split-Path -Parent $scriptRoot
+$repoRoot = Split-Path -Parent $clientRoot
+$serverRoot = Join-Path $repoRoot 'AxmolFighter-Server'
 $sourceRoot = Join-Path $clientRoot 'Source'
 $mugenRoot = Join-Path $sourceRoot 'mugen'
 $simRoot = Join-Path $mugenRoot 'sim'
@@ -14,8 +16,10 @@ $systemsHeader = Join-Path $simRoot 'Systems.h'
 
 # English product name is held here and never printed. A hit is reported as the generic rule name.
 $script:ProductNamePattern = 'heiyue|黑月|BlackMoon'
-$script:DrivePathPattern = '(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s''"`]*'
-$script:PlanDocPattern = '(?i)(Reference[/\\]|mugen-rewrite|\.omo\b)'
+# Backslash after the drive letter so FairyGUI ui:// and file:// URLs are not flagged.
+$script:DrivePathPattern = '(?<![A-Za-z0-9_])[A-Za-z]:\\'
+# Lookbehind skips URL path segments such as rust-lang.org/reference/.
+$script:PlanDocPattern = '(?i)((?<![A-Za-z0-9./])Reference[/\\]|mugen-rewrite|\.omo\b)'
 
 $script:Violations = [System.Collections.Generic.List[string]]::new()
 
@@ -36,6 +40,9 @@ function Add-Violation {
     $relative = $File
     if ($File.StartsWith($clientRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
         $relative = $File.Substring($clientRoot.Length).TrimStart('\', '/')
+    }
+    elseif ($File.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $relative = $File.Substring($repoRoot.Length).TrimStart('\', '/')
     }
     $script:Violations.Add("${relative}:${Line}: ${Rule}")
 }
@@ -86,6 +93,31 @@ function Get-SourceFiles {
             Where-Object { $_.FullName -notmatch '[\\/]3rd[\\/]' }
     }
     return $files
+}
+
+function Get-ServerSourceFiles {
+    $files = @()
+    if (-not (Test-Path -LiteralPath $serverRoot)) {
+        return ,$files
+    }
+    $roots = @()
+    $battleSrc = Join-Path $serverRoot 'battle/src'
+    $battleTests = Join-Path $serverRoot 'battle/tests'
+    if (Test-Path -LiteralPath $battleSrc) { $roots += $battleSrc }
+    if (Test-Path -LiteralPath $battleTests) { $roots += $battleTests }
+    foreach ($root in $roots) {
+        $files += Get-ChildItem -LiteralPath $root -Recurse -File -Include *.h, *.hpp, *.cpp, *.c, *.cc |
+            Where-Object {
+                $_.FullName -notmatch '[\\/](3rd|build|target)[\\/]' -and
+                $_.FullName -notmatch '[\\/]protocol[\\/]'
+            }
+    }
+    $gameRoot = Join-Path $serverRoot 'game'
+    if (Test-Path -LiteralPath $gameRoot) {
+        $files += Get-ChildItem -LiteralPath $gameRoot -Recurse -File -Include *.rs |
+            Where-Object { $_.FullName -notmatch '[\\/](target|build|3rd)[\\/]' }
+    }
+    return ,$files
 }
 
 function Add-UniqueFiles {
@@ -240,9 +272,6 @@ function Test-CommentCitations {
         [string[]]$RawLines
     )
     $full = $File.FullName.Replace('\', '/')
-    if ($full -notmatch '/mugen/') {
-        return
-    }
     for ($i = 0; $i -lt $RawLines.Count; $i++) {
         $line = $RawLines[$i]
         $lineNo = $i + 1
@@ -321,6 +350,27 @@ function Test-ForbiddenTokens {
         }
         if ($full -match '/mugen/sim/' -and $line -match '\bkPvpForbiddenKeys\b') {
             Add-Violation $File.FullName $lineNo 'PVP restriction must use leaf configuration'
+        }
+        # 模拟层不解析源槽位编码表或字母槽位名；目标在转换器降为 SkillEntryKey。
+        if ($full -match '/mugen/sim/') {
+            if ($line -match '\bskill_slot_code\b|\bskill_judge_slot_code\b') {
+                Add-Violation $File.FullName $lineNo 'sim skill_slot_code'
+            }
+            if ($line -match '\b(slotLetter|slot_letter|SlotLetter)\b') {
+                Add-Violation $File.FullName $lineNo 'sim slot-letter'
+            }
+            if ($line -match '(==|!=)\s*"(A|X|Z|S0)"|"(A|X|Z|S0)"\s*(==|!=)|\.compare\s*\(\s*"(A|X|Z|S0)"') {
+                Add-Violation $File.FullName $lineNo 'sim slot-letter string compare'
+            }
+            if ($line -match 'SkillEntryKind::Hotbar\s*,\s*\d+') {
+                Add-Violation $File.FullName $lineNo 'sim hardcoded Hotbar index; use hotbarEntryKey'
+            }
+            if ($line -notmatch '\bkHotbarKeyCount\b' -and
+                $line -match '(?i)hotbar' -and
+                $line -match '(?:<|<=|>=|>|==|!=|=)\s*12\b' -and
+                $line -notmatch '1u\s*<<\s*12\b') {
+                Add-Violation $File.FullName $lineNo 'sim hardcoded hotbar count; use kHotbarKeyCount'
+            }
         }
     }
 }
@@ -422,6 +472,14 @@ foreach ($file in $fileList) {
     Test-ForbiddenTokens $file $checked
     Test-SimSystemIsolation $file $checked $entrypoints
     Test-PresentationBoundary $file $lines
+}
+
+if ((Get-ScopeParts).Count -eq 0) {
+    foreach ($file in (Get-ServerSourceFiles)) {
+        $text = [System.IO.File]::ReadAllText($file.FullName)
+        $rawLines = $text.Replace("`r`n", "`n").Replace("`r", "`n").Split([char]10)
+        Test-CommentCitations $file $rawLines
+    }
 }
 
 if ($script:Violations.Count -gt 0) {

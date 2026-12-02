@@ -44,7 +44,7 @@ const char* partTitle(mugen::FashionPosition pos)
     }
 }
 
-// Tabs match heiyue ConstUI.UI_FASHION_APPAREL (weapon tab omitted).
+// Apparel tabs: hat/clothes/hair/face/wing/halo/phantom (weapon tab omitted).
 constexpr mugen::FashionPosition kPartTabs[] = {
     mugen::FashionPosition::kHat,     mugen::FashionPosition::kClothes, mugen::FashionPosition::kHair,
     mugen::FashionPosition::kFace,    mugen::FashionPosition::kWing,    mugen::FashionPosition::kHalo,
@@ -221,7 +221,7 @@ void FashionDressPanel::onClickTab(int index)
 
 void FashionDressPanel::configureItemListLayout()
 {
-    // Heiyue: suit ScrollViewSuit colum=3 (large cards); part ScrollViewBag colum=6 (small icons).
+    // Suit tab: large cards, 3 columns; part tab: small icons, 4 columns.
     if (!m_activePart.has_value())
     {
         m_itemList->setDefaultItem(kSuitItemUrl);
@@ -236,7 +236,7 @@ void FashionDressPanel::configureItemListLayout()
 
 std::vector<const mugen::conf::FashionSuitConfig*> FashionDressPanel::suitsForOccupation() const
 {
-    // Heiyue DBItem:getFashionSuitList — occupation == roleType or 0; StateSuit drops shield!=0.
+    // Suits for this occupation (or occupation 0); skip shielded rows.
     std::vector<const mugen::conf::FashionSuitConfig*> out;
     const int32_t occ = occupation();
     for (const auto& suit : mugen::conf::Config::instance().table<mugen::conf::FashionSuitConfig>())
@@ -257,7 +257,7 @@ std::vector<const mugen::conf::FashionSuitConfig*> FashionDressPanel::suitsForOc
 
 std::vector<const mugen::conf::FashionConfig*> FashionDressPanel::fashionsForPart(mugen::FashionPosition part) const
 {
-    // Heiyue StateSingle/getFashionTemplateMap: only current roleType rows; forever = time_type==0;
+    // Part items: current occupation only; forever = timeType==0;
     // shield==0; one entry per fashion_template. Common (occupation 0) is NOT in the template map.
     std::vector<const mugen::conf::FashionConfig*> out;
     const int32_t occ = occupation();
@@ -318,7 +318,7 @@ void FashionDressPanel::bindSuitItem(GComponent* item, int32_t suitId, bool sele
         // TEXTNAME(nameId) not wired yet — show nameId until lang table is available.
         auto* titleField = title->as<GTextField>();
         titleField->setText(suit ? std::to_string(suit->nameId) : "");
-        // heiyue UiFashionBagSuitItem: QUALITYTEXT(EquipNameDark, quality)
+        // Suit title uses EquipNameDark quality color.
         const int32_t q = suit ? suit->suitQuality : 0;
         titleField->setColor(UiQualityRes::textColor(UiQualityRes::PlaceScenario::EquipNameDark, q));
     }

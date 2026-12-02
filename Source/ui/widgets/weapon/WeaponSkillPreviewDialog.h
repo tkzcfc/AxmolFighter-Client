@@ -9,7 +9,7 @@
 namespace gameui
 {
 
-// Popup that plays the armament skill preview video (heiyue UiGodWeaponPreview).
+// Popup that plays the armament skill preview video.
 // Mirrors CharacterCreationPanel: MediaPlayer hosted inside a FairyGUI GLoader3D.
 class WeaponSkillPreviewDialog : public Dialog
 {

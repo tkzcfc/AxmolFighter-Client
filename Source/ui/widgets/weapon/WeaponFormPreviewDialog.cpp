@@ -109,7 +109,7 @@ void WeaponFormPreviewDialog::refreshPreview()
     avatar->setAutoPlay(true);
 
     // GLoader3D content space: y=0 at top, y=-height at feet line (same as ChooseClouth).
-    // Center the composed role+神器 on the ground line — heiyue NodePlayer origin.
+    // Center the composed role and artifact on the ground line (loader origin at feet).
     const float loaderW = m_avatarLoader->getWidth();
     const float loaderH = m_avatarLoader->getHeight();
     avatar->setPosition(ax::Vec2(loaderW * 0.5f, -loaderH));
@@ -119,7 +119,7 @@ void WeaponFormPreviewDialog::refreshPreview()
     if (m_armamentSpineId <= 0)
         return;
 
-    // Heiyue CreateUIRoleWeapon: ROLE_WEAPON is a child of the same NodePlayer at (0,0)
+    // Artifact spine is a child of the same role node at (0,0)
     // with the same scale factor — not a far offset in UI space.
     const int32_t spineId   = m_armamentSpineId;
     const std::string anim  = m_spineAnim;
