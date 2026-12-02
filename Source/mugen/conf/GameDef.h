@@ -45,10 +45,11 @@ namespace mugen
                static_cast<Underlying>(bits);                                                       \
     }
 
-// 角色可叠加的运行状态位。
+// 角色可叠加的运行状态位。每个状态占一个独立位，可组合成位集。
+// 位号属于内部状态表示，不是配置约定，因此不重复断言每个枚举值。
 enum class EntityRoleStatus : uint32_t
 {
-    None       = 0x00000000u, // 没有任何运行状态。
+    None       = 0u,          // 没有任何运行状态。
     Birth      = 1u << 0,     // 实体正处于出生阶段。
     Death      = 1u << 1,     // 实体正处于死亡阶段。
     Wake       = 1u << 2,     // 实体正从倒地状态起身。
@@ -74,6 +75,7 @@ enum class EntityRoleStatus : uint32_t
 MG_ENUM_FLAGS(EntityRoleStatus)
 
 // 角色的额外控制或强化状态。
+// 编号用于引用计数数组的下标换算，须从首个状态起连续；数组顺序属于模拟快照布局。
 enum class ExtraState : int32_t
 {
     Durance    = 1, // 禁止移动的持续控制效果。
@@ -85,19 +87,31 @@ enum class ExtraState : int32_t
     Stealth    = 7, // 实体处于隐身状态。
     Frozen     = 8, // 实体处于冻结状态。
 };
-// ExtraState 从 1 开始连续编号，转换为数组下标时减一。
-inline constexpr std::size_t kExtraStateCount = static_cast<std::size_t>(ExtraState::Frozen);
-static_assert(static_cast<int32_t>(ExtraState::Durance) == 1);
-static_assert(kExtraStateCount == 8);
+
 // 返回 ExtraState 对应的零基数组下标。
 constexpr int32_t extraStateIndex(ExtraState state)
 {
     return static_cast<int32_t>(state) - static_cast<int32_t>(ExtraState::Durance);
 }
-static_assert(extraStateIndex(ExtraState::Durance) == 0 && extraStateIndex(ExtraState::Palsy) == 1 &&
-              extraStateIndex(ExtraState::Stun) == 2 && extraStateIndex(ExtraState::Silence) == 3 &&
-              extraStateIndex(ExtraState::SuperArmor) == 4 && extraStateIndex(ExtraState::Invincible) == 5 &&
-              extraStateIndex(ExtraState::Stealth) == 6 && extraStateIndex(ExtraState::Frozen) == 7);
+
+// 按编号顺序列出的全部状态；数组长度即引用计数数组长度。
+inline constexpr ExtraState kExtraStates[] = {
+    ExtraState::Durance, ExtraState::Palsy, ExtraState::Stun, ExtraState::Silence,
+    ExtraState::SuperArmor, ExtraState::Invincible, ExtraState::Stealth, ExtraState::Frozen,
+};
+inline constexpr std::size_t kExtraStateCount = sizeof(kExtraStates) / sizeof(kExtraStates[0]);
+
+// 校验编号连续：每个状态换算出的下标必须等于它在列表中的位置。
+constexpr bool extraStateIndexMatchesList()
+{
+    for (std::size_t i = 0; i < kExtraStateCount; ++i)
+    {
+        if (extraStateIndex(kExtraStates[i]) != static_cast<int32_t>(i))
+            return false;
+    }
+    return true;
+}
+static_assert(extraStateIndexMatchesList(), "ExtraState numbering must be contiguous from the first state");
 
 // 战斗流程中可触发的事件类型。
 enum class BFEvent : int32_t
@@ -282,28 +296,7 @@ constexpr EntityCamp kHostileToOurSide = EntityCamp::Neutral | EntityCamp::Enemy
 // 敌方实体的攻击目标是中立阵营及我方阵营和其友方。
 constexpr EntityCamp kHostileToEnemySide = EntityCamp::Neutral | EntityCamp::Our | EntityCamp::OurFriend;
 
-static_assert(static_cast<uint32_t>(EntityRoleStatus::None) == 0x00000000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Birth) == 0x00000001u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Death) == 0x00000002u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Wake) == 0x00000004u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::GetUp) == 0x00000008u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::HitFloor) == 0x00000010u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::HitDown) == 0x00000020u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::HitUp) == 0x00000040u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::HitSwitch) == 0x00000080u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Hit) == 0x00000100u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Attack) == 0x00000200u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Fall) == 0x00000400u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Patrol) == 0x00000800u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Chase) == 0x00001000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Alert) == 0x00002000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Run) == 0x00004000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Walk) == 0x00008000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Idle) == 0x00010000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Finding) == 0x00020000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Jostled) == 0x00040000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Revive) == 0x00080000u);
-static_assert(static_cast<uint32_t>(EntityRoleStatus::Controlled) == 0x00100000u);
+// EntityRoleType 的编号会写入配置（role 表 roleType 字段），是外部数据编码，需要锁定。
 static_assert(static_cast<int32_t>(EntityRoleType::kHero) == 1);
 static_assert(static_cast<int32_t>(EntityRoleType::kMonster) == 2);
 static_assert(static_cast<int32_t>(EntityRoleType::kElite) == 3);
@@ -316,13 +309,18 @@ static_assert(static_cast<int32_t>(EntityRoleType::kGoldOre) == 9);
 static_assert(static_cast<int32_t>(EntityRoleType::kAthena) == 10);
 static_assert(static_cast<int32_t>(EntityRoleType::kMonsterMachine) == 11);
 static_assert(static_cast<int32_t>(EntityRoleType::kCrystal) == 12);
-static_assert(static_cast<uint32_t>(EntityCamp::Neutral) == 0x0001u);
-static_assert(static_cast<uint32_t>(EntityCamp::Our) == 0x0002u);
-static_assert(static_cast<uint32_t>(EntityCamp::OurFriend) == 0x0004u);
-static_assert(static_cast<uint32_t>(EntityCamp::Enemy) == 0x0008u);
-static_assert(static_cast<uint32_t>(EntityCamp::EnemyFriend) == 0x0010u);
-static_assert(static_cast<uint32_t>(kNoCamp) == 0x0000u);
-static_assert(static_cast<uint32_t>(kHostileToNeutral) == 0x001eu);
-static_assert(static_cast<uint32_t>(kHostileToOurSide) == 0x0019u);
-static_assert(static_cast<uint32_t>(kHostileToEnemySide) == 0x0007u);
+// 阵营位会写入配置（role 表 monsterCamps 字段），是外部数据编码，需要锁定。
+static_assert(static_cast<uint32_t>(EntityCamp::Neutral) == (1u << 0));
+static_assert(static_cast<uint32_t>(EntityCamp::Our) == (1u << 1));
+static_assert(static_cast<uint32_t>(EntityCamp::OurFriend) == (1u << 2));
+static_assert(static_cast<uint32_t>(EntityCamp::Enemy) == (1u << 3));
+static_assert(static_cast<uint32_t>(EntityCamp::EnemyFriend) == (1u << 4));
+static_assert(static_cast<uint32_t>(kNoCamp) == 0u);
+static_assert(static_cast<uint32_t>(kHostileToNeutral) ==
+              static_cast<uint32_t>(EntityCamp::Our | EntityCamp::OurFriend | EntityCamp::Enemy |
+                                    EntityCamp::EnemyFriend));
+static_assert(static_cast<uint32_t>(kHostileToOurSide) ==
+              static_cast<uint32_t>(EntityCamp::Neutral | EntityCamp::Enemy | EntityCamp::EnemyFriend));
+static_assert(static_cast<uint32_t>(kHostileToEnemySide) ==
+              static_cast<uint32_t>(EntityCamp::Neutral | EntityCamp::Our | EntityCamp::OurFriend));
 }  // namespace mugen
