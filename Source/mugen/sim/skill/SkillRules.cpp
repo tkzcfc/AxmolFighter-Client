@@ -15,16 +15,15 @@
 #include "mugen/conf/battle/CommandDef.h"
 #include "mugen/conf/tables/InputTables.h"
 #include <algorithm>
-#include <array>
 #include <optional>
 
 namespace mugen::sim
 {
-// SkillBookComponent::find 实现：按槽位名 + 步骤 + 链 + 模式查找技能下标。
-int32_t SkillBookComponent::find(std::string_view slot, int32_t step, int32_t link, int32_t mode) const
+// SkillBookComponent::find 实现：按条目键 + 步骤 + 链 + 模式查找技能下标。
+int32_t SkillBookComponent::find(SkillEntryKey slot, int32_t step, int32_t link, int32_t mode) const
 {
     for (size_t i = 0; i < skills.size(); ++i)
-        if (slots[static_cast<size_t>(skills[i].slot)] == slot && skills[i].step == step &&
+        if (entries[static_cast<size_t>(skills[i].slot)] == slot && skills[i].step == step &&
             skills[i].link == link && skills[i].mode == mode)
             return static_cast<int32_t>(i);
     return kNoSkill;
@@ -32,31 +31,6 @@ int32_t SkillBookComponent::find(std::string_view slot, int32_t step, int32_t li
 
 namespace
 {
-// 装配数据（固定动作、装配栏、指令条目）在这里统一换算成技能簿槽位名。
-
-// 固定按键动作 → 技能池槽位名。
-std::string_view basicActionSlotName(conf::EnumBasicAction action)
-{
-    switch (action)
-    {
-    case conf::EnumBasicAction::None:
-        return {};
-    case conf::EnumBasicAction::Attack:
-        return "A";
-    case conf::EnumBasicAction::Sprint:
-        return "Y";
-    case conf::EnumBasicAction::Dodge:
-        return "F";
-    case conf::EnumBasicAction::Crazy:
-        return "E";
-    }
-    return {};
-}
-
-// 装配栏位（hotbar_slot 表顺序）→ 技能池槽位名。
-constexpr std::array<std::string_view, 12> kHotbarSlotNames = {"B", "C", "D", "G", "H", "I",
-                                                               "J", "K", "L", "M", "N", "O"};
-
 // 条目是否可经指令释放（写了指令）。
 bool hasCommand(int32_t leafId)
 {
@@ -202,14 +176,14 @@ std::optional<uint64_t> matchCommand(const PlayerInputStateComponent& input, con
 }
 
 // 把一条以 firstId 开头的 next 链加入技能簿槽位 slot；同名槽位已存在时作为新的 link 追加。返回槽位下标。
-int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, std::string_view slot, int32_t firstId,
+int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, SkillEntryKey slot, int32_t firstId,
                      int32_t leafId)
 {
     int32_t slotIndex = kNoSkill;
     int32_t link      = 1;
-    for (size_t i = 0; i < book.slots.size(); ++i)
+    for (size_t i = 0; i < book.entries.size(); ++i)
     {
-        if (book.slots[i] != slot)
+        if (book.entries[i] != slot)
             continue;
         slotIndex = static_cast<int32_t>(i);
         for (const auto& skill : book.skills)
@@ -219,8 +193,8 @@ int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, std:
     }
     if (slotIndex == kNoSkill)
     {
-        slotIndex = static_cast<int32_t>(book.slots.size());
-        book.slots.emplace_back(slot);
+        slotIndex = static_cast<int32_t>(book.entries.size());
+        book.entries.emplace_back(slot);
     }
     int32_t id    = firstId;
     int32_t step  = 1;
@@ -265,10 +239,10 @@ bool hasSorderControl(const conf::battle::SkillDef* def, int32_t value)
     return std::find(def->sorderControl.begin(), def->sorderControl.end(), value) != def->sorderControl.end();
 }
 
-// 技能所属槽位名。
-std::string_view slotOf(const SkillBookComponent& book, const SkillRuntime& skill)
+// 技能所属条目键。
+SkillEntryKey slotOf(const SkillBookComponent& book, const SkillRuntime& skill)
 {
-    return book.slots[static_cast<size_t>(skill.slot)];
+    return book.entries[static_cast<size_t>(skill.slot)];
 }
 
 // 技能动作列使用五个相对方向：前/后共用第 0 列，前上/后上共用第 1 列，前下/后下共用第 2 列，
@@ -583,22 +557,6 @@ void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t a
         velocity * (useRunRate ? conf::kRunRate : conf::kWalkRate) * kLogicDtMs;
 }
 
-// 按键 → 槽位名：Attack→A，Jump→Sprint 槽，Dodge→F，Crazy→E，装配栏键→装配栏槽位名。
-std::string keySlot(InputKey key)
-{
-    if (const auto index = hotbarIndex(key))
-        return std::string(kHotbarSlotNames[*index]);
-    if (key == InputKey::Attack)
-        return std::string(basicActionSlotName(conf::EnumBasicAction::Attack));
-    if (key == InputKey::Jump)
-        return std::string(basicActionSlotName(conf::EnumBasicAction::Sprint));
-    if (key == InputKey::Dodge)
-        return std::string(basicActionSlotName(conf::EnumBasicAction::Dodge));
-    if (key == InputKey::Crazy)
-        return std::string(basicActionSlotName(conf::EnumBasicAction::Crazy));
-    return {};
-}
-
 std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
 {
     const auto& config = conf::Config::instance();
@@ -610,11 +568,10 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.basicAction == conf::EnumBasicAction::None || leaf.skillId <= 0)
             continue;
-        entries.push_back({std::string(basicActionSlotName(leaf.basicAction)), leafId, leaf.skillId, leaf.basicAction, -1});
+        entries.push_back({basicActionKey(leaf.basicAction), leafId, leaf.skillId, leaf.basicAction, -1});
     }
 
     const size_t hotbarCount = config.table<conf::HotbarSlotConfig>().size();
-    MG_ASSERT(hotbarCount <= kHotbarSlotNames.size() && "Hotbar slot count exceeds the transitional slot names");
     MG_ASSERT(setup.hotbarLeafIds.size() == hotbarCount && "Loadout must pass loadout::validate");
     for (size_t i = 0; i < hotbarCount; ++i)
     {
@@ -624,10 +581,9 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.skillId <= 0)
             continue;
-        entries.push_back({std::string(kHotbarSlotNames[i]), leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
+        entries.push_back({hotbarEntryKey(config.table<conf::HotbarSlotConfig>()[i].id), leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
     }
 
-    size_t commandCount = 0;
     for (const int32_t leafId : learned)
     {
         if (!hasCommand(leafId))
@@ -635,7 +591,7 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         if (std::find(setup.hotbarLeafIds.begin(), setup.hotbarLeafIds.end(), leafId) != setup.hotbarLeafIds.end())
             continue;
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
-        entries.push_back({std::to_string(++commandCount) + '+', leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
+        entries.push_back({SkillEntryKey{SkillEntryKind::Command, leafId}, leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
     }
     return entries;
 }
@@ -646,7 +602,7 @@ void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
     book.hotbar.assign(conf::Config::instance().table<conf::HotbarSlotConfig>().size(), kNoSkill);
     for (const auto& entry : loadoutEntries(setup))
     {
-        const int32_t slotIndex = addSlotChain(world, entity, book, entry.slot, entry.skillId, entry.leafId);
+        const int32_t slotIndex = addSlotChain(world, entity, book, entry.key, entry.skillId, entry.leafId);
         if (entry.hotbarIndex >= 0)
             book.hotbar[static_cast<size_t>(entry.hotbarIndex)] = slotIndex;
         if (hasCommand(entry.leafId))
@@ -669,7 +625,7 @@ void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
 }
 
 // 由输入槽位解析下一个可施放技能下标。
-int32_t resolveCastSkill(const World& world, Entity entity, std::string_view slot)
+int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot)
 {
     const auto& book = world.ecs().get<SkillBookComponent>(entity);
     const auto& cast = world.ecs().get<SkillCastComponent>(entity);
@@ -677,7 +633,7 @@ int32_t resolveCastSkill(const World& world, Entity entity, std::string_view slo
     if (cast.skill != kNoSkill)
     {
         const auto& current = book.skills[static_cast<size_t>(cast.skill)];
-        if (slot == book.slots[static_cast<size_t>(current.slot)])
+        if (slot == book.entries[static_cast<size_t>(current.slot)])
         {
             link = current.link;
             mode = current.mode;
@@ -706,11 +662,11 @@ static CastAvailability queryCastEntry(const World& world, Entity entity, int32_
     const auto& book = world.ecs().get<SkillBookComponent>(entity);
     const auto& cast = world.ecs().get<SkillCastComponent>(entity);
     const auto& skill = book.skills[static_cast<size_t>(index)];
-    if (slotOf(book, skill) == "E")
+    if (slotOf(book, skill) == basicActionKey(conf::EnumBasicAction::Crazy))
     {
         if (cast.crazy)
             return CastAvailability::CrazyActive;
-        if (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == "E")
+        if (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == basicActionKey(conf::EnumBasicAction::Crazy))
             return CastAvailability::CrazyCasting;
     }
     if (world.setup().pvp && skill.leafId != 0 &&
@@ -732,9 +688,9 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
     const auto& state = world.ecs().get<RoleStateComponent>(entity);
     if (def && def->type == -1)
     {
-        if (role::isTobeHit(state.state) && slot != "L")
+        if (role::isTobeHit(state.state) && slot != hotbarEntryKey(static_cast<conf::HotbarSlotId>(9)))
             return CastAvailability::HitRestricted;
-        if (slot == "L" && !role::isCanBreak(state.state))
+        if (slot == hotbarEntryKey(static_cast<conf::HotbarSlotId>(9)) && !role::isCanBreak(state.state))
             return CastAvailability::CannotBreak;
     }
     if (world.ecs().has<StatusFlagsComponent>(entity))
@@ -773,8 +729,8 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
     return CastAvailability::Ok;
 }
 
-// 当前施法槽位名是否为指定槽。
-bool isCastingSlot(World& world, Entity entity, std::string_view slot)
+// 当前施法条目键是否为指定槽。
+bool isCastingEntry(World& world, Entity entity, SkillEntryKey slot)
 {
     if (!world.ecs().has<SkillCastComponent>(entity) || !world.ecs().has<SkillBookComponent>(entity))
         return false;
@@ -785,10 +741,10 @@ bool isCastingSlot(World& world, Entity entity, std::string_view slot)
     return slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == slot;
 }
 
-// 目标是否正在放闪避（F 槽）。
+// 目标是否正在施放闪避动作。
 bool isDodging(World& world, Entity entity)
 {
-    return isCastingSlot(world, entity, "F");
+    return isCastingEntry(world, entity, basicActionKey(conf::EnumBasicAction::Dodge));
 }
 
 // sorder 优先级：任一方为 −1，或 next ≥ current。
@@ -878,7 +834,7 @@ bool tryCommand(World& world, Entity entity, InputKey key, uint64_t serial)
         const auto endSerial = matchCommand(*input, def, key, serial, book.commandHistoryFloor, stepFrames);
         if (!endSerial)
             continue;
-        const int32_t next = resolveCastSkill(world, entity, book.slots[static_cast<size_t>(candidate.slot)]);
+        const int32_t next = resolveCastSkill(world, entity, book.entries[static_cast<size_t>(candidate.slot)]);
         const auto prepared = prepareCast(world, entity, next, CastSource::Command, key);
         if (!prepared)
             continue;
@@ -907,8 +863,8 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
     case KeyEdge::Held:
         break;
     }
-    auto slot = keySlot(key);
-    if (slot.empty())
+    auto slot = inputEntryKey(key);
+    if (!slot)
         return false;
     auto& cast = world.ecs().get<SkillCastComponent>(entity);
     auto& book = world.ecs().get<SkillBookComponent>(entity);
@@ -923,13 +879,13 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
     if (key == InputKey::Attack)
     {
         const bool sprint = cast.skill != kNoSkill &&
-                            book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] ==
-                                "Y" &&
+                            book.entries[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] ==
+                                basicActionKey(conf::EnumBasicAction::Sprint) &&
                             !book.skills[static_cast<size_t>(cast.skill)].finally;
         if (sprint || state.state == RoleStateId::Run)
-            slot = "Y";
+            slot = basicActionKey(conf::EnumBasicAction::Sprint);
     }
-    const auto prepared = prepareCast(world, entity, resolveCastSkill(world, entity, slot), source, key);
+    const auto prepared = prepareCast(world, entity, resolveCastSkill(world, entity, *slot), source, key);
     return prepared && commitCast(world, entity, *prepared);
 }
 
@@ -994,7 +950,7 @@ bool commitCast(World& world, Entity entity, const PreparedCast& prepared)
     }
     else
     {
-        if (same && slotOf(book, curSkill) == "F")
+        if (same && slotOf(book, curSkill) == basicActionKey(conf::EnumBasicAction::Dodge))
             return false;
         cast.nextSkill   = next;
         cast.nextCastKey = key;
@@ -1083,7 +1039,7 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     CastEvent event;
     event.entity  = entity;
     event.skillId = skill.configId;
-    event.slot    = skill.slot;
+    event.slot    = slotOf(book, skill);
     event.phase   = CastPhase::Began;
     world.ecs().singleton<EventQueue<CastEvent>>().push(event);
     auto& clips = world.ecs().get<ActionTimelineComponent>(entity).clips;
@@ -1111,7 +1067,7 @@ void endCast(World& world, Entity entity, bool deferNext)
     CastEvent event;
     event.entity  = entity;
     event.skillId = skill.configId;
-    event.slot    = skill.slot;
+    event.slot    = slotOf(book, skill);
     event.phase   = CastPhase::Ended;
     world.ecs().singleton<EventQueue<CastEvent>>().push(event);
     const int32_t next = cast.nextSkill;
@@ -1150,7 +1106,7 @@ void forceInterrupt(World& world, Entity entity)
     CastEvent event;
     event.entity  = entity;
     event.skillId = skillId;
-    event.slot    = skill.slot;
+    event.slot    = slotOf(book, skill);
     event.phase   = CastPhase::Cancelled;
     world.ecs().singleton<EventQueue<CastEvent>>().push(event);
     cast.skill       = kNoSkill;

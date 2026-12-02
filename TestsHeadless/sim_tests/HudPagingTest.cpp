@@ -5,18 +5,20 @@ using gameui::HotbarPager;
 using mugen::conf::HotbarSlotId;
 using mugen::sim::hotbarKey;
 using mugen::sim::InputKey;
+using mugen::sim::SkillEntryKey;
+using mugen::sim::SkillEntryKind;
 using mugen::sim::view::HotbarRow;
 
 TEST_CASE("HudPaging groups rows by config page and maps keys")
 {
     auto slot = [](int32_t id) { return static_cast<HotbarSlotId>(id); };
     std::vector<HotbarRow> rows = {
-        {slot(1), 1, 101, 1001, "B"},
-        {slot(2), 1, 102, 1002, "C"},
-        {slot(3), 2, 103, 1003, "D"},
-        {slot(4), 2, 0, -1, ""},
-        {slot(5), 2, 105, 1005, "H"},
-        {slot(6), 3, 106, 1006, "I"},
+        {slot(1), 1, 101, 1001, SkillEntryKey{SkillEntryKind::Hotbar, 1}},
+        {slot(2), 1, 102, 1002, SkillEntryKey{SkillEntryKind::Hotbar, 2}},
+        {slot(3), 2, 103, 1003, SkillEntryKey{SkillEntryKind::Hotbar, 3}},
+        {slot(4), 2, 0, -1, std::nullopt},
+        {slot(5), 2, 105, 1005, SkillEntryKey{SkillEntryKind::Hotbar, 5}},
+        {slot(6), 3, 106, 1006, SkillEntryKey{SkillEntryKind::Hotbar, 6}},
     };
 
     HotbarPager pager;
@@ -37,7 +39,7 @@ TEST_CASE("HudPaging groups rows by config page and maps keys")
     REQUIRE(pager.currentEntries().size() == 3);
     CHECK(pager.currentEntries()[0].hotbarIndex == 2);
     CHECK(pager.currentEntries()[0].key == hotbarKey(2));
-    CHECK(pager.currentEntries()[1].row.poolSlot.empty());
+    CHECK(!pager.currentEntries()[1].row.entry.has_value());
     CHECK(pager.currentEntries()[2].hotbarIndex == 4);
     CHECK(pager.currentEntries()[2].key == hotbarKey(4));
 
@@ -56,9 +58,9 @@ TEST_CASE("HudPaging releases held keys when switching pages")
 {
     auto slot = [](int32_t id) { return static_cast<HotbarSlotId>(id); };
     std::vector<HotbarRow> rows = {
-        {slot(1), 1, 101, 1001, "B"},
-        {slot(2), 1, 102, 1002, "C"},
-        {slot(3), 2, 103, 1003, "D"},
+        {slot(1), 1, 101, 1001, SkillEntryKey{SkillEntryKind::Hotbar, 1}},
+        {slot(2), 1, 102, 1002, SkillEntryKey{SkillEntryKind::Hotbar, 2}},
+        {slot(3), 2, 103, 1003, SkillEntryKey{SkillEntryKind::Hotbar, 3}},
     };
 
     HotbarPager pager;
@@ -92,7 +94,7 @@ TEST_CASE("HudPaging releases held keys when switching pages")
 TEST_CASE("HudPaging single page does not switch or release")
 {
     std::vector<HotbarRow> rows = {
-        {static_cast<HotbarSlotId>(1), 1, 101, 1001, "B"},
+        {static_cast<HotbarSlotId>(1), 1, 101, 1001, SkillEntryKey{SkillEntryKind::Hotbar, 1}},
     };
 
     HotbarPager pager;

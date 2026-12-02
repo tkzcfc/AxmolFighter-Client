@@ -77,7 +77,7 @@ std::vector<HotbarRow> hotbarRows(const World& world, Entity entity)
         const int32_t slotIndex = book->hotbar[i];
         if (slotIndex != kNoSkill)
         {
-            row.poolSlot = book->slots[static_cast<size_t>(slotIndex)];
+            row.entry = book->entries[static_cast<size_t>(slotIndex)];
             row.skillId  = slotFirstSkill(*book, slotIndex);
         }
         rows.push_back(std::move(row));
@@ -102,7 +102,7 @@ std::vector<BasicActionRow> basicActionRows(const World& world, Entity entity)
     {
         if (entry.basicAction == conf::EnumBasicAction::None)
             continue;
-        rows.push_back({entry.basicAction, entry.leafId, entry.skillId, std::string(entry.slot)});
+        rows.push_back({entry.basicAction, entry.leafId, entry.skillId, entry.key});
     }
     return rows;
 }
@@ -131,7 +131,7 @@ PlayerHudView readPlayerHud(const World& world, Entity player)
 }
 
 // 读取技能池槽位的第一条技能冷却。
-SkillCooldownView readSlotCooldown(const World& world, Entity player, std::string_view poolSlot)
+SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntryKey entry)
 {
     SkillCooldownView view;
     const auto& ecs = world.ecs();
@@ -141,9 +141,9 @@ SkillCooldownView readSlotCooldown(const World& world, Entity player, std::strin
     if (!book)
         return view;
     int32_t slotIndex = -1;
-    for (size_t i = 0; i < book->slots.size(); ++i)
+    for (size_t i = 0; i < book->entries.size(); ++i)
     {
-        if (book->slots[i] != poolSlot)
+        if (book->entries[i] != entry)
             continue;
         slotIndex = static_cast<int32_t>(i);
         break;

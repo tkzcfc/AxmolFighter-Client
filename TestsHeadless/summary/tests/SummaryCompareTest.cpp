@@ -12,7 +12,7 @@ const char* kSample =
     "# mugen effect summary v1\n"
     "# scenario unit_case room 1 seed 31 ai off\n"
     "# draw crit=min float=mid dodge=never prob=pass choice=first\n"
-    "10 cast role:101#1 1001 A\n"
+    "10 cast role:101#1 1001 basic:attack\n"
     "12 action role:101#1 atk_a\n"
     "14 spawn role:101#1 fx:5001#1\n"
     "20 hit fx:5001#1 role:9001#1 77 hit\n"

@@ -63,7 +63,7 @@ TEST_CASE("buff op SkillMod registers a scoped modifier")
 {
     Harness h;
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.slots  = {"A"};
+    book.entries  = {basicActionKey(conf::EnumBasicAction::Attack)};
     book.skills = {SkillRuntime{}};
     BuffDef def = makeBuff(nextBuffId());
     BuffOp op;
@@ -453,7 +453,7 @@ TEST_CASE("buff op Cooldown Reset Add Reduce SetRatio")
 {
     Harness h;
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.slots = {"A"};
+    book.entries = {basicActionKey(conf::EnumBasicAction::Attack)};
     SkillRuntime skill;
     skill.slot        = 0;
     skill.configId    = 920000;
@@ -580,7 +580,7 @@ TEST_CASE("buff op Interrupt force-cancels a cast")
 {
     Harness h;
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.slots = {"A"};
+    book.entries = {basicActionKey(conf::EnumBasicAction::Attack)};
     SkillRuntime skill;
     skill.slot     = 0;
     skill.configId = 920000;
@@ -895,7 +895,7 @@ TEST_CASE("buff ValueExpr kinds")
     SUBCASE("CoolingSlots")
     {
         auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-        book.slots = {"A", "B"};
+        book.entries = {basicActionKey(conf::EnumBasicAction::Attack), SkillEntryKey{SkillEntryKind::Hotbar, 1}};
         SkillRuntime a;
         a.slot   = 0;
         a.timing = true;
@@ -914,7 +914,7 @@ TEST_CASE("buff ValueExpr kinds")
     SUBCASE("CoolingSlotTable")
     {
         auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-        book.slots = {"A"};
+        book.entries = {basicActionKey(conf::EnumBasicAction::Attack)};
         SkillRuntime a;
         a.slot   = 0;
         a.timing = true;

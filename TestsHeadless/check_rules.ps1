@@ -299,6 +299,9 @@ function Test-ForbiddenTokens {
             if ($line -match '\b(SkillRockConfig|skill_rock|EntitySkillGroup|EntitySkillChange)\b') {
                 Add-Violation $File.FullName $lineNo 'removed skill structure'
             }
+            if ($line -match '\b(keySlot|poolSlot|hasNamedSlot|debugCastSlot|slotLetter)\b') {
+                Add-Violation $File.FullName $lineNo 'removed string skill-entry API'
+            }
             $retainedSlotEnum =
                 ($full -match '/mugen/conf/GameDef\.h$' -and $line -match '^enum class EnumSkillSlot : int32_t$') -or
                 ($full -match '/mugen/sim/buff/BuffOps\.cpp$' -and

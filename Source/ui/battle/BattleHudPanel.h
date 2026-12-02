@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 #include "ui/battle/HotbarPaging.h"
 #include "ui/widgets/common/Panel.h"
@@ -42,7 +43,7 @@ private:
         GLoader* m_cdMask = nullptr;
         GTextField* m_cdText = nullptr;
         // 技能池槽位字符串，为空表示该按钮未绑定技能。
-        std::string m_poolSlot;
+        std::optional<mugen::sim::SkillEntryKey> m_entry;
         // 触屏按下/松开对应的逻辑键。
         mugen::sim::InputKey m_key = mugen::sim::InputKey::None;
     };

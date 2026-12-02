@@ -213,7 +213,7 @@ const BuffOp* firstKind(const std::vector<BuffOp>& ops, BuffOpKind kind)
 void seedBaseSlots(Harness& h, int32_t cooling = 1)
 {
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.slots = {"A", "B", "C", "D", "E", "F", "Y"};
+    book.entries = {basicActionKey(conf::EnumBasicAction::Attack), SkillEntryKey{SkillEntryKind::Hotbar, 1}, SkillEntryKey{SkillEntryKind::Hotbar, 2}, SkillEntryKey{SkillEntryKind::Hotbar, 3}, basicActionKey(conf::EnumBasicAction::Crazy), basicActionKey(conf::EnumBasicAction::Dodge), basicActionKey(conf::EnumBasicAction::Sprint)};
     book.skills.clear();
     for (int32_t i = 0; i < 7; ++i)
     {

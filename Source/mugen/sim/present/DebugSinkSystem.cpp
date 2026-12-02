@@ -1,5 +1,5 @@
 // [11.2] DebugSinkSystem
-// 读：全部事实队列、`TransformComponent`（位移终点）、`WorldClock`（顿帧毫秒换帧）、`SkillBookComponent`（槽位下标换字母）
+// 读：全部事实队列、`TransformComponent`（位移终点）、`WorldClock`（顿帧毫秒换帧）
 // 写：追踪行（本系统拥有生命周期，帧初清空）
 // 消费：—
 // 产生：—
@@ -45,16 +45,6 @@ const char* hitResultName(HitResult result)
     }
     return "hit";
 }
-// 槽位下标 → 槽位字母。
-std::string slotLetter(World& world, const CastEvent& event)
-{
-    if (!world.ecs().has<SkillBookComponent>(event.entity))
-        return "?";
-    const auto& slots = world.ecs().get<SkillBookComponent>(event.entity).slots;
-    if (event.slot < 0 || static_cast<size_t>(event.slot) >= slots.size())
-        return "?";
-    return slots[static_cast<size_t>(event.slot)];
-}
 // 顿帧帧数 = ceil(freezeMs / dtMs)。
 int32_t stopFrames(Fixed freezeMs, Fixed dtMs)
 {
@@ -72,7 +62,7 @@ void runDebugSink(World& world)
     {
         const std::string key = entityKey(world, event.entity);
         if (event.phase == CastPhase::Began)
-            world.appendTrace("cast " + key + ' ' + std::to_string(event.skillId) + ' ' + slotLetter(world, event));
+            world.appendTrace("cast " + key + ' ' + std::to_string(event.skillId) + ' ' + skillEntryName(event.slot));
         else if (event.phase == CastPhase::Ended)
             world.appendTrace("castend " + key + ' ' + std::to_string(event.skillId));
         else if (event.phase == CastPhase::Cancelled)

@@ -10,7 +10,7 @@
 5 actionend role:101#1 stand
 5 action role:101#1 walk
 6 roomstate 6
-20 cast role:101#1 920090 Y
+20 cast role:101#1 920090 basic:sprint
 20 disp+ role:101#1 922400
 20 state role:101#1 Run,Idle Attack,Idle
 20 actionend role:101#1 walk
@@ -48,7 +48,7 @@
 32 actionend role:101#1 10302
 32 action role:101#1 10304
 33 castend role:101#1 920090 done
-33 cast role:101#1 920000 A
+33 cast role:101#1 920000 basic:attack
 33 disp+ role:101#1 922000
 33 disp- role:101#1 922000 580.680 0.000 130.000
 33 actionend role:101#1 10304
@@ -63,7 +63,7 @@
 41 actionend role:101#1 10120
 41 action role:101#1 10122
 42 castend role:101#1 920000 done
-42 cast role:101#1 920010 A
+42 cast role:101#1 920010 basic:attack
 42 disp+ role:101#1 922030
 42 disp- role:101#1 922030 603.179 0.000 130.000
 42 actionend role:101#1 10122
@@ -88,7 +88,7 @@
 50 actionend role:101#1 10126
 50 action role:101#1 10128
 51 castend role:101#1 920010 done
-51 cast role:101#1 920020 A
+51 cast role:101#1 920020 basic:attack
 51 stop role:21881#2 1
 51 stop role:21881#4 1
 51 disp+ role:21881#2 920030
@@ -140,7 +140,7 @@
 74 actionend role:101#1 10134
 74 action role:101#1 10136
 75 castend role:101#1 920020 done
-75 cast role:101#1 920030 A
+75 cast role:101#1 920030 basic:attack
 75 disp+ role:101#1 922100
 75 actionend role:101#1 10136
 75 action role:101#1 10138
@@ -165,7 +165,7 @@
 92 actionend role:101#1 10140
 92 action role:101#1 10142
 93 castend role:101#1 920030 done
-93 cast role:101#1 920040 A
+93 cast role:101#1 920040 basic:attack
 93 disp+ role:101#1 922130
 93 disp- role:101#1 922130 762.621 0.000 130.000
 93 actionend role:101#1 10142

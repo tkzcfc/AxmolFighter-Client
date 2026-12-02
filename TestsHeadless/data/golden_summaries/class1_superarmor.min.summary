@@ -6,7 +6,7 @@
 3 roomstate 3
 4 roomstate 4
 4 warning 1
-5 cast role:101#1 920120 C
+5 cast role:101#1 920120 hotbar:2
 5 buff+ role:101#1 101
 5 disp+ role:101#1 922610
 5 roomstate 5

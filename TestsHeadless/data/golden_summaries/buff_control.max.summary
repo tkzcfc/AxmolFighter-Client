@@ -14,7 +14,7 @@
 46 state role:101#1 Run,Idle Idle
 46 actionend role:101#1 walk
 46 action role:101#1 stand
-50 cast role:101#1 920000 A
+50 cast role:101#1 920000 basic:attack
 50 disp+ role:101#1 922000
 50 disp- role:101#1 922000 1303.667 0.000 254.000
 50 state role:101#1 Idle Attack,Idle
@@ -30,7 +30,7 @@
 56 actionend role:101#1 10120
 56 action role:101#1 stand
 147 buff- role:101#1 114
-160 cast role:101#1 920000 A
+160 cast role:101#1 920000 basic:attack
 160 disp+ role:101#1 922000
 160 disp- role:101#1 922000 1294.501 0.000 254.000
 160 state role:101#1 Idle Attack,Idle
@@ -49,7 +49,7 @@
 226 buff- role:101#1 15531364
 286 buff+ role:101#1 11230
 287 buff- role:101#1 37104
-340 cast role:101#1 920000 A
+340 cast role:101#1 920000 basic:attack
 340 disp+ role:101#1 922000
 340 disp- role:101#1 922000 1285.334 0.000 254.000
 340 state role:101#1 Idle Attack,Idle

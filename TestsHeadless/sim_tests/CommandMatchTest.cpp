@@ -275,7 +275,7 @@ TEST_CASE("CommandMatchTest: learned off-hotbar leaves cast and unlearned leaves
         auto world = makeWorld(false, false, true);
         const auto& book = world.ecs().get<SkillBookComponent>(hero(world));
         REQUIRE(book.commands.size() == 1);
-        CHECK(book.slots[book.commands.front().slot] == "1+");
+        CHECK(book.entries[book.commands.front().slot] == SkillEntryKey{SkillEntryKind::Command, 10050});
         downForward(world);
         tap(world);
         CHECK(castLeaf(world) == 10050);
@@ -292,6 +292,9 @@ TEST_CASE("CommandMatchTest: learned off-hotbar leaves cast and unlearned leaves
     SUBCASE("real advanced leaf")
     {
         auto world = makeWorld(true);
+        const auto& book = world.ecs().get<SkillBookComponent>(hero(world));
+        REQUIRE(book.commands.size() == 1);
+        CHECK(book.entries[book.commands.front().slot] == SkillEntryKey{SkillEntryKind::Command, 11012});
         direction(world, InputDirection::Left);
         direction(world, InputDirection::Down);
         direction(world, InputDirection::Right);

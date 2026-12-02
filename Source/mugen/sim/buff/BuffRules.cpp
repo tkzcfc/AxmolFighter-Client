@@ -357,9 +357,9 @@ void grantMarkerWithFrame(World& world, Entity entity, int32_t markerId)
 
 bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound)
 {
-    const auto name = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.slots.size()
-                          ? book.slots[static_cast<size_t>(skill.slot)]
-                          : std::string{};
+    const auto key = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.entries.size()
+                          ? book.entries[static_cast<size_t>(skill.slot)]
+                          : SkillEntryKey{};
     switch (static_cast<SkillScope>(mod.scope))
     {
     case SkillScope::Bound:
@@ -368,7 +368,8 @@ bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, con
     case SkillScope::ArtifactSlots:
         return mod.slot == skill.slot;
     case SkillScope::BaseSlotsCrazyPlus:
-        return name == "A" || name == "B" || name == "C" || name == "D" || name == "E" || name == "F" || name == "Y";
+        return (key.kind == SkillEntryKind::BasicAction && key.value != static_cast<int32_t>(conf::EnumBasicAction::None)) ||
+            (key.kind == SkillEntryKind::Hotbar && key.value >= 1 && key.value <= 3);
     default:
         return true;
     }

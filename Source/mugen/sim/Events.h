@@ -1,4 +1,5 @@
 #pragma once
+#include "mugen/sim/skill/SkillEntryKey.h"
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
 #include "mugen/core/math/FixedVec3.h"
@@ -366,8 +367,8 @@ struct CastEvent
     Entity entity;
     // 技能标识。
     int32_t skillId = 0;
-    // 技能簿槽位下标（SkillBookComponent::slots）。
-    int32_t slot = 0;
+    // 技能簿条目键（SkillBookComponent::entries）。
+    SkillEntryKey slot;
     // 阶段。
     CastPhase phase = CastPhase::Prepared;
     MG_REFLECT(CastEvent, entity, skillId, slot, phase)

@@ -78,6 +78,7 @@ TEST_CASE("skill book follows an edited hotbar")
     REQUIRE(book.hotbar.size() == player.hotbarLeafIds.size());
     CHECK(book.hotbar[0] == kNoSkill);
     REQUIRE(book.hotbar[7] != kNoSkill);
+    CHECK(book.entries[static_cast<size_t>(book.hotbar[7])] == SkillEntryKey{SkillEntryKind::Hotbar, 8});
     // 同一条目换栏位后保留来源叶子和技能链。
     World reference;
     const Entity defaultHero = bootWithLoadout(
@@ -89,6 +90,7 @@ TEST_CASE("skill book follows an edited hotbar")
         }());
     const auto& defaultBook = reference.ecs().get<SkillBookComponent>(defaultHero);
     REQUIRE(defaultBook.hotbar[0] != kNoSkill);
+    CHECK(defaultBook.entries[static_cast<size_t>(defaultBook.hotbar[0])] == SkillEntryKey{SkillEntryKind::Hotbar, 1});
     std::vector<int32_t> movedChain;
     std::vector<int32_t> defaultChain;
     for (const auto& skill : book.skills)
@@ -128,6 +130,10 @@ TEST_CASE("skill book with an empty hotbar keeps only basic actions")
         conf::EnumBasicAction::Attack, conf::EnumBasicAction::Sprint,
         conf::EnumBasicAction::Dodge, conf::EnumBasicAction::Crazy};
     CHECK(actions == expected);
+    std::vector<SkillEntryKey> expectedEntries;
+    for (const auto action : expected)
+        expectedEntries.push_back(basicActionKey(action));
+    CHECK(book.entries == expectedEntries);
     for (const int32_t index : book.hotbar)
         CHECK(index == kNoSkill);
 }

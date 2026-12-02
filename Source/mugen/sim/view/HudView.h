@@ -6,6 +6,8 @@
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/SkillTables.h"
 
+#include "mugen/sim/skill/SkillEntryKey.h"
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -28,8 +30,8 @@ struct HotbarRow
     int32_t leafId = 0;
     // 栏位首段技能配置 id；空栏位为 -1。
     int32_t skillId = -1;
-    // 绑定的技能簿槽位名；空栏位为空串。
-    std::string poolSlot;
+    // 绑定的技能簿条目键；空栏位无绑定。
+    std::optional<SkillEntryKey> entry;
 };
 
 // 固定按键动作的只读摘要。
@@ -41,8 +43,8 @@ struct BasicActionRow
     int32_t leafId = 0;
     // 链首技能配置 id。
     int32_t skillId = -1;
-    // 绑定的技能簿槽位名。
-    std::string poolSlot;
+    // 绑定的技能簿条目键。
+    std::optional<SkillEntryKey> entry;
 };
 
 // 无职业装配时调试面板显示的英文提示。
@@ -91,7 +93,7 @@ struct SkillCooldownView
 };
 
 // 读取技能池槽位的第一条技能冷却。
-SkillCooldownView readSlotCooldown(const World& world, Entity player, std::string_view poolSlot);
+SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntryKey entry);
 
 // 生效中的 Buff 图标。
 struct ActiveBuffView

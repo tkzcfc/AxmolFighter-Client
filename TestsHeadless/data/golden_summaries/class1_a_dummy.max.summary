@@ -14,7 +14,7 @@
 46 state role:101#1 Run,Idle Idle
 46 actionend role:101#1 walk
 46 action role:101#1 stand
-50 cast role:101#1 920000 A
+50 cast role:101#1 920000 basic:attack
 50 disp+ role:101#1 922000
 50 disp- role:101#1 922000 1303.667 0.000 254.000
 50 state role:101#1 Idle Attack,Idle
@@ -40,7 +40,7 @@
 58 actionend role:101#1 10120
 58 action role:101#1 10122
 59 castend role:101#1 920000 done
-59 cast role:101#1 920010 A
+59 cast role:101#1 920010 basic:attack
 59 stop role:61300#1 1
 59 stop role:61320#1 1
 59 disp+ role:61300#1 920000
@@ -75,7 +75,7 @@
 67 actionend role:101#1 10126
 67 action role:101#1 10128
 68 castend role:101#1 920010 done
-68 cast role:101#1 920020 A
+68 cast role:101#1 920020 basic:attack
 68 stop role:61300#1 1
 68 stop role:61320#1 1
 68 disp- role:61300#1 920000 935.024 0.000 250.000
@@ -145,7 +145,7 @@
 91 actionend role:101#1 10134
 91 action role:101#1 10136
 92 castend role:101#1 920020 done
-92 cast role:101#1 920030 A
+92 cast role:101#1 920030 basic:attack
 92 disp+ role:101#1 922100
 92 actionend role:101#1 10136
 92 action role:101#1 10138
@@ -184,7 +184,7 @@
 109 actionend role:101#1 10140
 109 action role:101#1 10142
 110 castend role:101#1 920030 done
-110 cast role:101#1 920040 A
+110 cast role:101#1 920040 basic:attack
 110 disp+ role:101#1 922130
 110 disp- role:101#1 922130 1121.723 0.000 254.000
 110 actionend role:101#1 10142

@@ -11,7 +11,7 @@
 5 actionend role:101#1 stand
 5 action role:101#1 walk
 6 roomstate 6
-35 cast role:101#1 920090 Y
+35 cast role:101#1 920090 basic:sprint
 35 disp+ role:101#1 922400
 35 state role:101#1 Run,Idle Attack,Idle
 35 actionend role:101#1 walk
@@ -49,7 +49,7 @@
 47 actionend role:101#1 10302
 47 action role:101#1 10304
 48 castend role:101#1 920090 done
-48 cast role:101#1 920000 A
+48 cast role:101#1 920000 basic:attack
 48 disp+ role:101#1 922000
 48 disp- role:101#1 922000 1315.318 0.000 254.000
 48 actionend role:101#1 10304
@@ -81,7 +81,7 @@
 56 actionend role:101#1 10120
 56 action role:101#1 10122
 57 castend role:101#1 920000 done
-57 cast role:101#1 920010 A
+57 cast role:101#1 920010 basic:attack
 57 stop role:61320#1 1
 57 disp+ role:61320#1 920000
 57 disp+ role:101#1 922030
@@ -133,7 +133,7 @@
 79 state role:101#1 Idle Run,Idle
 79 actionend role:101#1 stand
 79 action role:101#1 walk
-80 cast role:101#1 920100 B
+80 cast role:101#1 920100 hotbar:1
 80 disp+ role:101#1 922430
 80 state role:101#1 Run,Idle Attack,Idle
 80 actionend role:101#1 walk
@@ -225,7 +225,7 @@
 116 actionend role:101#1 10510
 116 action role:101#1 10512
 117 castend role:101#1 920100 done
-117 cast role:101#1 920120 C
+117 cast role:101#1 920120 hotbar:2
 117 buff+ role:101#1 101
 117 disp+ role:101#1 922610
 117 actionend role:101#1 10512
@@ -374,7 +374,7 @@
 158 actionend role:101#1 10610
 158 action role:101#1 10612
 159 castend role:101#1 920120 done
-159 cast role:101#1 920150 D
+159 cast role:101#1 920150 hotbar:3
 159 disp+ role:101#1 922790
 159 disp- role:101#1 922790 745.223 0.000 254.000
 159 actionend role:101#1 10612
@@ -481,7 +481,7 @@
 204 state role:61320#1 HitSwitch,Idle Idle
 204 actionend role:61320#1 hitswitch
 204 action role:61320#1 stand
-400 cast role:101#1 920180 G
+400 cast role:101#1 920180 hotbar:4
 400 disp+ role:101#1 922980
 400 state role:101#1 Run,Idle Attack,Idle
 400 actionend role:101#1 walk
@@ -516,7 +516,7 @@
 429 actionend role:61300#1 hitswitch
 429 action role:61300#1 stand
 430 castend role:101#1 920180 done
-430 cast role:101#1 920210 H
+430 cast role:101#1 920210 hotbar:5
 430 disp+ role:101#1 923070
 430 disp- role:101#1 923070 53.500 0.000 254.000
 430 actionend role:101#1 10810
@@ -554,7 +554,7 @@
 451 state role:101#1 Idle Run,Idle
 451 actionend role:101#1 stand
 451 action role:101#1 walk
-460 cast role:101#1 920260 M
+460 cast role:101#1 920260 hotbar:10
 460 buff+ role:101#1 101
 460 disp+ role:101#1 923220
 460 disp- role:101#1 923220 53.500 0.000 254.000
@@ -599,7 +599,7 @@
 490 actionend role:101#1 11104
 490 action role:101#1 11106
 491 castend role:101#1 920260 done
-491 cast role:101#1 920080 F
+491 cast role:101#1 920080 basic:dodge
 491 buff- role:101#1 102
 491 buff+ role:101#1 200
 491 disp+ role:101#1 922250
@@ -706,7 +706,7 @@
 516 state role:61320#1 HitSwitch,Idle Idle
 516 actionend role:61320#1 hitswitch
 516 action role:61320#1 stand
-520 cast role:101#1 920490 I
+520 cast role:101#1 920490 hotbar:6
 520 buff+ role:101#1 200
 520 state role:101#1 Run,Idle Attack,Idle
 520 actionend role:101#1 walk
@@ -732,7 +732,7 @@
 543 state role:101#1 Idle Run,Idle
 543 actionend role:101#1 stand
 543 action role:101#1 walk
-550 cast role:101#1 920460 J
+550 cast role:101#1 920460 hotbar:7
 550 state role:101#1 Run,Idle Attack,Idle
 550 actionend role:101#1 walk
 550 action role:101#1 10200
@@ -756,7 +756,7 @@
 580 state role:101#1 Idle Run,Idle
 580 actionend role:101#1 stand
 580 action role:101#1 walk
-581 cast role:101#1 920090 Y
+581 cast role:101#1 920090 basic:sprint
 581 disp+ role:101#1 922400
 581 state role:101#1 Run,Idle Attack,Idle
 581 actionend role:101#1 walk
@@ -795,7 +795,7 @@
 606 state role:101#1 Idle Run,Idle
 606 actionend role:101#1 stand
 606 action role:101#1 walk
-611 cast role:101#1 920090 Y
+611 cast role:101#1 920090 basic:sprint
 611 disp+ role:101#1 922400
 611 state role:101#1 Run,Idle Attack,Idle
 611 actionend role:101#1 walk
@@ -822,7 +822,7 @@
 623 actionend role:101#1 10302
 623 action role:101#1 10304
 624 castend role:101#1 920090 done
-624 cast role:101#1 920000 A
+624 cast role:101#1 920000 basic:attack
 624 disp+ role:101#1 922000
 624 disp- role:101#1 922000 53.500 0.000 254.000
 624 actionend role:101#1 10304
@@ -848,7 +848,7 @@
 632 actionend role:101#1 10120
 632 action role:101#1 10122
 633 castend role:101#1 920000 done
-633 cast role:101#1 920010 A
+633 cast role:101#1 920010 basic:attack
 633 stop role:61300#1 1
 633 disp+ role:61300#1 920000
 633 disp+ role:101#1 922030
@@ -873,7 +873,7 @@
 641 actionend role:101#1 10126
 641 action role:101#1 10128
 642 castend role:101#1 920010 done
-642 cast role:101#1 920020 A
+642 cast role:101#1 920020 basic:attack
 642 stop role:61300#1 1
 642 disp- role:61300#1 920000 63.500 0.000 250.000
 642 disp+ role:61300#1 920030
@@ -936,7 +936,7 @@
 665 actionend role:101#1 10134
 665 action role:101#1 10136
 666 castend role:101#1 920020 done
-666 cast role:101#1 920030 A
+666 cast role:101#1 920030 basic:attack
 666 disp+ role:101#1 922100
 666 actionend role:101#1 10136
 666 action role:101#1 10138
@@ -985,7 +985,7 @@
 683 actionend role:101#1 10140
 683 action role:101#1 10142
 684 castend role:101#1 920030 done
-684 cast role:101#1 920040 A
+684 cast role:101#1 920040 basic:attack
 684 disp+ role:101#1 922130
 684 disp- role:101#1 922130 315.678 0.000 254.000
 684 actionend role:101#1 10142

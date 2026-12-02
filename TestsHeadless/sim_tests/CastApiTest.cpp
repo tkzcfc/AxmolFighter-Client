@@ -105,7 +105,7 @@ private:
 void addSkill(World& world, Entity entity, int32_t configId)
 {
     auto& book = world.ecs().get<SkillBookComponent>(entity);
-    book.slots = {"A"};
+    book.entries = {basicActionKey(conf::EnumBasicAction::Attack)};
     SkillRuntime skill;
     skill.slot = 0;
     skill.configId = configId;
@@ -152,13 +152,13 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     }
     SUBCASE("already in rage")
     {
-        book.slots[0] = "E";
+        book.entries[0] = basicActionKey(conf::EnumBasicAction::Crazy);
         cast.crazy = true;
         expected = CastAvailability::CrazyActive;
     }
     SUBCASE("casting rage")
     {
-        book.slots[0] = "E";
+        book.entries[0] = basicActionKey(conf::EnumBasicAction::Crazy);
         cast.skill = 0;
         expected = CastAvailability::CrazyCasting;
     }
@@ -169,7 +169,7 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     }
     SUBCASE("cannot break")
     {
-        book.slots[0] = "L";
+        book.entries[0] = SkillEntryKey{SkillEntryKind::Hotbar, 9};
         state.state = RoleStateId::GetUp;
         expected = CastAvailability::CannotBreak;
     }
@@ -312,7 +312,7 @@ TEST_CASE("cast API AI probability failure falls through to the second candidate
     AiDefScope aiDef(skillDef.id());
     addSkill(h.world, h.self, skillDef.id());
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.slots = {"S0", "S1", "S2"};
+    book.entries = {SkillEntryKey{SkillEntryKind::Monster, 0}, SkillEntryKey{SkillEntryKind::Monster, 1}, SkillEntryKey{SkillEntryKind::Monster, 2}};
     book.skills.resize(3, book.skills.front());
     for (size_t i = 0; i < book.skills.size(); ++i)
     {
@@ -382,5 +382,5 @@ TEST_CASE("cast API AI probability failure falls through to the second candidate
     const auto& events = h.world.ecs().singleton<EventQueue<CastEvent>>().items;
     CHECK(std::count_if(events.begin(), events.end(), [](const CastEvent& event) { return event.phase == CastPhase::Began; }) == 1);
     REQUIRE_FALSE(events.empty());
-    CHECK(events.front().slot == 0);
+    CHECK(events.front().slot == SkillEntryKey{SkillEntryKind::Monster, 0});
 }

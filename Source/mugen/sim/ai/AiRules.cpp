@@ -268,10 +268,10 @@ void writeMoveIntent(World& world, Entity self, FixedVec3 to)
     const Fixed deg = FixedMath::atan2Deg(absValue(dz), absValue(dx));
     intent.move.angle = static_cast<int32_t>((deg * Fixed::fromInt(1000)).toInt());
 }
-// 怪物普通技能槽名：S0、S1、…，避免与醒/待机槽冲突。
-std::string monsterSkillSlot(size_t index)
+// 普通技能以配置下标标识，与特殊技能的类别分开。
+SkillEntryKey monsterSkillEntry(size_t index)
 {
-    return "S" + std::to_string(index);
+    return {SkillEntryKind::Monster, static_cast<int32_t>(index)};
 }
 // 面向目标：仅改水平朝向。
 void faceTarget(World& world, Entity self, Entity target)
@@ -299,7 +299,7 @@ bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first,
     const size_t otherIndex = first ? 0 : 2;
     if (firstValue(row.otherSkillIds, otherIndex, -1) == -1)
         return false;
-    const int32_t next = skill::rules::resolveCastSkill(world, self, first ? "X" : "Z");
+    const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSpecialKey(first ? EnumMonsterSpecialSkill::Wake : EnumMonsterSpecialSkill::Idle));
     if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
         return false;
     auto& intent = world.ecs().get<IntentComponent>(self);
@@ -338,7 +338,7 @@ bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::ba
     {
         if (index >= row.skillIds.size() || firstValue(row.skillIds, index, -1) == -1)
             continue;
-        const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSkillSlot(index));
+        const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSkillEntry(index));
         if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
             continue;
         intent.aiCastCandidates[intent.aiCastCandidateCount++] = next;
@@ -597,16 +597,16 @@ bool matches(const AiRule& rule, const AiFacts& facts, World& world)
             return false;
     return true;
 }
-// 按配置展开怪物技能簿：普通技能组落 S0、S1、…，other 技能组落 X/W/Z（醒/备用/待机）。
+// 按配置展开怪物技能簿：普通技能按配置下标标识，特殊技能按警觉/备用/待机标识。
 void buildMonsterSkillBook(World& world, Entity entity, const conf::battle::AiDef& ai)
 {
     SkillBookComponent book;
 
-    const auto addSlot = [&](int32_t firstId, const std::string& name, const std::vector<int32_t>* aiIds) {
+    const auto addSlot = [&](int32_t firstId, SkillEntryKey key, const std::vector<int32_t>* aiIds) {
         if (firstId == -1)
             return;
-        const int32_t slotIndex = static_cast<int32_t>(book.slots.size());
-        book.slots.push_back(name);
+        const int32_t slotIndex = static_cast<int32_t>(book.entries.size());
+        book.entries.push_back(key);
         std::vector<int32_t> visited;
         int32_t id   = firstId;
         int32_t step = 1;
@@ -651,11 +651,11 @@ void buildMonsterSkillBook(World& world, Entity entity, const conf::battle::AiDe
     };
 
     for (size_t i = 0; i < ai.skillIds.size(); ++i)
-        addSlot(firstValue(ai.skillIds, i, -1), monsterSkillSlot(i),
+        addSlot(firstValue(ai.skillIds, i, -1), monsterSkillEntry(i),
                 i < ai.skillAiIds.size() ? &ai.skillAiIds[i] : nullptr);
-    static constexpr const char* kOtherSlots[] = {"X", "W", "Z"};
+    static constexpr EnumMonsterSpecialSkill kOtherSkills[] = {EnumMonsterSpecialSkill::Wake, EnumMonsterSpecialSkill::Backup, EnumMonsterSpecialSkill::Idle};
     for (size_t j = 0; j < ai.otherSkillIds.size() && j < 3; ++j)
-        addSlot(firstValue(ai.otherSkillIds, j, -1), kOtherSlots[j], nullptr);
+        addSlot(firstValue(ai.otherSkillIds, j, -1), monsterSpecialKey(kOtherSkills[j]), nullptr);
 
     world.ecs().add(entity, std::move(book));
 }
@@ -816,7 +816,7 @@ void completeCastSelection(World& world, Entity entity, int32_t skillIndex)
     const auto& skill = book.skills[static_cast<size_t>(skillIndex)];
     for (size_t index = 0; index < row.skillIds.size(); ++index)
     {
-        if (book.slots[static_cast<size_t>(skill.slot)] != monsterSkillSlot(index))
+        if (book.entries[static_cast<size_t>(skill.slot)] != monsterSkillEntry(index))
             continue;
         faceTarget(world, entity, brain->target);
         const auto priority = firstValue(row.skillPriorityLevel, index, 1);

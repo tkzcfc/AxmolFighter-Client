@@ -80,30 +80,30 @@ FrameInput cmdInput(uint64_t frame, InputKey key, uint32_t pressType)
     return inputtest::frameWith(frame, inputtest::tapInput(0, key));
 }
 
-int32_t findSlotIndex(const SkillBookComponent& book, std::string_view slot)
+int32_t findSlotIndex(const SkillBookComponent& book, SkillEntryKey slot)
 {
     for (int32_t i = 0; i < static_cast<int32_t>(book.skills.size()); ++i)
     {
         const auto& skill = book.skills[static_cast<size_t>(i)];
-        if (book.slots[static_cast<size_t>(skill.slot)] == slot && skill.step == 1 && skill.link == 1)
+        if (book.entries[static_cast<size_t>(skill.slot)] == slot && skill.step == 1 && skill.link == 1)
             return i;
     }
     return kNoSkill;
 }
 
-std::string_view slotName(const SkillBookComponent& book, int32_t index)
+SkillEntryKey entryOf(const SkillBookComponent& book, int32_t index)
 {
     const auto& skill = book.skills[static_cast<size_t>(index)];
-    return book.slots[static_cast<size_t>(skill.slot)];
+    return book.entries[static_cast<size_t>(skill.slot)];
 }
 
-int32_t ensureSlot(SkillBookComponent& book, std::string_view name, int32_t configId)
+int32_t ensureSlot(SkillBookComponent& book, SkillEntryKey name, int32_t configId)
 {
     int32_t found = findSlotIndex(book, name);
     if (found != kNoSkill)
         return found;
-    const int32_t slotIndex = static_cast<int32_t>(book.slots.size());
-    book.slots.emplace_back(name);
+    const int32_t slotIndex = static_cast<int32_t>(book.entries.size());
+    book.entries.emplace_back(name);
     SkillRuntime rt;
     rt.slot         = slotIndex;
     rt.configId     = configId;
@@ -166,7 +166,7 @@ TEST_CASE("skill crazy rejects repeated activation and keeps the attack entry")
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
     auto& cast        = world.ecs().get<SkillCastComponent>(hero);
-    const int32_t a   = findSlotIndex(book, "A");
+    const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
     cast.crazy = true;
     CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Crazy, KeyEdge::Pressed));
@@ -207,7 +207,7 @@ TEST_CASE("skill beginCast uses pvpCd and syncs other-mode cooldown")
     World world       = makeWorld(true);
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t a   = findSlotIndex(book, "A");
+    const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
     auto extra          = book.skills[static_cast<size_t>(a)];
     extra.mode        = 2;
@@ -226,16 +226,16 @@ TEST_CASE("skill beginCast uses pvpCd and syncs other-mode cooldown")
     CHECK(book.skills[static_cast<size_t>(other)].coldMaxTime == book.skills[static_cast<size_t>(a)].coldMaxTime);
 }
 
-TEST_CASE("skill availability gates hit L silence disable and crazy")
+TEST_CASE("skill availability gates hit hotbar9 silence disable and crazy")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t a   = findSlotIndex(book, "A");
+    const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
     const int32_t sampleId = book.skills[static_cast<size_t>(a)].configId;
-    const int32_t l        = ensureSlot(book, "L", sampleId);
-    const int32_t e        = ensureSlot(book, "E", sampleId);
+    const int32_t l        = ensureSlot(book, SkillEntryKey{SkillEntryKind::Hotbar, 9}, sampleId);
+    const int32_t e        = ensureSlot(book, basicActionKey(conf::EnumBasicAction::Crazy), sampleId);
     auto& state            = world.ecs().get<RoleStateComponent>(hero);
     auto& flags            = world.ecs().get<StatusFlagsComponent>(hero);
     auto& cast             = world.ecs().get<SkillCastComponent>(hero);
@@ -267,14 +267,14 @@ TEST_CASE("skill availability gates hit L silence disable and crazy")
 
 }
 
-TEST_CASE("skill L break leaves Hit into Attack")
+TEST_CASE("skill hotbar9 break leaves Hit into Attack")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t a   = findSlotIndex(book, "A");
+    const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
-    const int32_t l   = ensureSlot(book, "L", book.skills[static_cast<size_t>(a)].configId);
+    const int32_t l   = ensureSlot(book, SkillEntryKey{SkillEntryKind::Hotbar, 9}, book.skills[static_cast<size_t>(a)].configId);
     (void)l;
     auto& state                 = world.ecs().get<RoleStateComponent>(hero);
     auto& hit                   = world.ecs().get<HitStateComponent>(hero);
@@ -285,17 +285,17 @@ TEST_CASE("skill L break leaves Hit into Attack")
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Attack);
     const auto& cast = world.ecs().get<SkillCastComponent>(hero);
     REQUIRE(cast.skill != kNoSkill);
-    CHECK(slotName(world.ecs().get<SkillBookComponent>(hero), cast.skill) == "L");
+    CHECK(entryOf(world.ecs().get<SkillBookComponent>(hero), cast.skill) == SkillEntryKey{SkillEntryKind::Hotbar, 9});
 }
 
-TEST_CASE("skill F dodge evades without invincible gate")
+TEST_CASE("skill basic dodge evades without invincible gate")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t a   = findSlotIndex(book, "A");
+    const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
-    const int32_t f   = ensureSlot(book, "F", book.skills[static_cast<size_t>(a)].configId);
+    const int32_t f   = ensureSlot(book, basicActionKey(conf::EnumBasicAction::Dodge), book.skills[static_cast<size_t>(a)].configId);
     world.ecs().get<SkillCastComponent>(hero).skill = f;
     CHECK(skill::rules::isDodging(world, hero));
 
@@ -354,7 +354,7 @@ TEST_CASE("skill direction selects relative action sequence column")
     defs.add(makeTestSkill(skillId, clipIds));
 
     auto& book = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t index = findSlotIndex(book, "A");
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(index != kNoSkill);
     book.skills[static_cast<size_t>(index)].configId = skillId;
     auto& intent = world.ecs().get<IntentComponent>(hero);
@@ -389,7 +389,7 @@ TEST_CASE("skill AI keeps the default action sequence column")
     defs.add(makeTestSkill(skillId, clipIds));
 
     auto& book = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t index = findSlotIndex(book, "A");
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(index != kNoSkill);
     book.skills[static_cast<size_t>(index)].configId = skillId;
     auto& intent = world.ecs().get<IntentComponent>(hero);
@@ -414,7 +414,7 @@ TEST_CASE("skill availability and deduction use the scaled MP cost")
     defs.add(std::move(def));
 
     auto& book = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t index = findSlotIndex(book, "A");
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(index != kNoSkill);
     book.skills[static_cast<size_t>(index)].configId = skillId;
     SkillMod scale;
@@ -446,10 +446,10 @@ TEST_CASE("skill cooldown and MP modifiers honor their skill scope")
     defs.add(std::move(def));
 
     auto& book = world.ecs().get<SkillBookComponent>(hero);
-    const int32_t index = findSlotIndex(book, "A");
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(index != kNoSkill);
     book.skills[static_cast<size_t>(index)].configId = skillId;
-    const int32_t otherSlot = ensureSlot(book, "B", skillId);
+    const int32_t otherSlot = ensureSlot(book, SkillEntryKey{SkillEntryKind::Hotbar, 1}, skillId);
     REQUIRE(otherSlot != kNoSkill);
     const int32_t excludedSlot = book.skills[static_cast<size_t>(otherSlot)].slot;
     SkillMod scale;

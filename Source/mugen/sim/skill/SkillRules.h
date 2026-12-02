@@ -4,22 +4,18 @@
 #include "mugen/sim/input/InputTypes.h"
 #include "mugen/sim/intent/IntentComponents.h"
 #include "mugen/conf/tables/SkillTables.h"
-#include <string>
 #include <optional>
-#include <string_view>
 #include <vector>
 
 namespace mugen::sim
 {
 namespace skill::rules
 {
-// 按键 → 技能池槽位名（过渡映射）；不对应槽位的键（Skill、Awaken）返回空。
-std::string keySlot(InputKey key);
 // 装配换算出的一个技能簿槽位来源。
 struct LoadoutSlotEntry
 {
-    // 装配来源对应的技能簿槽位名。
-    std::string slot;
+    // 装配来源对应的技能簿条目键。
+    SkillEntryKey key;
     // 来源条目（skill_leaf id）。
     int32_t leafId = 0;
     // 链首技能 id。
@@ -78,7 +74,7 @@ struct PreparedCast
     InputKey key = InputKey::None;
 };
 // 纯解析槽位的下一连段；不检查资源、不触发事件。
-int32_t resolveCastSkill(const World& world, Entity entity, std::string_view slot);
+int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot);
 // 纯查询可施放性，不修改世界、不触发 Buff 或事件。
 CastAvailability queryCastAvailability(const World& world, Entity entity, int32_t skillIndex, CastSource source);
 // 对有效槽位触发准备 Buff，再查询施放条件；失败不产生提交令牌。
@@ -86,9 +82,9 @@ std::optional<PreparedCast> prepareCast(World& world, Entity entity, int32_t ski
                                        InputKey key = InputKey::None);
 // 提交准备成功的请求：空闲则开始施放，否则写入下一招或切招。
 bool commitCast(World& world, Entity entity, const PreparedCast& prepared);
-// 当前施法槽位名是否为指定槽。
-bool isCastingSlot(World& world, Entity entity, std::string_view slot);
-// 目标是否正在放闪避（F 槽）。
+// 当前施法条目键是否为指定槽。
+bool isCastingEntry(World& world, Entity entity, SkillEntryKey slot);
+// 目标是否正在施放闪避动作。
 bool isDodging(World& world, Entity entity);
 // sorder 优先级：任一方为 −1，或 next ≥ current。
 bool isPriority(World& world, Entity entity, int32_t next, int32_t current);

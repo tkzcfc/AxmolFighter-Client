@@ -271,7 +271,7 @@ TEST_CASE("PlayerInputState: attack while running resolves to the sprint slot")
     const auto& cast = world.ecs().get<SkillCastComponent>(h);
     const auto& book = world.ecs().get<SkillBookComponent>(h);
     REQUIRE(cast.skill != kNoSkill);
-    CHECK(book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == "Y");
+    CHECK(book.entries[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == basicActionKey(conf::EnumBasicAction::Sprint));
 }
 
 TEST_CASE("PlayerInputState: PVP rejects pvpForbidden leaves, allows others")
@@ -279,7 +279,7 @@ TEST_CASE("PlayerInputState: PVP rejects pvpForbidden leaves, allows others")
     World world = makeWorld(true);
     const auto h = hero(world);
     const auto& book = world.ecs().get<SkillBookComponent>(h);
-    const int32_t leafId = book.skills[static_cast<size_t>(book.find(book.slots[static_cast<size_t>(book.hotbar[5])], 1))].leafId;
+    const int32_t leafId = book.skills[static_cast<size_t>(book.find(book.entries[static_cast<size_t>(book.hotbar[5])], 1))].leafId;
     REQUIRE(conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).pvpForbidden);
     world.tick(inputtest::frameWith(1, inputtest::tapInput(0, InputKey::Hotbar6)));
     CHECK(world.ecs().get<SkillCastComponent>(h).skill == kNoSkill);
@@ -317,9 +317,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 9")
+TEST_CASE("Replay version is 10")
 {
-    CHECK(kReplayVersion == 9);
+    CHECK(kReplayVersion == 10);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")

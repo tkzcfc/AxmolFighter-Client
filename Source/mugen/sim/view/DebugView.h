@@ -1,4 +1,5 @@
 #pragma once
+#include "mugen/sim/skill/SkillEntryKey.h"
 
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
@@ -79,6 +80,6 @@ void moveRanges(const World& world, std::vector<MapMoveRangeView>& out);
 // 收集角色调试快照，跳过待回收与休眠实体。
 void collectRoleDebug(const World& world, std::vector<RoleDebugView>& out);
 // 调试面板 Cast：对空闲或可移动角色按槽位开始施法。
-bool debugCastSlot(World& world, Entity player, std::string_view poolSlot);
+bool debugCastEntry(World& world, Entity player, SkillEntryKey entry);
 }  // namespace view
 }  // namespace mugen::sim

@@ -175,22 +175,22 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     const auto basic = basicActionRows(world, player);
     REQUIRE(basic.size() == 4);
     CHECK(basic.front().action == conf::EnumBasicAction::Attack);
-    CHECK(basic.front().poolSlot == "A");
+    CHECK(basic.front().entry == basicActionKey(conf::EnumBasicAction::Attack));
     CHECK(basic.front().skillId > 0);
     const auto hotbar = hotbarRows(world, player);
     REQUIRE(hotbar.size() == 12);
     CHECK(hotbar.front().page == 1);
-    CHECK(hotbar.front().poolSlot == "B");
+    CHECK(hotbar.front().entry == SkillEntryKey{SkillEntryKind::Hotbar, 1});
     CHECK(hotbar.front().skillId > 0);
     CHECK(hotbar[7].leafId == 0);
-    CHECK(hotbar[7].poolSlot.empty());
+    CHECK(!hotbar[7].entry.has_value());
 
     const auto hud = readPlayerHud(world, player);
     CHECK(hud.valid);
     CHECK(hud.roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(hud.maxHp > Fixed{});
 
-    const auto cd = readSlotCooldown(world, player, "A");
+    const auto cd = readSlotCooldown(world, player, basicActionKey(conf::EnumBasicAction::Attack));
     CHECK_FALSE(cd.cooling);
 
     std::vector<ActiveBuffView> buffs;

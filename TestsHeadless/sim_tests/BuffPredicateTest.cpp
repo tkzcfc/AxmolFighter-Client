@@ -261,7 +261,7 @@ TEST_CASE("buff predicate Skill")
 {
     Harness h;
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    book.slots = {"A", "F", "Y"};
+    book.entries = {basicActionKey(conf::EnumBasicAction::Attack), basicActionKey(conf::EnumBasicAction::Dodge), basicActionKey(conf::EnumBasicAction::Sprint)};
     SkillRuntime a;
     a.slot      = 0;
     a.configId  = 920000;

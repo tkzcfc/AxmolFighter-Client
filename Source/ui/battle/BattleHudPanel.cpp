@@ -60,7 +60,7 @@ void BattleHudPanel::onDestroy()
 {
     m_joystick.release();
     for (const auto& binding : m_fixedButtons)
-        if (!binding.m_poolSlot.empty())
+        if (binding.m_entry.has_value())
             m_battle.setKey(binding.m_key, false);
     for (const InputKey key : m_pager.releaseAllHeld())
         m_battle.setKey(key, false);
@@ -91,10 +91,10 @@ void BattleHudPanel::bindSkillButtons()
                                                          {"dodge", Action::Dodge, InputKey::Dodge, ""},
                                                          {"crazy", Action::Crazy, InputKey::Crazy, "爆气"}}};
 
-    auto resolveBasic = [&](Action action) -> std::pair<std::string, int32_t> {
+    auto resolveBasic = [&](Action action) -> std::pair<std::optional<mugen::sim::SkillEntryKey>, int32_t> {
         for (const auto& row : basicRows)
             if (row.action == action)
-                return {row.poolSlot, row.skillId};
+                return {row.entry, row.skillId};
         return {};
     };
 
@@ -110,10 +110,10 @@ void BattleHudPanel::bindSkillButtons()
         binding.m_cdText = binding.m_button->getChild("cd")->as<GTextField>();
         binding.m_cdMask->setVisible(false);
         binding.m_cdText->setText("");
-        const auto [poolSlot, skillId] = resolveBasic(spec.action);
-        if (!poolSlot.empty())
+        const auto [entry, skillId] = resolveBasic(spec.action);
+        if (entry.has_value())
         {
-            binding.m_poolSlot = poolSlot;
+            binding.m_entry = entry;
             binding.m_key      = spec.key;
             binding.m_button->setAlpha(1.0f);
             const auto* skill  = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
@@ -138,7 +138,7 @@ void BattleHudPanel::bindSkillButtons()
         m_fixedButtons.push_back(binding);
     }
     for (auto& binding : m_fixedButtons)
-        if (!binding.m_poolSlot.empty())
+        if (binding.m_entry.has_value())
             bindFixedButton(binding);
 
     m_pager.reset(hotbarRows);
@@ -204,7 +204,7 @@ void BattleHudPanel::bindArcButton(size_t arcIndex)
     button->addEventListener(UIEventType::TouchBegin, [this, arcIndex](EventContext* context) {
         context->captureTouch();
         const auto& binding = m_arcButtons[arcIndex];
-        if (binding.m_poolSlot.empty() || binding.m_key == InputKey::None)
+        if (!binding.m_entry.has_value() || binding.m_key == InputKey::None)
             return;
         m_pager.setHeld(binding.m_key, true);
         m_battle.setKey(binding.m_key, true);
@@ -226,7 +226,7 @@ void BattleHudPanel::applyCurrentHotbarPage()
         binding.m_cdText->setText("");
         if (i >= entries.size())
         {
-            binding.m_poolSlot.clear();
+            binding.m_entry.reset();
             binding.m_key = InputKey::None;
             binding.m_button->setVisible(false);
             binding.m_button->setTouchable(false);
@@ -234,9 +234,9 @@ void BattleHudPanel::applyCurrentHotbarPage()
         }
         binding.m_button->setVisible(true);
         const auto& entry = entries[i];
-        if (!entry.row.poolSlot.empty())
+        if (entry.row.entry.has_value())
         {
-            binding.m_poolSlot = entry.row.poolSlot;
+            binding.m_entry = entry.row.entry;
             binding.m_key      = entry.key;
             binding.m_button->setGrayed(false);
             binding.m_button->setAlpha(1.0f);
@@ -248,7 +248,7 @@ void BattleHudPanel::applyCurrentHotbarPage()
         }
         else
         {
-            binding.m_poolSlot.clear();
+            binding.m_entry.reset();
             binding.m_key = InputKey::None;
             binding.m_button->setGrayed(true);
             binding.m_button->setAlpha(0.45f);
@@ -331,9 +331,9 @@ void BattleHudPanel::updateSkills(mugen::Entity player)
 
 void BattleHudPanel::updateSkillSlot(const SkillButtonBinding& binding, mugen::Entity player)
 {
-    if (binding.m_poolSlot.empty())
+    if (!binding.m_entry.has_value())
         return;
-    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, binding.m_poolSlot);
+    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, *binding.m_entry);
     binding.m_cdMask->setVisible(cooldown.cooling);
     if (!cooldown.cooling)
     {

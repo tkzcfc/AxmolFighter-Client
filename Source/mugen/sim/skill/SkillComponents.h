@@ -3,7 +3,7 @@
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/sim/input/InputTypes.h"
-#include <string>
+#include "mugen/sim/skill/SkillEntryKey.h"
 #include <vector>
 
 namespace mugen::sim
@@ -25,7 +25,7 @@ struct SkillRuntime
     int32_t stepCount = 1;
     // 同槽多链的链序号（1 起）。
     int32_t link = 1;
-    // 同链多模式的模式号（1 起；`B_2` 为 2）。
+    // 同链多模式的模式号（1 起）。
     int32_t mode = 1;
     // 剩余冷却时间。
     Fixed cd;
@@ -67,7 +67,7 @@ struct SkillMod
     uint32_t source = 0;
     MG_REFLECT(SkillMod, field, scope, slot, value, source)
 };
-// 一条指令候选：命中后按 slot 的槽位名施放。
+// 一条指令候选：命中后按 slot 的条目键施放。
 struct CommandCandidate
 {
     // 来源叶子 id，同时是 battle::CommandDef 的键。
@@ -79,8 +79,8 @@ struct CommandCandidate
 // 角色持有的全部技能运行数据及预排指令候选。
 struct SkillBookComponent
 {
-    // 技能簿槽位名；装配、指令与怪物技能共用此索引表。
-    std::vector<std::string> slots;
+    // 技能簿条目键；装配、指令与怪物技能共用此索引表。
+    std::vector<SkillEntryKey> entries;
     // 全部技能运行数据（按槽位 + 链内顺序）。
     std::vector<SkillRuntime> skills;
     // 技能级修正。
@@ -91,9 +91,9 @@ struct SkillBookComponent
     std::vector<CommandCandidate> commands;
     // 指令历史下界：序号小于它的输入历史已被某次指令命中消耗，不再参与匹配。
     uint64_t commandHistoryFloor = 0;
-    // 查找指定槽位名、步骤、链与模式的技能下标；不存在返回 kNoSkill。
-    int32_t find(std::string_view slot, int32_t step, int32_t link = 1, int32_t mode = 1) const;
-    MG_REFLECT(SkillBookComponent, slots, skills, mods, hotbar, commands, commandHistoryFloor)
+    // 查找指定条目键、步骤、链与模式的技能下标；不存在返回 kNoSkill。
+    int32_t find(SkillEntryKey slot, int32_t step, int32_t link = 1, int32_t mode = 1) const;
+    MG_REFLECT(SkillBookComponent, entries, skills, mods, hotbar, commands, commandHistoryFloor)
 };
 // 当前施法状态（当前技能、缓存下一招、打断窗口）。
 struct SkillCastComponent

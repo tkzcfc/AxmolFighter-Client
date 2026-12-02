@@ -199,54 +199,61 @@ void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, c
     }
 }
 
-// 配置槽位编号 → 技能池槽名（与技能簿装配一致）。
-const char* cdSlotName(int32_t slot)
+// 保留现有冷却编码的解释；编码修复与本次条目身份迁移分开。
+std::optional<SkillEntryKey> cdSlotEntry(int32_t slot)
 {
     switch (static_cast<EnumSkillSlot>(slot))
     {
     case EnumSkillSlot::Attack:
-        return "A";
+        return basicActionKey(conf::EnumBasicAction::Attack);
     case EnumSkillSlot::Sprint:
-        return "Y";
+        return basicActionKey(conf::EnumBasicAction::Sprint);
     case EnumSkillSlot::Dodge:
-        return "F";
+        return basicActionKey(conf::EnumBasicAction::Dodge);
     case EnumSkillSlot::Crazy:
-        return "E";
+        return basicActionKey(conf::EnumBasicAction::Crazy);
     case EnumSkillSlot::A:
-        return "B";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(1));
     case EnumSkillSlot::B:
-        return "C";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(2));
     case EnumSkillSlot::C:
-        return "D";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(3));
     case EnumSkillSlot::EA:
-        return "G";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(4));
     case EnumSkillSlot::EB:
-        return "H";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(5));
     case EnumSkillSlot::SUA:
-        return "I";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(6));
     case EnumSkillSlot::SUB:
-        return "J";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(7));
     case EnumSkillSlot::SUC:
-        return "K";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(8));
     case EnumSkillSlot::Break:
-        return "L";
+        return hotbarEntryKey(static_cast<conf::HotbarSlotId>(9));
     case EnumSkillSlot::Anger:
-        return "P";
-    default:
-        return "";
+        return std::nullopt;
+    case EnumSkillSlot::None:
+    case EnumSkillSlot::SA:
+    case EnumSkillSlot::SB:
+    case EnumSkillSlot::SC:
+    case EnumSkillSlot::SAP:
+    case EnumSkillSlot::SBP:
+    case EnumSkillSlot::SCP:
+        return std::nullopt;
     }
+    return std::nullopt;
 }
 
-// 技能是否落在该配置槽上：直接比 slot，或按槽名映射。
+// 技能是否落在该配置槽上：直接比运行下标，或按现有冷却编码映射。
 bool cdSkillInSlot(const SkillBookComponent& book, const SkillRuntime& skill, int32_t slot)
 {
     if (skill.slot == slot)
         return true;
-    const auto name = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.slots.size()
-                          ? book.slots[static_cast<size_t>(skill.slot)]
-                          : std::string{};
-    const char* mapped = cdSlotName(slot);
-    return mapped[0] != '\0' && name == mapped;
+    const auto key = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.entries.size()
+                          ? book.entries[static_cast<size_t>(skill.slot)]
+                          : SkillEntryKey{};
+    const auto mapped = cdSlotEntry(slot);
+    return mapped && key == *mapped;
 }
 
 // 按槽改 CD：先按随机/顺序取 n 个槽，再用对应阈值/基准/增量。

@@ -624,7 +624,7 @@ void runRoleFsm(World& world)
             if (role::isHitState(state.state))
             {
                 // 挣脱：可挣脱状态下开始了 L 槽施法 → Attack（清位移与硬直）。
-                if (role::isCanBreak(state.state) && skill::rules::isCastingSlot(world, entity, "L"))
+                if (role::isCanBreak(state.state) && skill::rules::isCastingEntry(world, entity, hotbarEntryKey(static_cast<conf::HotbarSlotId>(9))))
                 {
                     displacement::rules::reset(world, entity);
                     hit.stiffTime       = {};

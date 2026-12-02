@@ -93,13 +93,13 @@ TEST_CASE("skill dealButton caches a different-slot next skill during sprint")
     const auto& book = world.ecs().get<SkillBookComponent>(hero);
     const auto& cast = world.ecs().get<SkillCastComponent>(hero);
     REQUIRE(cast.skill != kNoSkill);
-    CHECK(book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == "Y");
+    CHECK(book.entries[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == basicActionKey(conf::EnumBasicAction::Sprint));
 
     world.tick(cmdInput(33, InputKey::Attack, 1));
     const auto& after = world.ecs().get<SkillCastComponent>(hero);
     CHECK(after.nextSkill != kNoSkill);
     const auto& next = book.skills[static_cast<size_t>(after.nextSkill)];
-    CHECK(book.slots[static_cast<size_t>(next.slot)] == "A");
+    CHECK(book.entries[static_cast<size_t>(next.slot)] == basicActionKey(conf::EnumBasicAction::Attack));
 }
 
 TEST_CASE("skill slot resolution advances to the next link when charges run out")
@@ -107,11 +107,11 @@ TEST_CASE("skill slot resolution advances to the next link when charges run out"
     World world      = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
-    REQUIRE_FALSE(book.slots.empty());
+    REQUIRE_FALSE(book.entries.empty());
     REQUIRE_FALSE(book.skills.empty());
 
     const int32_t slotIndex = book.skills.front().slot;
-    const std::string slot  = book.slots[static_cast<size_t>(slotIndex)];
+    const SkillEntryKey slot = book.entries[static_cast<size_t>(slotIndex)];
     SkillRuntime extra      = book.skills.front();
     extra.link            = 2;
     extra.step            = 1;
@@ -153,10 +153,10 @@ TEST_CASE("skill sprint cancel reaches A combo head")
             continue;
         const auto& book = world.ecs().get<SkillBookComponent>(hero);
         const auto& skill = book.skills[static_cast<size_t>(cast.skill)];
-        const auto& slot  = book.slots[static_cast<size_t>(skill.slot)];
-        if (slot == "Y")
+        const auto& slot  = book.entries[static_cast<size_t>(skill.slot)];
+        if (slot == basicActionKey(conf::EnumBasicAction::Sprint))
             sawY = skill.configId;
-        if (slot == "A" && skill.configId == 920000)
+        if (slot == basicActionKey(conf::EnumBasicAction::Attack) && skill.configId == 920000)
             sawAHead = true;
     }
     CHECK(sawY == 920090);
