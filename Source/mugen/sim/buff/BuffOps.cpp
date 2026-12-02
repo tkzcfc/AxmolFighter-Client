@@ -169,6 +169,48 @@ int32_t pickWeighted(World& world, const std::vector<Fixed>& weights)
     return static_cast<int32_t>(weights.size() - 1);
 }
 
+// 清空一个冷却周期，同时补满可累积的施放次数。
+void resetCooldown(SkillRuntime& skill)
+{
+    skill.cd = {};
+    skill.timing = false;
+    skill.releaseCount = skill.releaseMax;
+}
+
+// 按总充能时间的向上取整秒数筛槽；同槽任一步符合即整体重置。
+void resetBaseSkillCooldowns(World& world, Entity entity, const BuffOp& op)
+{
+    if (!world.ecs().has<SkillBookComponent>(entity) || op.resetCount <= 0)
+        return;
+    auto& book = world.ecs().get<SkillBookComponent>(entity);
+    std::vector<int32_t> slots;
+    for (const auto& skill : book.skills)
+    {
+        if (!skill::rules::isBaseSkill(skill))
+            continue;
+        const int32_t extraCharges = std::max(0, skill.releaseMax - skill.releaseCount - 1);
+        const Fixed seconds = ((skill.cd + Fixed::fromInt(extraCharges) * skill.coldMaxTime) /
+                               Fixed::fromInt(1000)).ceil();
+        const bool over = op.resetThresholdSeconds > Fixed{} && seconds > op.resetThresholdSeconds;
+        const bool under = op.resetThresholdSeconds < Fixed{} && seconds < -op.resetThresholdSeconds;
+        if (seconds != Fixed{} && (over || under) &&
+            std::find(slots.begin(), slots.end(), skill.slot) == slots.end())
+            slots.push_back(skill.slot);
+    }
+    const int32_t count = std::min(op.resetCount, static_cast<int32_t>(slots.size()));
+    for (int32_t i = 0; i < count; ++i)
+    {
+        if (op.random)
+        {
+            const int32_t pick = rng::drawN(world, rng::DrawKind::Choice, i, static_cast<int32_t>(slots.size()) - 1);
+            std::swap(slots[static_cast<size_t>(i)], slots[static_cast<size_t>(pick)]);
+        }
+        for (auto& skill : book.skills)
+            if (skill.slot == slots[static_cast<size_t>(i)])
+                resetCooldown(skill);
+    }
+}
+
 // 冷却目标技能。
 void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, const auto& fn)
 {
@@ -388,9 +430,15 @@ void execOp(Exec& exec, const BuffOp& op)
             auto& book = world.ecs().get<SkillBookComponent>(self);
             if (op.scope == SkillScope::Slots)
             {
-                for (const auto target : op.targets)
-                    book.mods.push_back(
-                        {op.field, op.scope, target, value, serial});
+                if (op.random && !op.targets.empty())
+                {
+                    const int32_t index = rng::drawN(world, rng::DrawKind::Choice, 0,
+                                                    static_cast<int32_t>(op.targets.size()) - 1);
+                    book.mods.push_back({op.field, op.scope, op.targets[static_cast<size_t>(index)], value, serial});
+                }
+                else
+                    for (const auto target : op.targets)
+                        book.mods.push_back({op.field, op.scope, target, value, serial});
             }
             else
                 book.mods.push_back(
@@ -589,6 +637,11 @@ void execOp(Exec& exec, const BuffOp& op)
     }
     case BuffOpKind::Cooldown:
     {
+        if (op.cdMode == CdMode::Reset && op.cdTarget == CdTarget::BaseSkills)
+        {
+            resetBaseSkillCooldowns(world, self, op);
+            break;
+        }
         if (op.cdMode == CdMode::PerSlot)
         {
             applyPerSlotCd(world, self, op);
@@ -598,8 +651,7 @@ void execOp(Exec& exec, const BuffOp& op)
             switch (op.cdMode)
             {
             case CdMode::Reset:
-                skill.cd     = {};
-                skill.timing = false;
+                resetCooldown(skill);
                 break;
             case CdMode::SetRatio:
                 skill.cd = skill.coldMaxTime * value;
@@ -668,8 +720,13 @@ void execOp(Exec& exec, const BuffOp& op)
     {
         if (inst->choice < 0)
         {
-            int32_t count = static_cast<int32_t>(op.ids2.size());
-            inst->choice = count > 0 ? pickWeighted(world, op.table) % count : 0;
+            const int32_t count = static_cast<int32_t>(op.ids2.size());
+            if (count == 0)
+                inst->choice = 0;
+            else if (op.pick == PickMode::RandomOne)
+                inst->choice = rng::drawN(world, rng::DrawKind::Choice, 0, count - 1);
+            else
+                inst->choice = pickWeighted(world, op.table) % count;
         }
         const auto* def = buffDef(inst->id);
         if (!def || inst->choice < 0 || static_cast<size_t>(inst->choice) >= op.ids2.size())

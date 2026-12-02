@@ -504,7 +504,7 @@ BuffDef
 |---|---|---|
 | `Stat` | stat、value(ValueExpr)、live | 向 `StatsComponent.mods` 登记 `{stat, value, source}`；live 时每次 T 重算并替换 |
 | `Flag` | flag | `StatusFlagsComponent` 引用计数 +1。Stun、Frozen 同时在激活瞬间执行 `Interrupt` |
-| `SkillMod` | field(CdScale/MpCostScale/EpPlus/DisableSlot/DisableArtifact)、scope(All/Bound/Demand/Slots/Global)、targets（`SkillEntryKey[]`）、value | 登记技能级修正；Slots 作用域按类型化目标匹配 |
+| `SkillMod` | field(CdScale/MpCostScale/EpPlus/DisableSlot/DisableArtifact)、scope(All/Bound/Demand/Slots/Global)、targets（`SkillEntryKey[]`）、value、random | 登记技能级修正；Slots 作用域按类型化目标匹配，random 时用仿真 RNG 只选一个目标，结果按实例保存在 mods 中 |
 | `Immune` | selector(Rules[]/BuffTypes[]/All) | 登记准入免疫 |
 | `HpLock` | value | 登记锁血下限（多个锁相加） |
 | `Shield` | amount、layers | 设置护盾值与层数；撤销时清零 |
@@ -520,7 +520,7 @@ BuffDef
 | `Resource` | res(Hp/Mp/Ep/Anger)、amount、floor | 资源增减；治疗受 `NoHeal`、`HealingScale` 影响；扣血可选无视护盾 |
 | `Apply` | ids[]、to(Self/Applicator/EventTarget/Area{sel, rx, rz})、n(ValueExpr)、pick(All/Weighted[]) | 准入 Buff。未显式给 `to` 时按子 Buff 自己的 target 字段分派（旧实现语义） |
 | `Remove` | by(Id/Rule/Type)、keys[]、stacks(All/N[]) | 移除，结果计数写入寄存器 r0（X1） |
-| `Cooldown` | target(Slots/All/Bound/Demand/ArtifactSlots)、targets（`SkillEntryKey[]`）、mode(Reset{count, threshold, random}/SetRatio{base}/Add{sec}/Reduce{sec}) | 冷却操作；技能目标在转换期解码 |
+| `Cooldown` | target(Slots/All/Bound/Demand/ArtifactSlots/BaseSkills)、targets（`SkillEntryKey[]`）、mode(Reset{resetCount, resetThresholdSeconds, random}/SetRatio{base}/Add{sec}/Reduce{sec}) | 冷却操作；技能目标在转换期解码。BaseSkills Reset 按槽筛选总充能时间的向上取整秒数，随机无放回选取指定数量，同槽全部变体清 CD 并补满次数 |
 | `Extend` | rule、extraTimes | 该规则首个实例的次数上限 += n |
 | `Ability` | id | 授予/触发特殊能力（`AbilityListComponent`） |
 | `SpawnEffect` | effectId、mode | 生成特效（特殊能力用），标记 capabilityTrigger |
@@ -778,7 +778,7 @@ BuffDef
 | 7004 | BuffSpecialAbilityApplicator | 127 | ✓ | ● E: `Ability(bindSpecialAbilityId)` | |
 | 8000 | BuffDodge | 54 | ✓ | ● `[EB/XN] Stat(AddDodge, p1)` | |
 | 8001 | BuffHit | 58 | ✓ | ● `[EB/XN] Stat(AddHit, p1)` | |
-| 9000 | BuffResetSkillCD | 8 | ✗ | ● E,T,B: `Cooldown(来源叶子 baseSkill, Reset{count=p1, threshold=p2, random})` | 连段/曝气变体保留来源叶子；阈值正数表示剩余 > 阈值，负数表示剩余 < 绝对值 |
+| 9000 | BuffResetSkillCD | 8 | ✗ | ● E,T,B: `Cooldown(来源叶子 baseSkill, Reset{resetCount=p1, resetThresholdSeconds=p2, random})` | 已实现数量上限、仿真 RNG 无放回抽槽、同槽全部变体与次数恢复；按总充能秒数向上取整，正阈值严格大于，负阈值严格小于绝对值，零阈值或零冷却不选 |
 | 9001 | BuffResetArtifactCD | 3 | ✗ | ◐ E,T,B: `Cooldown(ArtifactSlots{1,2}, Reset{count=p1, threshold=p2, random})` | X5 |
 | 9002 | BuffModifyCDSkillNew | 9 | ✗ | ● E,B: `Cooldown(slots=pv2[3], pick=pv2[1]（1 随机/2 顺序）, n=pv2[2], 每槽{threshold=pv2[4][i], base=pv2[5][i]（1 配置/2 剩余）, amount=pv2[6][i]（绝对值≤1 为比例，否则秒）})` | |
 | 10003 | BuffCDArtifact | 28 | ✗ | ◐ `[EB/XN] Stat(ArtifactCdRate, p1)`；PVP 中宠物/时装来源即时重算神器 CD | X5 |
@@ -788,7 +788,7 @@ BuffDef
 | 20002 | BuffDisableArt | 4 | ✗ | ◐ `[E/X] SkillMod(DisableArtifact, Slots p[])` | X5 |
 | 20003 | BuffDisableSlots | 3 | ✗ | ● `[E/X] SkillMod(DisableSlot, Slots targets[])` | 操作码经 skill_slot_code 降为 SkillEntryKey（§5.6.1） |
 | 21001 | BuffChangeRoleAcitonScaleTime | 1 | ✗ | ● `[EB/XN] Stat(ActionScale, p1)` | 由动作片段进入/退出触发 |
-| 21002 | BuffSealSkill | 7 | ✗ | ◐ `[E/X] Choice(均匀三选一){DisableArtifact(随机 1..2) / DisableSlot(随机取 p[] 之一) / DisableSlot{8,9}}` | X3；选择结果存在实例上，撤销对称 |
+| 21002 | BuffSealSkill | 7 | ✗ | ◐ `[E/X] Choice(均匀三选一){DisableArtifact(随机 1..2) / DisableSlot(随机取 p[] 之一) / DisableSlot{8,9}}` | X3 技能分支已实现：用仿真 RNG 选分支与单个目标，分支存在实例、目标存在按实例撤销的 mods 中；神器分支仍为空操作（X5） |
 | 21003 | BuffSummonDummy | 3 | ✗ | ◐ `[E/X] Stat(AvoidHurt,p1) HpLock(上限×p2) Ability(bindSpecialAbilityId)` + `SummonLink` | 被链接的召唤物死亡时提前撤销并广播；X4 |
 | 21004 | BuffDummyDeathRattle | 2 | ✗ | ◐ `[E/X] OnSummonDeath(ability=p1) → Apply(p2)` | X4 |
 | −1 | （非法 ruleId） | 2 | — | ✖ 转换器报错（buff id 22120、22130） | 修表或删行 |

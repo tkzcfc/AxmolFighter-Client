@@ -593,7 +593,7 @@ struct BuffOp
     bool reapply = false;
     // 只在门闩合上的那一次执行。
     bool onLatch = false;
-    // 随机挑选一个槽或候选。
+    // 随机挑选槽或候选；重置冷却时无放回抽取 resetCount 个。
     bool random = false;
     // 扣血忽视护盾。
     bool ignoreShield = false;
@@ -617,6 +617,10 @@ struct BuffOp
     CdTarget cdTarget = CdTarget::None;
     // 冷却模式。
     CdMode cdMode = CdMode::None;
+    // Reset 选取的槽位数，超过符合条件的槽位数时取全部。
+    int32_t resetCount = 0;
+    // Reset 总冷却秒数阈值：正数严格大于，负数严格小于绝对值，零不选。
+    Fixed resetThresholdSeconds;
     // 监视方式。
     WatchMode watch = WatchMode::None;
     // 状态计时种类。
@@ -637,7 +641,7 @@ struct BuffOp
     int32_t i2 = 0;
     // Choice 分支在 choicePool 中的起点；−1 表示没有。
     int32_t choiceBegin = -1;
-    // 定点参数（区域 rx、冷却阈值）。
+    // 定点参数（区域 rx）。
     Fixed f0;
     // 定点参数（区域 rz）。
     Fixed f1;
@@ -676,6 +680,8 @@ struct BuffOp
                stacks,
                cdTarget,
                cdMode,
+               resetCount,
+               resetThresholdSeconds,
                watch,
                state,
                visual,
