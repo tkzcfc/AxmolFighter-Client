@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/SkillLeafId.h"
 #include "mugen/conf/tables/ProfessionTables.h"
 
 namespace mugen::conf
@@ -65,7 +66,7 @@ struct SkillTreeConfig
     int32_t descId = 0;
     int32_t id     = 0;
     // 本树可学的全部条目（主动、被动、搓招混排），学习顺序即列表顺序；条目性质由 skill_leaf 字段决定。
-    std::vector<int32_t> leafIds;
+    std::vector<SkillLeafId> leafIds;
     // 名称文本、职业背景与树所属职业。
     int32_t nameId = 0;
     std::string professionBackground;
@@ -102,7 +103,7 @@ struct SkillLeafConfig
     int32_t descId   = 0;
     int32_t hurtType = 0;
     std::string icon;
-    int32_t id     = 0;
+    SkillLeafId id = SkillLeafId::None;
     int32_t nameId = 0;
     // 溢出等级。
     int32_t overflowLevelLimit = 0;
@@ -115,7 +116,7 @@ struct SkillLeafConfig
     int32_t skillId = 0;
     std::vector<int32_t> tag;
     // 解锁条件：前置叶子、前置等级与角色等级。
-    std::vector<int32_t> unlockLeafIds;
+    std::vector<SkillLeafId> unlockLeafIds;
     std::vector<int32_t> unlockLeafLevels;
     int32_t unlockRoleLevel = 0;
     // 升级消耗、等级上限、等级步长与演示视频。

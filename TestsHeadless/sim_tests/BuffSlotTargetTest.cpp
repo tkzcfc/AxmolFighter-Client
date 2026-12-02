@@ -22,7 +22,7 @@ void seedTargets(Harness& h)
         SkillRuntime skill;
         skill.slot = static_cast<int32_t>(i);
         skill.configId = 920000 + static_cast<int32_t>(i);
-        skill.leafId = (i == 0 || i == 4 || i == 9) ? baseSkillLeafId() : 0;
+        skill.leafId = (i == 0 || i == 4 || i == 9) ? baseSkillLeafId() : mugen::conf::SkillLeafId::None;
         skill.cd = Fixed::fromInt(4000);
         skill.coldMaxTime = Fixed::fromInt(8000);
         skill.timing = true;

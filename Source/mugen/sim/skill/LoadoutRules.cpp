@@ -26,8 +26,8 @@ LoadoutError validate(const sim::PlayerSetup& setup)
     const auto learned = profession::learnedLeafIds(setup.professionId);
     for (size_t i = 0; i < setup.hotbarLeafIds.size(); ++i)
     {
-        const int32_t leafId = setup.hotbarLeafIds[i];
-        if (leafId == 0)
+        const conf::SkillLeafId leafId = setup.hotbarLeafIds[i];
+        if (leafId == conf::SkillLeafId::None)
             continue;
         if (std::find(learned.begin(), learned.end(), leafId) == learned.end())
             return LoadoutError::LeafNotLearned;
@@ -88,7 +88,7 @@ sim::PlayerSetup defaultSetup(int32_t roleId, conf::ProfessionId professionId)
     }
     setup.professionId = professionId;
     const auto& loadout =
-        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(static_cast<int32_t>(professionId));
+        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(professionId);
     setup.hotbarLeafIds = loadout.hotbarLeafIds;
     return setup;
 }

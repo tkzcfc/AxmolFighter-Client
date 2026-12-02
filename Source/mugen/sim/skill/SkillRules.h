@@ -17,7 +17,7 @@ struct LoadoutSlotEntry
     // 装配来源对应的技能簿条目键。
     SkillEntryKey key;
     // 来源条目（skill_leaf id）。
-    int32_t leafId = 0;
+    conf::SkillLeafId leafId = conf::SkillLeafId::None;
     // 链首技能 id。
     int32_t skillId = 0;
     // 来源条目占用的固定按键动作；装配栏与搓招来源为 None。

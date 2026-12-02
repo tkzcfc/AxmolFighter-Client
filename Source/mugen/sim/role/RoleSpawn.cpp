@@ -12,7 +12,7 @@ const conf::AttributeConfig* heroAttributeRow(const conf::battle::RoleDef& role,
 {
     if (level <= 0 || level > conf::kMaxHeroLevel)
         return nullptr;
-    return conf::Config::instance().find<conf::AttributeConfig>(role.attributeProfileId + level);
+    return conf::Config::instance().find<conf::AttributeConfig>({role.attributeProfileId, level});
 }
 
 // 将配置中的基础属性按运行时属性槽位顺序转换为 Fixed 数组。
@@ -110,16 +110,17 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     else if (fixedAttributes)
     {
         // 零级表示固定基础属性；不参与插值，也不查询技能伤害等级。
-        result = values(config.get<conf::AttributeConfig>(role.attributeProfileId));
+        result = values(config.get<conf::AttributeConfig>({role.attributeProfileId, 0}));
     }
     else
     {
         const int32_t profile = role.attributeProfileId;
-        const auto initial  = values(config.get<conf::AttributeConfig>(profile));
-        const auto& current = config.get<conf::AttributeConfig>(profile + level / 100);
+        const auto initial  = values(config.get<conf::AttributeConfig>({profile, 0}));
+        const int32_t segmentLevel = level / 100 * 100;
+        const auto& current = config.get<conf::AttributeConfig>({profile, segmentLevel});
         const auto cur      = values(current);
         const int32_t units = level % 100;
-        const auto& endpoint = units != 0 ? config.get<conf::AttributeConfig>(profile + 1 + level / 100) : current;
+        const auto& endpoint = units != 0 ? config.get<conf::AttributeConfig>({profile, segmentLevel + 100}) : current;
         const auto next      = values(endpoint);
         const auto rates     = rankRates(roleType, endpoint);
         for (size_t i = 0; i < result.size(); ++i)

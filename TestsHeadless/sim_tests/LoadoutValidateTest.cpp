@@ -44,7 +44,7 @@ struct LeafGuard
     // 改写前的副本。
     conf::SkillLeafConfig original;
 
-    explicit LeafGuard(int32_t leafId)
+    explicit LeafGuard(mugen::conf::SkillLeafId leafId)
         : row(const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(leafId)))
         , original(row)
     {}
@@ -68,7 +68,7 @@ TEST_CASE("default setup uses the profession default loadout")
     const auto first = loadout::defaultSetup(swordmanRole(), conf::ProfessionId{11});
     CHECK(first.professionId == conf::ProfessionId{11});
     CHECK(first.hotbarLeafIds ==
-          conf::Config::instance().getById<conf::DefaultLoadoutConfig>(11).hotbarLeafIds);
+          conf::Config::instance().getById<conf::DefaultLoadoutConfig>(mugen::conf::ProfessionId{11}).hotbarLeafIds);
     CHECK(validateName(first) == "Ok");
     const auto base = loadout::defaultSetup(swordmanRole());
     CHECK(base.professionId == conf::ProfessionId{1});
@@ -122,7 +122,7 @@ TEST_CASE("loadout validate rejects a basic-action leaf")
     loadConfig();
     auto setup         = loadout::defaultSetup(swordmanRole());
     const auto learned = profession::learnedLeafIds(setup.professionId);
-    const auto it      = std::find_if(learned.begin(), learned.end(), [](int32_t leafId) {
+    const auto it      = std::find_if(learned.begin(), learned.end(), [](mugen::conf::SkillLeafId leafId) {
         return conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).basicAction !=
                conf::EnumBasicAction::None;
     });

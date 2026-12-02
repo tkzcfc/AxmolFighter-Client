@@ -360,3 +360,33 @@ TEST_CASE("crazy EP decay uses RoleDef rate scaled by CpCostScale")
     CHECK(health.ep == "987.5"_fx);
     CHECK(h.world.ecs().get<SkillCastComponent>(h.self).crazy);
 }
+
+TEST_CASE("crazy EP decay negative CpCostScale restores EP up to max")
+{
+    Harness h;
+    TableGuard<RoleDef> roles;
+
+    const int32_t roleId = nextRoleId();
+    RoleDef role = roleWithId(roleId);
+    role.crazyEpDecayPerMs = "0.5"_fx;
+    roles.add(std::move(role));
+    h.world.ecs().get<IdentityComponent>(h.self).configId = roleId;
+    h.world.ecs().get<SkillCastComponent>(h.self).crazy = true;
+    auto& health = h.world.ecs().get<HealthComponent>(h.self);
+    health.ep    = Fixed::fromInt(990);
+
+    auto& clock = h.world.ecs().singleton<WorldClock>();
+    clock.dtSec = "0.01"_fx;
+    clock.dtMs  = Fixed::fromInt(10);
+    // 倍率 1 + (-2) = -1：10 毫秒 × 0.5 × -1 使 EP 增加 5，上限为 maxEp。
+    h.world.ecs().get<StatsComponent>(h.self).mods.push_back(
+        {static_cast<int32_t>(BuffStat::CpCostScale), Fixed::fromInt(-2), 0});
+    runVitalsTick(h.world);
+    CHECK(health.ep == Fixed::fromInt(995));
+    CHECK(h.world.ecs().get<SkillCastComponent>(h.self).crazy);
+
+    runVitalsTick(h.world);
+    CHECK(health.ep == health.maxEp);
+    runVitalsTick(h.world);
+    CHECK(health.ep == health.maxEp);
+}

@@ -27,15 +27,15 @@ bool isSameOrDescendant(conf::ProfessionId child, conf::ProfessionId ancestor);
 // 按 (professionId, category) 精确查找技能树，没有则返回空。
 const conf::SkillTreeConfig* findSkillTree(conf::ProfessionId professionId, conf::EnumTreeCategory category);
 // 从基础职业到当前职业，依次收集各级职业对应类别技能树的全部非 0 条目，顺序即学习顺序。
-std::vector<int32_t> learnedLeafIds(conf::ProfessionId professionId);
+std::vector<conf::SkillLeafId> learnedLeafIds(conf::ProfessionId professionId);
 // 职业链已学会的被动条目的 buff id，学习顺序，同一条目内保持配置顺序。
 std::vector<int32_t> learnedPassiveBuffIds(conf::ProfessionId professionId);
 
 conf::EnumTreeCategory treeCategory(const conf::ConfigArchive& archive, conf::ProfessionId professionId);
-std::vector<int32_t> learnedLeafIds(const conf::ConfigArchive& archive, conf::ProfessionId professionId);
+std::vector<conf::SkillLeafId> learnedLeafIds(const conf::ConfigArchive& archive, conf::ProfessionId professionId);
 
 // 技能树 leafIds 中的全部非 0 条目，保持配置顺序。
-std::vector<int32_t> treeLeafIds(const conf::SkillTreeConfig& tree);
+std::vector<conf::SkillLeafId> treeLeafIds(const conf::SkillTreeConfig& tree);
 }  // namespace profession
 
 NS_MG_END

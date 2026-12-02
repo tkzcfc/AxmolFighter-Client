@@ -1,4 +1,5 @@
 #pragma once
+#include "mugen/conf/SkillLeafId.h"
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/math/Fixed.h"
 #include "mugen/conf/tables/ProfessionTables.h"
@@ -33,7 +34,7 @@ struct PlayerSetup
     // 当前职业；其基础职业必须与 roleId 的创角职业一致，由 loadout::validate 校验。
     conf::ProfessionId professionId = conf::ProfessionId::None;
     // 装配栏条目（skill_leaf id），下标即 hotbar_slot 表顺序，0 表示空栏位。
-    std::vector<int32_t> hotbarLeafIds;
+    std::vector<conf::SkillLeafId> hotbarLeafIds;
     // 参与世界配置归档的字段。
     MG_REFLECT(PlayerSetup, slot, roleId, level, camp, aiDifficulty, isAi, professionId, hotbarLeafIds)
 };

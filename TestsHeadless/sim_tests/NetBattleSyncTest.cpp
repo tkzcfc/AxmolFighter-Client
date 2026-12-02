@@ -916,7 +916,7 @@ TEST_CASE("LockstepAuthority recognises a command delivered entirely late")
     const auto entity = ecs.singleton<PlayerSlots>().entities.at(0);
     const auto& cast = ecs.get<SkillCastComponent>(entity);
     REQUIRE(cast.skill != kNoSkill);
-    CHECK(ecs.get<SkillBookComponent>(entity).skills[cast.skill].leafId == 11012);
+    CHECK(ecs.get<SkillBookComponent>(entity).skills[cast.skill].leafId == mugen::conf::SkillLeafId{11012});
 }
 
 TEST_CASE("NetBattleSync reconnect drops pending inputs and resamples physically held keys")

@@ -85,9 +85,9 @@ const conf::SkillTreeConfig* findSkillTreeIn(const ProfessionTables& tables,
     return nullptr;
 }
 
-std::vector<int32_t> learnedLeafIdsIn(const ProfessionTables& tables, conf::ProfessionId professionId)
+std::vector<conf::SkillLeafId> learnedLeafIdsIn(const ProfessionTables& tables, conf::ProfessionId professionId)
 {
-    std::vector<int32_t> leafIds;
+    std::vector<conf::SkillLeafId> leafIds;
     const auto chain = chainFromBase(tables, professionId);
     for (size_t depth = 0; depth < chain.size(); ++depth)
     {
@@ -129,7 +129,7 @@ const conf::SkillTreeConfig* findSkillTree(conf::ProfessionId professionId, conf
     return findSkillTreeIn(loadedTables(), professionId, category);
 }
 
-std::vector<int32_t> learnedLeafIds(conf::ProfessionId professionId)
+std::vector<conf::SkillLeafId> learnedLeafIds(conf::ProfessionId professionId)
 {
     return learnedLeafIdsIn(loadedTables(), professionId);
 }
@@ -138,7 +138,7 @@ std::vector<int32_t> learnedPassiveBuffIds(conf::ProfessionId professionId)
 {
     std::vector<int32_t> buffIds;
     const auto& config = conf::Config::instance();
-    for (const int32_t leafId : learnedLeafIds(professionId))
+    for (const conf::SkillLeafId leafId : learnedLeafIds(professionId))
     {
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.activation != conf::EnumSkillActivation::Passive)
@@ -153,17 +153,17 @@ conf::EnumTreeCategory treeCategory(const conf::ConfigArchive& archive, conf::Pr
     return treeCategoryIn(archiveTables(archive), professionId);
 }
 
-std::vector<int32_t> learnedLeafIds(const conf::ConfigArchive& archive, conf::ProfessionId professionId)
+std::vector<conf::SkillLeafId> learnedLeafIds(const conf::ConfigArchive& archive, conf::ProfessionId professionId)
 {
     return learnedLeafIdsIn(archiveTables(archive), professionId);
 }
 
-std::vector<int32_t> treeLeafIds(const conf::SkillTreeConfig& tree)
+std::vector<conf::SkillLeafId> treeLeafIds(const conf::SkillTreeConfig& tree)
 {
-    std::vector<int32_t> leafIds;
-    for (const int32_t leafId : tree.leafIds)
+    std::vector<conf::SkillLeafId> leafIds;
+    for (const conf::SkillLeafId leafId : tree.leafIds)
     {
-        if (leafId != 0)
+        if (leafId != conf::SkillLeafId::None)
             leafIds.push_back(leafId);
     }
     return leafIds;

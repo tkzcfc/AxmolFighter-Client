@@ -326,3 +326,43 @@ TEST_CASE("buff determinism two identical runs share hash")
     };
     CHECK(run() == run());
 }
+
+TEST_CASE("grantHitProtect grants hero markers and revive on any role")
+{
+    loadAssets();
+    DrawPolicy policy;
+    policy.probability = Fixed::fromInt(0);
+    WorldSetup setup;
+    setup.seed      = 31;
+    setup.mode      = WorldMode::Battle;
+    setup.aiEnabled = false;
+    setup.fightType = 7;
+    World world;
+    world.init(setup);
+    world.setDrawPolicy(&policy);
+    const Entity self  = spawnActor(world, static_cast<int32_t>(EntityRoleType::kHero), 2, 4);
+    const Entity other = spawnActor(world, static_cast<int32_t>(EntityRoleType::kBoss), 4, 2);
+
+    const auto& config = conf::Config::instance();
+    const int32_t air    = config.hitProtectBuffId(HitProtectRole::AirJuggle);
+    const int32_t pvp    = config.hitProtectBuffId(HitProtectRole::PvpHit);
+    const int32_t getUp  = config.hitProtectBuffId(HitProtectRole::GetUp);
+    const int32_t frame  = config.hitProtectBuffId(HitProtectRole::Frame);
+    const int32_t revive = config.hitProtectBuffId(HitProtectRole::Revive);
+
+    buff::rules::grantHitProtect(world, self, HitProtectRole::AirJuggle);
+    CHECK(findBuff(world, self, air) != nullptr);
+    CHECK(findBuff(world, self, frame) != nullptr);
+
+    buff::rules::grantHitProtect(world, self, HitProtectRole::PvpHit);
+    CHECK(findBuff(world, self, pvp) == nullptr);
+
+    buff::rules::grantHitProtect(world, self, HitProtectRole::GetUp);
+    CHECK(findBuff(world, self, getUp) != nullptr);
+
+    buff::rules::grantHitProtect(world, other, HitProtectRole::AirJuggle);
+    CHECK(findBuff(world, other, air) == nullptr);
+
+    buff::rules::grantHitProtect(world, other, HitProtectRole::Revive);
+    CHECK(findBuff(world, other, revive) != nullptr);
+}

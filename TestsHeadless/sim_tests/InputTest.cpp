@@ -387,7 +387,7 @@ TEST_CASE("PlayerInputState: PVP rejects pvpForbidden leaves, allows others")
     World world = makeWorld(true);
     const auto h = hero(world);
     const auto& book = world.ecs().get<SkillBookComponent>(h);
-    const int32_t leafId = book.skills[static_cast<size_t>(book.find(book.entries[static_cast<size_t>(book.hotbar[5])], 1))].leafId;
+    const mugen::conf::SkillLeafId leafId = book.skills[static_cast<size_t>(book.find(book.entries[static_cast<size_t>(book.hotbar[5])], 1))].leafId;
     REQUIRE(conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).pvpForbidden);
     world.tick(inputtest::frameWith(1, inputtest::tapInput(0, InputKey::Hotbar6)));
     CHECK(world.ecs().get<SkillCastComponent>(h).skill == kNoSkill);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/SkillLeafId.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -57,7 +58,7 @@ struct CommandStep
 struct CommandDef
 {
     // 叶子 id（skill_leaf.id），即表键。
-    int32_t id = 0;
+    SkillLeafId id = SkillLeafId::None;
     // 叶子关联的技能 id。
     int32_t skillId = 0;
     // 指令步骤，最后一步必为按键。

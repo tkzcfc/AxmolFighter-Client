@@ -24,7 +24,8 @@ MG_CONFIG_TABLES(MG_CONFIG_POLICY)
 
 // 根据表策略推导配置行的查找键类型。
 template <class T>
-using ConfigKey = std::conditional_t<std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByIdAndOccupation>,
+using ConfigKey = std::conditional_t<std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByIdAndOccupation> ||
+                                     std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByProfileAndLevel>,
                                      std::pair<int32_t, int32_t>,
                                      int32_t>;
 
@@ -68,8 +69,8 @@ public:
         const T* value = find<T>(key);
         if (!value)
         {
-            if constexpr (std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByIdAndOccupation>)
-                MG_LOG_E("Config row not found: type={} id={} occupation={}", T::kMgTypeName, key.first, key.second);
+            if constexpr (std::is_same_v<ConfigKey<T>, std::pair<int32_t, int32_t>>)
+                MG_LOG_E("Config row not found: type={} key=({}, {})", T::kMgTypeName, key.first, key.second);
             else
                 MG_LOG_E("Config row not found: type={} key={}", T::kMgTypeName, key);
         }
@@ -80,17 +81,17 @@ public:
     // 为 id 表提供语义明确的可空查找。
     template <class T>
         requires std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyById>
-    const T* findById(int32_t id) const
+    const T* findById(decltype(T::id) id) const
     {
-        return find<T>(id);
+        return find<T>(static_cast<int32_t>(id));
     }
 
     // 为 id 表提供语义明确的必需查找。
     template <class T>
         requires std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyById>
-    const T& getById(int32_t id) const
+    const T& getById(decltype(T::id) id) const
     {
-        return get<T>(id);
+        return get<T>(static_cast<int32_t>(id));
     }
 
     // 返回指定类型的完整配置行列表。

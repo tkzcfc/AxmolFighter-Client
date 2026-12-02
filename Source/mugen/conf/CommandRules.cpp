@@ -102,7 +102,7 @@ void build(const ConfigArchive& archive, std::vector<battle::CommandDef>& out, s
     {
         if (leaf.command.empty())
             continue;
-        const std::string prefix = "leaf " + std::to_string(leaf.id) + ": ";
+        const std::string prefix = "leaf " + std::to_string(static_cast<int32_t>(leaf.id)) + ": ";
         if (leaf.activation != EnumSkillActivation::Active)
         {
             errors.push_back(prefix + "passive leaf must not have a command");
@@ -128,9 +128,9 @@ void build(const ConfigArchive& archive, std::vector<battle::CommandDef>& out, s
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
 
     // 同一基础职业谱系（同一创角职业的全部职业）能学到的指令叶子集合。
-    std::map<int32_t, std::set<int32_t>> lineageLeaves;
+    std::map<int32_t, std::set<SkillLeafId>> lineageLeaves;
     for (const auto& row : archive.profession)
-        for (const int32_t leafId : profession::learnedLeafIds(archive, row.id))
+        for (const SkillLeafId leafId : profession::learnedLeafIds(archive, row.id))
             lineageLeaves[static_cast<int32_t>(row.baseClassId)].insert(leafId);
     const auto isSuffix = [](const std::vector<battle::CommandStep>& shorter,
                              const std::vector<battle::CommandStep>& longer) {
@@ -148,7 +148,7 @@ void build(const ConfigArchive& archive, std::vector<battle::CommandDef>& out, s
                     continue;
                 if (out[i].steps == out[j].steps)
                 {
-                    errors.push_back("leaf " + std::to_string(out[i].id) + " and leaf " + std::to_string(out[j].id) +
+                    errors.push_back("leaf " + std::to_string(static_cast<int32_t>(out[i].id)) + " and leaf " + std::to_string(static_cast<int32_t>(out[j].id)) +
                                      " have identical commands in the lineage of class " +
                                      std::to_string(baseClass));
                     continue;
@@ -160,8 +160,8 @@ void build(const ConfigArchive& archive, std::vector<battle::CommandDef>& out, s
                     std::swap(shorter, longer);
                 if (isSuffix(shorter->steps, longer->steps) && shorter->steps.back().key == longer->steps.back().key &&
                     longer->priority < shorter->priority)
-                    errors.push_back("leaf " + std::to_string(shorter->id) + " command shadows leaf " +
-                                     std::to_string(longer->id) + " in the lineage of class " +
+                    errors.push_back("leaf " + std::to_string(static_cast<int32_t>(shorter->id)) + " command shadows leaf " +
+                                     std::to_string(static_cast<int32_t>(longer->id)) + " in the lineage of class " +
                                      std::to_string(baseClass));
             }
         }

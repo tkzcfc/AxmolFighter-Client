@@ -241,7 +241,7 @@ TEST_CASE("castWhileHit follows the leaf on hotbar and command entries")
     h.world.ecs().get<RoleStateComponent>(h.self).state = RoleStateId::Hit;
     for (const SkillEntryKey key : {SkillEntryKey{SkillEntryKind::Hotbar, 9},
                                     SkillEntryKey{SkillEntryKind::Hotbar, 2},
-                                    SkillEntryKey{SkillEntryKind::Command, leaf.id}})
+                                    SkillEntryKey{SkillEntryKind::Command, static_cast<int32_t>(leaf.id)}})
     {
         book.entries[0] = key;
         leaf.castWhileHit = false;

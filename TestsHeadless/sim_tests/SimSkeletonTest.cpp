@@ -162,7 +162,9 @@ TEST_CASE("sim frame end flushes destroyed entities and clears fact queues")
     world.ecs().add(e, DespawningComponent{});
     world.ecs().destroy(e);
     world.ecs().singleton<EventQueue<HitEvent>>().push(HitEvent{});
-    world.ecs().singleton<EventQueue<SpawnRequest>>().push(SpawnRequest{});
+    SpawnRequest spawn;
+    spawn.configId = 101;
+    world.ecs().singleton<EventQueue<SpawnRequest>>().push(spawn);
     tickEmpty(world);
     CHECK_FALSE(world.ecs().alive(e));
     CHECK(world.ecs().singleton<EventQueue<HitEvent>>().empty());

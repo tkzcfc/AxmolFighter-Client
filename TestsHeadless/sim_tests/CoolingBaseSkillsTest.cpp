@@ -21,7 +21,7 @@ TEST_CASE("buff cooling expressions count normal base hotbar slots once")
         {SkillEntryKind::Hotbar, 6},
         {SkillEntryKind::Hotbar, 7},
     };
-    const int32_t leafId = baseSkillLeafId();
+    const mugen::conf::SkillLeafId leafId = baseSkillLeafId();
     for (size_t slot = 0; slot < book.entries.size(); ++slot)
     {
         SkillRuntime skill;
@@ -35,7 +35,7 @@ TEST_CASE("buff cooling expressions count normal base hotbar slots once")
     book.skills[3].link = 2;
     book.skills[7].timing = false;
     book.skills[8].cd = {};
-    book.skills[9].leafId = 0;
+    book.skills[9].leafId = mugen::conf::SkillLeafId{0};
     SkillRuntime continuation = book.skills[0];
     continuation.step = 2;
     continuation.stepCount = 2;

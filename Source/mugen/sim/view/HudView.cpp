@@ -17,13 +17,13 @@ int32_t slotFirstSkill(const SkillBookComponent& book, int32_t slotIndex)
     return -1;
 }
 
-// 技能簿槽位来源叶子 id；槽位无技能返回 0。
-int32_t slotLeafId(const SkillBookComponent& book, int32_t slotIndex)
+// 技能簿槽位来源叶子 id；槽位无技能返回 None。
+conf::SkillLeafId slotLeafId(const SkillBookComponent& book, int32_t slotIndex)
 {
     for (const auto& skill : book.skills)
         if (skill.slot == slotIndex)
             return skill.leafId;
-    return 0;
+    return conf::SkillLeafId::None;
 }
 
 // 待回收或休眠的实体对 HUD 不可见。

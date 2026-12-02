@@ -19,7 +19,7 @@ struct SkillRuntime
     // 技能配置标识。
     int32_t configId = -1;
     // 来源叶子 id；怪物或测试直接构造的技能为 0，next 链继承同一来源。
-    int32_t leafId = 0;
+    conf::SkillLeafId leafId = conf::SkillLeafId::None;
     // 槽位链内的步骤序号（1 起）。
     int32_t step = 1;
     // 槽位链内的总步骤数。
@@ -72,7 +72,7 @@ struct SkillMod
 struct CommandCandidate
 {
     // 来源叶子 id，同时是 battle::CommandDef 的键。
-    int32_t leafId = 0;
+    conf::SkillLeafId leafId = conf::SkillLeafId::None;
     // 技能簿槽位下标。
     int32_t slot = 0;
     MG_REFLECT(CommandCandidate, leafId, slot)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/SkillLeafId.h"
 #include "mugen/conf/tables/ProfessionTables.h"
 
 #include <cstdint>
@@ -29,7 +30,7 @@ struct HotbarSlotConfig
 struct DefaultLoadoutConfig
 {
     // 按 hotbar_slot 表顺序排列的条目 id（skill_leaf id），长度等于栏位数，0 表示空栏位。
-    std::vector<int32_t> hotbarLeafIds;
+    std::vector<SkillLeafId> hotbarLeafIds;
     // 职业 id。
     ProfessionId id = ProfessionId::None;
 

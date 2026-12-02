@@ -25,7 +25,7 @@ struct LeafGuard
     // 改写前的副本。
     mugen::conf::SkillLeafConfig original;
 
-    explicit LeafGuard(int32_t leafId)
+    explicit LeafGuard(mugen::conf::SkillLeafId leafId)
         : row(const_cast<mugen::conf::SkillLeafConfig&>(
               mugen::conf::Config::instance().getById<mugen::conf::SkillLeafConfig>(leafId)))
         , original(row)
@@ -48,9 +48,9 @@ TEST_CASE("learned passive leaf admits its buffs at spawn")
     player.level       = 1;
     player.camp        = 2;
     // 把第一个装配栏条目改为被动并移出装配栏：它仍是已学会条目，出生时应接入其被动 buff。
-    const int32_t leafId = player.hotbarLeafIds[0];
-    REQUIRE(leafId != 0);
-    player.hotbarLeafIds[0] = 0;
+    const mugen::conf::SkillLeafId leafId = player.hotbarLeafIds[0];
+    REQUIRE(leafId != mugen::conf::SkillLeafId::None);
+    player.hotbarLeafIds[0] = mugen::conf::SkillLeafId{0};
     LeafGuard guard(leafId);
     guard.row.activation     = conf::EnumSkillActivation::Passive;
     guard.row.passiveBuffIds = {buffId};

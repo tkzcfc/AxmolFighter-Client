@@ -45,6 +45,7 @@ void runSkillRequest(World& world)
                 skill::rules::commitCast(world, entity, {preparedAiSkill, InputKey::None});
             }
             for (const auto& button : intent.buttons)
+                // 施法解析同步消费控制意图与指令历史，才能让本帧准备 Buff 的结果参与同一次施法判定。
                 if (flags.canControl() || button.edge == KeyEdge::Released)
                     skill::rules::resolveKeyPress(world, entity, button.key, button.edge, intent.castSource,
                                                  button.historySerial);

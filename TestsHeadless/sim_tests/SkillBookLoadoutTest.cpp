@@ -66,11 +66,11 @@ TEST_CASE("skill book follows an edited hotbar")
     PlayerSetup player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level       = 1;
     player.camp        = 2;
-    const int32_t moved = player.hotbarLeafIds[0];
-    REQUIRE(moved != 0);
-    REQUIRE(player.hotbarLeafIds[7] == 0);
+    const auto moved = player.hotbarLeafIds[0];
+    REQUIRE(moved != mugen::conf::SkillLeafId::None);
+    REQUIRE(player.hotbarLeafIds[7] == mugen::conf::SkillLeafId{0});
     player.hotbarLeafIds[7] = moved;
-    player.hotbarLeafIds[0] = 0;
+    player.hotbarLeafIds[0] = mugen::conf::SkillLeafId{0};
     REQUIRE(validateName(player) == "Ok");
 
     World world;
@@ -113,7 +113,7 @@ TEST_CASE("skill book with an empty hotbar keeps only basic actions")
     PlayerSetup player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level       = 1;
     player.camp        = 2;
-    std::fill(player.hotbarLeafIds.begin(), player.hotbarLeafIds.end(), 0);
+    std::fill(player.hotbarLeafIds.begin(), player.hotbarLeafIds.end(), mugen::conf::SkillLeafId::None);
     REQUIRE(validateName(player) == "Ok");
 
     World world;
@@ -153,11 +153,11 @@ TEST_CASE("first-advance profession loadout builds the skill book")
     const Entity hero = bootWithLoadout(world, player);
     const auto& book  = world.ecs().get<SkillBookComponent>(hero);
     const auto& row =
-        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(static_cast<int32_t>(player.professionId));
+        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(player.professionId);
     REQUIRE(book.hotbar.size() == row.hotbarLeafIds.size());
     for (size_t i = 0; i < row.hotbarLeafIds.size(); ++i)
     {
-        if (row.hotbarLeafIds[i] == 0)
+        if (row.hotbarLeafIds[i] == mugen::conf::SkillLeafId{0})
         {
             CHECK(book.hotbar[i] == kNoSkill);
             continue;

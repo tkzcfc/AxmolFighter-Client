@@ -105,8 +105,9 @@ TEST_CASE("role: hero level is supported only where its attribute profile has a 
     CHECK_FALSE(role::rules::heroLevelSupported(swordman, 1000));
     auto alternate = swordman;
     alternate.attributeProfileId = 140000;
-    const auto different = role::rules::loadAttributes(alternate, 1);
-    CHECK(different[4] == Fixed::fromInt(config.get<conf::AttributeConfig>(140001).hp) * alternate.attributeRate[4]);
+    CHECK_FALSE(role::rules::heroLevelSupported(alternate, 1));
+    const auto different = role::rules::loadAttributes(alternate, 100);
+    CHECK(different[4] == Fixed::fromInt(config.get<conf::AttributeConfig>({140000, 100}).hp) * alternate.attributeRate[4]);
     alternate.attributeProfileId = 900000;
     CHECK_FALSE(role::rules::heroLevelSupported(alternate, 1));
 }
@@ -117,7 +118,7 @@ TEST_CASE("role: unleveled ore uses fixed base attributes")
     const auto& config = conf::Config::instance();
     const auto& ore = config.get<conf::battle::RoleDef>(301260);
     const auto attrs = role::rules::loadAttributes(ore, 0);
-    const auto& base = config.get<conf::AttributeConfig>(ore.attributeProfileId);
+    const auto& base = config.get<conf::AttributeConfig>({ore.attributeProfileId, 0});
     CHECK(attrs[4] == Fixed::fromInt(base.hp) * ore.attributeRate[4]);
     CHECK(attrs[5] == Fixed::fromInt(base.atk) * ore.attributeRate[5]);
     CHECK(attrs[4] > Fixed{});
@@ -135,7 +136,7 @@ TEST_CASE("role: unleveled ore uses fixed base attributes")
                 continue;
             found = true;
             const auto fixed = role::rules::loadAttributes(role, 0);
-            const auto& row = config.get<conf::AttributeConfig>(role.attributeProfileId);
+            const auto& row = config.get<conf::AttributeConfig>({role.attributeProfileId, 0});
             CHECK(fixed[4] == Fixed::fromInt(row.hp) * role.attributeRate[4]);
         }
         roomsWithUnleveled += found ? 1 : 0;

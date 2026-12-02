@@ -219,7 +219,7 @@ void seedBaseSlots(Harness& h, int32_t cooling = 1)
     {
         SkillRuntime skill;
         skill.slot        = i;
-        skill.leafId      = i < 3 ? baseSkillLeafId() : 0;
+        skill.leafId      = i < 3 ? baseSkillLeafId() : mugen::conf::SkillLeafId::None;
         skill.configId    = 920000;
         skill.cd          = Fixed::fromInt(4000);
         skill.coldMaxTime = Fixed::fromInt(8000);

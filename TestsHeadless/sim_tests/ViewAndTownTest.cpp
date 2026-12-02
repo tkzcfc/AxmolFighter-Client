@@ -52,7 +52,7 @@ TEST_CASE("Replay save and load roundtrip")
     PlayerSetup player;
     player.roleId        = 101;
     player.professionId  = static_cast<conf::ProfessionId>(1);
-    player.hotbarLeafIds = {10050, 0, 10070};
+    player.hotbarLeafIds = {mugen::conf::SkillLeafId{10050}, mugen::conf::SkillLeafId::None, mugen::conf::SkillLeafId{10070}};
     replay.setup.players.push_back(player);
     FrameInput frame;
     frame.frame = 1;
@@ -183,7 +183,7 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     CHECK(hotbar.front().page == 1);
     CHECK(hotbar.front().entry == SkillEntryKey{SkillEntryKind::Hotbar, 1});
     CHECK(hotbar.front().skillId > 0);
-    CHECK(hotbar[7].leafId == 0);
+    CHECK(hotbar[7].leafId == mugen::conf::SkillLeafId{0});
     CHECK(!hotbar[7].entry.has_value());
 
     const auto hud = readPlayerHud(world, player);

@@ -30,13 +30,13 @@ void BattleDebugPanel::render(mugen::sim::World& world, bool& paused, bool& sing
         {
             ImGui::TextUnformatted("action  leaf  skill  pool");
             for (const auto& row : basicRows)
-                ImGui::Text("%d  %d  %d  %s", static_cast<int>(row.action), row.leafId, row.skillId,
+                ImGui::Text("%d  %d  %d  %s", static_cast<int>(row.action), static_cast<int>(row.leafId), row.skillId,
                             mugen::sim::skillEntryName(*row.entry).c_str());
             ImGui::TextUnformatted("hotbar  page  leaf  skill  pool");
             int index = 0;
             for (const auto& row : hotbarRows)
             {
-                ImGui::Text("%d  %d  %d  %d  %s", static_cast<int>(row.slotId), row.page, row.leafId, row.skillId,
+                ImGui::Text("%d  %d  %d  %d  %s", static_cast<int>(row.slotId), row.page, static_cast<int>(row.leafId), row.skillId,
                             !row.entry.has_value() ? "-" : mugen::sim::skillEntryName(*row.entry).c_str());
                 if (row.entry.has_value())
                 {

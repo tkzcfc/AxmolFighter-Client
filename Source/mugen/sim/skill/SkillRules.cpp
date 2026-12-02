@@ -32,9 +32,9 @@ int32_t SkillBookComponent::find(SkillEntryKey slot, int32_t step, int32_t link,
 namespace
 {
 // 条目是否可经指令释放（写了指令）。
-bool hasCommand(int32_t leafId)
+bool hasCommand(conf::SkillLeafId leafId)
 {
-    return conf::Config::instance().find<conf::battle::CommandDef>(leafId) != nullptr;
+    return conf::Config::instance().findById<conf::battle::CommandDef>(leafId) != nullptr;
 }
 
 // 指令按键 → 逻辑键。
@@ -198,7 +198,7 @@ std::optional<uint64_t> matchCommand(const PlayerInputStateComponent& input, con
 
 // 把一条以 firstId 开头的 next 链加入技能簿槽位 slot；同名槽位已存在时作为新的 link 追加。返回槽位下标。
 int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, SkillEntryKey slot, int32_t firstId,
-                     int32_t leafId)
+                     conf::SkillLeafId leafId)
 {
     int32_t slotIndex = kNoSkill;
     int32_t link      = 1;
@@ -590,12 +590,12 @@ namespace skill::rules
 // 来源叶子是普通技能组的唯一权威，位置、步骤和模式不影响归属。
 bool isBaseSkill(const SkillRuntime& skill)
 {
-    return skill.leafId != 0 && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).baseSkill;
+    return skill.leafId != conf::SkillLeafId::None && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).baseSkill;
 }
 
 bool canCastWhileHit(const SkillRuntime& skill)
 {
-    return skill.leafId != 0 && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).castWhileHit;
+    return skill.leafId != conf::SkillLeafId::None && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).castWhileHit;
 }
 
 // 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
@@ -625,7 +625,7 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
     const auto learned = profession::learnedLeafIds(setup.professionId);
     std::vector<LoadoutSlotEntry> entries;
 
-    for (const int32_t leafId : learned)
+    for (const conf::SkillLeafId leafId : learned)
     {
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.basicAction == conf::EnumBasicAction::None || leaf.skillId <= 0)
@@ -637,8 +637,8 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
     MG_ASSERT(setup.hotbarLeafIds.size() == hotbarCount && "Loadout must pass loadout::validate");
     for (size_t i = 0; i < hotbarCount; ++i)
     {
-        const int32_t leafId = setup.hotbarLeafIds[i];
-        if (leafId == 0)
+        const conf::SkillLeafId leafId = setup.hotbarLeafIds[i];
+        if (leafId == conf::SkillLeafId::None)
             continue;
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.skillId <= 0)
@@ -646,14 +646,14 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         entries.push_back({hotbarEntryKeyAtIndex(i), leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
     }
 
-    for (const int32_t leafId : learned)
+    for (const conf::SkillLeafId leafId : learned)
     {
         if (!hasCommand(leafId))
             continue;
         if (std::find(setup.hotbarLeafIds.begin(), setup.hotbarLeafIds.end(), leafId) != setup.hotbarLeafIds.end())
             continue;
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
-        entries.push_back({SkillEntryKey{SkillEntryKind::Command, leafId}, leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
+        entries.push_back({SkillEntryKey{SkillEntryKind::Command, static_cast<int32_t>(leafId)}, leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
     }
     return entries;
 }
@@ -731,7 +731,7 @@ static CastAvailability queryCastEntry(const World& world, Entity entity, int32_
         if (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == basicActionKey(conf::EnumBasicAction::Crazy))
             return CastAvailability::CrazyCasting;
     }
-    if (world.setup().pvp && skill.leafId != 0 &&
+    if (world.setup().pvp && skill.leafId != conf::SkillLeafId::None &&
         conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).pvpForbidden)
         return CastAvailability::PvpForbidden;
     return CastAvailability::Ok;
@@ -860,8 +860,8 @@ void releaseHeldCast(World& world, Entity entity, InputKey key)
     cast.castKey     = InputKey::None;
     const auto& book = world.ecs().get<SkillBookComponent>(entity);
     const auto& skill = book.skills[static_cast<size_t>(cast.skill)];
-    const int32_t leafId = skill.leafId;
-    if (leafId == 0 ||
+    const conf::SkillLeafId leafId = skill.leafId;
+    if (leafId == conf::SkillLeafId::None ||
         conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).castMode != conf::EnumSkillCastMode::HoldRelease)
         return;
     const auto& def = conf::Config::instance().getById<conf::battle::SkillDef>(skill.configId);
@@ -932,8 +932,8 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
     auto& book = world.ecs().get<SkillBookComponent>(entity);
     if (edge == KeyEdge::Held && cast.skill != kNoSkill && cast.castKey == key)
     {
-        const int32_t leafId = book.skills[static_cast<size_t>(cast.skill)].leafId;
-        if (leafId != 0 && conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).castMode ==
+        const conf::SkillLeafId leafId = book.skills[static_cast<size_t>(cast.skill)].leafId;
+        if (leafId != conf::SkillLeafId::None && conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).castMode ==
                                conf::EnumSkillCastMode::HoldRelease)
             return false;
     }

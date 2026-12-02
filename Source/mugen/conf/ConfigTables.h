@@ -128,6 +128,16 @@ struct KeyByIdAndOccupation
         return {row.id, row.occupation};
     }
 };
+// 属性曲线的显式等级键，不从行 id 解码曲线或等级。
+struct KeyByProfileAndLevel
+{
+    // 从属性行提取曲线与等级。
+    template <class T>
+    static std::pair<int32_t, int32_t> get(const T& row)
+    {
+        return {row.profileId, row.level};
+    }
+};
 // 保留源表顺序的一基序号键策略。
 struct KeyByOrdinal
 {
@@ -151,7 +161,7 @@ struct KeyByOrdinal
     X(input_rule, InputRuleConfig, KeyById)                  \
     X(camera, CameraConfig, KeyById)                         \
     X(displacement, DisplacementConfig, KeyById)             \
-    X(attribute, AttributeConfig, KeyById)                   \
+    X(attribute, AttributeConfig, KeyByProfileAndLevel)      \
     X(obstacle, ObstacleConfig, KeyById)                     \
     X(goods, GoodsConfig, KeyById)                           \
     X(npc, NpcConfig, KeyById)                               \

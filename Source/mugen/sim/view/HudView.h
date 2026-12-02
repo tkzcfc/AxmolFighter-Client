@@ -26,8 +26,8 @@ struct HotbarRow
     conf::HotbarSlotId slotId = conf::HotbarSlotId::None;
     // 栏位所在的界面页。
     int32_t page = 0;
-    // 装配的条目（skill_leaf id），0 表示空栏位。
-    int32_t leafId = 0;
+    // 装配的条目（skill_leaf id）；None 表示空栏位。
+    conf::SkillLeafId leafId = conf::SkillLeafId::None;
     // 栏位首段技能配置 id；空栏位为 -1。
     int32_t skillId = -1;
     // 绑定的技能簿条目键；空栏位无绑定。
@@ -40,7 +40,7 @@ struct BasicActionRow
     // 固定按键动作。
     conf::EnumBasicAction action = conf::EnumBasicAction::None;
     // 来源条目（skill_leaf id）。
-    int32_t leafId = 0;
+    conf::SkillLeafId leafId = conf::SkillLeafId::None;
     // 链首技能配置 id。
     int32_t skillId = -1;
     // 绑定的技能簿条目键。

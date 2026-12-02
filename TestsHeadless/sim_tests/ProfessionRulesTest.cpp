@@ -20,9 +20,9 @@ void loadConfig()
         REQUIRE(config.load("/mugen/config/config.bin"));
 }
 
-bool contains(const std::vector<int32_t>& ids, int32_t id)
+bool contains(const std::vector<conf::SkillLeafId>& ids, int32_t id)
 {
-    return std::find(ids.begin(), ids.end(), id) != ids.end();
+    return std::find(ids.begin(), ids.end(), conf::SkillLeafId{id}) != ids.end();
 }
 }  // namespace
 

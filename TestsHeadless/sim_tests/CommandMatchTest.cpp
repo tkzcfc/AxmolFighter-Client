@@ -44,8 +44,9 @@ public:
         rows<conf::SkillLeafConfig>() = std::move(m_leaves);
         rows<conf::battle::SkillDef>() = std::move(m_skills);
     }
-    void command(int32_t leafId, std::string_view text, int32_t priority = 0)
+    void command(int32_t leaf, std::string_view text, int32_t priority = 0)
     {
+        const auto leafId = mugen::conf::SkillLeafId{leaf};
         auto& table = rows<conf::battle::CommandDef>();
         std::erase_if(table, [&](const auto& def) { return def.id == leafId; });
         conf::battle::CommandDef def;
@@ -57,8 +58,9 @@ public:
         table.push_back(std::move(def));
         std::sort(table.begin(), table.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     }
-    void holdRelease(int32_t leafId)
+    void holdRelease(int32_t id)
     {
+        const auto leafId = mugen::conf::SkillLeafId{id};
         auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(leafId));
         leaf.castMode = conf::EnumSkillCastMode::HoldRelease;
         auto& def = const_cast<conf::battle::SkillDef&>(conf::Config::instance().getById<conf::battle::SkillDef>(leaf.skillId));
@@ -88,7 +90,7 @@ World makeWorld(bool advanced = false, bool pvp = false, bool offHotbar = false,
     if (advanced)
         player.professionId = static_cast<conf::ProfessionId>(11);
     if (offHotbar)
-        player.hotbarLeafIds[0] = 0;
+        player.hotbarLeafIds[0] = mugen::conf::SkillLeafId{0};
     if (relocateForbidden)
         std::swap(player.hotbarLeafIds[0], player.hotbarLeafIds[6]);
     setup.players = {player};
@@ -122,10 +124,13 @@ int32_t castLeaf(World& world)
 {
     const auto entity = hero(world);
     const auto& cast = world.ecs().get<SkillCastComponent>(entity);
-    return cast.skill == kNoSkill ? 0 : world.ecs().get<SkillBookComponent>(entity).skills[cast.skill].leafId;
+    return cast.skill == kNoSkill
+               ? 0
+               : static_cast<int32_t>(world.ecs().get<SkillBookComponent>(entity).skills[cast.skill].leafId);
 }
-void blockLeaf(World& world, int32_t leafId)
+void blockLeaf(World& world, int32_t leaf)
 {
+    const auto leafId = mugen::conf::SkillLeafId{leaf};
     for (auto& skill : world.ecs().get<SkillBookComponent>(hero(world)).skills)
         if (skill.leafId == leafId)
         {
@@ -356,22 +361,22 @@ TEST_CASE("CommandMatchTest: priority then step count then skill id are precompu
     SUBCASE("length wins")
     {
         defs.command(10050, "→<Skill>", 4);
-        expected = conf::Config::instance().getById<conf::SkillLeafConfig>(10060).skillId <
-                           conf::Config::instance().getById<conf::SkillLeafConfig>(10070).skillId ? 10060 : 10070;
+        expected = conf::Config::instance().getById<conf::SkillLeafConfig>(mugen::conf::SkillLeafId{10060}).skillId <
+                           conf::Config::instance().getById<conf::SkillLeafConfig>(mugen::conf::SkillLeafId{10070}).skillId ? 10060 : 10070;
     }
     SUBCASE("skill id wins")
     {
         defs.command(10050, "↓→<Skill>", 4);
         expected = 10050;
         for (const int32_t leaf : {10060, 10070})
-            if (conf::Config::instance().getById<conf::SkillLeafConfig>(leaf).skillId <
-                conf::Config::instance().getById<conf::SkillLeafConfig>(expected).skillId)
+            if (conf::Config::instance().getById<conf::SkillLeafConfig>(mugen::conf::SkillLeafId{leaf}).skillId <
+                conf::Config::instance().getById<conf::SkillLeafConfig>(mugen::conf::SkillLeafId{expected}).skillId)
                 expected = leaf;
     }
     auto world = makeWorld();
     const auto& candidates = world.ecs().get<SkillBookComponent>(hero(world)).commands;
     REQUIRE(candidates.size() == 3);
-    CHECK(candidates.front().leafId == expected);
+    CHECK(candidates.front().leafId == mugen::conf::SkillLeafId{expected});
     downForward(world);
     tap(world);
     CHECK(castLeaf(world) == expected);
@@ -499,7 +504,7 @@ TEST_CASE("CommandMatchTest: press edges and simultaneous history entries are di
         const auto entity = hero(world);
         const auto& cast = world.ecs().get<SkillCastComponent>(entity);
         REQUIRE(cast.nextSkill != kNoSkill);
-        CHECK(world.ecs().get<SkillBookComponent>(entity).skills[cast.nextSkill].leafId == 10060);
+        CHECK(world.ecs().get<SkillBookComponent>(entity).skills[cast.nextSkill].leafId == mugen::conf::SkillLeafId{10060});
     }
 }
 
@@ -635,7 +640,7 @@ TEST_CASE("HoldReleaseTest: releasing the starting key enters release sequences 
     world.tick(inputtest::frameWith(1, input));
     REQUIRE(castLeaf(world) == 10050);
     CHECK(world.ecs().get<SkillCastComponent>(entity).castKey == InputKey::Hotbar1);
-    const auto skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(10050).skillId;
+    const auto skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(mugen::conf::SkillLeafId{10050}).skillId;
     const auto& def = conf::Config::instance().getById<conf::battle::SkillDef>(skillId);
     CHECK(world.ecs().get<ActionTimelineComponent>(entity).clips == def.sequences.front());
     empty(world);
@@ -671,7 +676,7 @@ TEST_CASE("HoldReleaseTest: same-frame tap and buffered release enter release se
         CHECK(restored.ecs().get<SkillCastComponent>(hero(restored)).nextKeyReleased);
         skill::rules::endCast(world, entity);
     }
-    const auto skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(10050).skillId;
+    const auto skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(mugen::conf::SkillLeafId{10050}).skillId;
     const auto& def = conf::Config::instance().getById<conf::battle::SkillDef>(skillId);
     CHECK(castLeaf(world) == 10050);
     CHECK(world.ecs().get<ActionTimelineComponent>(entity).clips == def.releaseSequences.front());

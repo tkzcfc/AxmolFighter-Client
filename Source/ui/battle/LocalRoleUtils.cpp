@@ -60,9 +60,9 @@ std::optional<mugen::sim::PlayerSetup> resolveClassPlayerSetup(int32_t classId)
         auto& skills = SkillLocalState::instance();
         skills.ensureUnlockedForOccupation(classId);
         const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
-        setup.hotbarLeafIds.assign(slots.size(), 0);
+        setup.hotbarLeafIds.assign(slots.size(), mugen::conf::SkillLeafId::None);
         for (size_t i = 0; i < slots.size(); ++i)
-            setup.hotbarLeafIds[i] = skills.leafInSlot(slots[i].id);
+            setup.hotbarLeafIds[i] = static_cast<mugen::conf::SkillLeafId>(skills.leafInSlot(slots[i].id));
     }
     return setup;
 }

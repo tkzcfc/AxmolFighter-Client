@@ -40,7 +40,7 @@ inline void loadAssets()
 }
 
 // 普通技能组测试使用真实来源叶子，避免把装配位置当成组成员。
-inline int32_t baseSkillLeafId()
+inline mugen::conf::SkillLeafId baseSkillLeafId()
 {
     const auto& rows = conf::Config::instance().table<conf::SkillLeafConfig>();
     const auto found = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.baseSkill; });

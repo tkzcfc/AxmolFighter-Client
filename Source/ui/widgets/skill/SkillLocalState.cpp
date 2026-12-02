@@ -35,7 +35,7 @@ void SkillLocalState::seedLeaves(int32_t occupation)
     m_leaves.clear();
     const auto& config    = mugen::conf::Config::instance();
     const auto profession = mugen::profession::baseProfession(*cls).id;
-    for (const int32_t leafId : mugen::profession::learnedLeafIds(profession))
+    for (const mugen::conf::SkillLeafId leafId : mugen::profession::learnedLeafIds(profession))
     {
         const auto& leaf = config.getById<mugen::conf::SkillLeafConfig>(leafId);
         if (leaf.activation != mugen::conf::EnumSkillActivation::Active ||
@@ -43,11 +43,12 @@ void SkillLocalState::seedLeaves(int32_t occupation)
             continue;
         if (leaf.skillId <= 0)
         {
-            AXLOGE("SkillLocalState: active leaf {} has no skill id", leafId);
+            AXLOGE("SkillLocalState: active leaf {} has no skill id", static_cast<int32_t>(leafId));
             continue;
         }
-        auto& st    = m_leaves[leafId];
-        st.leafId   = leafId;
+        const int32_t id = static_cast<int32_t>(leafId);
+        auto& st    = m_leaves[id];
+        st.leafId   = id;
         st.skillId  = leaf.skillId;
         st.unlocked = true;
     }
@@ -65,11 +66,11 @@ void SkillLocalState::seedSlotsFromDefaultLoadout(int32_t occupation)
     m_slotToLeaf.clear();
     const auto& config    = mugen::conf::Config::instance();
     const auto profession = mugen::profession::baseProfession(*cls).id;
-    const auto& defaults  = config.getById<mugen::conf::DefaultLoadoutConfig>(static_cast<int32_t>(profession));
+    const auto& defaults  = config.getById<mugen::conf::DefaultLoadoutConfig>(profession);
     const auto& slots     = config.table<mugen::conf::HotbarSlotConfig>();
     for (size_t i = 0; i < slots.size(); ++i)
-        if (defaults.hotbarLeafIds[i] != 0)
-            m_slotToLeaf[static_cast<int32_t>(slots[i].id)] = defaults.hotbarLeafIds[i];
+        if (defaults.hotbarLeafIds[i] != mugen::conf::SkillLeafId::None)
+            m_slotToLeaf[static_cast<int32_t>(slots[i].id)] = static_cast<int32_t>(defaults.hotbarLeafIds[i]);
 }
 
 void SkillLocalState::ensureUnlockedForOccupation(int32_t occupation)

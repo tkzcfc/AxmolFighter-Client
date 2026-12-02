@@ -31,6 +31,7 @@ inline constexpr size_t kMaxKeyboardHolds = 32;
 
 // 客户端输入采样器：记录逻辑键与方向键的按下/松开，每帧产出带边沿的 PlayerInput。
 // 只采样状态，不解释（连发、连招、事件码都由 sim 负责）。本地、联网、城镇三处共用。
+// 每帧只保留采样时的最终方向；帧内方向往返不会进入指令历史，因此方向指令需跨采样帧输入。
 class InputSampler
 {
 public:

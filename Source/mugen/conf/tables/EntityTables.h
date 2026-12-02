@@ -26,6 +26,9 @@ struct AttributeConfig
     int32_t hit     = 0;
     int64_t hp      = 0;
     int32_t id      = 0;
+    // 属性曲线与等级的显式联合键；id 仅保留为源行身份。
+    int32_t profileId = 0;
+    int32_t level = 0;
     int32_t matk    = 0;
     int32_t mdef    = 0;
     Fixed monsterHitNumber;
@@ -51,6 +54,8 @@ struct AttributeConfig
                hit,
                hp,
                id,
+               profileId,
+               level,
                matk,
                mdef,
                monsterHitNumber,

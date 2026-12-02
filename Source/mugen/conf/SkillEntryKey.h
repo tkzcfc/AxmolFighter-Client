@@ -39,7 +39,7 @@ struct SkillEntryKey
     MG_REFLECT(SkillEntryKey, kind, value)
 };
 
-// 目标中的 Command 值 0 表示任意未装配指令条目，其余目标精确匹配。
+// Command 通配只覆盖未装配条目：装配后的指令技能以 Hotbar 身份接受目标匹配，避免跨范围修改。
 constexpr bool matchesSkillEntry(SkillEntryKey target, SkillEntryKey entry)
 {
     return target == entry || (target.kind == SkillEntryKind::Command && target.value == 0 &&
