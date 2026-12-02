@@ -72,7 +72,7 @@ struct RoomState
     // 房间类型（Normal 房间胜利直接结束且无 KO 慢放）。
     mugen::EnumRoomType roomType = mugen::EnumRoomType::Normal;
     // 战斗规则类型（< 2 时才触发 KO 慢放）。
-    int32_t battleRuleType = 0;
+    EnumBattleRule battleRuleType = EnumBattleRule::None;
     // 本场房间配置（波次、限时、掉落率等运行时读取）。
     conf::RoomConfig config;
     // 当前状态与去重的待切换队列。

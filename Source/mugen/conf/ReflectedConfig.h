@@ -105,7 +105,7 @@ public:
 
 private:
     // HitProtectRole 数值下标的槽数（None 占 0 号槽，不使用）。
-    static constexpr size_t kHitProtectRoleSlots = static_cast<size_t>(battle::HitProtectRole::Revive) + 1;
+    static constexpr size_t kHitProtectRoleSlots = static_cast<size_t>(battle::HitProtectRole::Wake) + 1;
     // GoodsDropRole 数值下标的槽数（None 占 0 号槽，不使用）。
     static constexpr size_t kGoodsDropRoleSlots = static_cast<size_t>(GoodsDropRole::EpPotion) + 1;
 

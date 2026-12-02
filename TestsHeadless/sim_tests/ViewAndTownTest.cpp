@@ -7,6 +7,7 @@
 #include "mugen/sim/view/HudView.h"
 #include "mugen/sim/view/DebugView.h"
 #include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/RoleDef.h"
@@ -244,4 +245,10 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     for (const int32_t id : ids)
         CHECK(conf::Config::instance().find<conf::ResSpineConfig>(id) != nullptr);
     CHECK(collectRoleEffectSpineIds(0).empty());
+
+    const auto playerIds =
+        collectPlayerEffectSpineIds(loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman)));
+    REQUIRE_FALSE(playerIds.empty());
+    CHECK(std::is_sorted(playerIds.begin(), playerIds.end()));
+    CHECK(std::adjacent_find(playerIds.begin(), playerIds.end()) == playerIds.end());
 }

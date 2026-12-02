@@ -178,17 +178,30 @@ void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, c
     for (auto& skill : book.skills)
     {
         const auto key = book.entries[static_cast<size_t>(skill.slot)];
-        if (op.cdTarget == CdTarget::Slots)
+        switch (op.cdTarget)
         {
+        case CdTarget::Slots:
             if (std::any_of(op.targets.begin(), op.targets.end(), [key](SkillEntryKey target) {
                     return matchesSkillEntry(target, key);
                 }))
                 fn(skill);
-        }
-        else if (op.cdTarget == CdTarget::All || op.cdTarget == CdTarget::Demand ||
-                 (op.cdTarget == CdTarget::BaseSkills && skill::rules::isBaseSkill(skill)) ||
-                 (op.cdTarget == CdTarget::Bound && bound > 0 && skill.configId == bound))
+            break;
+        case CdTarget::All:
+        case CdTarget::Demand:
             fn(skill);
+            break;
+        case CdTarget::BaseSkills:
+            if (skill::rules::isBaseSkill(skill))
+                fn(skill);
+            break;
+        case CdTarget::Bound:
+            if (bound > 0 && skill.configId == bound)
+                fn(skill);
+            break;
+        case CdTarget::None:
+        case CdTarget::ArtifactSlots:
+            break;
+        }
     }
 }
 
@@ -377,11 +390,11 @@ void execOp(Exec& exec, const BuffOp& op)
             {
                 for (const auto target : op.targets)
                     book.mods.push_back(
-                        {static_cast<int32_t>(op.field), static_cast<int32_t>(op.scope), target, value, serial});
+                        {op.field, op.scope, target, value, serial});
             }
             else
                 book.mods.push_back(
-                    {static_cast<int32_t>(op.field), static_cast<int32_t>(op.scope), {}, value, serial});
+                    {op.field, op.scope, {}, value, serial});
         }
         break;
     case BuffOpKind::Immune:

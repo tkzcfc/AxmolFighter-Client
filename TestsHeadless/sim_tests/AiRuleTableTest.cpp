@@ -1,5 +1,7 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
+#include "mugen/sim/Systems.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
@@ -84,6 +86,108 @@ void clearSkillAiLoad(World& world, Entity monster)
     }
 }
 }  // namespace
+
+TEST_CASE("ai prepares ordered candidates before same-frame movement fallback")
+{
+    auto world = makeAiWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const Entity monster = findMonster(world);
+    REQUIRE(hero.value != 0);
+    REQUIRE(monster.value != 0);
+    ai::rules::ensureBrain(world, monster, 1);
+    auto& brain = world.ecs().get<AiBrainComponent>(monster);
+    brain.alerted = true;
+    brain.target = hero;
+    brain.skillIntervalMs = {{}, {}};
+    auto& book = world.ecs().get<SkillBookComponent>(monster);
+    const int32_t normal = book.find({SkillEntryKind::Monster, 0}, 1);
+    REQUIRE(normal != kNoSkill);
+    const auto original = book.skills[static_cast<size_t>(normal)];
+    const auto& gates = conf::Config::instance().table<conf::battle::SkillAiDef>();
+    REQUIRE_FALSE(gates.empty());
+    test::ScopedConfigOverride gateOverride(gates.front());
+    auto& gate = gateOverride.value();
+    gate.mustAll = {-1};
+    gate.mustAny = {-1};
+    gate.checkCd = 123;
+    gate.prob = 0;
+    test::ScopedConfigOverride aiOverride(conf::Config::instance().getById<conf::battle::AiDef>(brain.aiId));
+    auto& row = aiOverride.value();
+    row.skillIds = {{original.configId}, {original.configId}};
+    row.skillPriorityLevel = {{1}, {2}};
+    row.skillPriorityLevelCd = {{77}, {88}};
+    row.chaseScopeX = {10, 20};
+    row.chaseScopeZ = {0, 0};
+    book.entries = {{SkillEntryKind::Monster, 0}, {SkillEntryKind::Monster, 1}};
+    book.skills = {original, original};
+    for (size_t index = 0; index < book.skills.size(); ++index)
+    {
+        auto& skill = book.skills[index];
+        skill.slot = static_cast<int32_t>(index);
+        skill.aiConfigId = gate.id;
+        skill.aiLoadCd = {};
+        skill.aiCheckCd = {};
+        skill.aiUseCount = 2;
+    }
+    world.ecs().get<TransformComponent>(hero).position = world.ecs().get<TransformComponent>(monster).position;
+    world.ecs().get<TransformComponent>(hero).position.x += Fixed::fromInt(300);
+    auto& intent = world.ecs().get<IntentComponent>(monster);
+
+    SUBCASE("all zero-probability candidates fall through to chase in the same frame")
+    {
+        ai::rules::updateAgent(world, monster);
+        CHECK(intent.aiCastCandidateCount == 0);
+        CHECK(intent.move.mode == MoveMode::Walk);
+        CHECK(brain.lastAction == ai::AiAction::Chase);
+        for (const auto& skill : book.skills)
+        {
+            CHECK(skill.aiCheckCd == Fixed::fromInt(gate.checkCd));
+            CHECK(skill.aiUseCount == 2);
+        }
+        CHECK(brain.skillIntervalMs[0] == Fixed{});
+        CHECK(brain.skillIntervalMs[1] == Fixed{});
+    }
+    SUBCASE("unavailable candidates fall through without consuming attempts")
+    {
+        for (auto& skill : book.skills)
+        {
+            skill.releaseCount = 0;
+            skill.cd = Fixed::fromInt(1000);
+        }
+        ai::rules::updateAgent(world, monster);
+        CHECK(intent.aiCastCandidateCount == 0);
+        CHECK(brain.lastAction == ai::AiAction::Chase);
+        for (const auto& skill : book.skills)
+            CHECK(skill.aiCheckCd == Fixed{});
+    }
+    SUBCASE("a castable candidate is prepared once in priority order and then committed")
+    {
+        gate.prob = 100;
+        ai::rules::updateAgent(world, monster);
+        REQUIRE(intent.aiCastCandidateCount == 1);
+        CHECK(intent.aiCastCandidates[0] == 1);
+        CHECK(book.skills[1].aiUseCount == 1);
+        CHECK(book.skills[0].aiUseCount == 2);
+        CHECK(brain.skillIntervalMs[1] == Fixed::fromInt(88));
+        runSkillRequest(world);
+        CHECK(world.ecs().get<SkillCastComponent>(monster).skill == 1);
+        CHECK(book.skills[1].aiUseCount == 1);
+        CHECK(intent.aiCastCandidateCount == 0);
+    }
+    SUBCASE("a pending hit blocks commit but does not skip the AI attempt")
+    {
+        gate.prob = 100;
+        world.ecs().get<HitStateComponent>(monster).pendingHitDefId = 1;
+        ai::rules::updateAgent(world, monster);
+        REQUIRE(intent.aiCastCandidateCount == 1);
+        CHECK(book.skills[1].aiUseCount == 1);
+        CHECK(book.skills[1].aiCheckCd == Fixed::fromInt(gate.checkCd));
+        runSkillRequest(world);
+        CHECK(world.ecs().get<SkillCastComponent>(monster).skill == kNoSkill);
+        CHECK(book.skills[1].aiUseCount == 1);
+        CHECK(intent.aiCastCandidateCount == 0);
+    }
+}
 
 TEST_CASE("ai monster facing stays on the player while chasing and backing up")
 {

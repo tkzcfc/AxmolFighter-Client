@@ -534,19 +534,13 @@ void TownScreen::addMessagePushReceiver()
         params.opponentName    = push.opponent_name();
         for (const int32_t classId : push.class_ids())
         {
-            const auto cls = mugen::character_class::fromId(classId);
-            if (!cls)
+            auto setup = resolveClassPlayerSetup(classId);
+            if (!setup)
             {
                 AXLOGE("TownScreen: refusing duel with invalid class {}", classId);
                 return;
             }
-            const auto roleId = mugen::character_class::defaultRoleId(*cls);
-            if (!roleId)
-            {
-                AXLOGE("TownScreen: refusing duel class without default role");
-                return;
-            }
-            params.roleIds.push_back(*roleId);
+            params.players.push_back(std::move(*setup));
         }
         AXLOGI("TownScreen: duel started, entering net battle {}", params.battleId);
         getScreenManager()->switchScreen<GameScreen>(params);

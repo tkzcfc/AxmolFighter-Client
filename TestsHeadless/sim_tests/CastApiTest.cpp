@@ -1,4 +1,5 @@
 #include "BuffTestSupport.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/ai/AiRules.h"
@@ -143,8 +144,8 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     auto& health = h.world.ecs().get<HealthComponent>(h.self);
     int32_t index = 0;
     CastAvailability expected = CastAvailability::Ok;
-    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
-    const bool savedCastWhileHit = leaf.castWhileHit;
+    test::ScopedConfigOverride leafOverride(conf::Config::instance().getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
+    auto& leaf = leafOverride.value();
 
     SUBCASE("available") {}
     SUBCASE("missing skill")
@@ -196,8 +197,8 @@ TEST_CASE("cast API query reports each rejection without changing the world")
     SUBCASE("disabled slot")
     {
         SkillMod mod;
-        mod.field = static_cast<int32_t>(SkillModField::DisableSlot);
-        mod.scope = static_cast<int32_t>(SkillScope::Slots);
+        mod.field = SkillModField::DisableSlot;
+        mod.scope = SkillScope::Slots;
         mod.target = book.entries[0];
         mod.value = Fixed::fromInt(1);
         book.mods.push_back(mod);
@@ -226,7 +227,6 @@ TEST_CASE("cast API query reports each rejection without changing the world")
         CHECK(skill::rules::queryCastAvailability(h.world, h.self, index, CastSource::AiDirect) == expected);
     CHECK(h.world.hash() == hash);
     CHECK(h.world.ecs().singleton<EventQueue<CastEvent>>().items.empty());
-    leaf.castWhileHit = savedCastWhileHit;
 }
 
 TEST_CASE("castWhileHit follows the leaf on hotbar and command entries")
@@ -235,8 +235,8 @@ TEST_CASE("castWhileHit follows the leaf on hotbar and command entries")
     SkillDefScope def;
     addSkill(h.world, h.self, def.id());
     auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
-    const bool saved = leaf.castWhileHit;
+    test::ScopedConfigOverride leafOverride(conf::Config::instance().getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
+    auto& leaf = leafOverride.value();
     book.skills.front().leafId = leaf.id;
     h.world.ecs().get<RoleStateComponent>(h.self).state = RoleStateId::Hit;
     for (const SkillEntryKey key : {SkillEntryKey{SkillEntryKind::Hotbar, 9},
@@ -250,7 +250,6 @@ TEST_CASE("castWhileHit follows the leaf on hotbar and command entries")
         CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::PlayerKey) == CastAvailability::Ok);
         CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::Command) == CastAvailability::Ok);
     }
-    leaf.castWhileHit = saved;
 }
 
 TEST_CASE("cast API PVP restriction rejects before preparation")
@@ -303,7 +302,7 @@ TEST_CASE("cast API query never triggers preparation and prepare queries after b
     CHECK(events.front().phase == CastPhase::Began);
 }
 
-TEST_CASE("cast API only AI direct applies SkillAi and requests prepare in the request system")
+TEST_CASE("cast API only AI direct applies SkillAi and player requests prepare in the request system")
 {
     buff_test::Harness h;
     SkillDefScope def;
@@ -318,11 +317,8 @@ TEST_CASE("cast API only AI direct applies SkillAi and requests prepare in the r
     CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::PlayerKey) == CastAvailability::Ok);
     CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::Command) == CastAvailability::Ok);
     auto& intent = h.world.ecs().get<IntentComponent>(h.self);
-    intent.aiCastCandidates[0] = 0;
-    intent.aiCastCandidateCount = 1;
-    intent.castSource = CastSource::AiDirect;
     CHECK_FALSE(buff_test::findBuff(h.world, h.self, buffId)->latched);
-    runSkillRequest(h.world);
+    CHECK_FALSE(skill::rules::prepareCast(h.world, h.self, 0, CastSource::AiDirect));
     CHECK(buff_test::findBuff(h.world, h.self, buffId)->latched);
     CHECK(h.world.ecs().singleton<EventQueue<CastEvent>>().items.empty());
     CHECK(intent.aiCastCandidateCount == 0);
@@ -362,14 +358,6 @@ TEST_CASE("cast API AI probability failure falls through to the second candidate
     h.world.ecs().get<TransformComponent>(h.self).towardX = -1;
     h.world.ecs().get<TransformComponent>(h.other).position.x = Fixed::fromInt(40);
 
-    ai::rules::updateAgent(h.world, h.self);
-    const auto& intent = h.world.ecs().get<IntentComponent>(h.self);
-    REQUIRE(intent.aiCastCandidateCount == 3);
-    CHECK(intent.aiCastCandidates[0] == 1);
-    CHECK(intent.aiCastCandidates[1] == 0);
-    CHECK(intent.aiCastCandidates[2] == 2);
-    CHECK(intent.presetSkillIndex == kNoSkill);
-    CHECK(h.world.ecs().get<TransformComponent>(h.self).towardX == -1);
     for (const auto& runtime : book.skills)
     {
         CHECK(runtime.aiCheckCd == Fixed{});
@@ -378,8 +366,8 @@ TEST_CASE("cast API AI probability failure falls through to the second candidate
     for (const auto interval : h.world.ecs().get<AiBrainComponent>(h.self).skillIntervalMs)
         CHECK(interval == Fixed{});
     const auto hash = h.world.hash();
-    for (uint32_t i = 0; i < intent.aiCastCandidateCount; ++i)
-        CHECK(skill::rules::queryCastAvailability(h.world, h.self, intent.aiCastCandidates[i], CastSource::AiDirect) ==
+    for (int32_t i = 0; i < 3; ++i)
+        CHECK(skill::rules::queryCastAvailability(h.world, h.self, i, CastSource::AiDirect) ==
               CastAvailability::Ok);
     CHECK(h.world.hash() == hash);
 
@@ -390,6 +378,20 @@ TEST_CASE("cast API AI probability failure falls through to the second candidate
     (void)expectedRandom.randomN(0, 100);
     REQUIRE(expectedRandom.randomN(0, 100) < 100);
     const auto frame = h.world.frame();
+    ai::rules::updateAgent(h.world, h.self);
+    const auto& intent = h.world.ecs().get<IntentComponent>(h.self);
+    REQUIRE(intent.aiCastCandidateCount == 1);
+    CHECK(intent.aiCastCandidates[0] == 0);
+    CHECK(intent.presetSkillIndex == kNoSkill);
+    CHECK(h.world.ecs().get<TransformComponent>(h.self).towardX == 1);
+    CHECK(book.skills[1].aiCheckCd == Fixed::fromInt(11));
+    CHECK(book.skills[1].aiUseCount == 2);
+    CHECK(book.skills[0].aiCheckCd == Fixed::fromInt(22));
+    CHECK(book.skills[0].aiUseCount == 1);
+    CHECK(book.skills[2].aiCheckCd == Fixed{});
+    auto preparedRandom = random;
+    auto expectedPreparedRandom = expectedRandom;
+    CHECK(preparedRandom.next() == expectedPreparedRandom.next());
     runSkillRequest(h.world);
     CHECK(h.world.frame() == frame);
     CHECK(intent.aiCastCandidateCount == 0);

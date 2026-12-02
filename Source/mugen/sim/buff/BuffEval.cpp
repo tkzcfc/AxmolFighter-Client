@@ -116,21 +116,6 @@ bool hasRule(World& world, Entity entity, int32_t rule, int32_t minStacks)
     return false;
 }
 
-// 是否持有 Buff。
-bool hasBuff(World& world, Entity entity, int32_t id, int32_t minStacks)
-{
-    if (!world.ecs().has<BuffListComponent>(entity))
-        return false;
-    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-    {
-        if (inst.removing || inst.id != id)
-            continue;
-        if (minStacks < 0 || inst.stacks >= minStacks)
-            return true;
-    }
-    return false;
-}
-
 // 标记是否生效。
 bool flagOn(World& world, Entity entity, BuffFlag flag)
 {
@@ -388,7 +373,7 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
         return hasRule(world, who, pred.id, pred.minStacks);
     }
     case PredKind::HasBuff:
-        return hasBuff(world, who, pred.id, pred.minStacks);
+        return rules::hasBuff(world, who, pred.id, pred.minStacks);
     case PredKind::HasBuffType:
     {
         if (!world.ecs().has<BuffListComponent>(who))

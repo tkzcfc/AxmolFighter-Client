@@ -59,7 +59,7 @@ inline constexpr size_t kHotbarKeyCount = 12;
 // 装配栏第一个键所在的位。
 inline constexpr uint32_t kHotbarFirstBit = 8;
 
-// 装配栏下标（hotbar_slot 表顺序，0 起）→ 键；HotbarSlotId ↔ InputKey 的唯一换算。
+// 装配栏下标（hotbar_slot 表顺序，0 起）→ 键；栏位 id 的映射由 inputEntryKey 读取配置。
 constexpr InputKey hotbarKey(size_t index)
 {
     return static_cast<InputKey>(1u << (kHotbarFirstBit + static_cast<uint32_t>(index)));

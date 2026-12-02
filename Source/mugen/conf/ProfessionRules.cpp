@@ -3,6 +3,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 NS_MG_BEGIN
 
@@ -109,7 +110,7 @@ const conf::ProfessionConfig& baseProfession(CharacterClass characterClass)
     }
     MG_LOG_E("Base profession not found: characterClass={}", static_cast<int32_t>(characterClass));
     MG_ASSERT(false);
-    return loadedTables().professions.front();
+    std::abort();
 }
 
 bool isSameOrDescendant(conf::ProfessionId child, conf::ProfessionId ancestor)
@@ -123,11 +124,6 @@ bool isSameOrDescendant(conf::ProfessionId child, conf::ProfessionId ancestor)
     return false;
 }
 
-conf::EnumTreeCategory treeCategory(conf::ProfessionId professionId)
-{
-    return treeCategoryIn(loadedTables(), professionId);
-}
-
 const conf::SkillTreeConfig* findSkillTree(conf::ProfessionId professionId, conf::EnumTreeCategory category)
 {
     return findSkillTreeIn(loadedTables(), professionId, category);
@@ -138,16 +134,23 @@ std::vector<int32_t> learnedLeafIds(conf::ProfessionId professionId)
     return learnedLeafIdsIn(loadedTables(), professionId);
 }
 
+std::vector<int32_t> learnedPassiveBuffIds(conf::ProfessionId professionId)
+{
+    std::vector<int32_t> buffIds;
+    const auto& config = conf::Config::instance();
+    for (const int32_t leafId : learnedLeafIds(professionId))
+    {
+        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
+        if (leaf.activation != conf::EnumSkillActivation::Passive)
+            continue;
+        buffIds.insert(buffIds.end(), leaf.passiveBuffIds.begin(), leaf.passiveBuffIds.end());
+    }
+    return buffIds;
+}
+
 conf::EnumTreeCategory treeCategory(const conf::ConfigArchive& archive, conf::ProfessionId professionId)
 {
     return treeCategoryIn(archiveTables(archive), professionId);
-}
-
-const conf::SkillTreeConfig* findSkillTree(const conf::ConfigArchive& archive,
-                                           conf::ProfessionId professionId,
-                                           conf::EnumTreeCategory category)
-{
-    return findSkillTreeIn(archiveTables(archive), professionId, category);
 }
 
 std::vector<int32_t> learnedLeafIds(const conf::ConfigArchive& archive, conf::ProfessionId professionId)

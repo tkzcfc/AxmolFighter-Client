@@ -3,6 +3,9 @@
 #include "AppContext.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/LoadoutTables.h"
+#include "mugen/sim/skill/LoadoutRules.h"
+#include "ui/widgets/skill/SkillLocalState.h"
 
 namespace gameui
 {
@@ -34,6 +37,34 @@ std::optional<int32_t> resolveLocalPlayerRoleId()
         return std::nullopt;
     }
     return roleId;
+}
+
+std::optional<mugen::sim::PlayerSetup> resolveClassPlayerSetup(int32_t classId)
+{
+    const auto cls = mugen::character_class::fromId(classId);
+    if (!cls)
+    {
+        AXLOGE("resolveClassPlayerSetup: invalid class {}", classId);
+        return std::nullopt;
+    }
+    const auto roleId = mugen::character_class::defaultRoleId(*cls);
+    if (!roleId)
+    {
+        AXLOGE("resolveClassPlayerSetup: class {} has no default role", classId);
+        return std::nullopt;
+    }
+    auto setup      = mugen::loadout::defaultSetup(*roleId);
+    auto* session   = AppContext::get().gameSession();
+    if (session && session->selectedCharacter.classID == classId)
+    {
+        auto& skills = SkillLocalState::instance();
+        skills.ensureUnlockedForOccupation(classId);
+        const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+        setup.hotbarLeafIds.assign(slots.size(), 0);
+        for (size_t i = 0; i < slots.size(); ++i)
+            setup.hotbarLeafIds[i] = skills.leafInSlot(slots[i].id);
+    }
+    return setup;
 }
 
 }  // namespace gameui

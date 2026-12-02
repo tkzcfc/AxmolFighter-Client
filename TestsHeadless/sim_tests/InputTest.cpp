@@ -58,7 +58,7 @@ Entity hero(World& world)
     return world.ecs().singleton<PlayerSlots>().entities.at(0);
 }
 
-// 让英雄进入长顿帧：PlayerIntentSystem 跳过，请求留在队列里供检查（R9）。
+// 让英雄进入长顿帧，以检查单槽预输入。
 void freeze(World& world)
 {
     world.ecs().get<PauseComponent>(hero(world)).freezeMs = Fixed::fromInt(1000000);
@@ -71,10 +71,10 @@ FrameInput emptyFrame(World& world)
     return input;
 }
 
-size_t countKey(const std::vector<InputRequest>& pending, InputKey key)
+size_t countKey(const std::vector<ButtonIntent>& pending, InputKey key)
 {
     return static_cast<size_t>(
-        std::count_if(pending.begin(), pending.end(), [key](const InputRequest& r) { return r.key == key; }));
+        std::count_if(pending.begin(), pending.end(), [key](const ButtonIntent& r) { return r.key == key; }));
 }
 }  // namespace
 
@@ -192,17 +192,17 @@ TEST_CASE("Direction aim matches the legacy quadrant/angle encoding")
 TEST_CASE("PlayerInputState: missing input keeps held keys, held hotbar requests every frame")
 {
     World world = makeWorld();
-    freeze(world);
     PlayerInput press = inputtest::dirInput(0, InputDirection::Neutral);
     press.held        = InputKey::Hotbar1;
     press.pressed     = InputKey::Hotbar1;
     world.tick(inputtest::frameWith(1, press));
+    CHECK(countKey(world.ecs().get<IntentComponent>(hero(world)).buttons, InputKey::Hotbar1) == 1);
     world.tick(emptyFrame(world));
+    CHECK(countKey(world.ecs().get<IntentComponent>(hero(world)).buttons, InputKey::Hotbar1) == 1);
     world.tick(emptyFrame(world));
     const auto& state = world.ecs().get<PlayerInputStateComponent>(hero(world));
     CHECK(state.held == InputKey::Hotbar1);
-    const auto& pending = world.ecs().get<PlayerControlComponent>(hero(world)).pending;
-    CHECK(countKey(pending, InputKey::Hotbar1) == 3);
+    CHECK(countKey(world.ecs().get<IntentComponent>(hero(world)).buttons, InputKey::Hotbar1) == 1);
     // 只有按下帧写一条历史。
     CHECK(state.historyCount == 1);
     CHECK(state.history[0].key == InputKey::Hotbar1);
@@ -211,29 +211,110 @@ TEST_CASE("PlayerInputState: missing input keeps held keys, held hotbar requests
 TEST_CASE("PlayerInputState: held attack repeats every attackRepeatFrames starting on press")
 {
     World world = makeWorld();
-    freeze(world);
     const auto repeat = conf::Config::instance().getById<conf::InputRuleConfig>(conf::kInputRuleId).attackRepeatFrames;
     REQUIRE(repeat == 6);
     PlayerInput press = inputtest::dirInput(0, InputDirection::Neutral);
     press.held        = InputKey::Attack;
     press.pressed     = InputKey::Attack;
     world.tick(inputtest::frameWith(1, press));
+    size_t requests = countKey(world.ecs().get<IntentComponent>(hero(world)).buttons, InputKey::Attack);
     for (int i = 0; i < 12; ++i)
+    {
         world.tick(emptyFrame(world));
+        requests += countKey(world.ecs().get<IntentComponent>(hero(world)).buttons, InputKey::Attack);
+    }
     // 帧 1、7、13 各一次。
-    CHECK(countKey(world.ecs().get<PlayerControlComponent>(hero(world)).pending, InputKey::Attack) == 3);
+    CHECK(requests == 3);
+}
+
+TEST_CASE("Paused player input keeps only the latest skill request and snapshots it")
+{
+    auto world = makeWorld();
+    const auto h = hero(world);
+    SUBCASE("hitstop") { freeze(world); }
+    SUBCASE("room pause") { world.ecs().singleton<mugen::sim::RoomState>().paused = true; }
+    for (const auto key : {InputKey::Hotbar1, InputKey::Hotbar2, InputKey::Hotbar3})
+    {
+        world.tick(inputtest::frameWith(world.frame() + 1, inputtest::tapInput(0, key)));
+        const auto& control = world.ecs().get<PlayerControlComponent>(h);
+        CHECK(control.pending.key == key);
+        CHECK(control.pending.edge == KeyEdge::Pressed);
+        CHECK(control.requests.empty());
+        CHECK(world.ecs().get<SkillCastComponent>(h).skill == kNoSkill);
+    }
+    // 长暂停不会扩大请求缓冲；没有新请求时保留最后一次点按。
+    for (int frame = 0; frame < 100; ++frame)
+        world.tick(emptyFrame(world));
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.key == InputKey::Hotbar3);
+    auto different = world.clone();
+    different.ecs().get<PlayerControlComponent>(h).pending.key = InputKey::Hotbar1;
+    CHECK(different.hash() != world.hash());
+    ByteBuffer bytes;
+    world.serialize(bytes);
+    bytes.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(bytes));
+    CHECK(restored.hash() == world.hash());
+    REQUIRE(restored.ecs().get<PlayerControlComponent>(h).pending.key == InputKey::Hotbar3);
+    for (auto* current : {&world, &restored})
+    {
+        current->ecs().singleton<mugen::sim::RoomState>().paused = false;
+        current->ecs().get<PauseComponent>(h).freezeMs = {};
+        current->tick(emptyFrame(*current));
+        const auto& buttons = current->ecs().get<IntentComponent>(h).buttons;
+        size_t presses = 0;
+        for (const auto& button : buttons)
+            if (button.edge != KeyEdge::Released)
+            {
+                ++presses;
+                CHECK(button.key == InputKey::Hotbar3);
+            }
+        CHECK(presses == 1);
+        const auto& book = current->ecs().get<SkillBookComponent>(h);
+        const auto& cast = current->ecs().get<SkillCastComponent>(h);
+        REQUIRE(cast.skill != kNoSkill);
+        CHECK(book.skills[static_cast<size_t>(cast.skill)].slot == book.hotbar[2]);
+        CHECK(cast.nextSkill == kNoSkill);
+        CHECK(current->ecs().get<PlayerControlComponent>(h).pending.key == InputKey::None);
+        current->tick(emptyFrame(*current));
+        CHECK(current->ecs().get<IntentComponent>(h).buttons.empty());
+    }
+    CHECK(restored.hash() == world.hash());
+}
+
+TEST_CASE("Hitstop preserves the latest press serial across held repeats and consumes it once")
+{
+    auto world = makeWorld();
+    freeze(world);
+    auto press = inputtest::dirInput(0, InputDirection::Right);
+    press.held = InputKey::Hotbar1;
+    press.pressed = InputKey::Hotbar1;
+    world.tick(inputtest::frameWith(1, press));
+    const auto h = hero(world);
+    const auto serial = world.ecs().get<PlayerControlComponent>(h).pending.historySerial;
+    REQUIRE(serial > 0);
+    for (int frame = 0; frame < 40; ++frame)
+        world.tick(emptyFrame(world));
+    const auto& control = world.ecs().get<PlayerControlComponent>(h);
+    CHECK(control.pending.edge == KeyEdge::Pressed);
+    CHECK(control.pending.historySerial == serial);
+    CHECK(control.requests.empty());
+    world.ecs().get<PauseComponent>(h).freezeMs = {};
+    world.tick(emptyFrame(world));
+    const auto& buttons = world.ecs().get<IntentComponent>(h).buttons;
+    REQUIRE(buttons.size() == 1);
+    CHECK(buttons[0].key == InputKey::Hotbar1);
+    CHECK(buttons[0].edge == KeyEdge::Pressed);
+    CHECK(buttons[0].historySerial == serial);
 }
 
 TEST_CASE("PlayerInputState: late direction steps do not repeat held keys or advance attack time")
 {
     auto world = makeWorld();
-    freeze(world);
     auto held = inputtest::dirInput(0, InputDirection::Neutral);
     held.held = InputKey::Attack | InputKey::Hotbar1;
     held.pressed = held.held;
     world.tick(inputtest::frameWith(1, held));
-    auto& control = world.ecs().get<PlayerControlComponent>(hero(world));
-    control.pending.clear();
     auto& state = world.ecs().get<PlayerInputStateComponent>(hero(world));
     state.attackHeldFrames = 5;
     auto input = unchangedInput(held);
@@ -242,34 +323,33 @@ TEST_CASE("PlayerInputState: late direction steps do not repeat held keys or adv
                                    InputKey::None, InputKey::None});
     input.direction = InputDirection::Right;
     world.tick(inputtest::frameWith(2, input));
-    CHECK(countKey(control.pending, InputKey::Hotbar1) == 1);
-    CHECK(countKey(control.pending, InputKey::Attack) == 0);
+    const auto& buttons = world.ecs().get<IntentComponent>(hero(world)).buttons;
+    CHECK(countKey(buttons, InputKey::Hotbar1) == 1);
+    CHECK(countKey(buttons, InputKey::Attack) == 0);
     CHECK(state.attackHeldFrames == 0);
-    control.pending.clear();
     world.tick(emptyFrame(world));
-    CHECK(countKey(control.pending, InputKey::Hotbar1) == 1);
-    CHECK(countKey(control.pending, InputKey::Attack) == 1);
+    CHECK(countKey(buttons, InputKey::Hotbar1) == 1);
+    CHECK(countKey(buttons, InputKey::Attack) == 1);
     CHECK(state.attackHeldFrames == 1);
 }
 
 TEST_CASE("PlayerInputState: tap requests once plus a release edge, direction requests only on change")
 {
     World world = makeWorld();
-    freeze(world);
     world.tick(inputtest::frameWith(1, inputtest::tapInput(0, InputKey::Dodge, InputDirection::Right)));
+    const auto& intent = world.ecs().get<IntentComponent>(hero(world));
+    REQUIRE(intent.buttons.size() == 2);
+    CHECK(intent.buttons[0].key == InputKey::Dodge);
+    CHECK(intent.buttons[0].edge == KeyEdge::Pressed);
+    CHECK(intent.buttons[1].key == InputKey::Dodge);
+    CHECK(intent.buttons[1].edge == KeyEdge::Released);
+    CHECK(intent.move.quadrant == aimOf(InputDirection::Right).quadrant);
     world.tick(inputtest::frameWith(2, inputtest::dirInput(0, InputDirection::Right)));
+    CHECK(intent.buttons.empty());
     world.tick(emptyFrame(world));
     world.tick(inputtest::frameWith(4, inputtest::dirInput(0, InputDirection::Neutral)));
-    const auto& pending = world.ecs().get<PlayerControlComponent>(hero(world)).pending;
-    REQUIRE(pending.size() == 4);
-    CHECK(pending[0].key == InputKey::None);
-    CHECK(pending[0].direction == InputDirection::Right);
-    CHECK(pending[1].key == InputKey::Dodge);
-    CHECK(pending[1].edge == KeyEdge::Pressed);
-    CHECK(pending[2].key == InputKey::Dodge);
-    CHECK(pending[2].edge == KeyEdge::Released);
-    CHECK(pending[3].key == InputKey::None);
-    CHECK(pending[3].direction == InputDirection::Neutral);
+    CHECK(intent.buttons.empty());
+    CHECK(intent.move.mode == MoveMode::Stop);
 }
 
 TEST_CASE("Level movement: a direction held through control loss resumes running")
@@ -345,9 +425,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 11")
+TEST_CASE("Replay version is 12")
 {
-    CHECK(kReplayVersion == 11);
+    CHECK(kReplayVersion == 12);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")
@@ -482,7 +562,6 @@ TEST_CASE("Input steps validate and replay forward from the previous applied hel
     CHECK(isValidInputStep(release, InputKey::Attack));
     CHECK_FALSE(isValidInputStep(release, InputKey::None));
     auto world = makeWorld();
-    freeze(world);
     auto hold = inputtest::dirInput(0, InputDirection::Right);
     hold.held = InputKey::Attack;
     hold.pressed = InputKey::Attack;
@@ -496,17 +575,17 @@ TEST_CASE("Input steps validate and replay forward from the previous applied hel
     CHECK(state.held == InputKey::Attack);
     size_t presses = 0;
     size_t releases = 0;
-    for (const auto& request : world.ecs().get<PlayerControlComponent>(hero(world)).pending)
+    for (const auto& request : world.ecs().get<IntentComponent>(hero(world)).buttons)
     {
         if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
             ++presses;
         if (request.key == InputKey::Attack && request.edge == KeyEdge::Released)
             ++releases;
     }
-    CHECK(presses == 3);
+    CHECK(presses == 2);
     CHECK(releases == 2);
     // 同帧迟到按下不额外触发 Held，主体只把重置后的相位推进一次。
-    CHECK(countKey(world.ecs().get<PlayerControlComponent>(hero(world)).pending, InputKey::Attack) == 5);
+    CHECK(countKey(world.ecs().get<IntentComponent>(hero(world)).buttons, InputKey::Attack) == 4);
     CHECK(state.attackHeldFrames == 1);
 }
 

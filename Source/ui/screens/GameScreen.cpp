@@ -2,6 +2,7 @@
 
 #include "TownScreen.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "resource/builtin/MapResource.h"
 #include "resource/builtin/RoleEffectHelper.h"
 #include "ui/battle/BattleHudPanel.h"
@@ -45,18 +46,21 @@ void GameScreen::onPrepareLoad()
     const int32_t difficulty = room->monsterAiDifficulty;
     if (m_net)
     {
-        // 联网决斗：双方职业 id 由 game 服随开始/重连消息下发，预加载全部参战者的技能特效。
-        for (const int32_t roleId : m_net->roleIds)
-            gameres::addRoleEffects(loader, roleId, difficulty);
+        // 联网决斗：按参战者实际装配预加载技能特效。
+        for (const auto& player : m_net->players)
+            gameres::addPlayerEffects(loader, player);
         return;
     }
     if (!m_local)
         return;
 
+    const auto preloadLocal = [&](int32_t roleId) {
+        gameres::addPlayerEffects(loader, mugen::loadout::defaultSetup(roleId));
+    };
     if (m_local->roleId > 0)
-        gameres::addRoleEffects(loader, m_local->roleId, difficulty);
+        preloadLocal(m_local->roleId);
     else if (const auto playerRole = resolveLocalPlayerRoleId())
-        gameres::addRoleEffects(loader, *playerRole, difficulty);
+        preloadLocal(*playerRole);
     else
         AXLOGE("GameScreen: cannot preload local player role");
     for (const int32_t monsterId : room->monsterIds)

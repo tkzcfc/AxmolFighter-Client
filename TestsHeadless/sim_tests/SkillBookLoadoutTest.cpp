@@ -4,6 +4,7 @@
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/SkillTables.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Components.h"
@@ -136,4 +137,43 @@ TEST_CASE("skill book with an empty hotbar keeps only basic actions")
     CHECK(book.entries == expectedEntries);
     for (const int32_t index : book.hotbar)
         CHECK(index == kNoSkill);
+}
+
+TEST_CASE("first-advance profession loadout builds the skill book")
+{
+    loadAssets();
+    PlayerSetup player =
+        loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman), conf::ProfessionId{11});
+    player.level = 1;
+    player.camp  = 2;
+    REQUIRE(validateName(player) == "Ok");
+    REQUIRE(player.professionId == conf::ProfessionId{11});
+
+    World world;
+    const Entity hero = bootWithLoadout(world, player);
+    const auto& book  = world.ecs().get<SkillBookComponent>(hero);
+    const auto& row =
+        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(static_cast<int32_t>(player.professionId));
+    REQUIRE(book.hotbar.size() == row.hotbarLeafIds.size());
+    for (size_t i = 0; i < row.hotbarLeafIds.size(); ++i)
+    {
+        if (row.hotbarLeafIds[i] == 0)
+        {
+            CHECK(book.hotbar[i] == kNoSkill);
+            continue;
+        }
+        REQUIRE(book.hotbar[i] != kNoSkill);
+        CHECK(book.entries[static_cast<size_t>(book.hotbar[i])] ==
+              SkillEntryKey{SkillEntryKind::Hotbar, static_cast<int32_t>(i + 1)});
+        bool found = false;
+        for (const auto& skill : book.skills)
+        {
+            if (skill.slot != book.hotbar[i])
+                continue;
+            CHECK(skill.leafId == row.hotbarLeafIds[i]);
+            found = true;
+            break;
+        }
+        CHECK(found);
+    }
 }

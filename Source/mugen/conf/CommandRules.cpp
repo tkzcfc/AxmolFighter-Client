@@ -132,16 +132,38 @@ void build(const ConfigArchive& archive, std::vector<battle::CommandDef>& out, s
     for (const auto& row : archive.profession)
         for (const int32_t leafId : profession::learnedLeafIds(archive, row.id))
             lineageLeaves[static_cast<int32_t>(row.baseClassId)].insert(leafId);
+    const auto isSuffix = [](const std::vector<battle::CommandStep>& shorter,
+                             const std::vector<battle::CommandStep>& longer) {
+        return !shorter.empty() && shorter.size() < longer.size() &&
+               std::equal(shorter.begin(), shorter.end(), longer.end() - shorter.size());
+    };
     for (const auto& [baseClass, leaves] : lineageLeaves)
         for (size_t i = 0; i < out.size(); ++i)
         {
             if (!leaves.contains(out[i].id))
                 continue;
             for (size_t j = i + 1; j < out.size(); ++j)
-                if (leaves.contains(out[j].id) && out[i].steps == out[j].steps)
+            {
+                if (!leaves.contains(out[j].id))
+                    continue;
+                if (out[i].steps == out[j].steps)
+                {
                     errors.push_back("leaf " + std::to_string(out[i].id) + " and leaf " + std::to_string(out[j].id) +
                                      " have identical commands in the lineage of class " +
                                      std::to_string(baseClass));
+                    continue;
+                }
+                // 短串是长串后缀且终键相同、长串优先级更低时，识别总先命中短串，长串永远放不出。
+                const battle::CommandDef* shorter = &out[i];
+                const battle::CommandDef* longer  = &out[j];
+                if (shorter->steps.size() > longer->steps.size())
+                    std::swap(shorter, longer);
+                if (isSuffix(shorter->steps, longer->steps) && shorter->steps.back().key == longer->steps.back().key &&
+                    longer->priority < shorter->priority)
+                    errors.push_back("leaf " + std::to_string(shorter->id) + " command shadows leaf " +
+                                     std::to_string(longer->id) + " in the lineage of class " +
+                                     std::to_string(baseClass));
+            }
         }
 }
 }  // namespace mugen::conf::command

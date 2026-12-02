@@ -334,17 +334,6 @@ void advanceOne(World& world, Entity entity, uint32_t serial, Fixed seconds)
     }
 }
 
-// 是否持有指定 Buff（跳过已标记移除的实例）。
-bool holdsBuff(World& world, Entity entity, int32_t id)
-{
-    if (!world.ecs().has<BuffListComponent>(entity))
-        return false;
-    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-        if (!inst.removing && inst.id == id)
-            return true;
-    return false;
-}
-
 // 英雄挂受击保护标记，随后挂白框。
 void grantMarkerWithFrame(World& world, Entity entity, int32_t markerId)
 {
@@ -355,22 +344,35 @@ void grantMarkerWithFrame(World& world, Entity entity, int32_t markerId)
 }
 }  // namespace
 
+bool hasBuff(const World& world, Entity entity, int32_t id, int32_t minStacks)
+{
+    if (!world.ecs().has<BuffListComponent>(entity))
+        return false;
+    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
+        if (!inst.removing && inst.id == id && (minStacks < 0 || inst.stacks >= minStacks))
+            return true;
+    return false;
+}
+
 bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound)
 {
-    const auto key = skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.entries.size()
-                          ? book.entries[static_cast<size_t>(skill.slot)]
-                          : SkillEntryKey{};
-    switch (static_cast<SkillScope>(mod.scope))
+    switch (mod.scope)
     {
     case SkillScope::Bound:
         return bound > 0 && skill.configId == bound;
     case SkillScope::Slots:
-        return matchesSkillEntry(mod.target, key);
+        MG_ASSERT(skill.slot >= 0 && static_cast<size_t>(skill.slot) < book.entries.size());
+        return matchesSkillEntry(mod.target, book.entries[static_cast<size_t>(skill.slot)]);
     case SkillScope::ArtifactSlots:
         return false;
-    default:
+    case SkillScope::None:
+    case SkillScope::All:
+    case SkillScope::Demand:
+    case SkillScope::Global:
         return true;
     }
+    MG_ASSERT(false && "Unknown skill scope");
+    return false;
 }
 
 // 准入一个 Buff。
@@ -548,8 +550,8 @@ void grantHitProtect(World& world, Entity entity, HitProtectRole role)
     {
     case HitProtectRole::AirJuggle:
     case HitProtectRole::PvpHit:
-        if (holdsBuff(world, entity, config.hitProtectBuffId(HitProtectRole::AirJuggle)) ||
-            holdsBuff(world, entity, config.hitProtectBuffId(HitProtectRole::PvpHit)))
+        if (hasBuff(world, entity, config.hitProtectBuffId(HitProtectRole::AirJuggle)) ||
+            hasBuff(world, entity, config.hitProtectBuffId(HitProtectRole::PvpHit)))
             return;
         grantMarkerWithFrame(world, entity, config.hitProtectBuffId(role));
         return;
@@ -557,6 +559,7 @@ void grantHitProtect(World& world, Entity entity, HitProtectRole role)
         grantMarkerWithFrame(world, entity, config.hitProtectBuffId(role));
         return;
     case HitProtectRole::Revive:
+    case HitProtectRole::Wake:
         admit(world, entity, config.hitProtectBuffId(role));
         return;
     case HitProtectRole::None:

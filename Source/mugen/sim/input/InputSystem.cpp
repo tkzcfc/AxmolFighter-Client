@@ -1,6 +1,6 @@
 // [1.1] InputSystem
 // 读：`FrameInput`、`PlayerSlots`、`TransformComponent`(towardX)、`input_rule`
-// 写：`PlayerInputStateComponent`（方向、按住、连发相位、历史）、`PlayerControlComponent.pending`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` 请求位
+// 写：`PlayerInputStateComponent`（方向、按住、连发相位、历史）、`PlayerControlComponent.requests`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` 请求位
 // 消费：—
 // 产生：`RoomRequest`（把系统命令转成房间请求入队）
 #include "mugen/sim/Systems.h"
@@ -41,7 +41,7 @@ void applyPuppet(World& world, const PuppetUpdate& update)
     state.puppetRequested = true;
 }
 
-// 生成请求的键顺序（A、B、C、D、E、F、G..O、Jump、Skill）；Awaken 不生成请求。
+// 同帧请求保留既定动作与装配栏优先级；Awaken 不生成请求。
 constexpr std::array<InputKey, 17> kRequestKeyOrder = {
     InputKey::Attack,  InputKey::Hotbar1, InputKey::Hotbar2,  InputKey::Hotbar3,  InputKey::Crazy,    InputKey::Dodge,
     InputKey::Hotbar4, InputKey::Hotbar5, InputKey::Hotbar6,  InputKey::Hotbar7,  InputKey::Hotbar8,  InputKey::Hotbar9,
@@ -74,7 +74,7 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
     if (input.direction != state.direction)
     {
         state.direction = input.direction;
-        control.pending.push_back({input.direction, InputKey::None, KeyEdge::Pressed});
+        control.requests.push_back({input.direction, InputKey::None, KeyEdge::Pressed});
         pushHistory(state, {world.frame(), input.direction, InputKey::None, facing});
     }
     for (const InputKey key : kHistoryKeyOrder)
@@ -97,7 +97,7 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
         const KeyEdge edge = down ? KeyEdge::Pressed : KeyEdge::Held;
         // 松开后又按下且帧末仍按住：松开必须先结束上一轮蓄力，再解释新的按下。
         if (hasAny(released, key) && held)
-            control.pending.push_back({InputDirection::Neutral, key, KeyEdge::Released});
+            control.requests.push_back({InputDirection::Neutral, key, KeyEdge::Released});
         uint64_t serial = 0;
         if (down)
             for (uint32_t age = 0; age < state.historyCount; ++age)
@@ -114,7 +114,7 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
             if (down)
                 state.attackHeldFrames = 0;
             if (down || (frameBody && held && !hasAny(earlierPressed, key) && state.attackHeldFrames == 0))
-                control.pending.push_back({InputDirection::Neutral, key, edge, serial});
+                control.requests.push_back({InputDirection::Neutral, key, edge, serial});
             if (!held)
                 state.attackHeldFrames = 0;
             else if (frameBody)
@@ -123,12 +123,12 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
         else if (key == InputKey::Skill)
         {
             if (down)
-                control.pending.push_back({InputDirection::Neutral, key, edge, serial});
+                control.requests.push_back({InputDirection::Neutral, key, edge, serial});
         }
         else if (down || (frameBody && held))
-            control.pending.push_back({InputDirection::Neutral, key, edge, serial});
+            control.requests.push_back({InputDirection::Neutral, key, edge, serial});
         if (hasAny(released, key) && !held)
-            control.pending.push_back({InputDirection::Neutral, key, KeyEdge::Released});
+            control.requests.push_back({InputDirection::Neutral, key, KeyEdge::Released});
     }
 }
 }  // namespace

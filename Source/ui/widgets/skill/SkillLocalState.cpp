@@ -4,6 +4,7 @@
 
 #include "ui/progress/FeatureProgressSync.h"
 
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/SkillTables.h"
 #include "mugen/conf/tables/LoadoutTables.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <fmt/format.h>
+#include <unordered_set>
 
 namespace gameui
 {
@@ -24,15 +26,26 @@ SkillLocalState& SkillLocalState::instance()
 
 void SkillLocalState::seedLeaves(int32_t occupation)
 {
+    const auto cls = mugen::character_class::fromId(occupation);
+    if (!cls)
+    {
+        AXLOGE("SkillLocalState: invalid occupation {}", occupation);
+        return;
+    }
     m_leaves.clear();
     const auto& config    = mugen::conf::Config::instance();
-    const auto profession = mugen::profession::baseProfession(static_cast<mugen::CharacterClass>(occupation)).id;
+    const auto profession = mugen::profession::baseProfession(*cls).id;
     for (const int32_t leafId : mugen::profession::learnedLeafIds(profession))
     {
         const auto& leaf = config.getById<mugen::conf::SkillLeafConfig>(leafId);
         if (leaf.activation != mugen::conf::EnumSkillActivation::Active ||
-            leaf.basicAction != mugen::conf::EnumBasicAction::None || leaf.skillId <= 0)
+            leaf.basicAction != mugen::conf::EnumBasicAction::None)
             continue;
+        if (leaf.skillId <= 0)
+        {
+            AXLOGE("SkillLocalState: active leaf {} has no skill id", leafId);
+            continue;
+        }
         auto& st    = m_leaves[leafId];
         st.leafId   = leafId;
         st.skillId  = leaf.skillId;
@@ -43,9 +56,15 @@ void SkillLocalState::seedLeaves(int32_t occupation)
 
 void SkillLocalState::seedSlotsFromDefaultLoadout(int32_t occupation)
 {
+    const auto cls = mugen::character_class::fromId(occupation);
+    if (!cls)
+    {
+        AXLOGE("SkillLocalState: invalid occupation {}", occupation);
+        return;
+    }
     m_slotToLeaf.clear();
     const auto& config    = mugen::conf::Config::instance();
-    const auto profession = mugen::profession::baseProfession(static_cast<mugen::CharacterClass>(occupation)).id;
+    const auto profession = mugen::profession::baseProfession(*cls).id;
     const auto& defaults  = config.getById<mugen::conf::DefaultLoadoutConfig>(static_cast<int32_t>(profession));
     const auto& slots     = config.table<mugen::conf::HotbarSlotConfig>();
     for (size_t i = 0; i < slots.size(); ++i)
@@ -147,16 +166,56 @@ void SkillLocalState::resetSlotsToDefault()
 void SkillLocalState::loadFromServer(int32_t occupation, const PB::Types::CharacterInfo& character)
 {
     ensureUnlockedForOccupation(occupation);
-    if (character.skill_slots_size() > 0)
+    if (character.skill_slots_size() == 0)
+        return;
+
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+    std::unordered_map<int32_t, int32_t> next;
+    std::unordered_set<int32_t> seenSlots;
+    std::unordered_set<int32_t> seenLeaves;
+    for (const auto& s : character.skill_slots())
     {
-        m_slotToLeaf.clear();
-        for (const auto& s : character.skill_slots())
+        const int32_t slot   = s.slot();
+        const int32_t leafId = s.leaf_id();
+        bool knownSlot       = false;
+        for (const auto& row : slots)
         {
-            if (s.slot() <= 0)
-                continue;
-            m_slotToLeaf[s.slot()] = s.leaf_id();
+            if (static_cast<int32_t>(row.id) == slot)
+            {
+                knownSlot = true;
+                break;
+            }
         }
+        if (!knownSlot)
+        {
+            AXLOGE("SkillLocalState: rejecting skill slots, unknown slot {}", slot);
+            return;
+        }
+        if (!seenSlots.insert(slot).second)
+        {
+            AXLOGE("SkillLocalState: rejecting skill slots, duplicate slot {}", slot);
+            return;
+        }
+        if (leafId < 0)
+        {
+            AXLOGE("SkillLocalState: rejecting skill slots, negative leaf id {} in slot {}", leafId, slot);
+            return;
+        }
+        if (leafId == 0)
+            continue;
+        if (!findLeaf(leafId))
+        {
+            AXLOGE("SkillLocalState: rejecting skill slots, unknown leaf {} in slot {}", leafId, slot);
+            return;
+        }
+        if (!seenLeaves.insert(leafId).second)
+        {
+            AXLOGE("SkillLocalState: rejecting skill slots, duplicate leaf {} in slot {}", leafId, slot);
+            return;
+        }
+        next[slot] = leafId;
     }
+    m_slotToLeaf = std::move(next);
 }
 
 void SkillLocalState::persistToServer()

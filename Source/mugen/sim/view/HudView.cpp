@@ -1,27 +1,13 @@
 #include "mugen/sim/view/HudView.h"
 
 #include "mugen/sim/World.h"
-#include "mugen/sim/skill/LoadoutRules.h"
-#include "mugen/sim/skill/SkillRules.h"
-#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/core/StdC.h"
-
-#include <optional>
 
 namespace mugen::sim::view
 {
 namespace
 {
-// 实体当前装配：与出生时构建技能簿使用同一来源。非职业角色没有装配。
-std::optional<PlayerSetup> entityLoadout(const World& world, const IdentityComponent& identity)
-{
-    if (!character_class::fromRoleId(identity.configId))
-        return std::nullopt;
-    return loadout::classRoleLoadout(world.setup(), identity.configId, identity.playerSlot);
-}
-
 // 技能簿槽位首段技能的配置 id；槽位无技能返回 -1。
 int32_t slotFirstSkill(const SkillBookComponent& book, int32_t slotIndex)
 {
@@ -29,6 +15,15 @@ int32_t slotFirstSkill(const SkillBookComponent& book, int32_t slotIndex)
         if (skill.slot == slotIndex)
             return skill.configId;
     return -1;
+}
+
+// 技能簿槽位来源叶子 id；槽位无技能返回 0。
+int32_t slotLeafId(const SkillBookComponent& book, int32_t slotIndex)
+{
+    for (const auto& skill : book.skills)
+        if (skill.slot == slotIndex)
+            return skill.leafId;
+    return 0;
 }
 
 // 待回收或休眠的实体对 HUD 不可见。
@@ -60,12 +55,8 @@ std::vector<HotbarRow> hotbarRows(const World& world, Entity entity)
     const auto& ecs = world.ecs();
     if (!ecs.alive(entity) || hidden(ecs, entity))
         return rows;
-    const auto* identity = ecs.tryGet<IdentityComponent>(entity);
-    const auto* book     = ecs.tryGet<SkillBookComponent>(entity);
-    if (!identity || !book)
-        return rows;
-    const auto setup = entityLoadout(world, *identity);
-    if (!setup)
+    const auto* book = ecs.tryGet<SkillBookComponent>(entity);
+    if (!book)
         return rows;
     const auto& slots = conf::Config::instance().table<conf::HotbarSlotConfig>();
     for (size_t i = 0; i < slots.size(); ++i)
@@ -73,12 +64,12 @@ std::vector<HotbarRow> hotbarRows(const World& world, Entity entity)
         HotbarRow row;
         row.slotId = slots[i].id;
         row.page   = slots[i].page;
-        row.leafId = setup->hotbarLeafIds[i];
         const int32_t slotIndex = book->hotbar[i];
         if (slotIndex != kNoSkill)
         {
-            row.entry = book->entries[static_cast<size_t>(slotIndex)];
-            row.skillId  = slotFirstSkill(*book, slotIndex);
+            row.leafId  = slotLeafId(*book, slotIndex);
+            row.entry   = book->entries[static_cast<size_t>(slotIndex)];
+            row.skillId = slotFirstSkill(*book, slotIndex);
         }
         rows.push_back(std::move(row));
     }
@@ -92,17 +83,17 @@ std::vector<BasicActionRow> basicActionRows(const World& world, Entity entity)
     const auto& ecs = world.ecs();
     if (!ecs.alive(entity) || hidden(ecs, entity))
         return rows;
-    const auto* identity = ecs.tryGet<IdentityComponent>(entity);
-    if (!identity || !ecs.has<SkillBookComponent>(entity))
+    const auto* book = ecs.tryGet<SkillBookComponent>(entity);
+    if (!book)
         return rows;
-    const auto setup = entityLoadout(world, *identity);
-    if (!setup)
-        return rows;
-    for (const auto& entry : skill::rules::loadoutEntries(*setup))
+    for (size_t i = 0; i < book->entries.size(); ++i)
     {
-        if (entry.basicAction == conf::EnumBasicAction::None)
+        const auto& key = book->entries[i];
+        if (key.kind != SkillEntryKind::BasicAction)
             continue;
-        rows.push_back({entry.basicAction, entry.leafId, entry.skillId, entry.key});
+        const auto slotIndex = static_cast<int32_t>(i);
+        rows.push_back({static_cast<conf::EnumBasicAction>(key.value), slotLeafId(*book, slotIndex),
+                        slotFirstSkill(*book, slotIndex), key});
     }
     return rows;
 }

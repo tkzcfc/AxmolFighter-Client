@@ -173,7 +173,6 @@ enum class EnumBattleRule : int32_t
 // 房间类型（room 表 roomType）；决定胜利后是否进入结算与 Boss 清场 KO。
 enum class EnumRoomType : int32_t
 {
-    None      = -1, // 未指定类型。
     Normal    = 0,  // 普通房间：胜利直接结束，不做 Boss KO。
     StageBoss = 1,  // 关卡 Boss 房间。
     FinalBoss = 2,  // 最终 Boss 房间。

@@ -8,6 +8,8 @@ namespace mugen::sim
 class World;
 namespace buff::rules
 {
+// 是否持有未移除且满足层数要求的 Buff；负层数表示不限。
+bool hasBuff(const World& world, Entity entity, int32_t id, int32_t minStacks = -1);
 // 判断技能修正是否作用于指定技能。
 bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound);
 // 准入。context 默认时施加者就是接收者，没有事件目标。

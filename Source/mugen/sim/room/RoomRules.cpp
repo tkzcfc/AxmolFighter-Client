@@ -198,7 +198,7 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
     room.copyId     = copyId;
     room.levelBonus = 0;
     room.roomType       = config.roomType;
-    room.battleRuleType = config.battleRuleType;
+    room.battleRuleType = static_cast<EnumBattleRule>(config.battleRuleType);
     room.ko             = false;
     room.pendingKo      = false;
     room.haveBoss       = false;
@@ -452,7 +452,7 @@ void drop(World& world, Entity entity)
         if (dropRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < dropRate)
             pushGoods(world, config.goodsDropId(conf::GoodsDropRole::HpPotion), transform);
     }
-    if (roleType >= EntityRoleType::kMonster && roleType <= EntityRoleType::kBoss)
+    if (roleType == EntityRoleType::kMonster || roleType == EntityRoleType::kElite || roleType == EntityRoleType::kBoss)
     {
         if (data.hpRate > Fixed{} && random.randomF(Fixed{}, Fixed::fromInt(100)) < data.hpRate)
             pushGoods(world, config.goodsDropId(conf::GoodsDropRole::HpPotion), transform);

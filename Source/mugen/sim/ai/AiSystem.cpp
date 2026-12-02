@@ -1,6 +1,6 @@
 // [3.1] AiSystem
 // 读：`AiBrain`、`TransformComponent`、`HealthComponent`、`RoleStateComponent`、`SkillBookComponent`、`TauntTableComponent`、`HitStateComponent`(受击记录)
-// 写：`IntentComponent`、`AiBrain`；RNG
+// 写：`IntentComponent`、`AiBrain`、`SkillBookComponent`（AI 尝试）；准备 Buff 的同步副作用；RNG
 // 消费：—
 // 产生：—
 #include "mugen/sim/Systems.h"
@@ -10,7 +10,7 @@
 namespace mugen::sim
 {
 // 系统 AiSystem：3.1 行，见 DESIGN.md §3.2。AI 关闭时完全跳过。
-// 怪物 AI 只写 IntentComponent，与玩家走同一施法/移动路径，不直接改 FSM。
+// AI 在选择阶段准备施法，写入单个已准备意图；提交与移动仍走公共路径，不直接改 FSM。
 void runAi(World& world)
 {
     if (!world.setup().aiEnabled || world.setup().mode == WorldMode::Town)

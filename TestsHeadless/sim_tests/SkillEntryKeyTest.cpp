@@ -1,4 +1,6 @@
 #include "doctest.h"
+#include "BuffTestSupport.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/replay/Replay.h"
 #include "mugen/sim/skill/SkillEntryKey.h"
@@ -8,16 +10,24 @@ using namespace mugen::sim;
 
 TEST_CASE("SkillEntryKey maps input meanings without slot strings")
 {
+    buff_test::loadAssets();
     CHECK(inputEntryKey(InputKey::Attack) == basicActionKey(conf::EnumBasicAction::Attack));
     CHECK(inputEntryKey(InputKey::Jump) == basicActionKey(conf::EnumBasicAction::Sprint));
     CHECK(inputEntryKey(InputKey::Dodge) == basicActionKey(conf::EnumBasicAction::Dodge));
     CHECK(inputEntryKey(InputKey::Crazy) == basicActionKey(conf::EnumBasicAction::Crazy));
-    for (size_t index = 0; index < 12; ++index)
-        CHECK(inputEntryKey(hotbarKey(index)) == hotbarEntryKey(static_cast<conf::HotbarSlotId>(index + 1)));
+    const auto& slots = conf::Config::instance().table<conf::HotbarSlotConfig>();
+    for (size_t index = 0; index < slots.size(); ++index)
+        CHECK(inputEntryKey(hotbarKey(index)) == hotbarEntryKey(slots[index].id));
     CHECK_FALSE(inputEntryKey(InputKey::None));
     CHECK_FALSE(inputEntryKey(InputKey::Skill));
     CHECK_FALSE(inputEntryKey(InputKey::Awaken));
     CHECK_FALSE(inputEntryKey(InputKey::Attack | InputKey::Jump));
+
+    REQUIRE_FALSE(slots.empty());
+    test::ScopedConfigOverride slotOverride(slots.front());
+    slotOverride.value().id = static_cast<conf::HotbarSlotId>(73);
+    CHECK(inputEntryKey(InputKey::Hotbar1) == hotbarEntryKey(slotOverride.value().id));
+    CHECK(inputEntryKey(InputKey::Hotbar1) == hotbarEntryKeyAtIndex(0));
 }
 
 TEST_CASE("SkillEntryKey names distinguish sources and monster special meanings")
@@ -35,9 +45,9 @@ TEST_CASE("SkillEntryKey names distinguish sources and monster special meanings"
     CHECK(SkillEntryKey{SkillEntryKind::Command, 1} != SkillEntryKey{SkillEntryKind::Hotbar, 1});
 }
 
-TEST_CASE("SkillEntryKey snapshot v17 preserves every entry category and cast identity")
+TEST_CASE("SkillEntryKey snapshot v18 preserves every entry category and cast identity")
 {
-    CHECK(kWorldSnapshotVersion == 17);
+    CHECK(kWorldSnapshotVersion == 18);
     World world;
     const Entity entity = world.ecs().create();
     SkillBookComponent book;
@@ -67,9 +77,9 @@ TEST_CASE("SkillEntryKey snapshot v17 preserves every entry category and cast id
     CHECK(restored.hash() != world.hash());
 }
 
-TEST_CASE("SkillEntryKey replay v11 roundtrips the world hash")
+TEST_CASE("SkillEntryKey replay v12 roundtrips the world hash")
 {
-    CHECK(kReplayVersion == 11);
+    CHECK(kReplayVersion == 12);
     Replay replay;
     replay.configSchemaHash = 37;
     replay.finalWorldHash = 1234;

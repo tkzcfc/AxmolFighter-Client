@@ -4,6 +4,7 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ProfessionRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/SkillTables.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 
@@ -59,6 +60,18 @@ TEST_CASE("loadout validate accepts the default setup of every class")
         const auto setup = loadout::defaultSetup(*character_class::defaultRoleId(cls));
         CHECK(validateName(setup) == "Ok");
     }
+}
+
+TEST_CASE("default setup uses the profession default loadout")
+{
+    loadConfig();
+    const auto first = loadout::defaultSetup(swordmanRole(), conf::ProfessionId{11});
+    CHECK(first.professionId == conf::ProfessionId{11});
+    CHECK(first.hotbarLeafIds ==
+          conf::Config::instance().getById<conf::DefaultLoadoutConfig>(11).hotbarLeafIds);
+    CHECK(validateName(first) == "Ok");
+    const auto base = loadout::defaultSetup(swordmanRole());
+    CHECK(base.professionId == conf::ProfessionId{1});
 }
 
 TEST_CASE("loadout validate rejects an unknown profession")

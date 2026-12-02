@@ -335,7 +335,7 @@ TEST_CASE("room: defense waves advance after clearing")
 {
     World world = makeWorld(2071601);
     auto& room  = world.ecs().singleton<Room>();
-    REQUIRE(room.battleRuleType == 2);
+    REQUIRE(room.battleRuleType == EnumBattleRule::Defense);
     REQUIRE(room.config.battleRuleParam.size() == 3);
     // 击杀首波全部怪物。
     std::vector<Entity> monsters;

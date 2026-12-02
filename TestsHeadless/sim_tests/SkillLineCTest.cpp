@@ -1,6 +1,7 @@
 #include "InputTestSupport.h"
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
 #include "BuffTestSupport.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
@@ -243,7 +244,8 @@ TEST_CASE("skill availability gates configured break silence disable and crazy")
     state.state = RoleStateId::Hit;
     CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::HitRestricted);
     CHECK(skill::rules::queryCastAvailability(world, hero, l, CastSource::PlayerKey) == skill::rules::CastAvailability::HitRestricted);
-    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(book.skills[static_cast<size_t>(a)].leafId));
+    test::ScopedConfigOverride leafOverride(conf::Config::instance().getById<conf::SkillLeafConfig>(book.skills[static_cast<size_t>(a)].leafId));
+    auto& leaf = leafOverride.value();
     const bool savedCastWhileHit = leaf.castWhileHit;
     leaf.castWhileHit = true;
     book.skills[static_cast<size_t>(l)].leafId = leaf.id;
@@ -259,8 +261,8 @@ TEST_CASE("skill availability gates configured break silence disable and crazy")
     flags.remove(mugen::ExtraState::Silence);
 
     SkillMod disable;
-    disable.field = static_cast<int32_t>(conf::battle::SkillModField::DisableSlot);
-    disable.scope = static_cast<int32_t>(conf::battle::SkillScope::Slots);
+    disable.field = conf::battle::SkillModField::DisableSlot;
+    disable.scope = conf::battle::SkillScope::Slots;
     disable.target = entryOf(book, a);
     disable.value = Fixed::fromInt(1);
     book.mods.push_back(disable);
@@ -271,8 +273,6 @@ TEST_CASE("skill availability gates configured break silence disable and crazy")
     cast.crazy = true;
     CHECK(skill::rules::queryCastAvailability(world, hero, e, CastSource::PlayerKey) == skill::rules::CastAvailability::CrazyActive);
     cast.crazy = false;
-    leaf.castWhileHit = savedCastWhileHit;
-
 }
 
 TEST_CASE("skill castWhileHit breaks Hit from another hotbar position")
@@ -283,8 +283,8 @@ TEST_CASE("skill castWhileHit breaks Hit from another hotbar position")
     const int32_t a   = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
     REQUIRE(a != kNoSkill);
     const int32_t l   = ensureSlot(book, SkillEntryKey{SkillEntryKind::Hotbar, 2}, book.skills[static_cast<size_t>(a)].configId);
-    auto& leaf = const_cast<conf::SkillLeafConfig&>(conf::Config::instance().getById<conf::SkillLeafConfig>(book.skills[static_cast<size_t>(a)].leafId));
-    const bool savedCastWhileHit = leaf.castWhileHit;
+    test::ScopedConfigOverride leafOverride(conf::Config::instance().getById<conf::SkillLeafConfig>(book.skills[static_cast<size_t>(a)].leafId));
+    auto& leaf = leafOverride.value();
     leaf.castWhileHit = true;
     book.skills[static_cast<size_t>(l)].leafId = leaf.id;
     auto& state                 = world.ecs().get<RoleStateComponent>(hero);
@@ -297,7 +297,6 @@ TEST_CASE("skill castWhileHit breaks Hit from another hotbar position")
     const auto& cast = world.ecs().get<SkillCastComponent>(hero);
     REQUIRE(cast.skill != kNoSkill);
     CHECK(entryOf(world.ecs().get<SkillBookComponent>(hero), cast.skill) == SkillEntryKey{SkillEntryKind::Hotbar, 2});
-    leaf.castWhileHit = savedCastWhileHit;
 }
 
 TEST_CASE("skill basic dodge evades without invincible gate")
@@ -430,8 +429,8 @@ TEST_CASE("skill availability and deduction use the scaled MP cost")
     REQUIRE(index != kNoSkill);
     book.skills[static_cast<size_t>(index)].configId = skillId;
     SkillMod scale;
-    scale.field = static_cast<int32_t>(conf::battle::SkillModField::MpCostScale);
-    scale.scope = static_cast<int32_t>(conf::battle::SkillScope::All);
+    scale.field = conf::battle::SkillModField::MpCostScale;
+    scale.scope = conf::battle::SkillScope::All;
     scale.value = Fixed::fromInt(1);
     book.mods.push_back(scale);
 
@@ -465,13 +464,13 @@ TEST_CASE("skill cooldown and MP modifiers honor their skill scope")
     REQUIRE(otherSlot != kNoSkill);
     const int32_t excludedSlot = book.skills[static_cast<size_t>(otherSlot)].slot;
     SkillMod scale;
-    scale.field = static_cast<int32_t>(conf::battle::SkillModField::CdScale);
-    scale.scope = static_cast<int32_t>(conf::battle::SkillScope::Slots);
+    scale.field = conf::battle::SkillModField::CdScale;
+    scale.scope = conf::battle::SkillScope::Slots;
     scale.target = book.entries[static_cast<size_t>(excludedSlot)];
     scale.value = Fixed::fromInt(1);
     book.mods.push_back(scale);
     SkillMod mpScale = scale;
-    mpScale.field = static_cast<int32_t>(conf::battle::SkillModField::MpCostScale);
+    mpScale.field = conf::battle::SkillModField::MpCostScale;
     book.mods.push_back(mpScale);
 
     auto& health = world.ecs().get<HealthComponent>(hero);

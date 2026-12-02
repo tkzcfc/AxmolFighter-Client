@@ -64,7 +64,7 @@ TEST_CASE("Profession learned leaves follow the chain")
 {
     loadConfig();
     const auto base = profession::learnedLeafIds(ProfessionId{1});
-    // 树 1：10 个 leafIds、1 个非 0 被动叶子、1 个搓招叶子。
+    // 树 1 的 leafIds 含 12 个非 0 条目（含并入的 10090、10110）。
     CHECK(base.size() == 12);
     CHECK(contains(base, 10010));
     CHECK(contains(base, 10090));

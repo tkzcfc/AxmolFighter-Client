@@ -74,7 +74,7 @@ TEST_CASE("attack intent keeps stick quadrant after clearing run mode")
     intent.move.quadrant = ControlQuadrant::DownLeft;
     intent.move.angle    = 0;
     world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
-    world.ecs().get<PlayerControlComponent>(hero).pending.clear();
+    world.ecs().get<PlayerControlComponent>(hero).requests.clear();
     runPlayerIntent(world);
     CHECK(intent.move.mode == MoveMode::None);
     CHECK(intent.move.quadrant == ControlQuadrant::DownLeft);
@@ -122,7 +122,7 @@ TEST_CASE("key request during attack keeps sticky stick")
     intent.move.quadrant = ControlQuadrant::DownLeft;
     intent.move.angle    = 0;
     world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
-    world.ecs().get<PlayerControlComponent>(hero).pending.push_back({InputDirection::Neutral, InputKey::Hotbar5});
+    world.ecs().get<PlayerControlComponent>(hero).requests.push_back({InputDirection::Neutral, InputKey::Hotbar5});
     runPlayerIntent(world);
     const auto& move = intent.move;
     CHECK(move.mode == MoveMode::None);

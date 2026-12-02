@@ -302,8 +302,11 @@ bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first,
     const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSpecialKey(first ? EnumMonsterSpecialSkill::Wake : EnumMonsterSpecialSkill::Idle));
     if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
         return false;
+    const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
+    if (!prepared)
+        return false;
     auto& intent = world.ecs().get<IntentComponent>(self);
-    intent.aiCastCandidates[0] = next;
+    intent.aiCastCandidates[0] = prepared->skillIndex;
     intent.aiCastCandidateCount = 1;
     intent.castSource = CastSource::AiDirect;
     if (first && brain.target == self)
@@ -316,7 +319,7 @@ bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first,
         faceTarget(world, self, brain.target);
     return true;
 }
-// 普通槽按优先级降序、原索引升序收集；准备阶段依次抽样，不能提前重置候选的共享间隔。
+// 按优先级降序、原索引升序准备；全部失败时同帧继续移动规则，成功后只提交一次。
 bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::battle::AiDef& row)
 {
     if (candidates(world, self).empty() || !canAct(world, self))
@@ -341,12 +344,16 @@ bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::ba
         const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSkillEntry(index));
         if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
             continue;
-        intent.aiCastCandidates[intent.aiCastCandidateCount++] = next;
+        const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
+        if (!prepared)
+            continue;
+        intent.aiCastCandidates[0] = prepared->skillIndex;
+        intent.aiCastCandidateCount = 1;
+        intent.castSource = CastSource::AiDirect;
+        rules::completeCastSelection(world, self, prepared->skillIndex);
+        return true;
     }
-    if (intent.aiCastCandidateCount == 0)
-        return false;
-    intent.castSource = CastSource::AiDirect;
-    return true;
+    return false;
 }
 // 计算巡逻/追击/游走目标点。
 FixedVec3 calcMoveGoal(World& world, Entity self, Entity targetEntity, AiAction action, const conf::battle::AiDef& row)

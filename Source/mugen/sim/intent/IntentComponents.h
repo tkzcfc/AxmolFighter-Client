@@ -28,14 +28,20 @@ struct InputRequest
     uint64_t historySerial = 0;
     MG_REFLECT(InputRequest, direction, key, edge, historySerial)
 };
-// 玩家控制组件：未消费请求按产生顺序保存，暂停期间保留、解冻首帧按原顺序消费（R9）。
+// 玩家控制组件：帧内请求保持顺序，暂停期间仅保留最后一次施法预输入。
 struct PlayerControlComponent
 {
     // 玩家槽位。
     uint32_t slot = 0;
-    // 未消费的请求队列。
-    std::vector<InputRequest> pending;
-    MG_REFLECT(PlayerControlComponent, slot, pending)
+    // 本帧请求；PlayerIntentSystem 每帧排空，不跨暂停帧积累。
+    std::vector<InputRequest> requests;
+    // 暂停期间最新施法请求；key 为 None 表示空。
+    InputRequest pending;
+    // 暂停期间松开的键，保证已开始的蓄力在恢复时收到松开。
+    InputKeyMask pendingReleases = InputKey::None;
+    // 暂停期间方向发生过变化；恢复时使用输入状态的最终方向。
+    bool pendingDirection = false;
+    MG_REFLECT(PlayerControlComponent, slot, requests, pending, pendingReleases, pendingDirection)
 };
 // 输入历史容量（环形缓冲条目数）。
 inline constexpr uint32_t kInputHistoryCapacity = 32;
@@ -135,9 +141,9 @@ struct IntentComponent
     Entity target;
     // 玩家直发请求的技能下标；-1 表示无预约。
     int32_t presetSkillIndex = -1;
-    // AI 按优先级降序、原槽索引升序排列的技能簿下标；准备失败必须按此顺序继续，保持抽样与检查冷却顺序。
+    // AI 已准备成功的技能簿下标放在首项；选择阶段按优先级依次尝试失败候选。
     std::array<int32_t, kAiCastCandidateCapacity> aiCastCandidates{};
-    // 有效候选数；由 SkillRequest 在同帧依次尝试并消费。
+    // 已准备请求数（0 或 1）；由 SkillRequest 在同帧提交并消费。
     uint32_t aiCastCandidateCount = 0;
     MG_REFLECT(IntentComponent, move, buttons, castSource, target, presetSkillIndex, aiCastCandidates, aiCastCandidateCount)
 };

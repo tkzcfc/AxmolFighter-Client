@@ -20,12 +20,16 @@ enum class EnumSkillActivation : int32_t
     Passive = 2,  // 被动：出生时接入 buff，不可装配。
 };
 
-// 主动技能条目的释放方式；被动条目不填（0）。
+// 主动技能条目的释放方式；被动条目为 None。
 enum class EnumSkillCastMode : int32_t
 {
+    None        = 0,  // 被动条目不填释放方式。
     Press       = 1,  // 按下即释放。
     HoldRelease = 2,  // 按住蓄力、松开释放；所指技能必须带松开动作序列。
 };
+
+// HUD 每页弧形技能按钮节点数；装配栏键位固定 12 个（与 sim::kHotbarKeyCount 同值），一页超过该数无法绑定。
+inline constexpr int32_t kHotbarPageNodeCount = 6;
 
 // 占用固定按键、不进装配栏的基础动作。
 enum class EnumBasicAction : int32_t
@@ -83,7 +87,7 @@ struct SkillLeafConfig
     EnumBasicAction basicAction = EnumBasicAction::None;
     // 原游戏普通技能组，供冷却重置与冷却计数 Buff 使用；不随装配位置改变。
     bool baseSkill = false;
-    // 主动条目的释放方式；被动条目为 0。
+    // 主动条目的释放方式；被动条目为 None。
     EnumSkillCastMode castMode = EnumSkillCastMode::Press;
     // 受击时允许破招；随技能条目移动，不随装配位置改变。
     bool castWhileHit = false;

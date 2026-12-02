@@ -72,4 +72,8 @@ TEST_CASE("learned passive leaf admits its buffs at spawn")
     });
     REQUIRE(world.ecs().alive(hero));
     CHECK(findBuff(world, hero, buffId) != nullptr);
+    const auto& book = world.ecs().get<SkillBookComponent>(hero);
+    CHECK(book.hotbar[0] == kNoSkill);
+    for (const auto& skill : book.skills)
+        CHECK(skill.leafId != leafId);
 }

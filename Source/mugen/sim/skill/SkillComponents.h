@@ -2,6 +2,7 @@
 #include "mugen/core/math/Fixed.h"
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/ecs/Entity.h"
+#include "mugen/conf/battle/BuffDef.h"
 #include "mugen/sim/input/InputTypes.h"
 #include "mugen/sim/skill/SkillEntryKey.h"
 #include <vector>
@@ -55,10 +56,10 @@ struct SkillRuntime
 // 一条技能修正，按来源实例撤销。
 struct SkillMod
 {
-    // SkillModField 数值。
-    int32_t field = 0;
-    // SkillScope 数值。
-    int32_t scope = 0;
+    // 技能修正字段。
+    conf::battle::SkillModField field = conf::battle::SkillModField::None;
+    // 技能修正范围。
+    conf::battle::SkillScope scope = conf::battle::SkillScope::None;
     // 逐条目范围的类型化目标；其它范围不读取。
     SkillEntryKey target;
     // 已求值的增量。

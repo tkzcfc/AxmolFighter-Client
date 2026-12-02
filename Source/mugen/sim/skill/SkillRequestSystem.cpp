@@ -1,12 +1,11 @@
 // [4.1] SkillRequestSystem
 // 读：`IntentComponent`、`SkillBookComponent`、`SkillCastComponent`、`RoleStateComponent`、`HitStateComponent`、`HealthComponent`、`StatusFlagsComponent`
-// 写：`IntentComponent`、`AiBrain`（选中槽的共享间隔）、`TransformComponent`（朝向）、`SkillCastComponent`、`ActionTimelineComponent`；准备 Buff 的同步副作用
+// 写：`IntentComponent`、`TransformComponent`（朝向）、`SkillCastComponent`、`ActionTimelineComponent`；玩家请求准备 Buff 的同步副作用
 // 消费：—
 // 产生：`CastEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/skill/SkillRules.h"
-#include "mugen/sim/ai/AiRules.h"
 
 namespace mugen::sim
 {
@@ -16,6 +15,10 @@ void runSkillRequest(World& world)
     world.ecs().each<IntentComponent, SkillBookComponent, SkillCastComponent, RoleStateComponent, HitStateComponent, StatusFlagsComponent>(
         [&](Entity entity, IntentComponent& intent, const SkillBookComponent&, const SkillCastComponent&, const RoleStateComponent& state,
             const HitStateComponent& hit, const StatusFlagsComponent& flags) {
+            // 已准备的 AI 请求只在产生当帧有效；受击等原因阻止提交时也必须消费。
+            const int32_t preparedAiSkill = intent.aiCastCandidateCount > 0 ? intent.aiCastCandidates[0] : kNoSkill;
+            intent.aiCastCandidates = {};
+            intent.aiCastCandidateCount = 0;
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
             // 死亡、木偶、挤开、待处理受击不能开新技能；受击中能否施放由条目的 castWhileHit 许可决定。
@@ -36,20 +39,10 @@ void runSkillRequest(World& world)
                 if (const auto prepared = skill::rules::prepareCast(world, entity, requested, intent.castSource))
                     skill::rules::commitCast(world, entity, *prepared);
             }
-            if (flags.canControl() && intent.aiCastCandidateCount > 0)
+            if (flags.canControl() && preparedAiSkill != kNoSkill)
             {
-                // 候选顺序同时决定失败抽样、检查冷却与可用次数的消耗，不能只准备首选。
-                const auto candidates = intent.aiCastCandidates;
-                const uint32_t count = intent.aiCastCandidateCount;
-                intent.aiCastCandidates = {};
-                intent.aiCastCandidateCount = 0;
-                for (uint32_t i = 0; i < count; ++i)
-                    if (const auto prepared = skill::rules::prepareCast(world, entity, candidates[i], CastSource::AiDirect))
-                    {
-                        ai::rules::completeCastSelection(world, entity, prepared->skillIndex);
-                        skill::rules::commitCast(world, entity, *prepared);
-                        break;
-                    }
+                // AI 阶段已按顺序完成准备；此处只提交，避免重复抽样、扣次数与触发准备 Buff。
+                skill::rules::commitCast(world, entity, {preparedAiSkill, InputKey::None});
             }
             for (const auto& button : intent.buttons)
                 if (flags.canControl() || button.edge == KeyEdge::Released)

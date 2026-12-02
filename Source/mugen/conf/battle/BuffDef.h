@@ -2,7 +2,7 @@
 
 #include "mugen/conf/GameDef.h"
 #include "mugen/core/reflect/Reflect.h"
-#include "mugen/sim/skill/SkillEntryKey.h"
+#include "mugen/conf/SkillEntryKey.h"
 
 #include <cstdint>
 #include <string>
@@ -451,6 +451,7 @@ enum class HitProtectRole : int32_t
     GetUp = 3,      // 英雄起身时挂的起身保护标记
     Frame = 4,      // 紧随保护标记挂上的白框无敌
     Revive = 5,     // 复活后挂的无敌
+    Wake = 6,       // 英雄醒来后挂的无敌
 };
 
 // op 种类。常驻、瞬时与监视器合用一个标签。

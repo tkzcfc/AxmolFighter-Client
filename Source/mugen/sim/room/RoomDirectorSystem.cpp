@@ -356,8 +356,9 @@ void runRoomDirector(World& world)
         triggerKo(world, room);
         return;
     }
-    const auto battleRule = static_cast<mugen::EnumBattleRule>(room.battleRuleType);
-    if (!room.ko && room.haveBoss && room.roomType != mugen::EnumRoomType::Normal && battleRule < mugen::EnumBattleRule::Defense)
+    const auto battleRule = room.battleRuleType;
+    if (!room.ko && room.haveBoss && room.roomType != mugen::EnumRoomType::Normal &&
+        (battleRule == EnumBattleRule::None || battleRule == EnumBattleRule::Clear))
     {
         bool bossAlive = false;
         world.ecs().each<IdentityComponent, HealthComponent>(
@@ -429,7 +430,7 @@ void runRoomDirector(World& world)
     if (!waveSpawned && !world.ecs().singleton<SlowMotion>().ko.active)
     {
         bool pass          = !enemiesAlive(world);
-        const auto rule = static_cast<mugen::EnumBattleRule>(room.battleRuleType);
+        const auto rule = room.battleRuleType;
         if (rule == mugen::EnumBattleRule::Defense && pass &&
             room.wave < static_cast<int32_t>(room.config.battleRuleParam.size()))
         {

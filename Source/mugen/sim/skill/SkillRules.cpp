@@ -339,7 +339,7 @@ SkillCost skillCost(const World& world, Entity entity, const SkillBookComponent&
 {
     Fixed mpFactor = Fixed::fromInt(1);
     for (const auto& mod : book.mods)
-        if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::MpCostScale) &&
+        if (mod.field == conf::battle::SkillModField::MpCostScale &&
             buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
             mpFactor += mod.value;
     if (world.ecs().has<StatsComponent>(entity))
@@ -357,7 +357,7 @@ void startCooldown(World& world, Entity entity, SkillRuntime& skill, const Skill
     const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(skill.configId);
     Fixed cdScale   = Fixed::fromInt(1);
     for (const auto& mod : book.mods)
-        if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::CdScale) &&
+        if (mod.field == conf::battle::SkillModField::CdScale &&
             buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
             cdScale += mod.value;
     const int64_t cdMs = def ? (world.setup().pvp ? def->pvpCdMs : def->cdMs) : 0;
@@ -592,7 +592,7 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.skillId <= 0)
             continue;
-        entries.push_back({hotbarEntryKey(config.table<conf::HotbarSlotConfig>()[i].id), leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
+        entries.push_back({hotbarEntryKeyAtIndex(i), leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
     }
 
     for (const int32_t leafId : learned)
@@ -715,7 +715,7 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
     if (skill.releaseCount == 0 && skill.cd > Fixed{})
         return CastAvailability::Cooldown;
     for (const auto& mod : book.mods)
-        if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::DisableSlot) && mod.value > Fixed{} &&
+        if (mod.field == conf::battle::SkillModField::DisableSlot && mod.value > Fixed{} &&
             buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
             return CastAvailability::SlotDisabled;
     const auto& health = world.ecs().get<HealthComponent>(entity);

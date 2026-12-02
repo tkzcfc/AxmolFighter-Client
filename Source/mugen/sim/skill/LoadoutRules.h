@@ -38,6 +38,8 @@ std::string_view toString(LoadoutError error);
 // 构造使用默认装配的玩家出生配置：roleId 所属职业的基础职业 + default_loadout 中该职业的装配栏，其余字段取默认值。
 // 角色没有启用职业或职业没有默认装配属于配置错误，记录并断言。
 sim::PlayerSetup defaultSetup(int32_t roleId);
+// 构造指定职业的默认装配：professionId 必须与 roleId 的创角职业一致，装配栏取 default_loadout 该行。
+sim::PlayerSetup defaultSetup(int32_t roleId, conf::ProfessionId professionId);
 // 职业角色出生时使用的装配：战斗世界的玩家取 WorldSetup 中同槽位的 PlayerSetup（已由 BattleBootstrap 校验）；
 // 城镇角色与非玩家职业角色没有装配输入，按规则使用其创角职业的默认装配（defaultSetup）。
 sim::PlayerSetup classRoleLoadout(const sim::WorldSetup& world, int32_t roleId, std::optional<uint32_t> playerSlot);

@@ -40,10 +40,6 @@ inline constexpr Fixed kMpIncreaseBasicValue = "0.005"_fx;
 inline constexpr Fixed kCrazyFromHurtValue = "15"_fx;
 // 附加冷却时间倍率。
 inline constexpr Fixed kColdTimeSale = "1"_fx;
-// 敌方起身无敌效果 id。
-inline constexpr int32_t kRoleEnemyWakeBuffId = -1;
-// 角色起身无敌效果 id。
-inline constexpr int32_t kRoleHeroWakeBuffId = 201;
 // 角色死亡延迟毫秒数。
 inline constexpr int32_t kRoleDeathTime = 0;
 // 受击保护的生命阈值比例。

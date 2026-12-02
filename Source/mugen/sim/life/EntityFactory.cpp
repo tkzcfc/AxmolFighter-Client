@@ -9,7 +9,6 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ProfessionRules.h"
-#include "mugen/conf/tables/SkillTables.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/avatar/AvatarPaths.h"
 #include <algorithm>
@@ -173,14 +172,8 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     // 职业链已学会的被动条目在出生时接入其 buff，顺序为学习顺序。
     if (loadout)
     {
-        for (const int32_t leafId : profession::learnedLeafIds(loadout->professionId))
-        {
-            const auto& leaf = conf::Config::instance().getById<conf::SkillLeafConfig>(leafId);
-            if (leaf.activation != conf::EnumSkillActivation::Passive)
-                continue;
-            for (const int32_t buffId : leaf.passiveBuffIds)
-                buff::rules::admit(world, entity, buffId, spawnBuff);
-        }
+        for (const int32_t buffId : profession::learnedPassiveBuffIds(loadout->professionId))
+            buff::rules::admit(world, entity, buffId, spawnBuff);
     }
 
     if (row->timeRage.size() > 2 && !row->timeRage[1].empty() && row->timeRage[1][0] > 0)

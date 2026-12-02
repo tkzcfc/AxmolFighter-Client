@@ -1,7 +1,7 @@
 // [3.2] PlayerIntentSystem
 // 读：`PlayerControlComponent`、`PlayerInputStateComponent`(direction)、`StatusFlagsComponent`(canControl)、`PauseComponent`、`RoleStateComponent`
-// 写：`IntentComponent`；未暂停时排空 `PlayerControlComponent.pending`
-// 消费：`PlayerControlComponent.pending`
+// 写：`IntentComponent`、`PlayerControlComponent`（单槽预输入及松开/方向状态）
+// 消费：`PlayerControlComponent.requests`（每帧排空），恢复时消费 pending
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
@@ -29,19 +29,54 @@ void runPlayerIntent(World& world)
         [&](Entity, PlayerControlComponent& control, const PlayerInputStateComponent& input, IntentComponent& intent,
             const StatusFlagsComponent& flags, const PauseComponent& pause, const RoleStateComponent& state) {
             intent.buttons.clear();
-            // 暂停期间请求保留（R9）。无法控制时只保留松开边沿，使蓄力技能仍可结束。
+            // 暂停只保留一个施法预输入；同键按住重复不能抹掉触发指令所需的原始按下序号。
             if (paused || pause.paused)
-                return;
-            if (!flags.canControl())
             {
-                for (const auto& request : control.pending)
-                    if (request.key != InputKey::None && request.edge == KeyEdge::Released)
-                        intent.buttons.push_back({request.key, request.edge, request.historySerial});
-                control.pending.clear();
+                for (const auto& request : control.requests)
+                    if (request.key == InputKey::None)
+                        control.pendingDirection = true;
+                    else if (request.edge == KeyEdge::Released)
+                        control.pendingReleases |= request.key;
+                    else if (request.edge != KeyEdge::Held || request.key != control.pending.key)
+                        control.pending = request;
+                control.requests.clear();
                 return;
             }
-            bool hasMove = false;
-            for (const auto& request : control.pending)
+            // 已开始的蓄力先处理暂停期间的松开；键掩码有固定上限，不存储暂停帧队列。
+            for (uint32_t bit = 0; bit < 32; ++bit)
+            {
+                const auto key = static_cast<InputKey>(1u << bit);
+                if (hasAny(control.pendingReleases, key))
+                    intent.buttons.push_back({key, KeyEdge::Released});
+            }
+            control.pendingReleases = InputKey::None;
+            if (!flags.canControl())
+            {
+                for (const auto& request : control.requests)
+                    if (request.key != InputKey::None && request.edge == KeyEdge::Released)
+                        intent.buttons.push_back({request.key, request.edge, request.historySerial});
+                control.requests.clear();
+                control.pending = {};
+                control.pendingDirection = false;
+                return;
+            }
+            bool hasMove = control.pendingDirection;
+            if (hasMove)
+                applyDirection(intent.move, input.direction);
+            // 恢复帧的新按下取代预输入；同键按住只消费已有预输入一次。
+            bool usePending = control.pending.key != InputKey::None;
+            for (const auto& request : control.requests)
+                if (request.key != InputKey::None && request.edge != KeyEdge::Released &&
+                    (request.edge != KeyEdge::Held || request.key != control.pending.key))
+                    usePending = false;
+            if (usePending)
+            {
+                const auto& request = control.pending;
+                intent.buttons.push_back({request.key, request.edge, request.historySerial});
+                if (!hasAny(input.held, request.key))
+                    intent.buttons.push_back({request.key, KeyEdge::Released});
+            }
+            for (const auto& request : control.requests)
             {
                 if (request.key == InputKey::None)
                 {
@@ -49,7 +84,8 @@ void runPlayerIntent(World& world)
                     hasMove = true;
                     continue;
                 }
-                intent.buttons.push_back({request.key, request.edge, request.historySerial});
+                if (!(usePending && request.key == control.pending.key && request.edge == KeyEdge::Held))
+                    intent.buttons.push_back({request.key, request.edge, request.historySerial});
             }
             // 移动是电平语义：可控制且不在施法中时，移动意图每帧等于当前按住的方向，硬直结束后仍按着方向键会继续跑动。
             // Attack 中只在方向变化时改写，否则只清掉移动模式、保留象限：施法结束不会被拉回 Run，片段 FreeMove 仍能读到粘滞摇杆。
@@ -57,7 +93,9 @@ void runPlayerIntent(World& world)
                 applyDirection(intent.move, input.direction);
             else if (!hasMove)
                 intent.move.mode = MoveMode::None;
-            control.pending.clear();
+            control.requests.clear();
+            control.pending = {};
+            control.pendingDirection = false;
         });
 }
 }  // namespace mugen::sim

@@ -5,6 +5,7 @@
 #include "TownScreen.h"
 #include "mugen/avatar/render/Avatar.h"
 #include "mugen/conf/CharacterClassRules.h"
+#include "ui/battle/LocalRoleUtils.h"
 #include "ui/progress/SessionFashionAppearance.h"
 #include "ui/widgets/character_lobby/CharacterCreationPanel.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -202,21 +203,14 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
             bool validClasses = true;
             for (const int32_t classId : resp->rejoin().class_ids())
             {
-                const auto cls = mugen::character_class::fromId(classId);
-                if (!cls)
+                auto setup = resolveClassPlayerSetup(classId);
+                if (!setup)
                 {
                     AXLOGE("CharacterLobbyScreen: refusing rejoin with invalid class {}", classId);
                     validClasses = false;
                     break;
                 }
-                const auto roleId = mugen::character_class::defaultRoleId(*cls);
-                if (!roleId)
-                {
-                    AXLOGE("CharacterLobbyScreen: refusing rejoin class without default role");
-                    validClasses = false;
-                    break;
-                }
-                params.roleIds.push_back(*roleId);
+                params.players.push_back(std::move(*setup));
             }
             if (validClasses)
                 rejoin = params;

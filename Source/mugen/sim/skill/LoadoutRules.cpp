@@ -7,6 +7,7 @@
 #include "mugen/conf/tables/SkillTables.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace mugen::loadout
 {
@@ -67,7 +68,7 @@ std::string_view toString(LoadoutError error)
     return "Unknown";
 }
 
-sim::PlayerSetup defaultSetup(int32_t roleId)
+sim::PlayerSetup defaultSetup(int32_t roleId, conf::ProfessionId professionId)
 {
     sim::PlayerSetup setup;
     setup.roleId              = roleId;
@@ -76,13 +77,32 @@ sim::PlayerSetup defaultSetup(int32_t roleId)
     {
         MG_LOG_E("Default loadout requires a class role: roleId={}", roleId);
         MG_ASSERT(false && "Role has no enabled character class");
-        return setup;
+        std::abort();
     }
-    setup.professionId = profession::baseProfession(*characterClass).id;
+    const auto* profession = conf::Config::instance().find<conf::ProfessionConfig>(static_cast<int32_t>(professionId));
+    if (!profession || profession->baseClassId != *characterClass)
+    {
+        MG_LOG_E("Default loadout profession {} does not match role {}", static_cast<int32_t>(professionId), roleId);
+        MG_ASSERT(false && "Profession does not match role class");
+        std::abort();
+    }
+    setup.professionId = professionId;
     const auto& loadout =
-        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(static_cast<int32_t>(setup.professionId));
+        conf::Config::instance().getById<conf::DefaultLoadoutConfig>(static_cast<int32_t>(professionId));
     setup.hotbarLeafIds = loadout.hotbarLeafIds;
     return setup;
+}
+
+sim::PlayerSetup defaultSetup(int32_t roleId)
+{
+    const auto characterClass = character_class::fromRoleId(roleId);
+    if (!characterClass)
+    {
+        MG_LOG_E("Default loadout requires a class role: roleId={}", roleId);
+        MG_ASSERT(false && "Role has no enabled character class");
+        std::abort();
+    }
+    return defaultSetup(roleId, profession::baseProfession(*characterClass).id);
 }
 
 sim::PlayerSetup classRoleLoadout(const sim::WorldSetup& world, int32_t roleId, std::optional<uint32_t> playerSlot)
@@ -94,6 +114,7 @@ sim::PlayerSetup classRoleLoadout(const sim::WorldSetup& world, int32_t roleId, 
                 return player;
         MG_LOG_E("Battle player slot {} has no PlayerSetup", *playerSlot);
         MG_ASSERT(false && "Battle player slot has no PlayerSetup");
+        std::abort();
     }
     return defaultSetup(roleId);
 }

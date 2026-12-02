@@ -289,6 +289,7 @@ TEST_CASE("battle lowering: hit-protect roles map to one buff each")
         {battle::HitProtectRole::GetUp, 156},
         {battle::HitProtectRole::Frame, 154},
         {battle::HitProtectRole::Revive, 202},
+        {battle::HitProtectRole::Wake, 201},
     };
     for (const auto& expect : expects)
     {

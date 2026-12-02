@@ -269,6 +269,9 @@ function Test-ForbiddenTokens {
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         $lineNo = $i + 1
+        if ($full -match '/mugen/conf/' -and $line -match '^\s*#\s*include\s*[<"](?:[^>"]*/)?sim/') {
+            Add-Violation $File.FullName $lineNo 'conf include sim'
+        }
         if ($checkDeterminismTokens) {
             if ($line -match '^\s*#\s*include\s*[<"][^>"]*(axmol|spine|imgui)') {
                 Add-Violation $File.FullName $lineNo 'core/sim include axmol|spine|imgui'

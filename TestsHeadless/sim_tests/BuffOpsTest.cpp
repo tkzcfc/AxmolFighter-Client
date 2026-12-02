@@ -75,7 +75,7 @@ TEST_CASE("buff op SkillMod registers a scoped modifier")
     const int32_t id = h.add(def);
     h.admit(id);
     REQUIRE(book.mods.size() == 1);
-    CHECK(book.mods[0].field == static_cast<int32_t>(SkillModField::CdScale));
+    CHECK(book.mods[0].field == SkillModField::CdScale);
     CHECK(book.mods[0].value == "0.5"_fx);
     h.remove(id);
     CHECK(book.mods.empty());

@@ -6,6 +6,14 @@ namespace mugen::sim
 {
 namespace
 {
+// 英雄等级的合法范围与职业属性行共用同一查询，避免边界校验与读取漂移。
+const conf::AttributeConfig* heroAttributeRow(const conf::battle::RoleDef& role, int32_t level)
+{
+    if (level <= 0 || level >= 10000)
+        return nullptr;
+    return conf::Config::instance().find<conf::AttributeConfig>(role.attributeProfileId + level);
+}
+
 // 将配置中的基础属性按运行时属性槽位顺序转换为 Fixed 数组。
 std::array<Fixed, kBaseStatCount> values(const conf::AttributeConfig& a)
 {
@@ -68,8 +76,7 @@ namespace role::rules
 // 英雄的等级行是否存在。等级越界或缺行时属性无从读取，边界据此拒绝该等级。
 bool heroLevelSupported(const conf::battle::RoleDef& role, int32_t level)
 {
-    return level > 0 && level < 10000 &&
-           conf::Config::instance().find<conf::AttributeConfig>(role.attributeProfileId + level) != nullptr;
+    return heroAttributeRow(role, level) != nullptr;
 }
 
 // 按角色类型、等级和属性倍率计算初始基础属性。
@@ -88,7 +95,7 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     if (roleType == EntityRoleType::kHero)
     {
         // 离线玩家无账号属性载荷，使用职业曲线中与等级对应的行。
-        const auto* row = config.find<conf::AttributeConfig>(role.attributeProfileId + level);
+        const auto* row = heroAttributeRow(role, level);
         if (!row)
         {
             MG_LOG_E("Attribute row missing: role={} profile={} level={}", role.id, role.attributeProfileId, level);

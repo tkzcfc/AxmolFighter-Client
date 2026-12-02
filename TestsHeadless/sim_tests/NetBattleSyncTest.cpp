@@ -719,11 +719,10 @@ TEST_CASE("LockstepAuthority preserves late press order, double taps and press-r
         frozen.tick(empty);
     }
     const auto entity = frozen.ecs().singleton<PlayerSlots>().entities.at(0);
-    frozen.ecs().get<PauseComponent>(entity).freezeMs = Fixed::fromInt(1000000);
     frozen.tick(decoded);
     const auto& state = frozen.ecs().get<PlayerInputStateComponent>(entity);
-    std::vector<InputRequest> presses;
-    for (const auto& request : frozen.ecs().get<PlayerControlComponent>(entity).pending)
+    std::vector<ButtonIntent> presses;
+    for (const auto& request : frozen.ecs().get<IntentComponent>(entity).buttons)
         if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
             presses.push_back(request);
     REQUIRE(presses.size() == 2);

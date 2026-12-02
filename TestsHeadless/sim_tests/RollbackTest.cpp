@@ -59,17 +59,11 @@ TEST_CASE("Rollback prediction preserves direction and held state without repeat
     CHECK(state.direction == InputDirection::Left);
     CHECK(state.held == InputKey::Attack);
     CHECK(state.historyCount == 2);
-    size_t presses = 0;
-    size_t releases = 0;
-    for (const auto& request : ecs.get<PlayerControlComponent>(remote).pending)
-    {
-        if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
-            ++presses;
-        if (request.key == InputKey::Attack && request.edge == KeyEdge::Released)
-            ++releases;
-    }
-    CHECK(presses == 1);
-    CHECK(releases == 0);
+    const auto& control = ecs.get<PlayerControlComponent>(remote);
+    CHECK(control.pending.key == InputKey::Attack);
+    CHECK(control.pending.edge == KeyEdge::Pressed);
+    CHECK(control.pendingReleases == InputKey::None);
+    CHECK(control.requests.empty());
 }
 
 namespace

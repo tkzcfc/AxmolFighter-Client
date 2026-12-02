@@ -47,7 +47,7 @@ struct BasicActionRow
     std::optional<SkillEntryKey> entry;
 };
 
-// 无职业装配时调试面板显示的英文提示。
+// 调试面板在没有技能簿（非职业角色或实体缺失）时显示的英文提示。
 inline constexpr std::string_view kNoProfessionTree = "no profession loadout";
 
 // 按 hotbar_slot 表顺序读取实体装配栏；非职业角色返回空。

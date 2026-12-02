@@ -106,9 +106,12 @@ World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t lev
     const auto characterClass = character_class::fromId(occupation);
     if (!characterClass)
         throw std::invalid_argument("Unknown character class: " + std::to_string(occupation));
-    PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(*characterClass));
-    if (professionId != conf::ProfessionId::None)
-        player.professionId = professionId;
+    const auto roleId = character_class::defaultRoleId(*characterClass);
+    if (!roleId)
+        throw std::invalid_argument("Character class has no default role: " + std::to_string(occupation));
+    PlayerSetup player = professionId != conf::ProfessionId::None
+                             ? mugen::loadout::defaultSetup(*roleId, professionId)
+                             : mugen::loadout::defaultSetup(*roleId);
     player.level  = level;
     player.camp   = 2;
     player.slot   = 0;

@@ -151,17 +151,15 @@ void enterGetUp(World& world, Entity entity, RoleStateComponent& state, HitState
     buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::GetUp);
     state.stateMs = {};
 }
-// 进入醒来：播放待机，恢复浮空值，英雄挂无敌 201。
+// 进入醒来：播放待机，恢复浮空值，并授予英雄醒来保护。
 void enterWake(World& world, Entity entity, RoleStateComponent& state, HitStateComponent& hit, MotionStateComponent& motion,
                const IdentityComponent& identity)
 {
     playIdle(motion);
     if (const auto* role = roleDef(identity))
         hit.rigidity = Fixed::fromInt(role->rigidity);
-    const int32_t wakeBuff = identity.roleType == EntityRoleType::kHero ? conf::kRoleHeroWakeBuffId
-                                                                         : conf::kRoleEnemyWakeBuffId;
-    if (wakeBuff != -1)
-        buff::rules::admit(world, entity, wakeBuff);
+    if (identity.roleType == EntityRoleType::kHero)
+        buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::Wake);
     if (identity.roleType == EntityRoleType::kHero)
     {
         hit.hitProtectHp.reset();
