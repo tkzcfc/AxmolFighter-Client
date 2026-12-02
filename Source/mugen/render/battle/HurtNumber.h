@@ -18,7 +18,8 @@ NS_MG_BEGIN
 class HurtNumber
 {
 public:
-    explicit HurtNumber(ax::Node& root) : m_root(root) {}
+    // 开战前加载四套飘字字体；图集缺失时在资源边界直接失败。
+    explicit HurtNumber(ax::Node& root);
     // 消费伤害数值与闪避提示事件，创建飘字。
     void consume(const sim::PresentationEvent& event, sim::World& world);
     // 按渲染帧推进全部飘字动画。

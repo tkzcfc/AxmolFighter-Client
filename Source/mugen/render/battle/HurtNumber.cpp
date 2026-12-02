@@ -5,6 +5,7 @@
 #    include "mugen/conf/GameDef.h"
 
 #    include <algorithm>
+#    include <cstdlib>
 
 NS_MG_BEGIN
 
@@ -40,7 +41,32 @@ constexpr float kHurtFadeRise    = 15.0f;
 constexpr size_t kHurtMaxActive = 64;
 // 随机偏移的最大像素。
 constexpr int kHurtRandomRange = 30;
+
+// 从 .fnt 的 page 行取出图集路径，拼接规则与引擎 fullPathFromRelativeFile 一致。
+std::string hurtAtlasPath(const char* fntPath)
+{
+    const std::string text = ax::FileUtils::getInstance()->getStringFromFile(fntPath);
+    const auto keyPos      = text.find("file=\"");
+    if (keyPos == std::string::npos)
+        return {};
+    const auto start = keyPos + 6;
+    const auto end   = text.find('"', start);
+    if (end == std::string::npos)
+        return {};
+    return ax::FileUtils::getInstance()->fullPathFromRelativeFile(text.substr(start, end - start), fntPath);
+}
 }  // namespace
+
+HurtNumber::HurtNumber(ax::Node& root) : m_root(root)
+{
+    for (int i = 0; i < static_cast<int>(Face::kCount); ++i)
+    {
+        Item item;
+        item.face  = static_cast<Face>(i);
+        item.label = acquireLabel(item.face);
+        recycle(item);
+    }
+}
 
 void HurtNumber::consume(const sim::PresentationEvent& event, sim::World& world)
 {
@@ -108,7 +134,17 @@ ax::Label* HurtNumber::acquireLabel(Face face)
         label->setVisible(true);
         return label;
     }
-    auto* label = ax::Label::createWithBMFont(kHurtFontFiles[static_cast<size_t>(face)], "");
+    const char* path = kHurtFontFiles[static_cast<size_t>(face)];
+    auto* label      = ax::Label::createWithBMFont(path, "");
+    if (!label)
+    {
+        auto* utils             = ax::FileUtils::getInstance();
+        const std::string atlas = hurtAtlasPath(path);
+        MG_LOG_E("HurtNumber: BMFont load failed path={} exists={} atlas={} atlasExists={}", path,
+                 utils->isFileExist(path), atlas, utils->isFileExist(atlas));
+        MG_ASSERT(false && "HurtNumber BMFont load failed");
+        std::abort();
+    }
     m_root.addChild(label, 200);
     return label;
 }

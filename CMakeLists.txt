@@ -106,6 +106,16 @@ set(content_folder
 
 if(APPLE)
   ax_mark_multi_resources(common_content_files RES_TO "Resources" FOLDERS ${content_folder})
+  # ax_mark_multi_resources globs Content at configure time. Xcode Copy Files then
+  # snapshots those paths; ZERO_CHECK can regenerate the pbx in the same build
+  # while Copy Files still lists deleted files (lstat, exit 65).
+  # Keep font files out of that list; POST_BUILD syncs the live directory.
+  list(FILTER common_content_files EXCLUDE REGEX "/mugen/font/")
+  file(GLOB _mg_hurt_font_files LIST_DIRECTORIES false
+    "${content_folder}/mugen/font/*")
+  if(NOT _mg_hurt_font_files)
+    message(FATAL_ERROR "Content/mugen/font is empty; hurt BMFont faces cannot pack")
+  endif()
 elseif(WINDOWS)
   ax_mark_multi_resources(common_content_files RES_TO "Content" FOLDERS ${content_folder})
 endif()
@@ -185,6 +195,24 @@ endif()
 
 # mark app resources, resource will be copy auto after mark
 ax_setup_app_config(${APP_NAME})
+
+if(APPLE)
+  # Last app phase, before implicit codesign. Xcode emits alwaysOutOfDate=1 so
+  # this runs on every xcodebuild of ${APP_NAME}, including an up-to-date binary.
+  # Do not attach this as a separate ALL target after ${APP_NAME}: that would run
+  # after iOS codesign. macOS: Contents/Resources/mugen/font; iOS: mugen/font.
+  if(MACOSX)
+    set(_mg_font_bundle_rel "Resources/mugen/font")
+  else()
+    set(_mg_font_bundle_rel "mugen/font")
+  endif()
+  add_custom_command(TARGET ${APP_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -rf
+      "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/${_mg_font_bundle_rel}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${content_folder}/mugen/font"
+      "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/${_mg_font_bundle_rel}")
+endif()
 
 if(_AX_TESTS)
   ax_setup_app_config(${TEST_TARGET_NAME} CONSOLE)
