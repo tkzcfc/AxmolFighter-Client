@@ -2103,30 +2103,11 @@ class BattleSnapshotPush final :
   // accessors -------------------------------------------------------
 
   enum : int {
-    kFramesAfterFieldNumber = 4,
     kWorldFieldNumber = 3,
     kBattleIdFieldNumber = 1,
     kFrameFieldNumber = 2,
     kServerTimeMsFieldNumber = 5,
   };
-  // repeated .PB.Battle.BattleConfirmedFrame frames_after = 4;
-  int frames_after_size() const;
-  private:
-  int _internal_frames_after_size() const;
-  public:
-  void clear_frames_after();
-  ::PB::Battle::BattleConfirmedFrame* mutable_frames_after(int index);
-  ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Battle::BattleConfirmedFrame >*
-      mutable_frames_after();
-  private:
-  const ::PB::Battle::BattleConfirmedFrame& _internal_frames_after(int index) const;
-  ::PB::Battle::BattleConfirmedFrame* _internal_add_frames_after();
-  public:
-  const ::PB::Battle::BattleConfirmedFrame& frames_after(int index) const;
-  ::PB::Battle::BattleConfirmedFrame* add_frames_after();
-  const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Battle::BattleConfirmedFrame >&
-      frames_after() const;
-
   // bytes world = 3;
   void clear_world();
   const std::string& world() const;
@@ -2176,7 +2157,6 @@ class BattleSnapshotPush final :
   typedef void InternalArenaConstructable_;
   typedef void DestructorSkippable_;
   struct Impl_ {
-    ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Battle::BattleConfirmedFrame > frames_after_;
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr world_;
     uint32_t battle_id_;
     uint32_t frame_;
@@ -3751,46 +3731,6 @@ inline void BattleSnapshotPush::set_allocated_world(std::string* world) {
   }
 #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
   // @@protoc_insertion_point(field_set_allocated:PB.Battle.BattleSnapshotPush.world)
-}
-
-// repeated .PB.Battle.BattleConfirmedFrame frames_after = 4;
-inline int BattleSnapshotPush::_internal_frames_after_size() const {
-  return _impl_.frames_after_.size();
-}
-inline int BattleSnapshotPush::frames_after_size() const {
-  return _internal_frames_after_size();
-}
-inline void BattleSnapshotPush::clear_frames_after() {
-  _impl_.frames_after_.Clear();
-}
-inline ::PB::Battle::BattleConfirmedFrame* BattleSnapshotPush::mutable_frames_after(int index) {
-  // @@protoc_insertion_point(field_mutable:PB.Battle.BattleSnapshotPush.frames_after)
-  return _impl_.frames_after_.Mutable(index);
-}
-inline ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Battle::BattleConfirmedFrame >*
-BattleSnapshotPush::mutable_frames_after() {
-  // @@protoc_insertion_point(field_mutable_list:PB.Battle.BattleSnapshotPush.frames_after)
-  return &_impl_.frames_after_;
-}
-inline const ::PB::Battle::BattleConfirmedFrame& BattleSnapshotPush::_internal_frames_after(int index) const {
-  return _impl_.frames_after_.Get(index);
-}
-inline const ::PB::Battle::BattleConfirmedFrame& BattleSnapshotPush::frames_after(int index) const {
-  // @@protoc_insertion_point(field_get:PB.Battle.BattleSnapshotPush.frames_after)
-  return _internal_frames_after(index);
-}
-inline ::PB::Battle::BattleConfirmedFrame* BattleSnapshotPush::_internal_add_frames_after() {
-  return _impl_.frames_after_.Add();
-}
-inline ::PB::Battle::BattleConfirmedFrame* BattleSnapshotPush::add_frames_after() {
-  ::PB::Battle::BattleConfirmedFrame* _add = _internal_add_frames_after();
-  // @@protoc_insertion_point(field_add:PB.Battle.BattleSnapshotPush.frames_after)
-  return _add;
-}
-inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Battle::BattleConfirmedFrame >&
-BattleSnapshotPush::frames_after() const {
-  // @@protoc_insertion_point(field_list:PB.Battle.BattleSnapshotPush.frames_after)
-  return _impl_.frames_after_;
 }
 
 // uint64 server_time_ms = 5;
