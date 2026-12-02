@@ -1,5 +1,6 @@
 #include "ui/battle/BattleHudPanel.h"
 
+#include "LaunchOptions.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/input/InputTypes.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <variant>
 
@@ -113,6 +115,7 @@ void BattleHudPanel::bindSkillButtons()
         {
             binding.m_poolSlot = poolSlot;
             binding.m_key      = spec.key;
+            binding.m_button->setAlpha(1.0f);
             const auto* skill  = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
             const std::string url = skill ? configIconString(skill->icon) : std::string();
             // 闪避等按钮在无配置图标时保留模板默认图标；爆气无配置图标时展示文字标题。
@@ -129,6 +132,7 @@ void BattleHudPanel::bindSkillButtons()
         else
         {
             binding.m_button->setGrayed(true);
+            binding.m_button->setAlpha(0.45f);
             binding.m_button->setTouchable(false);
         }
         m_fixedButtons.push_back(binding);
@@ -165,6 +169,22 @@ void BattleHudPanel::bindSkillButtons()
         bindArcButton(m_arcButtons.size() - 1);
     }
     applyCurrentHotbarPage();
+    if (const std::string_view pageArg = LaunchOptions::get("hud-page"); !pageArg.empty())
+    {
+        int32_t targetPage      = 0;
+        const auto [end, error] = std::from_chars(pageArg.data(), pageArg.data() + pageArg.size(), targetPage);
+        if (error != std::errc{} || end != pageArg.data() + pageArg.size() || targetPage < 1 ||
+            static_cast<size_t>(targetPage) > m_pager.pageCount())
+        {
+            AXLOGW("BattleHudPanel: invalid --hud-page argument");
+        }
+        else
+        {
+            const size_t wantedIndex = static_cast<size_t>(targetPage - 1);
+            for (size_t step = 0; step < m_pager.pageCount() && m_pager.currentPageIndex() != wantedIndex; ++step)
+                onClickPageFlip(nullptr);
+        }
+    }
 }
 
 void BattleHudPanel::bindFixedButton(SkillButtonBinding& binding)
@@ -219,7 +239,9 @@ void BattleHudPanel::applyCurrentHotbarPage()
             binding.m_poolSlot = entry.row.poolSlot;
             binding.m_key      = entry.key;
             binding.m_button->setGrayed(false);
+            binding.m_button->setAlpha(1.0f);
             binding.m_button->setTouchable(true);
+            binding.m_button->setTitle("");
             const auto* skill = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(entry.row.skillId);
             const std::string url = skill ? configIconString(skill->icon) : std::string();
             binding.m_button->setIcon(url);
@@ -229,8 +251,10 @@ void BattleHudPanel::applyCurrentHotbarPage()
             binding.m_poolSlot.clear();
             binding.m_key = InputKey::None;
             binding.m_button->setGrayed(true);
+            binding.m_button->setAlpha(0.45f);
             binding.m_button->setTouchable(false);
             binding.m_button->setIcon("");
+            binding.m_button->setTitle("");
         }
     }
     updatePageFlipLabel();
