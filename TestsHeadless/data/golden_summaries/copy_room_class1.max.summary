@@ -361,35 +361,45 @@
 416 spawn role:101#1 fx:882475#1
 416 spawn role:101#1 fx:882475#2
 416 hit fx:920030#1 role:21881#1 920030 hit
-416 dmg role:101#1 role:21881#1 920030 18644 1
+416 dmg role:101#1 role:21881#1 920030 938 1
 416 hit fx:920030#1 role:21881#3 920030 hit
-416 dmg role:101#1 role:21881#3 920030 18644 1
+416 dmg role:101#1 role:21881#3 920030 938 1
 416 stop fx:920030#1 1
 416 stop role:101#1 1
 416 stop fx:920030#1 1
 416 stop role:101#1 1
-416 death role:21881#1
-416 death role:21881#3
 417 stop role:21881#1 1
 417 stop role:21881#3 1
-417 disp+ role:21881#1 133
-417 disp+ role:21881#3 133
-417 state role:21881#1 Idle Death
+417 disp+ role:21881#1 920090
+417 disp+ role:21881#3 920090
+417 state role:21881#1 Idle Hit,Idle
 417 actionend role:21881#1 stand
-417 action role:21881#1 death
-417 state role:21881#3 Idle Death
+417 action role:21881#1 hit
+417 state role:21881#3 Idle Hit,Idle
 417 actionend role:21881#3 stand
-417 action role:21881#3 death
+417 action role:21881#3 hit
 421 disp- role:101#1 922080 492.733 0.000 130.000
 421 disp+ role:101#1 922090
 421 disp- role:101#1 922090 492.733 0.000 130.000
 421 actionend role:101#1 10134
 421 action role:101#1 10136
+421 state role:21881#1 Hit,Idle HitUp,Idle
+421 actionend role:21881#1 hit
+421 action role:21881#1 flyup
+421 state role:21881#3 Hit,Idle HitUp,Idle
+421 actionend role:21881#3 hit
+421 action role:21881#3 flyup
 422 castend role:101#1 920020 done
 422 cast role:101#1 920030 basic:attack
 422 disp+ role:101#1 922100
 422 actionend role:101#1 10136
 422 action role:101#1 10138
+426 state role:21881#1 HitUp,Idle HitDown,Idle
+426 actionend role:21881#1 flyup
+426 action role:21881#1 flydown
+426 state role:21881#3 HitUp,Idle HitDown,Idle
+426 actionend role:21881#3 flyup
+426 action role:21881#3 flydown
 430 disp- role:101#1 922100 394.545 0.000 130.000
 430 disp+ role:101#1 922110
 430 actionend role:101#1 10138
@@ -407,10 +417,14 @@
 440 actionend role:101#1 10142
 440 action role:101#1 10144
 441 spawn role:101#1 fx:920050#1
-444 disp- role:21881#1 133 429.999 0.000 107.000
-444 disp- role:21881#3 133 429.999 0.000 83.000
-445 spawn role:21881#1 fx:8#1
-445 spawn role:21881#3 fx:8#2
+442 disp- role:21881#1 920090 753.333 0.000 107.000
+442 disp- role:21881#3 920090 753.333 0.000 83.000
+443 state role:21881#1 HitDown,Idle HitFloor,Idle
+443 actionend role:21881#1 flydown
+443 action role:21881#1 toground
+443 state role:21881#3 HitDown,Idle HitFloor,Idle
+443 actionend role:21881#3 flydown
+443 action role:21881#3 toground
 452 disp+ role:101#1 922140
 452 actionend role:101#1 10144
 452 action role:101#1 10146
@@ -424,6 +438,12 @@
 475 state role:101#1 Attack,Idle Idle
 475 actionend role:101#1 10148
 475 action role:101#1 stand
+475 state role:21881#1 HitFloor,Idle GetUp,Idle
+475 actionend role:21881#1 toground
+475 action role:21881#1 getup
+475 state role:21881#3 HitFloor,Idle GetUp,Idle
+475 actionend role:21881#3 toground
+475 action role:21881#3 getup
 476 cast role:101#1 920000 basic:attack
 476 disp+ role:101#1 922000
 476 disp- role:101#1 922000 86.846 0.000 130.000
@@ -445,6 +465,14 @@
 485 disp- role:101#1 922030 68.000 0.000 130.000
 485 actionend role:101#1 10122
 485 action role:101#1 10124
+486 state role:21881#1 GetUp,Idle Wake,Idle
+486 actionend role:21881#1 getup
+486 action role:21881#1 stand
+486 state role:21881#3 GetUp,Idle Wake,Idle
+486 actionend role:21881#3 getup
+486 action role:21881#3 stand
+487 state role:21881#1 Wake,Idle Idle
+487 state role:21881#3 Wake,Idle Idle
 491 disp+ role:101#1 922040
 491 actionend role:101#1 10124
 491 action role:101#1 10126
@@ -634,8 +662,8 @@
 695 actionend role:101#1 10130
 695 action role:101#1 10132
 696 spawn role:101#1 fx:920020#4
-final role:101#1 382560 68.000 0.000 130.000 Attack,Idle
-final role:21881#1 0 429.999 0.000 107.000 Death
+final role:101#1 7825 68.000 0.000 130.000 Attack,Idle
+final role:21881#1 17602 753.333 0.000 107.000 Idle
 final role:21881#2 18540 898.000 0.000 107.000 Idle
-final role:21881#3 0 429.999 0.000 83.000 Death
+final role:21881#3 17602 753.333 0.000 83.000 Idle
 final role:21881#4 18540 898.000 0.000 83.000 Idle

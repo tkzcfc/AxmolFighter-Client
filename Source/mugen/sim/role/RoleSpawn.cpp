@@ -1,4 +1,5 @@
 #include "mugen/sim/role/RoleSpawn.h"
+#include "mugen/conf/AttributeRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/core/MacroDefinition.h"
 
@@ -9,7 +10,7 @@ namespace
 // 英雄等级的合法范围与职业属性行共用同一查询，避免边界校验与读取漂移。
 const conf::AttributeConfig* heroAttributeRow(const conf::battle::RoleDef& role, int32_t level)
 {
-    if (level <= 0 || level >= 10000)
+    if (level <= 0 || level > conf::kMaxHeroLevel)
         return nullptr;
     return conf::Config::instance().find<conf::AttributeConfig>(role.attributeProfileId + level);
 }
@@ -83,7 +84,9 @@ bool heroLevelSupported(const conf::battle::RoleDef& role, int32_t level)
 std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& role, int32_t level)
 {
     const EntityRoleType roleType = static_cast<EntityRoleType>(role.roleType);
-    const bool valid = level > 0 && level < 10000 && role.attributeRate.size() == static_cast<size_t>(kBaseStatCount);
+    const bool fixedAttributes = level == 0 && roleType != EntityRoleType::kHero;
+    const bool valid = (level > 0 || fixedAttributes) && level < 10000 &&
+                       role.attributeRate.size() == static_cast<size_t>(kBaseStatCount);
     if (!valid)
     {
         MG_LOG_E("Invalid role level or attribute rates");
@@ -103,6 +106,11 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
             return {};
         }
         result = values(*row);
+    }
+    else if (fixedAttributes)
+    {
+        // 零级表示固定基础属性；不参与插值，也不查询技能伤害等级。
+        result = values(config.get<conf::AttributeConfig>(role.attributeProfileId));
     }
     else
     {

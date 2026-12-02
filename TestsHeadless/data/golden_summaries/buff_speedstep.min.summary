@@ -15,6 +15,6 @@
 40 state role:101#1 Run,Idle Idle
 40 actionend role:101#1 walk
 40 action role:101#1 stand
-final role:101#1 382560 2138.500 0.000 254.000 Idle
+final role:101#1 7825 2138.500 0.000 254.000 Idle
 final role:61300#1 12101080 1006.000 0.000 250.000 Idle
 final role:61320#1 12101080 1186.000 0.000 250.000 Idle

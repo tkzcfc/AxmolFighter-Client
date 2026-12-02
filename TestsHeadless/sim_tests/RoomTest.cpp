@@ -10,6 +10,7 @@
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/AttributeRules.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -86,10 +87,60 @@ TEST_CASE("role: hero level is supported only where its attribute profile has a 
     CHECK(ranger.attributeProfileId == 20000);
     CHECK(role::rules::heroLevelSupported(swordman, 1));
     CHECK(role::rules::heroLevelSupported(ranger, 2));
-    // 分段只配到 +2，更高等级没有属性行，进入战斗的边界必须拒绝。
-    CHECK_FALSE(role::rules::heroLevelSupported(swordman, 3));
+    for (const int32_t id : {101, 102, 103, 104})
+    {
+        const auto& hero = config.get<conf::battle::RoleDef>(id);
+        for (int32_t level = 1; level <= conf::kMaxHeroLevel; ++level)
+            CHECK(role::rules::heroLevelSupported(hero, level));
+        const auto first = role::rules::loadAttributes(hero, 1);
+        const auto hundred = role::rules::loadAttributes(hero, 100);
+        const auto last = role::rules::loadAttributes(hero, conf::kMaxHeroLevel);
+        CHECK(first[4] == Fixed::fromInt(7825) * hero.attributeRate[4]);
+        CHECK(first[5] == Fixed::fromInt(1186) * hero.attributeRate[5]);
+        CHECK(hundred[4] == Fixed::fromInt(386560) * hero.attributeRate[4]);
+        CHECK(last[4] == hundred[4]);
+        CHECK_FALSE(role::rules::heroLevelSupported(hero, conf::kMaxHeroLevel + 1));
+    }
     CHECK_FALSE(role::rules::heroLevelSupported(swordman, 0));
     CHECK_FALSE(role::rules::heroLevelSupported(swordman, 1000));
+    auto alternate = swordman;
+    alternate.attributeProfileId = 140000;
+    const auto different = role::rules::loadAttributes(alternate, 1);
+    CHECK(different[4] == Fixed::fromInt(config.get<conf::AttributeConfig>(140001).hp) * alternate.attributeRate[4]);
+    alternate.attributeProfileId = 900000;
+    CHECK_FALSE(role::rules::heroLevelSupported(alternate, 1));
+}
+
+TEST_CASE("role: unleveled ore uses fixed base attributes")
+{
+    loadAssets();
+    const auto& config = conf::Config::instance();
+    const auto& ore = config.get<conf::battle::RoleDef>(301260);
+    const auto attrs = role::rules::loadAttributes(ore, 0);
+    const auto& base = config.get<conf::AttributeConfig>(ore.attributeProfileId);
+    CHECK(attrs[4] == Fixed::fromInt(base.hp) * ore.attributeRate[4]);
+    CHECK(attrs[5] == Fixed::fromInt(base.atk) * ore.attributeRate[5]);
+    CHECK(attrs[4] > Fixed{});
+    int32_t roomsWithUnleveled = 0;
+    for (const auto& room : config.table<conf::RoomConfig>())
+    {
+        bool found = false;
+        for (const int32_t roleId : room.monsterIds)
+        {
+            if (roleId <= 0)
+                continue;
+            const auto& role = config.get<conf::battle::RoleDef>(roleId);
+            if (conf::roomMonsterLevelSlot(static_cast<EntityRoleType>(role.roleType)) !=
+                conf::RoomMonsterLevelSlot::Unleveled)
+                continue;
+            found = true;
+            const auto fixed = role::rules::loadAttributes(role, 0);
+            const auto& row = config.get<conf::AttributeConfig>(role.attributeProfileId);
+            CHECK(fixed[4] == Fixed::fromInt(row.hp) * role.attributeRate[4]);
+        }
+        roomsWithUnleveled += found ? 1 : 0;
+    }
+    CHECK(roomsWithUnleveled > 0);
 }
 
 TEST_CASE("room: state machine reaches Process and emits transitions")

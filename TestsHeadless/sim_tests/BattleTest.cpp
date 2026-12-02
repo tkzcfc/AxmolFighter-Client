@@ -115,14 +115,14 @@ TEST_CASE("sim spawn positions and stats match golden for room 2071501")
     REQUIRE(m0.value != 0);
     REQUIRE(m1.value != 0);
 
-    // 角色 101：等级 1，出生点 (2037,0,254)（地图 actor_pos），面向左，生命 382560。
+    // 角色 101：等级 1，出生点 (2037,0,254)（地图 actor_pos），面向左，生命为插值后的 7825。
     const auto& heroPos = world.ecs().get<TransformComponent>(hero).position;
     CHECK(world.ecs().get<IdentityComponent>(hero).level == 1);
     CHECK(heroPos.x == Fixed::fromInt(2037));
     CHECK(heroPos.z == Fixed::fromInt(254));
     CHECK(world.ecs().get<TransformComponent>(hero).towardX == -1);
-    CHECK(world.ecs().get<HealthComponent>(hero).hp.toInt() == 382560);
-    CHECK(world.ecs().get<HealthComponent>(hero).maxHp.toInt() == 382560);
+    CHECK(world.ecs().get<HealthComponent>(hero).hp.toInt() == 7825);
+    CHECK(world.ecs().get<HealthComponent>(hero).maxHp.toInt() == 7825);
 
     // 怪物 61300 / 61320：位置 (1006/1186, 0, 250)，生命 12101080。
     const auto& p0 = world.ecs().get<TransformComponent>(m0).position;
@@ -222,10 +222,11 @@ TEST_CASE("sim combat damage equality at crit min and max")
         driveCombo(world, 58);
         dmgMax = baseHp - world.ecs().get<HealthComponent>(dummy).hp.toInt();
     }
-    CHECK(dmgMin == 11838);
-    CHECK(dmgMax == 17757);
-    // 暴击倍率 1.5：max = min * 1.5（整数精确）。
-    CHECK(dmgMax == dmgMin * 3 / 2);
+    CHECK(dmgMin == 595);
+    CHECK(dmgMax == 893);
+    // HP 转成整数后，1.5 倍伤害最多相差一个取整单位。
+    CHECK(dmgMax >= dmgMin * 3 / 2);
+    CHECK(dmgMax <= dmgMin * 3 / 2 + 1);
 }
 
 TEST_CASE("sim combat hitstop freezes attacker for one frame")
@@ -500,6 +501,9 @@ TEST_CASE("sim combat hit interrupts a cast")
     World world        = makeWorld();
     const Entity hero  = roleByConfig(world, 101);
     const Entity dummy = roleByConfig(world, 61300);
+    // 本例验证非致死受击的中断；生命与伤害配置分离，避免先进入死亡分支。
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.hp = health.maxHp = Fixed::fromInt(1000000);
     driveCombo(world, 52);
     REQUIRE(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Attack);
     REQUIRE(world.ecs().get<SkillCastComponent>(hero).skill != kNoSkill);

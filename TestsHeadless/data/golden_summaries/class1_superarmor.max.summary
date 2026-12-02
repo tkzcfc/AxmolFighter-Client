@@ -59,6 +59,6 @@
 47 state role:101#1 Attack,Idle Idle
 47 actionend role:101#1 10612
 47 action role:101#1 stand
-final role:101#1 382560 1736.582 0.000 254.000 Idle
+final role:101#1 7825 1736.582 0.000 254.000 Idle
 final role:61300#1 12101080 1006.000 0.000 250.000 Idle
 final role:61320#1 12101080 1186.000 0.000 250.000 Idle
