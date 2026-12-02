@@ -535,8 +535,6 @@ public:
         });
     }
 
-    void setUpdateOnlyIfVisible(ax::Node* inner, bool) const override { (void)inner; }
-
     static void patch34Skin(spSkin* skin, const char* name, const spSkin* srcSkin)
     {
         if (!skin)

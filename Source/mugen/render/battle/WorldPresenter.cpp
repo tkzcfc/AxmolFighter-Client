@@ -118,6 +118,11 @@ void WorldPresenter::present(sim::World& world, float interpolationAlpha, float 
     m_debugDraw.present(world, &m_avatars, std::clamp(interpolationAlpha, 0.0f, 1.0f));
 }
 
+void WorldPresenter::prewarmEffects(const sim::WorldSetup& setup)
+{
+    m_avatars.prewarmEffects(sim::view::collectBattleEffectIds(setup));
+}
+
 void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& events,
                                    sim::World& world,
                                    float interpolationAlpha,
@@ -142,6 +147,7 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
         m_camera.consume(event);
         m_sound.consume(event);
         m_hurtNumbers.consume(event, world);
+        m_avatars.consumeVisualEffect(event);
         if (const auto* intensity = std::get_if<sim::RoleIntensity>(&event.payload))
             m_avatars.setEntityIntensity(event.entity.value, intensity->value.toFloatForRender());
         if (dedupeBySeq)

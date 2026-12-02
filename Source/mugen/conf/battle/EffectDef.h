@@ -63,6 +63,8 @@ struct EffectDef
     int32_t velocity = 0;
     int32_t effectType = 0;
     int32_t resSpineId = 0;
+    // 战斗加载时预建的表现节点数量，不参与模拟规则。
+    int32_t preloadCount = 0;
     // 渲染层级。
     int32_t tier = 0;
     // Spine 相对位置（表现）。
@@ -96,6 +98,7 @@ struct EffectDef
                velocity,
                effectType,
                resSpineId,
+               preloadCount,
                tier,
                spineRelativePosition)
 };

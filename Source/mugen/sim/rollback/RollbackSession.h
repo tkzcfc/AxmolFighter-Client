@@ -101,6 +101,13 @@ public:
 
     // 回滚统计。
     const RollbackStats& stats() const { return m_stats; }
+    // 可选的客户端快照测量探针；计时由调用端完成，不进入世界、快照或哈希。
+    using SnapshotProbe = void (*)(void* context, bool begin);
+    void setSnapshotProbe(void* context, SnapshotProbe probe)
+    {
+        m_snapshotProbeContext = context;
+        m_snapshotProbe = probe;
+    }
 
 private:
     // 判断两个玩家输入是否逐字段一致。
@@ -164,5 +171,8 @@ private:
     std::vector<PresentationEvent> m_eventsToPresent;
 
     RollbackStats m_stats;
+    // 表现端拥有探针上下文，会话只在克隆边界通知。
+    void* m_snapshotProbeContext = nullptr;
+    SnapshotProbe m_snapshotProbe = nullptr;
 };
 }  // namespace mugen::sim::rollback

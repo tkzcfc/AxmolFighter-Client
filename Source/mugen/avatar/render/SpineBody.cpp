@@ -64,7 +64,6 @@ void SpineBody::onLoaded(MgSkeletonAnimation* node)
 
     m_node = node;
     m_node->setAutoUpdate(false);
-    m_node->setUpdateOnlyIfVisible(false);
     m_node->setTimeScale(1.0f);
     m_node->setVisible(false);
     m_parent->addChild(m_node, AvatarAccessoryRules::kBodyZOrder);

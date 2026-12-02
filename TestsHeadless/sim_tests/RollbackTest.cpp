@@ -9,7 +9,9 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/rollback/RollbackSession.h"
+#include "mugen/sim/view/WorldView.h"
 #include <array>
+#include <cstring>
 #include <cstdint>
 #include <random>
 #include <set>
@@ -207,6 +209,81 @@ uint64_t testEventKey(const PresentationEvent& event)
     return xxh64(buffer.data(), buffer.len());
 }
 }  // namespace
+
+TEST_CASE("Presentation view reuse and snapshot probes preserve world bytes and hashes")
+{
+    World world = buildDuelWorld(kDuelRoom, kTestSeed, 2);
+    RollbackSession baseline(0, 2);
+    RollbackSession measured(0, 2);
+    struct ProbeCounts
+    {
+        uint64_t begins = 0;
+        uint64_t ends = 0;
+    } counts;
+    measured.setSnapshotProbe(&counts, [](void* context, bool begin) {
+        auto& counts = *static_cast<ProbeCounts*>(context);
+        if (begin)
+            ++counts.begins;
+        else
+            ++counts.ends;
+    });
+    baseline.setWorld(world.clone());
+    measured.setWorld(std::move(world));
+    CHECK(counts.begins == 1);
+    CHECK(counts.ends == counts.begins);
+    std::vector<VisualEntityView> reused;
+    for (uint64_t frame = 1; frame <= 12; ++frame)
+    {
+        REQUIRE(baseline.advanceTo(frame));
+        REQUIRE(measured.advanceTo(frame));
+        // 迟到方向确认必须覆盖重推期间的克隆探针。
+        if (frame == 6)
+        {
+            const auto remote = inputtest::dirInput(1, InputDirection::Left);
+            baseline.addConfirmedInput(3, 1, remote);
+            measured.addConfirmedInput(3, 1, remote);
+            baseline.flushPendingRollback();
+            measured.flushPendingRollback();
+        }
+        ByteBuffer before;
+        measured.world().serialize(before);
+        const uint64_t hash = measured.hash();
+        view::collectVisualEntities(measured.world(), reused);
+        std::vector<VisualEntityView> fresh;
+        view::collectVisualEntities(measured.world(), fresh);
+        REQUIRE(reused.size() == fresh.size());
+        for (size_t i = 0; i < fresh.size(); ++i)
+        {
+            CHECK(reused[i].entity == fresh[i].entity);
+            CHECK(reused[i].motionFile == fresh[i].motionFile);
+            CHECK(reused[i].motionName == fresh[i].motionName);
+            CHECK(reused[i].entryId == fresh[i].entryId);
+            CHECK(reused[i].timeMs == fresh[i].timeMs);
+            CHECK(reused[i].actionScale == fresh[i].actionScale);
+        }
+        ByteBuffer after;
+        measured.world().serialize(after);
+        CHECK(measured.hash() == hash);
+        REQUIRE(before.len() == after.len());
+        CHECK(std::memcmp(before.data(), after.data(), before.len()) == 0);
+        ByteBuffer expected;
+        baseline.world().serialize(expected);
+        REQUIRE(expected.len() == after.len());
+        CHECK(std::memcmp(expected.data(), after.data(), after.len()) == 0);
+        CHECK(measured.hash() == baseline.hash());
+        CHECK(measured.hashAt(frame) == baseline.hashAt(frame));
+    }
+    REQUIRE(measured.stats().rollbacks > 0);
+    CHECK(counts.begins == 1 + 12 + measured.stats().resimFrames);
+    CHECK(counts.ends == counts.begins);
+    ByteBuffer snapshot;
+    measured.world().serialize(snapshot);
+    const uint64_t clones = counts.begins;
+    REQUIRE(measured.resync(12, snapshot));
+    CHECK(counts.begins == clones + 1);
+    CHECK(counts.ends == counts.begins);
+    CHECK(measured.hash() == baseline.hash());
+}
 
 TEST_CASE("Rollback 2-player sessions match reference and roll back")
 {

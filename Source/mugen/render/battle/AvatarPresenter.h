@@ -10,6 +10,7 @@
 #    include "mugen/avatar/render/Avatar.h"
 #    include "mugen/render/battle/PetFollower.h"
 #    include "mugen/render/battle/PoseTrack.h"
+#    include "mugen/render/battle/AvatarVisualEffects.h"
 #    include "mugen/render/spine/MgSkeletonAnimation.h"
 
 #    include <map>
@@ -39,8 +40,12 @@ public:
     bool setEntityAppearance(uint32_t entityValue, const FashionAppearance& appearance);
     // 清空节点复用池（换图时调用，池内骨架按外观分组，跨图基本不会再命中）。
     void clearPool();
+    // 战斗加载时按可达特效的配置预建同外观节点。
+    void prewarmEffects(const std::vector<int32_t>& effectIds);
     // 应用受击亮度到实体显示节点；返回是否命中已有实体。
     bool setEntityIntensity(uint32_t entityValue, float intensity);
+    // 消费残影和霸体外观事件。
+    void consumeVisualEffect(const sim::PresentationEvent& event);
     // 显示位置相对最新逻辑位置的偏移。调试框加上它后与插值后的角色一起移动。
     bool renderOffset(uint32_t entityValue, float alpha, VisualPos* out) const;
 
@@ -98,6 +103,10 @@ private:
         bool hasSimTime = false;
         // 最近一个逻辑帧 sim 动作时间是否在推进（顿帧/暂停时为 false）。
         bool simMoving = false;
+        // 本次遍历是否仍存在，避免每帧创建树形存活集合。
+        bool live = false;
+        // 亮度材质应用到异步就绪的新骨架。
+        float intensity = 1.0f;
     };
 
     // 池中等待复用的显示节点，avatar 与 skeleton 恰有其一非空。
@@ -147,11 +156,16 @@ private:
     // 外观键 → 已摘下待复用的节点（池内节点由本类持有一份引用）。
     std::map<std::string, std::vector<PooledNode>> m_pool;
     size_t m_poolCount = 0;
+    // 配置预建的容量优先于普通回收池上限。
+    std::map<std::string, size_t> m_poolLimits;
+    size_t m_poolCapacity = kPoolMaxTotal;
     // 实体 → 宠物跟随器（一个实体可有自己的宠物，城镇远端玩家与本地玩家都走这里）。
     std::map<uint32_t, std::unique_ptr<PetFollower>> m_petFollowers;
     Entity m_followEntity{};
     // 配置层级 → 绘制层；层间按层级值排序，层内按纵深排序。
     std::map<int32_t, ax::Node*> m_tierLayers;
+    // 脱离模拟生命周期的残影与持续描边。
+    AvatarVisualEffects m_effects;
 };
 
 NS_MG_END

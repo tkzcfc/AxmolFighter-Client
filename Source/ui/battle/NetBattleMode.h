@@ -53,6 +53,10 @@ struct NetBattlePerfWindow
     // 表现层 presentEvents 耗时：合计与单次最大值（毫秒）。
     double presentMsTotal = 0.0;
     double presentMsMax   = 0.0;
+    // 快照克隆的次数、合计与单次最大耗时（毫秒，包含在 sim/net 耗时内）。
+    uint64_t snapshotClones = 0;
+    double snapshotMsTotal = 0.0;
+    double snapshotMsMax = 0.0;
 };
 
 // 调试用的模拟网络时延：把战斗消息额外延迟一段时间，便于在本机复现高延迟。默认全 0 即关闭，
@@ -127,6 +131,8 @@ private:
     void applyRollbackCorrections(const std::vector<std::pair<mugen::Entity, mugen::FixedVec3>>& before);
     // 把一次网络回调的耗时与重推帧数记入统计窗口。
     void recordNetCallback(double ms, uint64_t resimFrames);
+    // 快照边界探针：墙钟测量始终留在客户端。
+    static void snapshotProbe(void* context, bool begin);
     // 渲染帧末尾结算：折算单帧重推最大值、滚动一秒窗口。
     void finishRenderFrame(float delta);
 
@@ -164,6 +170,8 @@ private:
     float m_perfWindowElapsed = 0.0f;
     // 当前渲染帧内网络回调累计重推帧数。
     uint64_t m_frameResim = 0;
+    // 当前一次快照克隆的起始时间。
+    double m_snapshotBeginMs = 0.0;
     // 本场战斗累计发出的重同步请求次数（哈希不一致时）。
     uint32_t m_resyncRequests = 0;
     // 回滚改写了本地英雄位置的次数、最近一次与累计的改写距离（渲染单位）。

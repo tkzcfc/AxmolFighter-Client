@@ -51,7 +51,6 @@ void AvatarAccessory::onLoaded(MgSkeletonAnimation* node)
 
     m_node = node;
     m_node->setAutoUpdate(false);
-    m_node->setUpdateOnlyIfVisible(false);
     m_node->setTimeScale(1.0f);
     m_node->setVisible(false);
     m_parent->addChild(m_node, m_rule.zOrder);
@@ -82,7 +81,7 @@ void AvatarAccessory::refresh(bool revealed, bool standing)
 // 推进已加载挂件的循环动画。
 void AvatarAccessory::step(float dtSec)
 {
-    if (m_node)
+    if (m_node && m_shown)
         m_node->update(dtSec);
 }
 

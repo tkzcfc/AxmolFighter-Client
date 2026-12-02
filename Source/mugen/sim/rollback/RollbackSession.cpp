@@ -46,7 +46,7 @@ void RollbackSession::setWorld(World world)
     m_world        = std::move(world);
     m_currentFrame = m_world.frame();
     m_minSnapshotFrame = 0;
-    m_snapshots[snapshotIndex(0)] = m_world.clone();
+    storeSnapshot(0);
     m_localInputs.clear();
     m_systemCommands.clear();
     for (auto& slot : m_inputs)
@@ -295,7 +295,11 @@ void RollbackSession::pruneHistory()
 
 void RollbackSession::storeSnapshot(uint64_t afterFrame)
 {
+    if (m_snapshotProbe)
+        m_snapshotProbe(m_snapshotProbeContext, true);
     m_snapshots[snapshotIndex(afterFrame)] = m_world.clone();
+    if (m_snapshotProbe)
+        m_snapshotProbe(m_snapshotProbeContext, false);
 }
 
 bool RollbackSession::hasSnapshot(uint64_t afterFrame) const
@@ -353,7 +357,7 @@ void RollbackSession::resetHistory(uint64_t frame)
     for (uint32_t slot = 0; slot < m_slotCount; ++slot)
         m_confirmedUpTo[slot] = frame;
     m_pendingRollback = 0;
-    m_snapshots[snapshotIndex(frame)] = m_world.clone();
+    storeSnapshot(frame);
     m_minSnapshotFrame                = frame;
     for (auto& keys : m_presentedKeys)
         keys.clear();

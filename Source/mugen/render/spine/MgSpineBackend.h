@@ -60,7 +60,6 @@ public:
     virtual void setTimeScale(ax::Node* inner, float scale) const                                                  = 0;
     virtual void clearTracks(ax::Node* inner) const                                                                = 0;
     virtual void setCompleteListener(ax::Node* inner, const MgSkeletonAnimation::CompleteListener& listener) const = 0;
-    virtual void setUpdateOnlyIfVisible(ax::Node* inner, bool value) const                                         = 0;
 
     // 皮肤嫁接：把 donor 皮肤 srcSkinName 中同名 attachment 覆盖到 dest 的默认皮肤与当前皮肤。
     // 不转移所有权（donor 由调用方持有）；originals 记录被覆盖的原 attachment，供 clear 恢复。

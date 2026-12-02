@@ -116,23 +116,37 @@ int wrappedDrift(int shownMs, int targetMs, int durationMs)
         drift += durationMs;
     return drift;
 }
+
+// 只在骨架材质倍率变化时更新 uniform；异步加入的挂件同样会收到当前倍率。
+void applyIntensity(ax::Node& node, float value)
+{
+    if (auto* skeleton = dynamic_cast<MgSkeletonAnimation*>(&node))
+    {
+        skeleton->setIntensity(value);
+        return;
+    }
+    for (auto* child : node.getChildren())
+        applyIntensity(*child, value);
+}
 }  // namespace
 
 void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
 {
+    m_effects.update(renderDelta);
     const uint64_t frame = sim::view::worldFrame(world);
     const Fixed worldDtMs = sim::view::worldDtMs(world);
     const Fixed logicDt = sim::view::logicDtMs();
-    std::set<uint32_t> live;
+    for (auto& [_, state] : m_avatars)
+        state.live = false;
     sim::view::collectVisualEntities(world, m_visuals);
     for (const auto& v : m_visuals)
     {
-        live.insert(v.entity.value);
         auto& state = m_avatars[v.entity.value];
         // 回滚恢复快照后同一句柄可能指向另一个实体：身份变化则整体重建显示。
         const LookIdentity identity{v.kind, v.configId, !v.motionFile.empty()};
         if (state.resolved && state.identity != identity)
             resetState(v.entity.value, state);
+        state.live = true;
         if (!state.resolved)
         {
             state.resolved        = true;
@@ -176,6 +190,8 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         ax::Node* node = displayNode(state);
         if (!node)
             continue;
+        if (state.intensity != 1.0f)
+            applyIntensity(*node, state.intensity);
         const bool motionChanged = state.motionName != v.motionName || state.entryId != v.entryId;
         if (motionChanged)
         {
@@ -212,11 +228,17 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
                           pose.y + offsetAxis(state.spineOffset, 1) + depth);
         node->setLocalZOrder(-static_cast<int>(std::floor(depth)));
         node->setScaleX(pose.towardX);
+        if (m_effects.active(v.entity.value))
+        {
+            const ax::Rect bounds = state.avatar ? state.avatar->localSkeletonBounds() : state.skeleton->getBoundingBox();
+            m_effects.present(v.entity.value, *node, bounds, renderDelta);
+        }
     }
     for (auto it = m_avatars.begin(); it != m_avatars.end();)
     {
-        if (!live.contains(it->first))
+        if (!it->second.live)
         {
+            m_effects.erase(it->first);
             releaseNode(it->second);
             // 实体消失时同步清理其宠物。
             auto pet = m_petFollowers.find(it->first);
@@ -392,13 +414,14 @@ void AvatarPresenter::releaseNode(AvatarState& state)
     ax::Node* node = displayNode(state);
     if (!node)
         return;
-    if (state.poolKey.empty() || m_poolCount >= kPoolMaxTotal)
+    if (state.poolKey.empty() || m_poolCount >= m_poolCapacity)
     {
         node->removeFromParent();
         return;
     }
     auto& bucket = m_pool[state.poolKey];
-    if (bucket.size() >= kPoolMaxPerKey)
+    const auto limit = m_poolLimits.find(state.poolKey);
+    if (bucket.size() >= (limit == m_poolLimits.end() ? kPoolMaxPerKey : limit->second))
     {
         node->removeFromParent();
         return;
@@ -410,6 +433,7 @@ void AvatarPresenter::releaseNode(AvatarState& state)
     node->setOpacity(255);
     node->setScale(1.0f);
     node->setLocalZOrder(0);
+    applyIntensity(*node, 1.0f);
     if (state.skeleton)
     {
         state.skeleton->clearTracks();
@@ -421,6 +445,7 @@ void AvatarPresenter::releaseNode(AvatarState& state)
 
 void AvatarPresenter::resetState(uint32_t entityValue, AvatarState& state)
 {
+    m_effects.erase(entityValue);
     releaseNode(state);
     const auto pet = m_petFollowers.find(entityValue);
     if (pet != m_petFollowers.end())
@@ -443,6 +468,48 @@ void AvatarPresenter::clearPool()
         }
     m_pool.clear();
     m_poolCount = 0;
+    m_poolLimits.clear();
+    m_poolCapacity = kPoolMaxTotal;
+}
+
+void AvatarPresenter::prewarmEffects(const std::vector<int32_t>& effectIds)
+{
+    std::map<std::string, size_t> requestedByKey;
+    for (const int32_t id : effectIds)
+    {
+        const auto& effect = conf::Config::instance().get<conf::battle::EffectDef>(id);
+        if (effect.preloadCount <= 0)
+            continue;
+        const auto spine = AvatarPaths::resolveSpine(effect.resSpineId);
+        if (!spine.valid)
+            continue;
+        const std::string motion = AvatarPaths::motionFileFromSpine(spine.skeleton);
+        const std::string key = fmt::format("a:{}:{}", effect.resSpineId, motion);
+        // 同外观特效共享池，预建数量按可达配置相加。
+        const size_t requested = (requestedByKey[key] += static_cast<size_t>(effect.preloadCount));
+        auto& limit = m_poolLimits[key];
+        const size_t requiredLimit = std::max(kPoolMaxPerKey, requested);
+        if (requiredLimit > limit)
+        {
+            m_poolCapacity += requiredLimit - limit;
+            limit = requiredLimit;
+        }
+        auto& bucket = m_pool[key];
+        bucket.reserve(limit);
+        const AvatarLook look = lookFromRow(effect);
+        while (bucket.size() < requested)
+        {
+            Avatar* avatar = createAvatar(look, spine, motion, false);
+            if (!avatar)
+            {
+                MG_LOG_W("AvatarPresenter: prewarm effect {} failed", id);
+                break;
+            }
+            avatar->retain();
+            bucket.push_back({avatar, nullptr});
+            ++m_poolCount;
+        }
+    }
 }
 
 void AvatarPresenter::setEntityLayer(ax::Node& layer)
@@ -466,6 +533,7 @@ ax::Node& AvatarPresenter::tierLayer(int32_t tier)
 
 void AvatarPresenter::clear()
 {
+    m_effects.clear();
     for (auto& [_, state] : m_avatars)
         if (ax::Node* node = displayNode(state))
             node->removeFromParent();
@@ -499,12 +567,19 @@ bool AvatarPresenter::setEntityIntensity(uint32_t entityValue, float intensity)
     ax::Node* node = displayNode(it->second);
     if (!node)
         return false;
-    // 引擎 Spine 顶点色为 8 位（0-255），无法超过白色实现 >1 的提亮；
-    // 这里把亮度倍率饱和到 [0,1]，intensity>1 时按最亮（白色）处理。
-    const float v     = std::clamp(intensity, 0.0f, 1.0f);
-    const auto  level = static_cast<uint8_t>(std::lround(v * 255.0f));
-    node->setColor(ax::Color3B(level, level, level));
+    it->second.intensity = intensity;
+    applyIntensity(*node, intensity);
     return true;
+}
+
+void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
+{
+    if (!m_avatars.contains(event.entity.value))
+        return;
+    if (const auto* ghost = std::get_if<sim::Ghost>(&event.payload))
+        m_effects.setGhost(event.entity.value, ghost->durationMs.toFloatForRender() / 1000.0f);
+    else if (const auto* armor = std::get_if<sim::SuperArmorBorder>(&event.payload))
+        m_effects.setSuperArmor(event.entity.value, armor->enabled);
 }
 
 NS_MG_END

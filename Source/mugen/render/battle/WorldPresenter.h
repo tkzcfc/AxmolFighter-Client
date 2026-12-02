@@ -26,6 +26,8 @@ public:
     ~WorldPresenter();
 
     void loadMap(const std::string& mapKey);
+    // 地图和装配确定后预建战斗特效节点。
+    void prewarmEffects(const sim::WorldSetup& setup);
     void present(sim::World& world, float interpolationAlpha, float renderDelta);
     // 消费回滚会话去重后的表现事件列表（联机路径），不做 seq 单调去重。
     void presentEvents(const std::vector<sim::PresentationEvent>& events,

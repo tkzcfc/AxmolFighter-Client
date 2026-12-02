@@ -62,7 +62,8 @@ public:
     void setTimeScale(float scale);
     void clearTracks();
     void setCompleteListener(const CompleteListener& listener);
-    void setUpdateOnlyIfVisible(bool value);
+    // 亮度直接传入材质，不受顶点色的八位范围限制。
+    void setIntensity(float value);
 
     // 替换图集（须 exclusive）；嫁接先撤销、换完再重新应用，避免 donor 的 attachment 被重指
     bool replaceAtlas(const std::vector<std::string>& atlasFiles);
@@ -99,6 +100,8 @@ private:
     MgSkeletonDataPtr m_data;
     ax::Node* m_inner = nullptr;
     bool m_autoUpdate = true;
+    // 当前材质亮度；一为默认材质。
+    float m_intensity = 1.0f;
     std::vector<Graft> m_grafts;
     MgSkinSlotOriginals m_slotOriginals;
 };

@@ -530,11 +530,6 @@ public:
         asAxmol(inner)->setCompleteListener([listener](spine::TrackEntry* entry) { listener(wrapTrack(entry)); });
     }
 
-    void setUpdateOnlyIfVisible(ax::Node* inner, bool value) const override
-    {
-        asAxmol(inner)->setUpdateOnlyIfVisible(value);
-    }
-
     static spine::Attachment* findAttachmentByName(spine::Skin* skin, const std::string& name)
     {
         auto entries = skin->getAttachments();

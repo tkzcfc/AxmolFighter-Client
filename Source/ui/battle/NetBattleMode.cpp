@@ -141,6 +141,7 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     config.inputDelayFrames = push.input_delay_frames();
     config.frameMs          = m_frameMs;
     m_sync = std::make_unique<battle_sim::net::NetBattleSync>(m_localSlot, push.slot_count(), config);
+    m_sync->session().setSnapshotProbe(this, &NetBattleMode::snapshotProbe);
     m_sync->start(std::move(world), push.start_server_time_ms(), static_cast<uint64_t>(monotonicNowMs()));
 
     auto* scene = ax::Director::getInstance()->getRunningScene();
@@ -148,6 +149,7 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     scene->addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
     m_presenter->presenter->loadMap(setup.mapKey);
+    m_presenter->presenter->prewarmEffects(setup);
     if (m_localPlayer.value != 0)
         m_presenter->presenter->setFollowEntity(m_localPlayer);
     m_presenter->presenter->setPet(resolveFollowPetId());
@@ -374,6 +376,20 @@ void NetBattleMode::recordNetCallback(double ms, uint64_t resimFrames)
     m_frameResim += resimFrames;
 }
 
+void NetBattleMode::snapshotProbe(void* context, bool begin)
+{
+    auto& mode = *static_cast<NetBattleMode*>(context);
+    if (begin)
+        mode.m_snapshotBeginMs = preciseNowMs();
+    else
+    {
+        const double elapsed = preciseNowMs() - mode.m_snapshotBeginMs;
+        ++mode.m_perfWindow.snapshotClones;
+        mode.m_perfWindow.snapshotMsTotal += elapsed;
+        mode.m_perfWindow.snapshotMsMax = std::max(mode.m_perfWindow.snapshotMsMax, elapsed);
+    }
+}
+
 void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
 {
     if (!m_started)
@@ -552,11 +568,12 @@ void NetBattleMode::finishRenderFrame(float delta)
     // 一秒内出现过明显卡顿才记一行日志（最多每秒一条），附各阶段最大耗时便于定位。
     if (m_perfWindow.deltaMsMax > kHitchLogThresholdMs)
         AXLOGW("NetBattleMode: slow frame in last 1s: worst={:.1f}ms sim_max={:.2f}ms net_max={:.2f}ms "
-               "present_max={:.2f}ms resim_max={} rollbacks={}",
+               "present_max={:.2f}ms snapshot_max={:.2f}ms resim_max={} rollbacks={}",
                m_perfWindow.deltaMsMax,
                m_perfWindow.simMsMax,
                m_perfWindow.netMsMax,
                m_perfWindow.presentMsMax,
+               m_perfWindow.snapshotMsMax,
                m_perfWindow.maxResimInFrame,
                m_perfWindow.rollbacks);
     m_perfLast                       = m_perfWindow;
@@ -566,6 +583,7 @@ void NetBattleMode::finishRenderFrame(float delta)
     m_perfWorst.simMsMax             = std::max(m_perfWorst.simMsMax, m_perfWindow.simMsMax);
     m_perfWorst.netMsMax             = std::max(m_perfWorst.netMsMax, m_perfWindow.netMsMax);
     m_perfWorst.presentMsMax         = std::max(m_perfWorst.presentMsMax, m_perfWindow.presentMsMax);
+    m_perfWorst.snapshotMsMax        = std::max(m_perfWorst.snapshotMsMax, m_perfWindow.snapshotMsMax);
     m_perfWindow                     = {};
     m_perfWindowElapsed              = 0.0f;
 }
@@ -690,9 +708,14 @@ void NetBattleMode::renderDebugPanel()
     ImGui::Text("sim    avg=%.3fms max=%.3fms", win.simMsTotal / frames, win.simMsMax);
     ImGui::Text("net    sum=%.3fms max=%.3fms (confirm + rollback)", win.netMsTotal, win.netMsMax);
     ImGui::Text("present avg=%.3fms max=%.3fms", win.presentMsTotal / frames, win.presentMsMax);
+    ImGui::Text("snapshot count=%llu avg=%.3fms max=%.3fms (included in sim/net)",
+                static_cast<unsigned long long>(win.snapshotClones),
+                win.snapshotClones ? win.snapshotMsTotal / static_cast<double>(win.snapshotClones) : 0.0,
+                win.snapshotMsMax);
     ImGui::Separator();
     ImGui::Text("worst: frame=%.1fms resim/frame=%u ticks/frame=%u", m_perfWorst.deltaMsMax, m_perfWorst.maxResimInFrame, m_perfWorst.maxTicksInFrame);
     ImGui::Text("worst: sim=%.3fms net=%.3fms present=%.3fms", m_perfWorst.simMsMax, m_perfWorst.netMsMax, m_perfWorst.presentMsMax);
+    ImGui::Text("worst: snapshot=%.3fms", m_perfWorst.snapshotMsMax);
     ImGui::Separator();
     // 调试：本地输入延迟 D（输入晚 D 帧在本地生效，换取客户端少领先 D 帧、对端被回滚拉回的距离变小）。
     ImGui::TextUnformatted("本地输入延迟(调试)");

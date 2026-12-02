@@ -155,9 +155,27 @@ void MgSkeletonAnimation::setCompleteListener(const CompleteListener& listener)
     MgSpineBackend::of(m_data->runtime()).setCompleteListener(m_inner, listener);
 }
 
-void MgSkeletonAnimation::setUpdateOnlyIfVisible(bool value)
+void MgSkeletonAnimation::setIntensity(float value)
 {
-    MgSpineBackend::of(m_data->runtime()).setUpdateOnlyIfVisible(m_inner, value);
+    if (m_intensity == value)
+        return;
+    if (value == 1.0f)
+    {
+        m_inner->setProgramState(ax::backend::ProgramType::POSITION_TEXTURE_COLOR);
+        m_intensity = value;
+        return;
+    }
+    auto* material = m_inner->getProgramState();
+    if (m_intensity == 1.0f)
+    {
+        auto* program = ax::ProgramManager::getInstance()->loadProgram(
+            ax::positionTextureColor_vert, "custom/avatar_intensity_fs", ax::backend::VertexLayoutType::Sprite);
+        material = new ax::backend::ProgramState(program);
+        m_inner->setProgramState(material, true);
+    }
+    material->setUniform(material->getUniformLocation("u_intensity"), &value, sizeof(value));
+    material->updateBatchId();
+    m_intensity = value;
 }
 
 bool MgSkeletonAnimation::replaceAtlas(const std::vector<std::string>& atlasFiles)

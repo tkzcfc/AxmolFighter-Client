@@ -125,6 +125,7 @@ bool LocalBattleMode::init()
     scene->addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
     m_presenter->presenter->loadMap(room->mapKey);
+    m_presenter->presenter->prewarmEffects(setup);
     m_presenter->presenter->setFollowEntity(player);
     m_presenter->presenter->setPet(resolveFollowPetId());
     m_localPlayer = player;

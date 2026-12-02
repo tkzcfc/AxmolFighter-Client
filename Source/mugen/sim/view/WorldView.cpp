@@ -89,16 +89,19 @@ public:
     // 角色配置本身引用的特效，加上装配（职业角色）或 AI（怪物）引用的技能。
     void addRoleConfig(int32_t roleId, int32_t aiDifficulty, const PlayerSetup* setup)
     {
-        if (!validId(roleId) || !m_roles.insert(roleId).second)
+        if (!validId(roleId))
             return;
         const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(roleId);
         if (!role)
             return;
 
-        addEffect(role->deathEffectId);
-        addEffect(role->koEffectId);
-        for (const int32_t buffId : role->buffIds)
-            addBuff(buffId);
+        if (m_roles.insert(roleId).second)
+        {
+            addEffect(role->deathEffectId);
+            addEffect(role->koEffectId);
+            for (const int32_t buffId : role->buffIds)
+                addBuff(buffId);
+        }
 
         if (setup)
         {
@@ -119,6 +122,8 @@ public:
 
     // 返回已去重且按 id 升序的 Spine 资源列表。
     std::vector<int32_t> spines() const { return {m_spines.begin(), m_spines.end()}; }
+    // 返回已展开的特效配置，供表现层按预建数量准备节点。
+    std::vector<int32_t> effects() const { return {m_effects.begin(), m_effects.end()}; }
 
 private:
     // 仅收录 res_spine 表中真实存在的资源。
@@ -247,10 +252,10 @@ private:
     // 递归收录特效本体、命中特效、后继特效和子动作。
     void addEffect(int32_t effectId)
     {
-        if (!validId(effectId) || !m_effects.insert(effectId).second)
+        if (!validId(effectId))
             return;
         const auto* effect = conf::Config::instance().find<conf::battle::EffectDef>(effectId);
-        if (!effect)
+        if (!effect || !m_effects.insert(effectId).second)
             return;
 
         addSpine(effect->resSpineId);
@@ -315,6 +320,17 @@ private:
 
 namespace view
 {
+std::vector<int32_t> collectBattleEffectIds(const WorldSetup& setup)
+{
+    SpineCollector collector;
+    for (const auto& player : setup.players)
+        collector.addPlayer(player);
+    if (const auto* room = conf::Config::instance().find<conf::RoomConfig>(setup.roomId))
+        for (const int32_t roleId : room->monsterIds)
+            collector.addRole(roleId, room->monsterAiDifficulty);
+    return collector.effects();
+}
+
 // 当前已推进的逻辑帧号。
 uint64_t worldFrame(const World& world)
 {
@@ -342,15 +358,24 @@ const std::vector<PresentationEvent>& worldEvents(const World& world)
 // 收集当前可视实体，跳过待回收与休眠实体。
 void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out)
 {
-    out.clear();
+    size_t count = 0;
     const auto& ecs = world.ecs();
     ecs.each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
         if (hidden(ecs, entity))
             return;
-        VisualEntityView view;
+        // 复用调用方快照槽位和字符串容量；动作未变化时不重写字符串。
+        if (count == out.size())
+            out.emplace_back();
+        auto& view = out[count++];
         view.entity   = entity;
         view.kind     = visualKind(identity.kind);
         view.configId = identity.configId;
+        view.position = {};
+        view.towardX = 1;
+        view.vectorZ = Fixed::fromInt(1);
+        view.loop = true;
+        view.timeMs = {};
+        view.actionScale = Fixed::fromInt(1);
         if (const auto* transform = ecs.tryGet<TransformComponent>(entity))
         {
             view.position = transform->position;
@@ -359,19 +384,28 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
         }
         if (const auto* motion = ecs.tryGet<MotionStateComponent>(entity))
         {
-            view.motionFile = motion->motionFile;
-            view.motionName = motion->motionName;
-            view.entryId    = motion->entryId;
+            if (view.motionFile != motion->motionFile)
+                view.motionFile = motion->motionFile;
+            if (view.motionName != motion->motionName)
+                view.motionName = motion->motionName;
+            if (view.entryId != motion->entryId)
+                view.entryId = motion->entryId;
             view.loop       = motion->loop;
             view.timeMs     = motion->timeMs;
             view.actionScale = motion->rate;
             if (ecs.has<StatsComponent>(entity))
                 view.actionScale *= ecs.get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::ActionScale);
         }
+        else
+        {
+            view.motionFile.clear();
+            view.motionName.clear();
+            view.entryId.clear();
+        }
         if (const auto* pause = ecs.tryGet<PauseComponent>(entity); pause && pause->paused)
             view.actionScale = {};
-        out.push_back(std::move(view));
     });
+    out.resize(count);
 }
 
 // 返回槽位对应的玩家实体；越界或不存在时返回空实体。
