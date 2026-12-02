@@ -59,6 +59,8 @@ public:
     // 切换皮肤并重置到 setup pose；已有嫁接会重新应用到新皮肤
     void setSkin(const std::string& name);
     void setSlotsToSetupPose();
+    // 清全部轨道并把骨骼与插槽恢复到 setup pose
+    void resetToSetupPose();
     void setTimeScale(float scale);
     void clearTracks();
     void setCompleteListener(const CompleteListener& listener);

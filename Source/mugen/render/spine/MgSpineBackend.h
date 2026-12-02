@@ -57,6 +57,8 @@ public:
     virtual void seekCurrentTrack(ax::Node* inner, int trackIndex, float timeSeconds) const                        = 0;
     virtual void setSkin(ax::Node* inner, const std::string& name) const                                           = 0;
     virtual void setSlotsToSetupPose(ax::Node* inner) const                                                        = 0;
+    // 骨骼与插槽一并恢复到 setup pose（与仅插槽的 setSlotsToSetupPose 不同）
+    virtual void setToSetupPose(ax::Node* inner) const                                                             = 0;
     virtual void setTimeScale(ax::Node* inner, float scale) const                                                  = 0;
     virtual void clearTracks(ax::Node* inner) const                                                                = 0;
     virtual void setCompleteListener(ax::Node* inner, const MgSkeletonAnimation::CompleteListener& listener) const = 0;

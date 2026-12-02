@@ -140,6 +140,13 @@ void MgSkeletonAnimation::setSlotsToSetupPose()
     MgSpineBackend::of(m_data->runtime()).setSlotsToSetupPose(m_inner);
 }
 
+void MgSkeletonAnimation::resetToSetupPose()
+{
+    const auto& backend = MgSpineBackend::of(m_data->runtime());
+    backend.clearTracks(m_inner);
+    backend.setToSetupPose(m_inner);
+}
+
 void MgSkeletonAnimation::setTimeScale(float scale)
 {
     MgSpineBackend::of(m_data->runtime()).setTimeScale(m_inner, scale);

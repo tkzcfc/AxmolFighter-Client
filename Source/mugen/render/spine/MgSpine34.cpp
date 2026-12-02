@@ -518,6 +518,8 @@ public:
 
     void setSlotsToSetupPose(ax::Node* inner) const override { asSpine34(inner)->setSlotsToSetupPose(); }
 
+    void setToSetupPose(ax::Node* inner) const override { asSpine34(inner)->setToSetupPose(); }
+
     void setTimeScale(ax::Node* inner, float scale) const override { asSpine34(inner)->setTimeScale(scale); }
 
     void clearTracks(ax::Node* inner) const override { asSpine34(inner)->clearTracks(); }

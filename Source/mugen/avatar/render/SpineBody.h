@@ -53,7 +53,7 @@ public:
     // 设置挂件嫁接（仅 exclusive）：donor 为空表示撤销；未就绪时暂存
     void setGraft(AvatarAccessorySlot slot, MgSkeletonDataPtr donor, const std::vector<std::string>* slotNames);
 
-    // 动作切换后调用：下次 applyClip 强制重设轨道动画
+    // 动作切换后调用：下次 applyClip 恢复 setup pose 并强制重设轨道动画
     void resetClip();
 
     // 按绝对时间摆 pose（clip 内本地时间，超出 clip 时长冻末帧）
@@ -118,6 +118,8 @@ private:
     size_t m_clipIndex = static_cast<size_t>(-1);
     bool m_hasTrack    = false;
     float m_trackSec   = 0.0f;
+    // 下次进入新片段时恢复 setup pose；身体未就绪时保持，就绪后第一次 applyClip 消费
+    bool m_resetPose = false;
 
     // 异步回调的生命周期令牌
     std::shared_ptr<char> m_token;

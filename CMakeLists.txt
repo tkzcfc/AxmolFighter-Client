@@ -216,6 +216,8 @@ endif()
 
 if(_AX_TESTS)
   ax_setup_app_config(${TEST_TARGET_NAME} CONSOLE)
+  # Both targets use the same generated shaders; Xcode needs an explicit order.
+  add_dependencies(${TEST_TARGET_NAME} ${APP_NAME})
 endif()
 
 # Add any libraries you need to link to the project after this point

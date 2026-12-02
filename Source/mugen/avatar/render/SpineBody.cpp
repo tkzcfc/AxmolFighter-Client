@@ -172,12 +172,13 @@ void SpineBody::syncGrafts()
         applyPose();
 }
 
-// 清除当前轨道缓存以强制重设动作。
+// 清除当前轨道缓存以强制重设动作，并在下次 applyClip 恢复 setup pose。
 void SpineBody::resetClip()
 {
     m_clipIndex = static_cast<size_t>(-1);
     m_hasTrack  = false;
     m_trackSec  = 0.0f;
+    m_resetPose = true;
 }
 
 // 将片段局部时间定位到身体动画轨道。
@@ -185,6 +186,11 @@ void SpineBody::applyClip(size_t clipIndex, const MotionClip& clip, int localMs)
 {
     if (clipIndex != m_clipIndex)
     {
+        if (m_resetPose)
+        {
+            m_node->resetToSetupPose();
+            m_resetPose = false;
+        }
         m_clipIndex = clipIndex;
         m_hasTrack  = static_cast<bool>(m_node->setAnimation(0, clip.source, false));
         if (!m_hasTrack)
