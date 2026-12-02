@@ -95,12 +95,16 @@ bool set(World& world, Entity entity, int32_t id)
 void reset(World& world, Entity entity, bool endAirborne)
 {
     auto& d = world.ecs().get<DisplacementComponent>(entity);
+    // 无活动曲线时仅角色自然下落，特效保持生成高度。
+    const Fixed defaultGravity = world.ecs().get<IdentityComponent>(entity).kind == SpawnKind::Role
+                                     ? Fixed::fromInt(1)
+                                     : Fixed{};
     const bool airborne = world.ecs().get<TransformComponent>(entity).position.y > Fixed{};
     if (!endAirborne && airborne && d.curveId != -1)
     {
         d.elapsedMs    = {};
         d.velocityTime = d.acceleration = d.accelerationTime = {};
-        d.gravity                                                = Fixed::fromInt(1);
+        d.gravity                                                = defaultGravity;
         d.bounces                                                = {};
         d.velocity                                               = {};
         return;
@@ -109,7 +113,7 @@ void reset(World& world, Entity entity, bool endAirborne)
         emit(world, entity, DispPhase::Ended, d.curveId);
     d.elapsedMs    = {};
     d.velocityTime = d.acceleration = d.accelerationTime = {};
-    d.gravity                                                = Fixed::fromInt(1);
+    d.gravity                                                = defaultGravity;
     d.bounces                                                = {};
     d.velocity                                               = {};
     d.curveId                                                = -1;
