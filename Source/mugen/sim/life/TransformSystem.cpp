@@ -93,6 +93,13 @@ void runTransform(World& world)
                 *target = *inputState;
             ecs.remove<PlayerInputStateComponent>(old);
         }
+        // 历史消费边界与发起施法的键属于同一份玩家输入，换形态不能复用旧指令或丢失按键来源。
+        if (const auto* book = ecs.tryGet<SkillBookComponent>(old))
+            if (auto* target = ecs.tryGet<SkillBookComponent>(neu))
+                target->commandHistoryFloor = book->commandHistoryFloor;
+        if (const auto* cast = ecs.tryGet<SkillCastComponent>(old))
+            if (auto* target = ecs.tryGet<SkillCastComponent>(neu))
+                target->castKey = cast->castKey;
         ecs.add(old, InactiveComponent{});
         std::vector<Entity> members;
         if (ecs.has<TransformLinkComponent>(old))

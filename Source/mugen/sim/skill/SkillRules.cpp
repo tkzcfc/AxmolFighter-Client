@@ -115,23 +115,36 @@ std::optional<uint64_t> matchCommandFacing(const PlayerInputStateComponent& inpu
     uint32_t age = static_cast<uint32_t>(input.nextHistorySerial - 1 - serial);
     if (historyAt(input, age).key != endKey)
         return std::nullopt;
-    const uint64_t endFrame = historyAt(input, age).frame;
-    uint64_t laterFrame     = endFrame;
-    int32_t firstFacing     = historyAt(input, age).facing;
+    const uint64_t endFrame     = historyAt(input, age).frame;
+    uint64_t laterFrame         = endFrame;
+    uint64_t directionEndFrame = endFrame;
+    int32_t firstFacing         = historyAt(input, age).facing;
     ++age;
     for (size_t step = def.steps.size() - 1; step-- > 0;)
     {
-        const auto& want = def.steps[step];
-        bool found       = false;
+        const auto& want             = def.steps[step];
+        const bool repeatedDirection = want.kind == conf::battle::CommandStepKind::Direction &&
+                                       def.steps[step + 1].kind == conf::battle::CommandStepKind::Direction &&
+                                       want.direction == def.steps[step + 1].direction;
+        bool neutralBetween = false;
+        bool found          = false;
         for (; age < input.historyCount; ++age)
         {
             const auto& entry = historyAt(input, age);
-            if (input.nextHistorySerial - 1 - age < floor || laterFrame - entry.frame > stepFrames)
+            if (input.nextHistorySerial - 1 - age < floor)
                 return std::nullopt;
+            // 方向持续到下一次方向变化；仍按住时以后一指令步骤为界。等待窗从前一步完成算起，
+            // 不把按住方向的时长算成等待；按键步骤是瞬时边沿。只读终键之前的历史，避免冻结后借用未来输入。
+            const uint64_t completionFrame =
+                entry.key == InputKey::None ? std::min(laterFrame, directionEndFrame) : entry.frame;
+            if (entry.key == InputKey::None)
+                directionEndFrame = entry.frame;
             if (want.kind == conf::battle::CommandStepKind::Key)
             {
                 if (entry.key == commandKey(want.key))
                 {
+                    if (laterFrame - completionFrame > stepFrames)
+                        return std::nullopt;
                     found = true;
                     break;
                 }
@@ -142,15 +155,23 @@ std::optional<uint64_t> matchCommandFacing(const PlayerInputStateComponent& inpu
             const InputDirection target = absoluteDirection(want.direction, facing);
             if (entry.direction == target)
             {
+                if ((repeatedDirection && !neutralBetween) || laterFrame - completionFrame > stepFrames)
+                    return std::nullopt;
                 found = true;
                 break;
             }
-            // Neutral 与未被要求的斜向是方向之间的过渡，跳过；其他方向打断指令。
+            // 连续相同方向必须经 Neutral 松开；任何不同的非 Neutral 方向都打断，斜向绕回不能算双击。
+            // 不同方向之间仍可跳过未要求的斜向，允许键盘从下转前时经过右下。
+            if (entry.direction == InputDirection::Neutral)
+            {
+                neutralBetween = true;
+                continue;
+            }
             const bool requiredDiagonal = std::any_of(def.steps.begin(), def.steps.end(), [&](const auto& step) {
                 return step.kind == conf::battle::CommandStepKind::Direction &&
                        absoluteDirection(step.direction, facing) == entry.direction;
             });
-            if (entry.direction == InputDirection::Neutral || (isDiagonal(entry.direction) && !requiredDiagonal))
+            if (!repeatedDirection && isDiagonal(entry.direction) && !requiredDiagonal)
                 continue;
             return std::nullopt;
         }

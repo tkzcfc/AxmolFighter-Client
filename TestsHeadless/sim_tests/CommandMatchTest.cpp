@@ -186,6 +186,53 @@ TEST_CASE("CommandMatchTest: required diagonals and repeated directions cannot b
         tap(world);
         CHECK(castLeaf(world) == 10050);
     }
+    SUBCASE("diagonal excursion is not a repeated direction")
+    {
+        // 终键前回中，避免技能的方向列限制掩盖指令匹配结果。
+        defs.command(10050, "↓↓<Skill>");
+        auto world = makeWorld();
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::DownRight);
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::Neutral);
+        tap(world);
+        CHECK(castLeaf(world) == 0);
+    }
+    SUBCASE("neutral does not hide a different direction between repeats")
+    {
+        defs.command(10050, "↓↓<Skill>");
+        auto world = makeWorld();
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::Neutral);
+        direction(world, InputDirection::DownRight);
+        direction(world, InputDirection::Neutral);
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::Neutral);
+        tap(world);
+        CHECK(castLeaf(world) == 0);
+    }
+    SUBCASE("cardinal excursion is not a repeated direction")
+    {
+        defs.command(10050, "↓↓<Skill>");
+        auto world = makeWorld();
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::Right);
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::Neutral);
+        tap(world);
+        CHECK(castLeaf(world) == 0);
+    }
+    SUBCASE("repeated diagonal accepts neutral release")
+    {
+        defs.command(10050, "↘↘<Skill>");
+        auto world = makeWorld();
+        direction(world, InputDirection::DownRight);
+        direction(world, InputDirection::Neutral);
+        direction(world, InputDirection::DownRight);
+        direction(world, InputDirection::Neutral);
+        tap(world);
+        CHECK(castLeaf(world) == 10050);
+    }
 }
 
 TEST_CASE("CommandMatchTest: step gaps are inclusive and facing locks on first step")
@@ -217,6 +264,7 @@ TEST_CASE("CommandMatchTest: step gaps are inclusive and facing locks on first s
     SUBCASE("gap equals window")
     {
         direction(world, InputDirection::Left);
+        direction(world, InputDirection::Neutral);
         for (int i = 0; i < 8; ++i) empty(world);
         direction(world, InputDirection::Down);
         direction(world, InputDirection::Right);
@@ -226,12 +274,75 @@ TEST_CASE("CommandMatchTest: step gaps are inclusive and facing locks on first s
     SUBCASE("gap expires")
     {
         direction(world, InputDirection::Left);
+        direction(world, InputDirection::Neutral);
         for (int i = 0; i < 9; ++i) empty(world);
         direction(world, InputDirection::Down);
         direction(world, InputDirection::Right);
         tap(world);
         CHECK(castLeaf(world) == 0);
     }
+    SUBCASE("holding directions does not consume the next step window")
+    {
+        direction(world, InputDirection::Left);
+        for (int i = 0; i < 12; ++i) empty(world);
+        direction(world, InputDirection::Down);
+        for (int i = 0; i < 12; ++i) empty(world);
+        direction(world, InputDirection::Right);
+        for (int i = 0; i < 12; ++i) empty(world);
+        tap(world);
+        CHECK(castLeaf(world) == 10050);
+    }
+}
+
+TEST_CASE("CommandMatchTest: completion windows include released directions, transitions and key edges")
+{
+    Definitions defs;
+    defs.command(10050, "↓→<Skill>");
+    auto world = makeWorld();
+    bool expired = false;
+    SUBCASE("released direction at window boundary")
+    {
+        downForward(world);
+        direction(world, InputDirection::Neutral);
+        for (int i = 0; i < 8; ++i) empty(world);
+    }
+    SUBCASE("released direction exceeds window")
+    {
+        downForward(world);
+        direction(world, InputDirection::Neutral);
+        for (int i = 0; i < 9; ++i) empty(world);
+        expired = true;
+    }
+    SUBCASE("skipped diagonal transition at window boundary")
+    {
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::DownRight);
+        for (int i = 0; i < 8; ++i) empty(world);
+        direction(world, InputDirection::Right);
+    }
+    SUBCASE("skipped diagonal transition does not extend the window")
+    {
+        direction(world, InputDirection::Down);
+        direction(world, InputDirection::DownRight);
+        for (int i = 0; i < 9; ++i) empty(world);
+        direction(world, InputDirection::Right);
+        expired = true;
+    }
+    SUBCASE("key edge at window boundary")
+    {
+        defs.command(10050, "<Skill><Skill>");
+        tap(world);
+        for (int i = 0; i < 8; ++i) empty(world);
+    }
+    SUBCASE("key edge exceeds window")
+    {
+        defs.command(10050, "<Skill><Skill>");
+        tap(world);
+        for (int i = 0; i < 9; ++i) empty(world);
+        expired = true;
+    }
+    tap(world);
+    CHECK(castLeaf(world) == (expired ? 0 : 10050));
 }
 
 TEST_CASE("CommandMatchTest: priority then step count then skill id are precomputed")
@@ -420,6 +531,7 @@ TEST_CASE("CommandMatchTest: command input rollback replay restores hash and con
     defs.command(10050, "↓→<Skill>");
     auto world = makeWorld();
     direction(world, InputDirection::Down);
+    for (int i = 0; i < 12; ++i) empty(world);
     ByteBuffer snapshot;
     world.serialize(snapshot);
     direction(world, InputDirection::DownRight);
@@ -440,6 +552,74 @@ TEST_CASE("CommandMatchTest: command input rollback replay restores hash and con
         empty(world);
         empty(restored);
         CHECK(world.hash() == restored.hash());
+    }
+}
+
+TEST_CASE("CommandMatchTest: transform carries command history, consumption and the originating cast key")
+{
+    Definitions defs;
+    defs.command(10050, "↓→<Skill>");
+    auto world = makeWorld();
+    const auto old = hero(world);
+    direction(world, InputDirection::Down);
+    bool consumed = false;
+    SUBCASE("unfinished command continues on the new entity") {}
+    SUBCASE("consumed command cannot be reused on the new entity")
+    {
+        direction(world, InputDirection::Right);
+        PlayerInput input = inputtest::dirInput(0, InputDirection::Right);
+        input.held = InputKey::Skill;
+        input.pressed = InputKey::Skill;
+        world.tick(inputtest::frameWith(world.frame() + 1, input));
+        REQUIRE(castLeaf(world) == 10050);
+        REQUIRE(world.ecs().get<SkillCastComponent>(old).castKey == InputKey::Skill);
+        consumed = true;
+    }
+    const auto input = world.ecs().get<PlayerInputStateComponent>(old);
+    const auto floor = world.ecs().get<SkillBookComponent>(old).commandHistoryFloor;
+    const auto castKey = world.ecs().get<SkillCastComponent>(old).castKey;
+    TransformRequest request;
+    request.entity = old;
+    request.targetRoleId = world.ecs().get<IdentityComponent>(old).configId;
+    world.ecs().singleton<EventQueue<TransformRequest>>().push(request);
+    runTransform(world);
+    const auto neu = hero(world);
+    REQUIRE(neu != old);
+    CHECK_FALSE(world.ecs().has<PlayerInputStateComponent>(old));
+    const auto& transferred = world.ecs().get<PlayerInputStateComponent>(neu);
+    CHECK(transferred.direction == input.direction);
+    CHECK(transferred.held == input.held);
+    CHECK(transferred.nextHistorySerial == input.nextHistorySerial);
+    CHECK(transferred.historyHead == input.historyHead);
+    CHECK(transferred.historyCount == input.historyCount);
+    for (uint32_t i = 0; i < kInputHistoryCapacity; ++i)
+    {
+        CHECK(transferred.history[i].frame == input.history[i].frame);
+        CHECK(transferred.history[i].direction == input.history[i].direction);
+        CHECK(transferred.history[i].key == input.history[i].key);
+        CHECK(transferred.history[i].facing == input.history[i].facing);
+    }
+    CHECK(world.ecs().get<SkillBookComponent>(neu).commandHistoryFloor == floor);
+    CHECK(world.ecs().get<SkillCastComponent>(neu).castKey == castKey);
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    CHECK(restored.hash() == world.hash());
+    if (consumed)
+    {
+        auto released = inputtest::dirInput(0, InputDirection::Right);
+        released.released = InputKey::Skill;
+        world.tick(inputtest::frameWith(world.frame() + 1, released));
+        tap(world);
+        CHECK(castLeaf(world) == 0);
+    }
+    else
+    {
+        direction(world, InputDirection::Right);
+        tap(world);
+        CHECK(castLeaf(world) == 10050);
     }
 }
 
