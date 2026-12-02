@@ -3,6 +3,7 @@
 #include "mugen/sim/net/LockstepAuthority.h"  // kHashInterval / kMaxInputLead
 #include "mugen/sim/rollback/RollbackSession.h"
 #include "mugen/sim/input/FrameInput.h"
+#include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/World.h"
 
 #include <cstdint>
@@ -145,7 +146,7 @@ public:
     // 收集仍未确认的本地输入帧（供 BattleInputPush.inputs 冗余重发）。
     void collectPendingInputs(std::vector<std::pair<uint64_t, PlayerInput>>& out);
     // 采用服务器快照复位到指定帧。
-    bool resync(uint64_t frame, ByteBuffer& snapshot);
+    bool resync(uint64_t frame, ByteBuffer& snapshot, InputSampler& sampler);
     // 以快照携带的服务器时间直接重置时钟偏移（不做 EMA 平滑）。重连时世界从帧 0 的开始参数
     // 引导、再由快照跳到远大于 0 的当前帧，必须立刻把估计服务器帧对齐到快照帧附近。
     void resetClock(uint64_t serverTimeMs, uint64_t localNowMs);

@@ -34,6 +34,8 @@ public:
     bool hasChange() const;
     // 产出本帧输入（当前状态 + 自上次采样以来的边沿）并清空边沿。
     PlayerInput sample(uint32_t slot);
+    // 快照重同步后只重置发送基线，保留物理电平，丢弃旧采样边沿。
+    void resetBaseline(InputDirection direction, InputKeyMask held);
     // 由方向键当前状态得出的方向。
     InputDirection direction() const;
 

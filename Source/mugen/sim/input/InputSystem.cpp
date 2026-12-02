@@ -152,6 +152,18 @@ void runInput(World& world)
         auto* control       = world.ecs().tryGet<PlayerControlComponent>(entity);
         if (!state || !control)
             continue;
+        // 只从前一个已应用状态向前回放；双边沿按前态决定按放或松按。
+        for (const auto& step : player.lateSteps)
+        {
+            MG_ASSERT(isValidInputStep(step, state->held) && "Late input step must match the previous held state");
+            PlayerInput late;
+            late.direction = step.direction;
+            late.held = inputHeldAfter(state->held, step.pressed, step.released);
+            late.pressed = step.pressed;
+            late.released = step.released;
+            applyPlayerInput(world, entity, late, *state, *control);
+            emitKeyRequests(*state, *control, late.pressed, late.released, attackRepeatFrames);
+        }
         applyPlayerInput(world, entity, player, *state, *control);
         pressedBySlot[player.slot] |= player.pressed;
         releasedBySlot[player.slot] |= player.released;

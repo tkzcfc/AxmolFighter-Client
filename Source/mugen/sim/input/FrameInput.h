@@ -9,6 +9,22 @@
 
 namespace mugen::sim
 {
+// 单帧最多补发的迟到输入步数；更旧的输入只保留最终状态。
+inline constexpr uint32_t kMaxLateCarryFrames = 12;
+// 一个迟到来源帧的方向与边沿，按原始帧号顺序回放。
+struct InputStep
+{
+    // 该步结束时的方向。
+    InputDirection direction = InputDirection::Neutral;
+    // 该步发生的按下边沿。
+    InputKeyMask pressed = InputKey::None;
+    // 该步发生的松开边沿。
+    InputKeyMask released = InputKey::None;
+    // 步骤的网络与回放字段。
+    MG_REFLECT(InputStep, direction, pressed, released)
+    // 回滚比较步骤的全部字段。
+    bool operator==(const InputStep&) const = default;
+};
 // 单个玩家槽位在一帧结束时的按键状态与本帧边沿。某槽位本帧没有输入 = 状态不变（方向、按住保持，无边沿）。
 // 同帧“按下又松开”= pressed 与 released 都置位、held 不置位。
 struct PlayerInput
@@ -23,12 +39,27 @@ struct PlayerInput
     InputKeyMask pressed = InputKey::None;
     // 本帧内发生过松开的键。
     InputKeyMask released = InputKey::None;
+    // 本帧主体之前补发的有序迟到输入；不进入组件或世界快照。
+    std::vector<InputStep> lateSteps;
     // 参与帧输入归档的玩家字段。
-    MG_REFLECT(PlayerInput, slot, direction, held, pressed, released)
+    MG_REFLECT(PlayerInput, slot, direction, held, pressed, released, lateSteps)
 };
+// 单边沿改变电平；双边沿按前态解释为按放或松按，电平保持不变。
+constexpr InputKeyMask inputHeldAfter(InputKeyMask held, InputKeyMask pressed, InputKeyMask released)
+{
+    return (held | (pressed & ~released)) & ~(released & ~pressed);
+}
+// 步骤只能按下未按住的键或松开已按住的键；双边沿的顺序由前态唯一决定。
+constexpr bool isValidInputStep(const InputStep& step, InputKeyMask previousHeld)
+{
+    return static_cast<uint8_t>(step.direction) <= static_cast<uint8_t>(kLastInputDirection) &&
+           !hasAny(step.pressed | step.released, ~InputKey::Any) &&
+           !hasAny(step.pressed & ~step.released, previousHeld) &&
+           !hasAny(step.released & ~step.pressed, ~previousHeld);
+}
 // 边界校验：方向在枚举范围内、无未知键位，且边沿与按住状态自洽
 // （按下后未按住必须松开过；松开后仍按住必须重新按下过）。违反即拒绝，不修正。
-constexpr bool isValidPlayerInput(const PlayerInput& input)
+inline bool isValidPlayerInput(const PlayerInput& input)
 {
     if (static_cast<uint8_t>(input.direction) > static_cast<uint8_t>(kLastInputDirection))
         return false;
@@ -39,7 +70,40 @@ constexpr bool isValidPlayerInput(const PlayerInput& input)
         return false;
     if (!hasAll(input.pressed, input.released & input.held))
         return false;
-    return true;
+    if (input.lateSteps.size() > kMaxLateCarryFrames)
+        return false;
+    // 编解码没有世界前态：顺序传播已知电平，拒绝任意可能前态都无法满足的序列。
+    InputKeyMask held = InputKey::None;
+    InputKeyMask known = InputKey::None;
+    for (size_t i = 0; i <= input.lateSteps.size(); ++i)
+    {
+        const InputStep step = i < input.lateSteps.size()
+                                   ? input.lateSteps[i]
+                                   : InputStep{input.direction, input.pressed, input.released};
+        if (static_cast<uint8_t>(step.direction) > static_cast<uint8_t>(kLastInputDirection) ||
+            hasAny(step.pressed | step.released, unknown) ||
+            hasAny(step.pressed & ~step.released, held & known) ||
+            hasAny(step.released & ~step.pressed, ~held & known))
+            return false;
+        known |= (step.pressed & ~step.released) | (step.released & ~step.pressed);
+        held = inputHeldAfter(held, step.pressed, step.released);
+    }
+    return (held & known) == (input.held & known);
+}
+// 权威已知该槽位上一份提交的电平，完整校验每步以及主体的最终电平。
+inline bool isValidPlayerInput(const PlayerInput& input, InputKeyMask previousHeld)
+{
+    if (!isValidPlayerInput(input))
+        return false;
+    for (const auto& step : input.lateSteps)
+    {
+        if (!isValidInputStep(step, previousHeld))
+            return false;
+        previousHeld = inputHeldAfter(previousHeld, step.pressed, step.released);
+    }
+    const InputStep body{input.direction, input.pressed, input.released};
+    return isValidInputStep(body, previousHeld) &&
+           inputHeldAfter(previousHeld, input.pressed, input.released) == input.held;
 }
 // 与上一份输入状态相同、没有边沿的输入；缺失帧的“状态不变”在需要显式填帧时用它表达。
 inline PlayerInput unchangedInput(const PlayerInput& last)
@@ -122,4 +186,17 @@ struct FrameInput
     // 参与回放和快照的帧字段。
     MG_REFLECT(FrameInput, frame, players, systemCommands, puppetUpdates)
 };
+// 所有玩家条目必须满足有界、有序步骤的边沿契约；同槽位只允许一个主体。
+inline bool isValidFrameInput(const FrameInput& input)
+{
+    for (size_t i = 0; i < input.players.size(); ++i)
+    {
+        if (!isValidPlayerInput(input.players[i]))
+            return false;
+        for (size_t j = 0; j < i; ++j)
+            if (input.players[j].slot == input.players[i].slot)
+                return false;
+    }
+    return true;
+}
 }  // namespace mugen::sim

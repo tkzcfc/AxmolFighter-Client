@@ -67,9 +67,8 @@ bool decodeFrameInput(const std::string& bytes, FrameInput& input)
     FrameInput decoded;
     if (!decode(bytes, decoded))
         return false;
-    for (const auto& player : decoded.players)
-        if (!isValidPlayerInput(player))
-            return false;
+    if (!isValidFrameInput(decoded))
+        return false;
     input = std::move(decoded);
     return true;
 }

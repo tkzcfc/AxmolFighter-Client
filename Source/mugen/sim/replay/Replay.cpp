@@ -56,9 +56,9 @@ bool Replay::deserialize(ByteBuffer& buffer, uint64_t loadedSchemaHash, std::str
     }
     uint64_t frame = 0;
     for (const auto& input : result.frames)
-        if (input.frame != ++frame)
+        if (input.frame != ++frame || !isValidFrameInput(input))
         {
-            error = "Replay frames must be consecutive starting at 1";
+            error = "Replay frames must be valid and consecutive starting at 1";
             return false;
         }
     *this = std::move(result);

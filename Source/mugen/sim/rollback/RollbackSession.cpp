@@ -204,7 +204,7 @@ bool RollbackSession::resync(uint64_t frame, ByteBuffer& snapshot)
 bool RollbackSession::samePlayerInput(const PlayerInput& a, const PlayerInput& b)
 {
     return a.slot == b.slot && a.direction == b.direction && a.held == b.held && a.pressed == b.pressed &&
-           a.released == b.released;
+           a.released == b.released && a.lateSteps == b.lateSteps;
 }
 
 FrameInput RollbackSession::buildInput(uint64_t frame)

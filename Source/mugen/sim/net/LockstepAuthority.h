@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -16,10 +15,7 @@ namespace mugen::sim::net
 inline constexpr uint32_t kMaxInputLead = 90;
 // 权威世界记录确定性哈希的间隔帧数。
 inline constexpr uint32_t kHashInterval = 30;
-// 迟到输入（首次到达时目标帧已 tick）最多迟到多少帧仍把边沿并入下一帧执行；更久的只保留方向与按住
-// （电平状态，丢掉会让角色永久停在旧状态），丢弃按下/松开边沿，避免网络长时间卡顿后很久才触发过期的攻击。
-inline constexpr uint32_t kMaxLateCarryFrames = 12;
-// 每槽位记住已收到输入帧号的回溯窗口（帧）。窗口之外的过期帧既不计迟到也不顺延。
+// 接受过期输入的最大回溯窗口；窗口之外既不计迟到也不顺延。
 inline constexpr uint32_t kReceivedWindowFrames = 64;
 // 权威侧保留已记录哈希的回溯窗口（帧）；更早的哈希丢弃，客户端对账只针对最近的帧。
 inline constexpr uint32_t kHashHistoryFrames = 900;
@@ -64,8 +60,8 @@ public:
     // 该槽位的指定帧输入是否还需要解码提交：未超前过多，且此前没有收到过该帧。
     // 客户端每次推送都会冗余重发最近若干帧，调用方据此在解码前跳过重复帧。
     bool needsInput(uint32_t slot, uint64_t frame) const;
-    // 提交某槽位在指定帧的输入。非法输入（isValidPlayerInput）拒绝；重复提交同一帧保持首次提交；超前过多返回 false。
-    // 首次到达时目标帧已 tick 的输入记为迟到：迟到不超过 kMaxLateCarryFrames 时边沿并入下一帧、按住取最新；
+    // 各槽位提交帧号必须严格递增；重复或倒序帧、非法状态转换以及过度超前均拒绝。
+    // 首次到达时目标帧已 tick 的输入记为迟到：不足 kMaxLateCarryFrames 时按来源帧号顺序补发；
     // 迟到更久时只保留方向与按住、丢弃边沿并返回 false（不带边沿时返回 true）。
     bool submitInput(uint32_t slot, uint64_t frame, PlayerInput input);
     // 提交指定帧的房间级系统命令；与输入采用相同的领先限制。
@@ -114,13 +110,15 @@ private:
     uint64_t m_lastTickedFrame = 0;
     // 各槽位待消费的输入，按帧保存。
     std::vector<std::map<uint64_t, PlayerInput>> m_submitted;
-    // 各槽位已收到过的输入帧号（回溯 kReceivedWindowFrames 帧），用于区分重复重发与首次迟到。
-    std::vector<std::set<uint64_t>> m_received;
+    // 各槽位已接受提交的最高来源帧号，后续不得回退或重复。
+    std::vector<uint64_t> m_lastSubmittedFrame;
+    // 各槽位最近一次接受的客户端电平，用于按提交顺序校验边沿。
+    std::vector<InputKeyMask> m_lastSubmittedHeld;
     // 各槽位并入下一帧的迟到输入，按原输入帧号排序（迟到过久的已去掉边沿）。
     std::vector<std::map<uint64_t, PlayerInput>> m_carry;
     // 各槽位最近一次进入确认输入的状态；缺失输入的帧按它“状态不变”填帧。
     std::vector<PlayerInput> m_lastState;
-    // 各槽位最近一次进入确认输入的状态来自哪一帧的提交；更旧的迟到输入只贡献边沿。
+    // 各槽位最近一次进入确认输入的状态来自哪一帧的提交；更旧的迟到输入不覆盖最终电平。
     std::vector<uint64_t> m_lastStateFrame;
     // 各槽位输入到达统计。
     std::vector<SlotInputStats> m_stats;

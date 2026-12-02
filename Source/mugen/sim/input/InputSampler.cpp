@@ -70,12 +70,20 @@ PlayerInput InputSampler::sample(uint32_t slot)
     input.slot      = slot;
     input.direction = direction();
     input.held      = m_held;
-    input.pressed   = m_pressed;
-    input.released  = m_released;
+    input.pressed   = m_pressed | (m_held & ~m_lastHeld);
+    input.released  = m_released | (m_lastHeld & ~m_held);
     m_pressed       = InputKey::None;
     m_released      = InputKey::None;
     m_lastHeld      = m_held;
     m_lastDirection = input.direction;
     return input;
+}
+
+void InputSampler::resetBaseline(InputDirection direction, InputKeyMask held)
+{
+    m_lastDirection = direction;
+    m_lastHeld = held;
+    m_pressed = InputKey::None;
+    m_released = InputKey::None;
 }
 }  // namespace mugen::sim

@@ -383,7 +383,7 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
     for (const char byte : push.world())
         buffer.writeByte(static_cast<uint8_t>(byte));
     buffer.writeFinish();
-    if (!m_sync->resync(push.frame(), buffer))
+    if (!m_sync->resync(push.frame(), buffer, m_sampler))
     {
         AXLOGW("NetBattleMode: resync to frame {} failed", push.frame());
         return;

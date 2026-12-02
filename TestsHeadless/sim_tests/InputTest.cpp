@@ -317,7 +317,130 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 8")
+TEST_CASE("Replay version is 9")
 {
-    CHECK(kReplayVersion == 8);
+    CHECK(kReplayVersion == 9);
+}
+
+TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")
+{
+    InputSampler sampler;
+    sampler.setDirectionKey(DirectionKey::Right, true);
+    sampler.setKey(InputKey::Attack, true);
+    sampler.sample(0);
+    sampler.setKey(InputKey::Skill, true);
+    sampler.setKey(InputKey::Skill, false);
+    sampler.resetBaseline(InputDirection::Neutral, InputKey::None);
+    REQUIRE(sampler.hasChange());
+    const auto input = sampler.sample(0);
+    CHECK(input.direction == InputDirection::Right);
+    CHECK(input.held == InputKey::Attack);
+    CHECK(input.pressed == InputKey::Attack);
+    CHECK(input.released == InputKey::None);
+    CHECK_FALSE(sampler.hasChange());
+
+    sampler.resetBaseline(InputDirection::Right, InputKey::Attack | InputKey::Jump);
+    REQUIRE(sampler.hasChange());
+    CHECK(sampler.sample(0).released == InputKey::Jump);
+    sampler.resetBaseline(InputDirection::Right, InputKey::Attack);
+    CHECK_FALSE(sampler.hasChange());
+}
+
+TEST_CASE("Input codec rejects invalid late steps without replacing the destination")
+{
+    PlayerInput input;
+    input.direction = InputDirection::Right;
+    input.lateSteps = {{InputDirection::Down, InputKey::None, InputKey::None},
+                       {InputDirection::Right, InputKey::Skill, InputKey::Skill}};
+    PlayerInput output;
+    REQUIRE(net::decodePlayerInput(net::encodePlayerInput(input), output));
+    CHECK(output.lateSteps == input.lateSteps);
+    const auto valid = input;
+    SUBCASE("too many") { input.lateSteps.resize(kMaxLateCarryFrames + 1); }
+    SUBCASE("direction") { input.lateSteps[0].direction = static_cast<InputDirection>(9); }
+    SUBCASE("unknown press") { input.lateSteps[0].pressed = static_cast<InputKey>(1u << 31); }
+    SUBCASE("unknown release") { input.lateSteps[0].released = static_cast<InputKey>(1u << 6); }
+    SUBCASE("press inconsistent with final held") { input.lateSteps[1].released = InputKey::None; }
+    SUBCASE("release inconsistent with final held")
+    {
+        input.held = InputKey::Skill;
+        input.lateSteps[1].pressed = InputKey::None;
+    }
+    SUBCASE("press on already held key")
+    {
+        input.held = InputKey::Skill;
+        input.lateSteps = {{InputDirection::Down, InputKey::Skill, InputKey::None},
+                           {InputDirection::Right, InputKey::Skill, InputKey::None}};
+    }
+    SUBCASE("release on already released key")
+    {
+        input.lateSteps = {{InputDirection::Down, InputKey::None, InputKey::Skill},
+                           {InputDirection::Right, InputKey::None, InputKey::Skill}};
+    }
+    CHECK_FALSE(isValidPlayerInput(input));
+    CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(input), output));
+    CHECK(output.lateSteps == valid.lateSteps);
+    FrameInput frameOut;
+    CHECK_FALSE(net::decodeFrameInput(net::encodeFrameInput(inputtest::frameWith(1, input)), frameOut));
+}
+
+TEST_CASE("Input steps validate and replay forward from the previous applied held state")
+{
+    InputStep press{InputDirection::Right, InputKey::Attack, InputKey::None};
+    InputStep release{InputDirection::Right, InputKey::None, InputKey::Attack};
+    CHECK(isValidInputStep(press, InputKey::None));
+    CHECK_FALSE(isValidInputStep(press, InputKey::Attack));
+    CHECK(isValidInputStep(release, InputKey::Attack));
+    CHECK_FALSE(isValidInputStep(release, InputKey::None));
+    auto world = makeWorld();
+    freeze(world);
+    auto hold = inputtest::dirInput(0, InputDirection::Right);
+    hold.held = InputKey::Attack;
+    hold.pressed = InputKey::Attack;
+    world.tick(inputtest::frameWith(1, hold));
+    auto repeat = unchangedInput(hold);
+    repeat.lateSteps = {{InputDirection::Down, InputKey::Attack, InputKey::Attack},
+                        {InputDirection::Right, InputKey::Attack, InputKey::Attack}};
+    CHECK(isValidPlayerInput(repeat, InputKey::Attack));
+    world.tick(inputtest::frameWith(2, repeat));
+    const auto& state = world.ecs().get<PlayerInputStateComponent>(hero(world));
+    CHECK(state.held == InputKey::Attack);
+    size_t presses = 0;
+    size_t releases = 0;
+    for (const auto& request : world.ecs().get<PlayerControlComponent>(hero(world)).pending)
+    {
+        if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
+            ++presses;
+        if (request.key == InputKey::Attack && request.edge == KeyEdge::Released)
+            ++releases;
+    }
+    CHECK(presses == 3);
+    CHECK(releases == 2);
+}
+
+TEST_CASE("Replay v9 round-trips ordered late steps and reproduces the world hash")
+{
+    auto world = makeWorld();
+    auto replayWorld = world.clone();
+    PlayerInput input;
+    input.direction = InputDirection::Right;
+    input.held = InputKey::Attack;
+    input.lateSteps = {{InputDirection::Down, InputKey::Attack, InputKey::None},
+                       {InputDirection::Right, InputKey::None, InputKey::Attack},
+                       {InputDirection::Right, InputKey::Attack, InputKey::None}};
+    Replay replay;
+    replay.configSchemaHash = 123;
+    replay.frames = {inputtest::frameWith(1, input)};
+    world.tick(replay.frames[0]);
+    replay.finalWorldHash = world.hash();
+    ByteBuffer bytes;
+    replay.serialize(bytes);
+    bytes.resetPosition();
+    Replay decoded;
+    std::string error;
+    REQUIRE(decoded.deserialize(bytes, 123, error));
+    REQUIRE(decoded.frames.size() == 1);
+    CHECK(decoded.frames[0].players[0].lateSteps == input.lateSteps);
+    replayWorld.tick(decoded.frames[0]);
+    CHECK(replayWorld.hash() == replay.finalWorldHash);
 }

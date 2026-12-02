@@ -21,6 +21,57 @@ using namespace mugen;
 using namespace mugen::sim;
 using namespace mugen::sim::rollback;
 
+TEST_CASE("Rollback prediction preserves direction and held state without repeating a press")
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+    WorldSetup setup;
+    setup.seed = 31;
+    setup.mode = WorldMode::Battle;
+    setup.roomId = 30002;
+    setup.mapKey = config.getById<conf::RoomConfig>(setup.roomId).mapKey;
+    setup.aiEnabled = false;
+    for (uint32_t slot = 0; slot < 2; ++slot)
+    {
+        auto player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+        player.slot = slot;
+        player.camp = slot == 0 ? 2 : 8;
+        setup.players.push_back(player);
+    }
+    World world;
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    const auto remote = world.ecs().singleton<PlayerSlots>().entities.at(1);
+    world.ecs().get<PauseComponent>(remote).freezeMs = Fixed::fromInt(1000000);
+    RollbackSession session(0, 2);
+    session.setWorld(std::move(world));
+    PlayerInput press = inputtest::dirInput(1, InputDirection::Left);
+    press.held = InputKey::Attack;
+    press.pressed = InputKey::Attack;
+    session.addConfirmedInput(1, 1, press);
+    REQUIRE(session.advanceTo(4));
+    const auto& ecs = session.world().ecs();
+    const auto& state = ecs.get<PlayerInputStateComponent>(remote);
+    CHECK(state.direction == InputDirection::Left);
+    CHECK(state.held == InputKey::Attack);
+    CHECK(state.historyCount == 2);
+    size_t presses = 0;
+    size_t releases = 0;
+    for (const auto& request : ecs.get<PlayerControlComponent>(remote).pending)
+    {
+        if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
+            ++presses;
+        if (request.key == InputKey::Attack && request.edge == KeyEdge::Released)
+            ++releases;
+    }
+    CHECK(presses == 1);
+    CHECK(releases == 0);
+}
+
 namespace
 {
 constexpr int32_t kDuelRoom  = 30002;  // 纯 PvP 竞技场，无怪物、无警告，不产生系统命令。
@@ -344,4 +395,45 @@ TEST_CASE("Rollback ignores confirmed inputs older than the rollback window")
     CHECK(session.tick());
     CHECK(session.stats().rollbacks == 0);
     CHECK(session.currentFrame() == frames + 1);
+}
+
+TEST_CASE("Rollback detects a lateSteps-only misprediction and matches the reference hash")
+{
+    World reference = buildDuelWorld(kDuelRoom, kTestSeed, 2);
+    RollbackSession session(0, 2);
+    session.setWorld(reference.clone());
+    REQUIRE(session.advanceTo(5));
+    PlayerInput confirmed;
+    confirmed.slot = 1;
+    confirmed.lateSteps = {{InputDirection::Down, InputKey::None, InputKey::None},
+                           {InputDirection::Neutral, InputKey::Skill, InputKey::Skill}};
+    session.addConfirmedInput(3, 1, confirmed);
+    REQUIRE(session.stats().remoteMispredictions == 1);
+    session.flushPendingRollback();
+    CHECK(session.stats().rollbacks == 1);
+    for (uint64_t frame = 1; frame <= 5; ++frame)
+    {
+        FrameInput input;
+        input.frame = frame;
+        if (frame == 3)
+            input.players.push_back(confirmed);
+        reference.tick(input);
+    }
+    CHECK(session.hash() == reference.hash());
+}
+
+TEST_CASE("Rollback missing remote input continues movement until an explicit neutral input")
+{
+    World world = buildDuelWorld(kDuelRoom, kTestSeed, 2);
+    const Entity remote = world.ecs().singleton<PlayerSlots>().entities.at(1);
+    const auto before = world.ecs().get<TransformComponent>(remote).position.x;
+    RollbackSession session(0, 2);
+    session.setWorld(std::move(world));
+    session.addConfirmedInput(1, 1, inputtest::dirInput(1, InputDirection::Left));
+    REQUIRE(session.advanceTo(10));
+    CHECK(session.world().ecs().get<PlayerInputStateComponent>(remote).direction == InputDirection::Left);
+    CHECK(session.world().ecs().get<TransformComponent>(remote).position.x < before);
+    session.addConfirmedInput(11, 1, inputtest::dirInput(1, InputDirection::Neutral));
+    REQUIRE(session.advanceTo(11));
+    CHECK(session.world().ecs().get<PlayerInputStateComponent>(remote).direction == InputDirection::Neutral);
 }

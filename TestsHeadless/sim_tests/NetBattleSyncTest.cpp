@@ -9,6 +9,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/net/LockstepAuthority.h"
 #include "mugen/sim/net/NetBattleSync.h"
+#include "mugen/sim/net/NetCodec.h"
 #include "mugen/render/battle/PoseTrack.h"
 #include <array>
 #include <cstdint>
@@ -266,7 +267,8 @@ TEST_CASE("NetBattleSync resync recovers a desynced client")
     for (uint8_t b : snapshot)
         buffer.writeByte(b);
     buffer.writeFinish();
-    CHECK(sync.resync(frames, buffer));
+    InputSampler sampler;
+    CHECK(sync.resync(frames, buffer, sampler));
     CHECK(sync.session().hash() == authority.hashAt(frames));
 }
 
@@ -295,7 +297,8 @@ TEST_CASE("NetBattleSync rejoin from a far-ahead snapshot realigns clock and fra
     for (uint8_t b : snapshot)
         buffer.writeByte(b);
     buffer.writeFinish();
-    REQUIRE(sync.resync(frames, buffer));
+    InputSampler sampler;
+    REQUIRE(sync.resync(frames, buffer, sampler));
     sync.resetClock(kStartServerMs + frames * 33, kLocalNowMs);
 
     CHECK(sync.session().currentFrame() == frames);
@@ -317,7 +320,9 @@ TEST_CASE("LockstepAuthority releaseSlot drops queued input and idles the slot")
     hold.pressed     = InputKey::Attack;
     CHECK(authority.submitInput(1, 1, hold));
     authority.step();
-    CHECK(authority.submitInput(1, 3, inputtest::dirInput(1, InputDirection::Left)));
+    auto release = inputtest::dirInput(1, InputDirection::Left);
+    release.released = InputKey::Attack;
+    CHECK(authority.submitInput(1, 3, release));
     CHECK(authority.submitInput(1, 4, inputtest::dirInput(1, InputDirection::Left)));
 
     authority.releaseSlot(1);
@@ -577,7 +582,7 @@ TEST_CASE("LockstepAuthority carries a late non-empty input into the next frame"
     CHECK(authority.needsInput(1, 3));
     CHECK(authority.submitInput(1, 3, atkInput(1)));
     CHECK_FALSE(authority.needsInput(1, 3));  // 已收到过，重发被跳过。
-    CHECK(authority.submitInput(1, 3, atkInput(1)));  // 重复提交视为已处理，不重复顺延。
+    CHECK_FALSE(authority.submitInput(1, 3, atkInput(1)));  // 重复提交被拒绝，不重复顺延。
     CHECK(authority.submitInput(1, 6, runInput(1)));
 
     const auto& stats = authority.inputStats(1);
@@ -589,12 +594,15 @@ TEST_CASE("LockstepAuthority carries a late non-empty input into the next frame"
     CHECK(stats.windowMinFrame == 3);
 
     const auto f6 = authority.step();
-    CHECK(f6.players[1].pressed == InputKey::Attack);
-    CHECK(f6.players[1].released == InputKey::Attack);
+    REQUIRE(f6.players[1].lateSteps.size() == 1);
+    CHECK(f6.players[1].lateSteps[0].pressed == InputKey::Attack);
+    CHECK(f6.players[1].lateSteps[0].released == InputKey::Attack);
+    CHECK(f6.players[1].pressed == InputKey::None);
     CHECK(f6.players[1].direction == InputDirection::Right);
     // 顺延只发生一次；之后缺失输入保持状态、无边沿。
     const auto f7 = authority.step();
     CHECK(f7.players[1].pressed == InputKey::None);
+    CHECK(f7.players[1].lateSteps.empty());
     CHECK(f7.players[1].direction == InputDirection::Right);
 
     // 槽位 0 完全不受影响。
@@ -621,8 +629,8 @@ TEST_CASE("LockstepAuthority drops stale late input, counts empty late input and
     CHECK(authority.inputStats(0).carriedInputs == 1);
 
     // 准时输入：富余 = 帧号 - 已 tick 帧 - 1；窗口记最小值，重置后清零而累计计数保留。
-    CHECK(authority.submitInput(1, 43, atkInput(1)));  // 富余 2
     CHECK(authority.submitInput(1, 41, atkInput(1)));  // 富余 0
+    CHECK(authority.submitInput(1, 43, atkInput(1)));  // 富余 2
     CHECK(authority.inputStats(1).windowMinSlack == 0);
     CHECK(authority.inputStats(1).windowMinFrame == 41);
     CHECK(authority.inputStats(1).windowSamples == 2);
@@ -669,6 +677,237 @@ TEST_CASE("LockstepAuthority rejects inputs that violate the edge invariants")
     unknownBit.held        = static_cast<InputKey>(1u << 30);
     CHECK_FALSE(authority.submitInput(0, 1, unknownBit));
     CHECK(authority.needsInput(0, 1));  // 被拒绝的输入不占用帧号。
+}
+
+TEST_CASE("LockstepAuthority preserves late press order, double taps and press-release-press")
+{
+    const auto setup = duelSetup(2, kTestSeed);
+    LockstepAuthority authority(setup);
+    for (int i = 0; i < 5; ++i)
+        authority.step();
+    PlayerInput first = inputtest::tapInput(0, InputKey::Attack, InputDirection::Down);
+    PlayerInput middle = inputtest::dirInput(0, InputDirection::Neutral);
+    PlayerInput last = inputtest::tapInput(0, InputKey::Attack, InputDirection::Right);
+    SUBCASE("two taps") {}
+    SUBCASE("press-release-press")
+    {
+        first.held = InputKey::Attack;
+        first.released = InputKey::None;
+        middle.released = InputKey::Attack;
+        last.held = InputKey::Attack;
+        last.released = InputKey::None;
+    }
+    REQUIRE(authority.submitInput(0, 2, first));
+    REQUIRE(authority.submitInput(0, 3, middle));
+    REQUIRE(authority.submitInput(0, 4, last));
+    const auto frame = authority.step();
+    const auto& player = frame.players[0];
+    REQUIRE(player.lateSteps.size() == 3);
+    CHECK(player.lateSteps[0].direction == InputDirection::Down);
+    CHECK(player.lateSteps[1].direction == InputDirection::Neutral);
+    CHECK(player.lateSteps[2].direction == InputDirection::Right);
+    CHECK(player.held == last.held);
+    CHECK(isValidFrameInput(frame));
+    FrameInput decoded;
+    REQUIRE(decodeFrameInput(encodeFrameInput(frame), decoded));
+
+    World frozen = buildWorld(setup);
+    for (uint64_t f = 1; f < frame.frame; ++f)
+    {
+        FrameInput empty;
+        empty.frame = f;
+        frozen.tick(empty);
+    }
+    const auto entity = frozen.ecs().singleton<PlayerSlots>().entities.at(0);
+    frozen.ecs().get<PauseComponent>(entity).freezeMs = Fixed::fromInt(1000000);
+    frozen.tick(decoded);
+    const auto& state = frozen.ecs().get<PlayerInputStateComponent>(entity);
+    std::vector<InputRequest> presses;
+    for (const auto& request : frozen.ecs().get<PlayerControlComponent>(entity).pending)
+        if (request.key == InputKey::Attack && request.edge == KeyEdge::Pressed)
+            presses.push_back(request);
+    REQUIRE(presses.size() == 2);
+    CHECK(presses[0].historySerial < presses[1].historySerial);
+    CHECK(state.held == last.held);
+    for (uint32_t i = 0; i < state.historyCount; ++i)
+        CHECK(state.history[i].frame == frame.frame);
+    CHECK(authority.step().players[0].lateSteps.empty());
+}
+
+TEST_CASE("LockstepAuthority compresses only identical edgeless steps and bounds the carry window")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    for (int i = 0; i < 40; ++i)
+        authority.step();
+    for (uint64_t frame = 29; frame <= 40; ++frame)
+        REQUIRE(authority.submitInput(0, frame, inputtest::tapInput(0, InputKey::Skill)));
+    for (uint64_t frame = 38; frame <= 40; ++frame)
+        REQUIRE(authority.submitInput(1, frame, inputtest::dirInput(1, InputDirection::Down)));
+    const auto frame = authority.step();
+    CHECK(frame.players[0].lateSteps.size() == kMaxLateCarryFrames);
+    CHECK(frame.players[1].lateSteps.size() == 1);
+    CHECK(isValidFrameInput(frame));
+}
+
+TEST_CASE("LockstepAuthority rejects client supplied late steps without consuming the source frame")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    PlayerInput input;
+    input.lateSteps = {{InputDirection::Down, InputKey::None, InputKey::None}};
+    CHECK_FALSE(authority.submitInput(0, 1, input));
+    input.lateSteps.resize(kMaxLateCarryFrames + 1);
+    CHECK_FALSE(authority.submitInput(0, 1, input));
+    input.lateSteps = {{InputDirection::Down, InputKey::Attack, InputKey::None}};
+    CHECK_FALSE(authority.submitInput(0, 1, input));
+    CHECK(authority.needsInput(0, 1));
+}
+
+TEST_CASE("LockstepAuthority rejects non-monotonic submissions without changing authoritative frames")
+{
+    const auto setup = duelSetup(2, kTestSeed);
+    LockstepAuthority authority(setup);
+    LockstepAuthority reference(setup);
+    authority.step();
+    reference.step();
+    PlayerInput hold = inputtest::dirInput(0, InputDirection::Right);
+    hold.pressed = InputKey::Attack;
+    hold.held = InputKey::Attack;
+    REQUIRE(authority.submitInput(0, 2, hold));
+    REQUIRE(reference.submitInput(0, 2, hold));
+    authority.step();
+    reference.step();
+    const auto hash = authority.world().hash();
+    const auto samples = authority.inputStats(0).windowSamples;
+    auto release = inputtest::dirInput(0, InputDirection::Left);
+    release.released = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 1, release));
+    CHECK_FALSE(authority.submitInput(0, 2, release));
+    CHECK(authority.world().hash() == hash);
+    CHECK(authority.inputStats(0).windowSamples == samples);
+    CHECK(authority.inputStats(0).lateInputs == 0);
+    CHECK_FALSE(authority.needsInput(0, 1));
+    CHECK_FALSE(authority.needsInput(0, 2));
+    REQUIRE(authority.submitInput(0, 4, release));
+    REQUIRE(reference.submitInput(0, 4, release));
+    CHECK_FALSE(authority.submitInput(0, 3, hold));
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(encodeFrameInput(authority.step()) == encodeFrameInput(reference.step()));
+        CHECK(authority.world().hash() == reference.world().hash());
+    }
+}
+
+TEST_CASE("LockstepAuthority rejects edges inconsistent with the last accepted submission")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    auto release = inputtest::dirInput(0, InputDirection::Neutral);
+    release.released = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 1, release));
+    auto press = inputtest::dirInput(0, InputDirection::Neutral);
+    press.held = InputKey::Attack;
+    press.pressed = InputKey::Attack;
+    REQUIRE(authority.submitInput(0, 1, press));
+    CHECK_FALSE(authority.submitInput(0, 2, press));
+    CHECK(authority.needsInput(0, 2));
+    REQUIRE(authority.submitInput(0, 2, release));
+    CHECK_FALSE(authority.submitInput(0, 3, release));
+    CHECK(authority.needsInput(0, 3));
+}
+
+TEST_CASE("LockstepAuthority rejects a carry edge until its stale state baseline has been applied")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    for (int i = 0; i < 20; ++i)
+        authority.step();
+    auto press = inputtest::dirInput(0, InputDirection::Right);
+    press.held = InputKey::Attack;
+    press.pressed = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 7, press));
+    auto release = inputtest::dirInput(0, InputDirection::Right);
+    release.released = InputKey::Attack;
+    CHECK_FALSE(authority.submitInput(0, 10, release));
+    CHECK(authority.needsInput(0, 10));
+    const auto stateFrame = authority.step();
+    CHECK(stateFrame.players[0].held == InputKey::Attack);
+    CHECK(stateFrame.players[0].lateSteps.empty());
+    REQUIRE(authority.submitInput(0, 10, release));
+    const auto releaseFrame = authority.step();
+    CHECK(isValidFrameInput(releaseFrame));
+    REQUIRE(releaseFrame.players[0].lateSteps.size() == 1);
+    CHECK(releaseFrame.players[0].lateSteps[0].released == InputKey::Attack);
+    CHECK(releaseFrame.players[0].held == InputKey::None);
+}
+
+TEST_CASE("LockstepAuthority recognises a command delivered entirely late")
+{
+    auto setup = duelSetup(2, kTestSeed);
+    setup.pvp = false;
+    setup.players[0].professionId = static_cast<conf::ProfessionId>(11);
+    LockstepAuthority authority(setup);
+    for (int i = 0; i < 5; ++i)
+        authority.step();
+    REQUIRE(authority.submitInput(0, 1, inputtest::dirInput(0, InputDirection::Left)));
+    REQUIRE(authority.submitInput(0, 2, inputtest::dirInput(0, InputDirection::Down)));
+    REQUIRE(authority.submitInput(0, 3, inputtest::dirInput(0, InputDirection::Right)));
+    REQUIRE(authority.submitInput(0, 4, inputtest::tapInput(0, InputKey::Skill, InputDirection::Right)));
+    const auto frame = authority.step();
+    REQUIRE(frame.players[0].lateSteps.size() == 4);
+    const auto& ecs = authority.world().ecs();
+    const auto entity = ecs.singleton<PlayerSlots>().entities.at(0);
+    const auto& cast = ecs.get<SkillCastComponent>(entity);
+    REQUIRE(cast.skill != kNoSkill);
+    CHECK(ecs.get<SkillBookComponent>(entity).skills[cast.skill].leafId == 11012);
+}
+
+TEST_CASE("NetBattleSync reconnect drops pending inputs and resamples physically held keys")
+{
+    const auto setup = duelSetup(2, kTestSeed);
+    LockstepAuthority authority(setup);
+    NetBattleSync local(0, 2, {});
+    NetBattleSync peer(1, 2, {});
+    local.start(buildWorld(setup), 1000, 1000);
+    peer.start(buildWorld(setup), 1000, 1000);
+    InputSampler sampler;
+    sampler.setDirectionKey(DirectionKey::Right, true);
+    sampler.setKey(InputKey::Attack, true);
+    const auto hold = sampler.sample(0);
+    REQUIRE(authority.submitInput(0, 1, hold));
+    authority.step();
+    local.submitLocalInput(20, hold);
+    authority.releaseSlot(0);
+    authority.step();
+    ByteBuffer snapshot;
+    authority.world().serialize(snapshot);
+    snapshot.resetPosition();
+    REQUIRE(local.resync(2, snapshot, sampler));
+    InputSampler peerSampler;
+    snapshot.resetPosition();
+    REQUIRE(peer.resync(2, snapshot, peerSampler));
+    std::vector<std::pair<uint64_t, PlayerInput>> pending;
+    local.collectPendingInputs(pending);
+    CHECK(pending.empty());
+    CHECK(local.scheduledThroughFrame() == 2);
+    const auto resumed = sampler.sample(0);
+    CHECK(resumed.direction == InputDirection::Right);
+    CHECK(resumed.pressed == InputKey::Attack);
+    REQUIRE(authority.submitInput(0, 3, resumed));
+    local.submitLocalInput(3, resumed);
+    const auto frame = authority.step();
+    for (const auto& player : frame.players)
+    {
+        local.confirmInput(3, player.slot, player);
+        peer.confirmInput(3, player.slot, player);
+    }
+    REQUIRE(local.session().advanceTo(3));
+    REQUIRE(peer.session().advanceTo(3));
+    CHECK(local.session().hash() == authority.world().hash());
+    CHECK(peer.session().hash() == authority.world().hash());
+    const auto entity = local.session().world().ecs().singleton<PlayerSlots>().entities.at(0);
+    const auto& state = local.session().world().ecs().get<PlayerInputStateComponent>(entity);
+    CHECK(state.direction == InputDirection::Right);
+    CHECK(state.held == InputKey::Attack);
+    CHECK(state.history[state.historyHead - 1].key == InputKey::Attack);
+    CHECK(state.history[state.historyHead - 1].frame == 3);
 }
 
 TEST_CASE("NetBattleSync calibrates the lead from the first RTT sample and gates local input until then")

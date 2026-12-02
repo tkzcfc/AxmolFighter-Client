@@ -12,7 +12,8 @@ LockstepAuthority::LockstepAuthority(const WorldSetup& setup)
     // 槽位容器先按槽位数建好：即便引导失败，所有按槽位访问的接口也不会越界。
     m_slotCount = static_cast<uint32_t>(setup.players.size());
     m_submitted.resize(m_slotCount);
-    m_received.resize(m_slotCount);
+    m_lastSubmittedFrame.assign(m_slotCount, 0);
+    m_lastSubmittedHeld.assign(m_slotCount, InputKey::None);
     m_carry.resize(m_slotCount);
     m_lastState.resize(m_slotCount);
     m_lastStateFrame.assign(m_slotCount, 0);
@@ -32,10 +33,10 @@ bool LockstepAuthority::needsInput(uint32_t slot, uint64_t frame) const
         return false;
     if (frame > m_lastTickedFrame + kMaxInputLead)
         return false;
-    // 已落出回溯窗口的过期帧无法区分「收到过」与「从未收到」，一律忽略。
+    // 过旧来源帧不再参与电平更新或输入质量统计。
     if (frame + kReceivedWindowFrames <= m_lastTickedFrame)
         return false;
-    return !m_received[slot].contains(frame);
+    return frame > m_lastSubmittedFrame[slot];
 }
 
 bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput input)
@@ -45,19 +46,34 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
         MG_LOG_E("submitInput slot out of range: {}", slot);
         return false;
     }
-    if (!isValidPlayerInput(input))
+    if (frame <= m_lastSubmittedFrame[slot])
+    {
+        MG_LOG_E("submitInput rejected non-monotonic frame {} for slot {} (last accepted {})", frame, slot,
+                 m_lastSubmittedFrame[slot]);
+        return false;
+    }
+    if (!isValidPlayerInput(input, m_lastSubmittedHeld[slot]) || !input.lateSteps.empty())
     {
         MG_LOG_E("submitInput rejected invalid input frame {} for slot {}", frame, slot);
         return false;
     }
     if (!needsInput(slot, frame))
     {
-        // 重复提交保持首次提交并视为成功；零帧、超前过多与已落出回溯窗口的过期帧被拒绝。
-        const bool duplicate = frame != 0 && frame <= m_lastTickedFrame + kMaxInputLead &&
-                               frame + kReceivedWindowFrames > m_lastTickedFrame;
-        if (!duplicate)
-            MG_LOG_D("submitInput rejected frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
-        return duplicate;
+        MG_LOG_D("submitInput rejected frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
+        return false;
+    }
+    // 过期状态可能尚未在世界中落地；补发边沿仍必须能从当前已应用状态向前执行。
+    if (frame <= m_lastTickedFrame && m_lastTickedFrame - frame < kMaxLateCarryFrames)
+    {
+        InputKeyMask held = m_lastState[slot].held;
+        for (const auto& [lateFrame, late] : m_carry[slot])
+            if (m_lastTickedFrame - lateFrame < kMaxLateCarryFrames)
+                held = inputHeldAfter(held, late.pressed, late.released);
+        if (!isValidInputStep({input.direction, input.pressed, input.released}, held))
+        {
+            MG_LOG_E("submitInput rejected inconsistent carry step frame {} for slot {}", frame, slot);
+            return false;
+        }
     }
 
     // 富余帧数：输入还能领先被消费帧多少帧，0 刚好赶上，负数迟到。
@@ -69,7 +85,8 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
         stats.windowMinFrame = frame;
     }
     ++stats.windowSamples;
-    m_received[slot].insert(frame);
+    m_lastSubmittedFrame[slot] = frame;
+    m_lastSubmittedHeld[slot] = input.held;
 
     input.slot = slot;
     if (frame > m_lastTickedFrame)
@@ -131,7 +148,7 @@ void LockstepAuthority::releaseSlot(uint32_t slot)
     }
     m_submitted[slot].clear();
     m_carry[slot].clear();
-    m_received[slot].clear();
+    m_lastSubmittedHeld[slot] = InputKey::None;
     PlayerInput idle;
     idle.slot     = slot;
     idle.released = m_lastState[slot].held;
@@ -152,12 +169,11 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
     input.frame = frame;
     for (uint32_t slot = 0; slot < m_slotCount; ++slot)
     {
-        // 缺失输入 = 状态不变；迟到输入的边沿并入本帧，方向与按住取来源帧最新的一份。
+        // 边界保证每槽位来源帧严格递增：补发从客户端上次提交的电平开始，缺帧保持该电平，
+        // 不可能在已接受的新输入之后插入更早的按放；步骤只能按此前态向前回放，绝不修补边沿。
         PlayerInput used  = unchangedInput(m_lastState[slot]);
         uint64_t usedFrom = m_lastStateFrame[slot];
-        auto merge        = [&](uint64_t sourceFrame, const PlayerInput& part) {
-            used.pressed |= part.pressed;
-            used.released |= part.released;
+        auto updateState = [&](uint64_t sourceFrame, const PlayerInput& part) {
             if (sourceFrame >= usedFrom)
             {
                 used.direction = part.direction;
@@ -166,22 +182,29 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
             }
         };
         for (const auto& [lateFrame, late] : m_carry[slot])
-            merge(lateFrame, late);
+        {
+            updateState(lateFrame, late);
+            if (m_lastTickedFrame - lateFrame >= kMaxLateCarryFrames)
+                continue;
+            const InputStep step{late.direction, late.pressed, late.released};
+            if (step.pressed == InputKey::None && step.released == InputKey::None &&
+                !used.lateSteps.empty() && used.lateSteps.back() == step)
+                continue;
+            used.lateSteps.push_back(step);
+        }
         m_carry[slot].clear();
         auto& submitted = m_submitted[slot];
         const auto it   = submitted.find(frame);
         if (it != submitted.end())
-            merge(frame, it->second);
+        {
+            updateState(frame, it->second);
+            used.pressed = it->second.pressed;
+            used.released = it->second.released;
+        }
         submitted.erase(submitted.begin(), submitted.upper_bound(frame));
-        // 合并后的边沿必须与最终按住自洽：被新状态覆盖的按下/松开补齐为点按语义。
-        used.released |= used.pressed & ~used.held;
-        used.pressed |= used.released & used.held;
         used.slot              = slot;
-        m_lastState[slot]      = used;
+        m_lastState[slot]      = unchangedInput(used);
         m_lastStateFrame[slot] = usedFrom;
-        // 回溯窗口外的已收帧号不再需要。
-        auto& received = m_received[slot];
-        received.erase(received.begin(), received.lower_bound(frame > kReceivedWindowFrames ? frame - kReceivedWindowFrames + 1 : 0));
         input.players.push_back(std::move(used));
     }
     const auto sysIt = m_systemCommands.find(frame);

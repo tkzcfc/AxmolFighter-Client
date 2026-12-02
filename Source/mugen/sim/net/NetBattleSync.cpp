@@ -373,16 +373,21 @@ void NetBattleSync::collectPendingInputs(std::vector<std::pair<uint64_t, PlayerI
             out.push_back(entry);
 }
 
-bool NetBattleSync::resync(uint64_t frame, ByteBuffer& snapshot)
+bool NetBattleSync::resync(uint64_t frame, ByteBuffer& snapshot, InputSampler& sampler)
 {
     if (!m_session.resync(frame, snapshot))
         return false;
-    // 会话复位清空了本地输入：把已发给服务器、仍在快照帧之后的输入原样放回（内容与服务器一致，不产生错误预测），
-    // 并保证之后不会为已发出的帧重新安排不同的输入。
-    for (const auto& entry : m_pendingInputs)
-        if (entry.first > frame)
-            m_session.addLocalInput(entry.first, entry.second);
-    m_scheduledThrough = std::max(m_scheduledThrough, frame);
+    // 快照已经包含断线松开结果；旧输入不得跨越该基线继续重发或预测。
+    m_pendingInputs.clear();
+    m_scheduledThrough = m_session.currentFrame();
+    m_lastScheduledInput = {};
+    m_lastScheduledInput.slot = m_localSlot;
+    const auto& ecs = m_session.world().ecs();
+    const Entity entity = ecs.singleton<PlayerSlots>().entities.at(m_localSlot);
+    const auto& state = ecs.get<PlayerInputStateComponent>(entity);
+    m_lastScheduledInput.direction = state.direction;
+    m_lastScheduledInput.held = state.held;
+    sampler.resetBaseline(state.direction, state.held);
     return true;
 }
 
