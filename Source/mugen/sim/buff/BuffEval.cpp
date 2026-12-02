@@ -81,18 +81,21 @@ int32_t countTypes(World& world, Entity entity, const std::vector<int32_t>& type
     return count;
 }
 
-// 冷却中的基础槽数。
+// 冷却中的基础装配栏数；同栏续段只计一次，爆气模式与额外链不计。
 int32_t coolingBaseSkills(World& world, Entity entity)
 {
     if (!world.ecs().has<SkillBookComponent>(entity))
         return 0;
     int32_t count = 0;
     const auto& book = world.ecs().get<SkillBookComponent>(entity);
-    for (const auto& skill : book.skills)
+    for (size_t slot = 0; slot < book.entries.size(); ++slot)
     {
-        if (!skill.timing || skill.cd <= Fixed{})
+        if (book.entries[slot].kind != SkillEntryKind::Hotbar)
             continue;
-        if (skill::rules::isBaseSkill(skill))
+        if (std::any_of(book.skills.begin(), book.skills.end(), [slot](const SkillRuntime& skill) {
+                return skill.slot == static_cast<int32_t>(slot) && skill.link == 1 && skill.mode == 1 &&
+                       skill.timing && skill.cd > Fixed{} && skill::rules::isBaseSkill(skill);
+            }))
             ++count;
     }
     return count;

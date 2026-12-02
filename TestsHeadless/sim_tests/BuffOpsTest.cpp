@@ -895,7 +895,7 @@ TEST_CASE("buff ValueExpr kinds")
     SUBCASE("CoolingSlots")
     {
         auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-        book.entries = {basicActionKey(conf::EnumBasicAction::Attack), SkillEntryKey{SkillEntryKind::Hotbar, 1}};
+        book.entries = {SkillEntryKey{SkillEntryKind::Hotbar, 1}, SkillEntryKey{SkillEntryKind::Hotbar, 2}};
         SkillRuntime a;
         a.slot   = 0;
         a.leafId = baseSkillLeafId();
@@ -916,7 +916,7 @@ TEST_CASE("buff ValueExpr kinds")
     SUBCASE("CoolingSlotTable")
     {
         auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
-        book.entries = {basicActionKey(conf::EnumBasicAction::Attack)};
+        book.entries = {SkillEntryKey{SkillEntryKind::Hotbar, 1}};
         SkillRuntime a;
         a.slot   = 0;
         a.leafId = baseSkillLeafId();
