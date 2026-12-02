@@ -50,7 +50,7 @@ private:
 
     void bindSkillButtons();
     void bindFixedButton(SkillButtonBinding& binding);
-    void bindArcButton(size_t arcIndex);
+    void bindSkillButton(size_t skillIndex);
     void applyCurrentHotbarPage();
     void updatePageFlipLabel();
     void onClickPageFlip(EventContext* context);
@@ -77,7 +77,7 @@ private:
     HotbarPager m_pager;
 
     std::vector<SkillButtonBinding> m_fixedButtons;
-    std::vector<SkillButtonBinding> m_arcButtons;
+    std::vector<SkillButtonBinding> m_skillButtons;
     int32_t m_portraitRoleId = 0;
     int32_t m_targetRoleId = 0;
 };

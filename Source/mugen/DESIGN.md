@@ -284,7 +284,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 客户端 `InputSampler` 共用于本地、联网与城镇，只采样状态和边沿，同轴对向键后按者优先；`hasChange` 检查变化。`ui/input/KeyBindings` 默认：方向键移动；X Attack、C Jump（当前 Sprint）、空格 Skill、Z Dodge、V Crazy、B Awaken；A/S/D/F/G/H 对应 Hotbar1..6，Q/W/E/R/T/Y 对应 Hotbar7..12。HUD/虚拟摇杆回调按下/松开。`KeyBindings::save/load/resetToDefault` 在 Axmol `UserDefault` 的 `input.keyBindings` 存整套 `KEY_NAME=InputName` 文本，GameScreen / TownScreen 启动时加载；空数据、重复物理键、未知物理键/逻辑输入整套拒绝，输出英文错误并保存默认值，不部分合并。无引擎依赖的 `KeyBindingsData` 承担默认值、序列化与校验，`KeyBindingsTest` 覆盖；改键界面留待设置界面。
 
-手机 HUD 固定右下普攻/跳跃/闪避，外圈 6 个弧形技能模板节点，另有翻页、爆气（Crazy）与默认隐藏的觉醒占位。`HotbarPager` 根据 `HudView::hotbarRows` 中的配置 `hotbar_slot.page` 分组，用全局栏位下标绑定 `hotbarKey(index)`；不足一页隐藏多余节点。翻页只改界面页，不进 sim；先发送仍按住栏位键的松开，再绑定新页。冷却从 `HudView` 读取。`HudPagingTest` 覆盖配置分组、循环翻页与松键；翻页截图尚未视觉验收。
+手机 HUD 固定右下普攻/跳跃/闪避，外圈动态发现 `skill0`…`skillN` 模板节点（当前 12 个，与 `kHotbarPageNodeCount` 一致），另有翻页（仅多页时显示）、爆气（Crazy）与默认隐藏的觉醒占位。`HotbarPager` 根据 `HudView::hotbarRows` 中的配置 `hotbar_slot.page` 分组，用全局栏位下标绑定 `hotbarKey(index)`；不足一页隐藏多余节点。默认表把 12 个栏位都放在第 1 页。翻页只改界面页，不进 sim；先发送仍按住栏位键的松开，再绑定新页。冷却从 `HudView` 读取。`HudPagingTest` 覆盖配置分组、同页 12 栏、循环翻页与松键；翻页截图尚未视觉验收。
 
 ---
 

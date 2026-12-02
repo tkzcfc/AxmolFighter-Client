@@ -151,7 +151,7 @@ void BattleHudPanel::bindSkillButtons()
         addClickListener(m_pageFlipButton, AX_CALLBACK_1(BattleHudPanel::onClickPageFlip, this));
     }
 
-    // 按弧形模板节点 skill0, skill1, ... 顺序绑定当前页装配栏。
+    // 按技能模板节点 skill0, skill1, ... 顺序绑定当前页装配栏。
     for (size_t i = 0;; ++i)
     {
         GObject* child = pad->getChild(fmt::format("skill{}", i));
@@ -161,8 +161,8 @@ void BattleHudPanel::bindSkillButtons()
         binding.button = child->as<GButton>();
         binding.cdMask = binding.button->getChild("cdMask")->as<GLoader>();
         binding.cdText = binding.button->getChild("cd")->as<GTextField>();
-        m_arcButtons.push_back(binding);
-        bindArcButton(m_arcButtons.size() - 1);
+        m_skillButtons.push_back(binding);
+        bindSkillButton(m_skillButtons.size() - 1);
     }
     applyCurrentHotbarPage();
     if (const std::string_view pageArg = LaunchOptions::get("hud-page"); !pageArg.empty())
@@ -194,19 +194,19 @@ void BattleHudPanel::bindFixedButton(SkillButtonBinding& binding)
                                        [this, key](EventContext*) { m_battle.setKey(key, false, InputSource::Touch); });
 }
 
-void BattleHudPanel::bindArcButton(size_t arcIndex)
+void BattleHudPanel::bindSkillButton(size_t skillIndex)
 {
-    auto* button = m_arcButtons[arcIndex].button;
-    button->addEventListener(UIEventType::TouchBegin, [this, arcIndex](EventContext* context) {
+    auto* button = m_skillButtons[skillIndex].button;
+    button->addEventListener(UIEventType::TouchBegin, [this, skillIndex](EventContext* context) {
         context->captureTouch();
-        const auto& binding = m_arcButtons[arcIndex];
+        const auto& binding = m_skillButtons[skillIndex];
         if (!binding.entry.has_value() || binding.key == InputKey::None)
             return;
         m_pager.setHeld(binding.key, true);
         m_battle.setKey(binding.key, true, InputSource::Touch);
     });
-    button->addEventListener(UIEventType::TouchEnd, [this, arcIndex](EventContext*) {
-        const auto& binding = m_arcButtons[arcIndex];
+    button->addEventListener(UIEventType::TouchEnd, [this, skillIndex](EventContext*) {
+        const auto& binding = m_skillButtons[skillIndex];
         if (binding.key != InputKey::None && m_pager.setHeld(binding.key, false))
             m_battle.setKey(binding.key, false, InputSource::Touch);
     });
@@ -215,16 +215,16 @@ void BattleHudPanel::bindArcButton(size_t arcIndex)
 void BattleHudPanel::applyCurrentHotbarPage()
 {
     const auto& entries = m_pager.currentEntries();
-    if (entries.size() > m_arcButtons.size())
+    if (entries.size() > m_skillButtons.size())
     {
-        AXLOGE("BattleHudPanel: hotbar page has {} entries but only {} arc nodes; extra entries are unbound. "
-               "Converter should reject pages larger than the HUD arc.",
-               entries.size(), m_arcButtons.size());
-        AXASSERT(false, "BattleHudPanel: hotbar page exceeds arc node count");
+        AXLOGE("BattleHudPanel: hotbar page has {} entries but only {} skill nodes; extra entries are unbound. "
+               "Converter should reject pages larger than the HUD skill node count.",
+               entries.size(), m_skillButtons.size());
+        AXASSERT(false, "BattleHudPanel: hotbar page exceeds skill node count");
     }
-    for (size_t i = 0; i < m_arcButtons.size(); ++i)
+    for (size_t i = 0; i < m_skillButtons.size(); ++i)
     {
-        auto& binding = m_arcButtons[i];
+        auto& binding = m_skillButtons[i];
         binding.cdMask->setVisible(false);
         binding.cdText->setText("");
         if (i >= entries.size())
@@ -328,7 +328,7 @@ void BattleHudPanel::updateSkills(mugen::Entity player)
 {
     for (const auto& binding : m_fixedButtons)
         updateSkillSlot(binding, player);
-    for (const auto& binding : m_arcButtons)
+    for (const auto& binding : m_skillButtons)
         updateSkillSlot(binding, player);
 }
 
