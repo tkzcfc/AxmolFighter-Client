@@ -127,7 +127,7 @@ struct IntentComponent
 {
     // 移动意图。
     MoveIntent move;
-    // 按键意图（施法，B2 使用）。
+    // 交给施法系统按顺序消费的按键请求。
     std::vector<ButtonIntent> buttons;
     // 施法请求来源，决定是否检查 SkillAi 和采用输入方向列。
     CastSource castSource = CastSource::PlayerKey;

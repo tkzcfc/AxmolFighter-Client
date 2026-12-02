@@ -616,7 +616,7 @@ TEST_CASE("LockstepAuthority drops stale late input, counts empty late input and
         authority.step();
 
     // 迟到 kMaxLateCarryFrames 帧及以上：边沿丢弃。
-    CHECK_FALSE(authority.submitInput(0, 40 - kMaxLateCarryFrames, atkInput(0)));
+    CHECK(authority.submitInput(0, 40 - kMaxLateCarryFrames, atkInput(0)));
     CHECK(authority.inputStats(0).droppedInputs == 1);
     CHECK(authority.inputStats(0).carriedInputs == 0);
     // 迟到但仍在上限内：顺延。
@@ -638,7 +638,7 @@ TEST_CASE("LockstepAuthority drops stale late input, counts empty late input and
     CHECK(authority.inputStats(1).windowSamples == 0);
     CHECK(authority.inputStats(1).lateInputs == 0);
 
-    // releaseSlot 清掉顺延与已收记录：同一帧号重新被接受（重连后的新客户端）。
+    // 断线清掉排队输入，并把提交基线重置到已推进帧；之后的新客户端从下一帧接续。
     authority.releaseSlot(0);
     CHECK(authority.needsInput(0, 41));
 }
@@ -654,7 +654,7 @@ TEST_CASE("LockstepAuthority keeps direction and held keys of a stale input but 
     stale.held        = InputKey::Hotbar1;
     stale.pressed     = InputKey::Hotbar1 | InputKey::Attack;
     stale.released    = InputKey::Attack;
-    CHECK_FALSE(authority.submitInput(0, 40 - kMaxLateCarryFrames, stale));
+    CHECK(authority.submitInput(0, 40 - kMaxLateCarryFrames, stale));
     CHECK(authority.inputStats(0).droppedInputs == 1);
     const auto frame = authority.step();
     CHECK(frame.players[0].direction == InputDirection::UpRight);
@@ -814,7 +814,7 @@ TEST_CASE("LockstepAuthority rejects edges inconsistent with the last accepted s
     CHECK(authority.needsInput(0, 3));
 }
 
-TEST_CASE("LockstepAuthority rejects a carry edge until its stale state baseline has been applied")
+TEST_CASE("LockstepAuthority accepts a mixed-age batch without replaying edges against a missing baseline")
 {
     LockstepAuthority authority(duelSetup(2, kTestSeed));
     for (int i = 0; i < 20; ++i)
@@ -822,20 +822,81 @@ TEST_CASE("LockstepAuthority rejects a carry edge until its stale state baseline
     auto press = inputtest::dirInput(0, InputDirection::Right);
     press.held = InputKey::Attack;
     press.pressed = InputKey::Attack;
-    CHECK_FALSE(authority.submitInput(0, 7, press));
+    REQUIRE(authority.submitInput(0, 7, press));
     auto release = inputtest::dirInput(0, InputDirection::Right);
     release.released = InputKey::Attack;
-    CHECK_FALSE(authority.submitInput(0, 10, release));
-    CHECK(authority.needsInput(0, 10));
-    const auto stateFrame = authority.step();
-    CHECK(stateFrame.players[0].held == InputKey::Attack);
-    CHECK(stateFrame.players[0].lateSteps.empty());
     REQUIRE(authority.submitInput(0, 10, release));
+    CHECK_FALSE(authority.needsInput(0, 10));
     const auto releaseFrame = authority.step();
     CHECK(isValidFrameInput(releaseFrame));
-    REQUIRE(releaseFrame.players[0].lateSteps.size() == 1);
-    CHECK(releaseFrame.players[0].lateSteps[0].released == InputKey::Attack);
+    CHECK(releaseFrame.players[0].lateSteps.empty());
     CHECK(releaseFrame.players[0].held == InputKey::None);
+    CHECK(releaseFrame.players[0].direction == InputDirection::Right);
+    CHECK(authority.inputStats(0).droppedInputs == 2);
+    CHECK(authority.inputStats(0).carriedInputs == 0);
+    REQUIRE(authority.submitInput(0, 21, press));
+    const auto continued = authority.step();
+    REQUIRE(continued.players[0].lateSteps.size() == 1);
+    CHECK(continued.players[0].lateSteps[0].pressed == InputKey::Attack);
+    CHECK(continued.players[0].held == InputKey::Attack);
+}
+
+TEST_CASE("LockstepAuthority retains the client chain outside the receive statistics window")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    for (int i = 0; i < 100; ++i)
+        authority.step();
+    auto press = inputtest::dirInput(0, InputDirection::Right);
+    press.held = InputKey::Attack;
+    press.pressed = InputKey::Attack;
+    REQUIRE(authority.needsInput(0, 100 - kReceivedWindowFrames));
+    REQUIRE(authority.submitInput(0, 100 - kReceivedWindowFrames, press));
+    CHECK_FALSE(authority.needsInput(0, 100 - kReceivedWindowFrames));
+    CHECK(authority.inputStats(0).windowSamples == 0);
+    CHECK(authority.inputStats(0).lateInputs == 0);
+    SUBCASE("state is applied")
+    {
+        const auto frame = authority.step();
+        CHECK(frame.players[0].held == InputKey::Attack);
+        CHECK(frame.players[0].lateSteps.empty());
+    }
+    SUBCASE("later release in the same batch is accepted")
+    {
+        auto release = inputtest::dirInput(0, InputDirection::Left);
+        release.released = InputKey::Attack;
+        REQUIRE(authority.submitInput(0, 99, release));
+        const auto frame = authority.step();
+        CHECK(frame.players[0].held == InputKey::None);
+        CHECK(frame.players[0].lateSteps.empty());
+        CHECK(frame.players[0].direction == InputDirection::Left);
+        CHECK(authority.inputStats(0).droppedInputs == 1);
+    }
+}
+
+TEST_CASE("LockstepAuthority omits late inputs with unchanged direction and no edges")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    for (int i = 0; i < 5; ++i)
+        authority.step();
+    REQUIRE(authority.submitInput(0, 1, PlayerInput{}));
+    REQUIRE(authority.submitInput(0, 2, PlayerInput{}));
+    CHECK(authority.step().players[0].lateSteps.empty());
+    REQUIRE(authority.submitInput(0, 7, inputtest::dirInput(0, InputDirection::Right)));
+    authority.step();
+    authority.step();
+    REQUIRE(authority.submitInput(0, 8, inputtest::dirInput(0, InputDirection::Right)));
+    CHECK(authority.step().players[0].lateSteps.empty());
+}
+
+TEST_CASE("LockstepAuthority releaseSlot resets a future submission watermark")
+{
+    LockstepAuthority authority(duelSetup(2, kTestSeed));
+    REQUIRE(authority.submitInput(0, 20, inputtest::tapInput(0, InputKey::Attack)));
+    authority.releaseSlot(0);
+    CHECK(authority.needsInput(0, 1));
+    authority.step();
+    REQUIRE(authority.submitInput(0, 2, inputtest::tapInput(0, InputKey::Attack)));
+    CHECK(authority.step().players[0].pressed == InputKey::Attack);
 }
 
 TEST_CASE("LockstepAuthority recognises a command delivered entirely late")

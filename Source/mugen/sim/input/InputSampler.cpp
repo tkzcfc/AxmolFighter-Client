@@ -1,5 +1,7 @@
 #include "mugen/sim/input/InputSampler.h"
 
+#include "mugen/core/StdC.h"
+
 namespace mugen::sim
 {
 namespace
@@ -15,32 +17,108 @@ int32_t axisSign(bool negativeDown, bool positiveDown, uint32_t negativeOrder, u
         return -1;
     return 0;
 }
-}  // namespace
 
-void InputSampler::setKey(InputKey key, bool down)
+template <typename Slot, typename Key>
+bool setPhysicalHold(std::array<Slot, kMaxKeyboardHolds>& slots, uint32_t physicalId, Key key, bool down)
 {
-    if (hasAny(m_held, key) == down)
-        return;
     if (down)
     {
-        m_held |= key;
-        m_pressed |= key;
+        for (auto& slot : slots)
+            if (slot.used && slot.physicalId == physicalId && slot.key == key)
+                return false;
+        for (auto& slot : slots)
+        {
+            if (!slot.used)
+            {
+                slot.used        = true;
+                slot.physicalId  = physicalId;
+                slot.key         = key;
+                return true;
+            }
+        }
+        MG_LOG_E("InputSampler: too many keyboard holds");
+        MG_ASSERT(false && "InputSampler: too many keyboard holds");
+        return false;
     }
-    else
+    for (auto& slot : slots)
     {
-        m_held &= ~key;
-        m_released |= key;
+        if (slot.used && slot.physicalId == physicalId && slot.key == key)
+        {
+            slot = {};
+            return true;
+        }
     }
+    return false;
+}
+}  // namespace
+
+void InputSampler::commitHeld(InputKeyMask nextHeld)
+{
+    if (nextHeld == m_held)
+        return;
+    const InputKeyMask gained = nextHeld & ~m_held;
+    const InputKeyMask lost   = m_held & ~nextHeld;
+    m_held                    = nextHeld;
+    m_pressed |= gained;
+    m_released |= lost;
 }
 
-void InputSampler::setDirectionKey(DirectionKey key, bool down)
+InputKeyMask InputSampler::keyboardHeldKeys() const
+{
+    InputKeyMask held = InputKey::None;
+    for (const auto& slot : m_keyboardKeyHolds)
+        if (slot.used)
+            held |= slot.key;
+    return held;
+}
+
+bool InputSampler::keyboardDirectionDown(DirectionKey key) const
+{
+    for (const auto& slot : m_keyboardDirectionHolds)
+        if (slot.used && slot.key == key)
+            return true;
+    return false;
+}
+
+void InputSampler::refreshDirection(DirectionKey key)
 {
     const size_t index = static_cast<size_t>(key);
+    const bool down    = keyboardDirectionDown(key) || m_touchDirectionDown[index];
     if (m_directionDown[index] == down)
         return;
     m_directionDown[index] = down;
     if (down)
         m_directionOrder[index] = ++m_pressSerial;
+}
+
+void InputSampler::setKey(InputKey key, bool down, InputSource source, uint32_t physicalId)
+{
+    if (source == InputSource::Touch)
+    {
+        if (hasAny(m_touchHeld, key) == down)
+            return;
+        if (down)
+            m_touchHeld |= key;
+        else
+            m_touchHeld &= ~key;
+    }
+    else if (!setPhysicalHold(m_keyboardKeyHolds, physicalId, key, down))
+        return;
+    commitHeld(keyboardHeldKeys() | m_touchHeld);
+}
+
+void InputSampler::setDirectionKey(DirectionKey key, bool down, InputSource source, uint32_t physicalId)
+{
+    if (source == InputSource::Touch)
+    {
+        const size_t index = static_cast<size_t>(key);
+        if (m_touchDirectionDown[index] == down)
+            return;
+        m_touchDirectionDown[index] = down;
+    }
+    else if (!setPhysicalHold(m_keyboardDirectionHolds, physicalId, key, down))
+        return;
+    refreshDirection(key);
 }
 
 InputDirection InputSampler::direction() const
@@ -82,8 +160,21 @@ PlayerInput InputSampler::sample(uint32_t slot)
 void InputSampler::resetBaseline(InputDirection direction, InputKeyMask held)
 {
     m_lastDirection = direction;
-    m_lastHeld = held;
-    m_pressed = InputKey::None;
-    m_released = InputKey::None;
+    m_lastHeld      = held;
+    m_pressed       = InputKey::None;
+    m_released      = InputKey::None;
+}
+
+void InputSampler::releaseAll()
+{
+    const InputKeyMask previousHeld = m_held;
+    m_keyboardKeyHolds              = {};
+    m_keyboardDirectionHolds        = {};
+    m_touchHeld                     = InputKey::None;
+    m_touchDirectionDown            = {};
+    m_directionDown                 = {};
+    m_directionOrder                = {};
+    m_held                          = InputKey::None;
+    m_released |= previousHeld;
 }
 }  // namespace mugen::sim

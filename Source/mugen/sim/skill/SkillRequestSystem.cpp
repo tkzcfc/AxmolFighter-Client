@@ -18,7 +18,7 @@ void runSkillRequest(World& world)
             const HitStateComponent& hit, const StatusFlagsComponent& flags) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
-            // 死亡、木偶、挤开、待处理受击不能开新技能；受击中的挣脱由施放查询只放行 L。
+            // 死亡、木偶、挤开、待处理受击不能开新技能；受击中能否施放由条目的 castWhileHit 许可决定。
             if (state.state == RoleStateId::Death || state.state == RoleStateId::Puppet ||
                 state.state == RoleStateId::Jostled || state.deathRequested || hit.pendingHitDefId != 0)
                 return;

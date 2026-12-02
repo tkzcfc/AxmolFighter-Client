@@ -377,7 +377,7 @@ bool NetBattleSync::resync(uint64_t frame, ByteBuffer& snapshot, InputSampler& s
 {
     if (!m_session.resync(frame, snapshot))
         return false;
-    // 快照已经包含断线松开结果；旧输入不得跨越该基线继续重发或预测。
+    // 对账或重连都以快照为新基线；服务端同时重建提交链，旧输入不再重发或预测。
     m_pendingInputs.clear();
     m_scheduledThrough = m_session.currentFrame();
     m_lastScheduledInput = {};

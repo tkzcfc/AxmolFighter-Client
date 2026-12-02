@@ -570,14 +570,15 @@ void NetBattleMode::finishRenderFrame(float delta)
     m_perfWindowElapsed              = 0.0f;
 }
 
-void NetBattleMode::setKey(mugen::sim::InputKey key, bool down)
+void NetBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source, uint32_t physicalId)
 {
-    m_sampler.setKey(key, down);
+    m_sampler.setKey(key, down, source, physicalId);
 }
 
-void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down)
+void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
+                                    uint32_t physicalId)
 {
-    m_sampler.setDirectionKey(key, down);
+    m_sampler.setDirectionKey(key, down, source, physicalId);
 }
 
 void NetBattleMode::onExit()

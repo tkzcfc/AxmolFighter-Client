@@ -61,7 +61,6 @@ TEST_CASE("KeyBindingsTest: named bindings round-trip without merging defaults")
     auto bindings = defaultKeyBindings();
     bindings.erase("KEY_X");
     bindings.emplace("KEY_F2", BoundInput{false, DirectionKey::Left, InputKey::Attack});
-    bindings.at("KEY_LEFT_ARROW").direction = DirectionKey::Down;
     std::string error;
     const auto text = serializeKeyBindings(bindings, error);
     REQUIRE(text.has_value());
@@ -72,10 +71,6 @@ TEST_CASE("KeyBindingsTest: named bindings round-trip without merging defaults")
     checkBindings(loaded.bindings, bindings);
     CHECK(loaded.bindings.find("KEY_X") == loaded.bindings.end());
     CHECK(serializeKeyBindings(loaded.bindings, error) == text);
-
-    const auto partial = parseKeyBindings("KEY_F1=Attack");
-    CHECK(partial.error.empty());
-    CHECK(partial.bindings.size() == 1);
 }
 
 TEST_CASE("KeyBindingsTest: duplicate physical keys reject the whole set and reset to defaults")
@@ -121,6 +116,29 @@ TEST_CASE("KeyBindingsTest: unknown logical inputs and invalid enum values are r
     invalid.emplace("KEY_UNKNOWN", BoundInput{false, DirectionKey::Left, InputKey::Attack});
     CHECK_FALSE(serializeKeyBindings(invalid, error).has_value());
     CHECK(error == "Unknown physical key: KEY_UNKNOWN");
+}
+
+TEST_CASE("KeyBindingsTest: missing direction or Attack/Skill rejects the whole set")
+{
+    auto withoutAttack = defaultKeyBindings();
+    withoutAttack.erase("KEY_X");
+    std::string error;
+    CHECK_FALSE(validateKeyBindings(withoutAttack, error));
+    CHECK(error == "Missing required binding: Attack");
+
+    const auto missingSkill = parseKeyBindings(
+        "KEY_LEFT_ARROW=Left\nKEY_RIGHT_ARROW=Right\nKEY_UP_ARROW=Up\nKEY_DOWN_ARROW=Down\nKEY_X=Attack\n");
+    CHECK(missingSkill.error == "Missing required binding: Skill");
+    checkBindings(missingSkill.bindings, defaultKeyBindings());
+
+    const auto missingLeft = parseKeyBindings(
+        "KEY_RIGHT_ARROW=Right\nKEY_UP_ARROW=Up\nKEY_DOWN_ARROW=Down\nKEY_X=Attack\nKEY_SPACE=Skill\n");
+    CHECK(missingLeft.error == "Missing required binding: Left");
+    checkBindings(missingLeft.bindings, defaultKeyBindings());
+
+    const auto partial = parseKeyBindings("KEY_F1=Attack");
+    CHECK(partial.error == "Missing required binding: Left, Right, Up, Down, Skill");
+    checkBindings(partial.bindings, defaultKeyBindings());
 }
 
 TEST_CASE("KeyBindingsTest: empty and malformed stored data reset to the complete defaults")

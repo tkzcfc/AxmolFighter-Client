@@ -91,6 +91,12 @@ bool validateKeyBindings(const NamedKeyBindings& bindings, std::string& error)
         error = "Binding set is empty";
         return false;
     }
+    bool hasLeft   = false;
+    bool hasRight  = false;
+    bool hasUp     = false;
+    bool hasDown   = false;
+    bool hasAttack = false;
+    bool hasSkill  = false;
     for (const auto& [name, input] : bindings)
     {
         if (std::find(std::begin(kPhysicalKeyNames), std::end(kPhysicalKeyNames), name) == std::end(kPhysicalKeyNames))
@@ -103,6 +109,47 @@ bool validateKeyBindings(const NamedKeyBindings& bindings, std::string& error)
             error = "Unknown logical input for physical key: " + name;
             return false;
         }
+        if (input.isDirection)
+        {
+            switch (input.direction)
+            {
+            case DirectionKey::Left:
+                hasLeft = true;
+                break;
+            case DirectionKey::Right:
+                hasRight = true;
+                break;
+            case DirectionKey::Up:
+                hasUp = true;
+                break;
+            case DirectionKey::Down:
+                hasDown = true;
+                break;
+            }
+        }
+        else if (input.key == InputKey::Attack)
+            hasAttack = true;
+        else if (input.key == InputKey::Skill)
+            hasSkill = true;
+    }
+    std::string missing;
+    const auto appendMissing = [&](const char* name, bool present) {
+        if (present)
+            return;
+        if (!missing.empty())
+            missing += ", ";
+        missing += name;
+    };
+    appendMissing("Left", hasLeft);
+    appendMissing("Right", hasRight);
+    appendMissing("Up", hasUp);
+    appendMissing("Down", hasDown);
+    appendMissing("Attack", hasAttack);
+    appendMissing("Skill", hasSkill);
+    if (!missing.empty())
+    {
+        error = "Missing required binding: " + missing;
+        return false;
     }
     return true;
 }

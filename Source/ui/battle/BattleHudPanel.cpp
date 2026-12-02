@@ -19,6 +19,7 @@ namespace gameui
 namespace
 {
 using mugen::sim::InputKey;
+using mugen::sim::InputSource;
 
 // Unwrap config icon variant; tables already store FairyGUI ui:// URLs (or int sentinel).
 std::string configIconString(const std::variant<int32_t, std::string>& icon)
@@ -60,10 +61,10 @@ void BattleHudPanel::onDestroy()
 {
     m_joystick.release();
     for (const auto& binding : m_fixedButtons)
-        if (binding.m_entry.has_value())
-            m_battle.setKey(binding.m_key, false);
+        if (binding.entry.has_value())
+            m_battle.setKey(binding.key, false, InputSource::Touch);
     for (const InputKey key : m_pager.releaseAllHeld())
-        m_battle.setKey(key, false);
+        m_battle.setKey(key, false, InputSource::Touch);
 }
 
 void BattleHudPanel::bindSkillButtons()
@@ -84,12 +85,11 @@ void BattleHudPanel::bindSkillButtons()
         const char* name;
         Action action;
         InputKey key;
-        const char* fallbackTitle;
     };
-    const std::array<FixedButtonSpec, 4> fixedLayout = {{{"attack", Action::Attack, InputKey::Attack, ""},
-                                                         {"jump", Action::Sprint, InputKey::Jump, ""},
-                                                         {"dodge", Action::Dodge, InputKey::Dodge, ""},
-                                                         {"crazy", Action::Crazy, InputKey::Crazy, "爆气"}}};
+    const std::array<FixedButtonSpec, 4> fixedLayout = {{{"attack", Action::Attack, InputKey::Attack},
+                                                         {"jump", Action::Sprint, InputKey::Jump},
+                                                         {"dodge", Action::Dodge, InputKey::Dodge},
+                                                         {"crazy", Action::Crazy, InputKey::Crazy}}};
 
     auto resolveBasic = [&](Action action) -> std::pair<std::optional<mugen::sim::SkillEntryKey>, int32_t> {
         for (const auto& row : basicRows)
@@ -105,40 +105,36 @@ void BattleHudPanel::bindSkillButtons()
     for (const auto& spec : fixedLayout)
     {
         SkillButtonBinding binding;
-        binding.m_button = pad->getChild(spec.name)->as<GButton>();
-        binding.m_cdMask = binding.m_button->getChild("cdMask")->as<GLoader>();
-        binding.m_cdText = binding.m_button->getChild("cd")->as<GTextField>();
-        binding.m_cdMask->setVisible(false);
-        binding.m_cdText->setText("");
+        binding.button = pad->getChild(spec.name)->as<GButton>();
+        binding.cdMask = binding.button->getChild("cdMask")->as<GLoader>();
+        binding.cdText = binding.button->getChild("cd")->as<GTextField>();
+        binding.cdMask->setVisible(false);
+        binding.cdText->setText("");
         const auto [entry, skillId] = resolveBasic(spec.action);
         if (entry.has_value())
         {
-            binding.m_entry = entry;
-            binding.m_key      = spec.key;
-            binding.m_button->setAlpha(1.0f);
+            binding.entry = entry;
+            binding.key      = spec.key;
+            binding.button->setAlpha(1.0f);
             const auto* skill  = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(skillId);
             const std::string url = skill ? configIconString(skill->icon) : std::string();
-            // 闪避等按钮在无配置图标时保留模板默认图标；爆气无配置图标时展示文字标题。
+            // 闪避等按钮在无配置图标时保留模板默认图标；爆气标题来自 SkillPad 模板。
             if (!url.empty())
             {
-                binding.m_button->setIcon(url);
-                binding.m_button->setTitle("");
-            }
-            else if (spec.fallbackTitle[0] != '\0')
-            {
-                binding.m_button->setTitle(spec.fallbackTitle);
+                binding.button->setIcon(url);
+                binding.button->setTitle("");
             }
         }
         else
         {
-            binding.m_button->setGrayed(true);
-            binding.m_button->setAlpha(0.45f);
-            binding.m_button->setTouchable(false);
+            binding.button->setGrayed(true);
+            binding.button->setAlpha(0.45f);
+            binding.button->setTouchable(false);
         }
         m_fixedButtons.push_back(binding);
     }
     for (auto& binding : m_fixedButtons)
-        if (binding.m_entry.has_value())
+        if (binding.entry.has_value())
             bindFixedButton(binding);
 
     m_pager.reset(hotbarRows);
@@ -162,9 +158,9 @@ void BattleHudPanel::bindSkillButtons()
         if (!child)
             break;
         SkillButtonBinding binding;
-        binding.m_button = child->as<GButton>();
-        binding.m_cdMask = binding.m_button->getChild("cdMask")->as<GLoader>();
-        binding.m_cdText = binding.m_button->getChild("cd")->as<GTextField>();
+        binding.button = child->as<GButton>();
+        binding.cdMask = binding.button->getChild("cdMask")->as<GLoader>();
+        binding.cdText = binding.button->getChild("cd")->as<GTextField>();
         m_arcButtons.push_back(binding);
         bindArcButton(m_arcButtons.size() - 1);
     }
@@ -189,72 +185,79 @@ void BattleHudPanel::bindSkillButtons()
 
 void BattleHudPanel::bindFixedButton(SkillButtonBinding& binding)
 {
-    const InputKey key = binding.m_key;
-    binding.m_button->addEventListener(UIEventType::TouchBegin, [this, key](EventContext* context) {
+    const InputKey key = binding.key;
+    binding.button->addEventListener(UIEventType::TouchBegin, [this, key](EventContext* context) {
         context->captureTouch();
-        m_battle.setKey(key, true);
+        m_battle.setKey(key, true, InputSource::Touch);
     });
-    binding.m_button->addEventListener(UIEventType::TouchEnd,
-                                       [this, key](EventContext*) { m_battle.setKey(key, false); });
+    binding.button->addEventListener(UIEventType::TouchEnd,
+                                       [this, key](EventContext*) { m_battle.setKey(key, false, InputSource::Touch); });
 }
 
 void BattleHudPanel::bindArcButton(size_t arcIndex)
 {
-    auto* button = m_arcButtons[arcIndex].m_button;
+    auto* button = m_arcButtons[arcIndex].button;
     button->addEventListener(UIEventType::TouchBegin, [this, arcIndex](EventContext* context) {
         context->captureTouch();
         const auto& binding = m_arcButtons[arcIndex];
-        if (!binding.m_entry.has_value() || binding.m_key == InputKey::None)
+        if (!binding.entry.has_value() || binding.key == InputKey::None)
             return;
-        m_pager.setHeld(binding.m_key, true);
-        m_battle.setKey(binding.m_key, true);
+        m_pager.setHeld(binding.key, true);
+        m_battle.setKey(binding.key, true, InputSource::Touch);
     });
     button->addEventListener(UIEventType::TouchEnd, [this, arcIndex](EventContext*) {
         const auto& binding = m_arcButtons[arcIndex];
-        if (binding.m_key != InputKey::None && m_pager.setHeld(binding.m_key, false))
-            m_battle.setKey(binding.m_key, false);
+        if (binding.key != InputKey::None && m_pager.setHeld(binding.key, false))
+            m_battle.setKey(binding.key, false, InputSource::Touch);
     });
 }
 
 void BattleHudPanel::applyCurrentHotbarPage()
 {
     const auto& entries = m_pager.currentEntries();
+    if (entries.size() > m_arcButtons.size())
+    {
+        AXLOGE("BattleHudPanel: hotbar page has {} entries but only {} arc nodes; extra entries are unbound. "
+               "Converter should reject pages larger than the HUD arc.",
+               entries.size(), m_arcButtons.size());
+        AXASSERT(false, "BattleHudPanel: hotbar page exceeds arc node count");
+    }
     for (size_t i = 0; i < m_arcButtons.size(); ++i)
     {
         auto& binding = m_arcButtons[i];
-        binding.m_cdMask->setVisible(false);
-        binding.m_cdText->setText("");
+        binding.cdMask->setVisible(false);
+        binding.cdText->setText("");
         if (i >= entries.size())
         {
-            binding.m_entry.reset();
-            binding.m_key = InputKey::None;
-            binding.m_button->setVisible(false);
-            binding.m_button->setTouchable(false);
+            binding.entry.reset();
+            binding.key = InputKey::None;
+            binding.button->setVisible(false);
+            binding.button->setTouchable(false);
             continue;
         }
-        binding.m_button->setVisible(true);
+        binding.button->setVisible(true);
         const auto& entry = entries[i];
         if (entry.row.entry.has_value())
         {
-            binding.m_entry = entry.row.entry;
-            binding.m_key      = entry.key;
-            binding.m_button->setGrayed(false);
-            binding.m_button->setAlpha(1.0f);
-            binding.m_button->setTouchable(true);
-            binding.m_button->setTitle("");
+            binding.entry = entry.row.entry;
+            binding.key      = entry.key;
+            binding.button->setGrayed(false);
+            binding.button->setAlpha(1.0f);
+            binding.button->setTouchable(true);
+            binding.button->setTitle("");
             const auto* skill = mugen::conf::Config::instance().find<mugen::conf::battle::SkillDef>(entry.row.skillId);
             const std::string url = skill ? configIconString(skill->icon) : std::string();
-            binding.m_button->setIcon(url);
+            binding.button->setIcon(url);
         }
         else
         {
-            binding.m_entry.reset();
-            binding.m_key = InputKey::None;
-            binding.m_button->setGrayed(true);
-            binding.m_button->setAlpha(0.45f);
-            binding.m_button->setTouchable(false);
-            binding.m_button->setIcon("");
-            binding.m_button->setTitle("");
+            binding.entry.reset();
+            binding.key = InputKey::None;
+            binding.button->setGrayed(true);
+            binding.button->setAlpha(0.45f);
+            binding.button->setTouchable(false);
+            binding.button->setIcon("");
+            binding.button->setTitle("");
         }
     }
     updatePageFlipLabel();
@@ -270,7 +273,7 @@ void BattleHudPanel::updatePageFlipLabel()
 void BattleHudPanel::onClickPageFlip(EventContext* /*context*/)
 {
     for (const InputKey key : m_pager.switchToNextPage())
-        m_battle.setKey(key, false);
+        m_battle.setKey(key, false, InputSource::Touch);
     applyCurrentHotbarPage();
     updateSkills(m_battle.localPlayer());
 }
@@ -279,7 +282,7 @@ void BattleHudPanel::bindJoystick()
 {
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
     if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool pressed) {
-            m_battle.setDirectionKey(key, pressed);
+            m_battle.setDirectionKey(key, pressed, InputSource::Touch);
         }))
     {
         static bool s_warnedMissingJoystick = false;
@@ -331,19 +334,19 @@ void BattleHudPanel::updateSkills(mugen::Entity player)
 
 void BattleHudPanel::updateSkillSlot(const SkillButtonBinding& binding, mugen::Entity player)
 {
-    if (!binding.m_entry.has_value())
+    if (!binding.entry.has_value())
         return;
-    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, *binding.m_entry);
-    binding.m_cdMask->setVisible(cooldown.cooling);
+    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, *binding.entry);
+    binding.cdMask->setVisible(cooldown.cooling);
     if (!cooldown.cooling)
     {
-        binding.m_cdText->setText("");
+        binding.cdText->setText("");
         return;
     }
     const float remainMs = cooldown.remainMs.toFloatForRender();
     const float maxMs    = std::max(1.0f, cooldown.maxMs.toFloatForRender());
-    binding.m_cdMask->setFillAmount(std::clamp(remainMs / maxMs, 0.0f, 1.0f));
-    binding.m_cdText->setText(remainMs >= 1000.0f ? fmt::format("{}", static_cast<int>(std::ceil(remainMs / 1000.0f)))
+    binding.cdMask->setFillAmount(std::clamp(remainMs / maxMs, 0.0f, 1.0f));
+    binding.cdText->setText(remainMs >= 1000.0f ? fmt::format("{}", static_cast<int>(std::ceil(remainMs / 1000.0f)))
                                                   : fmt::format("{:.1f}", remainMs / 1000.0f));
 }
 

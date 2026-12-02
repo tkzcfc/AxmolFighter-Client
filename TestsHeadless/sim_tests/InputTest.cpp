@@ -224,6 +224,34 @@ TEST_CASE("PlayerInputState: held attack repeats every attackRepeatFrames starti
     CHECK(countKey(world.ecs().get<PlayerControlComponent>(hero(world)).pending, InputKey::Attack) == 3);
 }
 
+TEST_CASE("PlayerInputState: late direction steps do not repeat held keys or advance attack time")
+{
+    auto world = makeWorld();
+    freeze(world);
+    auto held = inputtest::dirInput(0, InputDirection::Neutral);
+    held.held = InputKey::Attack | InputKey::Hotbar1;
+    held.pressed = held.held;
+    world.tick(inputtest::frameWith(1, held));
+    auto& control = world.ecs().get<PlayerControlComponent>(hero(world));
+    control.pending.clear();
+    auto& state = world.ecs().get<PlayerInputStateComponent>(hero(world));
+    state.attackHeldFrames = 5;
+    auto input = unchangedInput(held);
+    for (uint32_t i = 0; i < kMaxLateCarryFrames; ++i)
+        input.lateSteps.push_back({i % 2 == 0 ? InputDirection::Down : InputDirection::Right,
+                                   InputKey::None, InputKey::None});
+    input.direction = InputDirection::Right;
+    world.tick(inputtest::frameWith(2, input));
+    CHECK(countKey(control.pending, InputKey::Hotbar1) == 1);
+    CHECK(countKey(control.pending, InputKey::Attack) == 0);
+    CHECK(state.attackHeldFrames == 0);
+    control.pending.clear();
+    world.tick(emptyFrame(world));
+    CHECK(countKey(control.pending, InputKey::Hotbar1) == 1);
+    CHECK(countKey(control.pending, InputKey::Attack) == 1);
+    CHECK(state.attackHeldFrames == 1);
+}
+
 TEST_CASE("PlayerInputState: tap requests once plus a release edge, direction requests only on change")
 {
     World world = makeWorld();
@@ -346,6 +374,67 @@ TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconn
     CHECK_FALSE(sampler.hasChange());
 }
 
+TEST_CASE("InputSampler releaseAll emits Neutral and released edges for previously held keys")
+{
+    InputSampler sampler;
+    sampler.setDirectionKey(DirectionKey::Right, true);
+    sampler.setKey(InputKey::Attack, true);
+    sampler.setKey(InputKey::Jump, true);
+    sampler.sample(0);
+    sampler.releaseAll();
+    REQUIRE(sampler.hasChange());
+    const auto input = sampler.sample(0);
+    CHECK(input.direction == InputDirection::Neutral);
+    CHECK(input.held == InputKey::None);
+    CHECK(input.released == (InputKey::Attack | InputKey::Jump));
+    CHECK(input.pressed == InputKey::None);
+    CHECK_FALSE(sampler.isDirectionKeyDown(DirectionKey::Right));
+    CHECK_FALSE(sampler.hasChange());
+}
+
+TEST_CASE("InputSampler aggregates keyboard and touch sources")
+{
+    InputSampler sampler;
+    sampler.setKey(InputKey::Attack, true, InputSource::Keyboard, 1);
+    sampler.setKey(InputKey::Attack, true, InputSource::Touch);
+    auto input = sampler.sample(0);
+    CHECK(input.held == InputKey::Attack);
+    CHECK(input.pressed == InputKey::Attack);
+    CHECK(input.released == InputKey::None);
+    sampler.setKey(InputKey::Attack, false, InputSource::Touch);
+    CHECK_FALSE(sampler.hasChange());
+    sampler.setKey(InputKey::Attack, false, InputSource::Keyboard, 1);
+    input = sampler.sample(0);
+    CHECK(input.held == InputKey::None);
+    CHECK(input.released == InputKey::Attack);
+}
+
+TEST_CASE("InputSampler aggregates multiple keyboard physical keys for one logical key")
+{
+    InputSampler sampler;
+    sampler.setKey(InputKey::Attack, true, InputSource::Keyboard, 10);
+    sampler.setKey(InputKey::Attack, true, InputSource::Keyboard, 20);
+    sampler.sample(0);
+    sampler.setKey(InputKey::Attack, false, InputSource::Keyboard, 10);
+    CHECK_FALSE(sampler.hasChange());
+    sampler.setKey(InputKey::Attack, false, InputSource::Keyboard, 20);
+    const auto input = sampler.sample(0);
+    CHECK(input.held == InputKey::None);
+    CHECK(input.released == InputKey::Attack);
+}
+
+TEST_CASE("InputSampler aggregates keyboard and touch direction keys")
+{
+    InputSampler sampler;
+    sampler.setDirectionKey(DirectionKey::Right, true, InputSource::Keyboard, 1);
+    sampler.setDirectionKey(DirectionKey::Right, true, InputSource::Touch);
+    CHECK(sampler.direction() == InputDirection::Right);
+    sampler.setDirectionKey(DirectionKey::Right, false, InputSource::Touch);
+    CHECK(sampler.direction() == InputDirection::Right);
+    sampler.setDirectionKey(DirectionKey::Right, false, InputSource::Keyboard, 1);
+    CHECK(sampler.direction() == InputDirection::Neutral);
+}
+
 TEST_CASE("Input codec rejects invalid late steps without replacing the destination")
 {
     PlayerInput input;
@@ -416,9 +505,12 @@ TEST_CASE("Input steps validate and replay forward from the previous applied hel
     }
     CHECK(presses == 3);
     CHECK(releases == 2);
+    // 同帧迟到按下不额外触发 Held，主体只把重置后的相位推进一次。
+    CHECK(countKey(world.ecs().get<PlayerControlComponent>(hero(world)).pending, InputKey::Attack) == 5);
+    CHECK(state.attackHeldFrames == 1);
 }
 
-TEST_CASE("Replay v9 round-trips ordered late steps and reproduces the world hash")
+TEST_CASE("Replay round-trips ordered late steps and reproduces the world hash")
 {
     auto world = makeWorld();
     auto replayWorld = world.clone();

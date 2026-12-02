@@ -101,9 +101,10 @@ void KeyBindings::apply(mugen::sim::InputSampler& sampler, ax::EventKeyboard::Ke
     const auto bound = find(code);
     if (!bound)
         return;
+    const auto physicalId = static_cast<uint32_t>(code);
     if (bound->isDirection)
-        sampler.setDirectionKey(bound->direction, down);
+        sampler.setDirectionKey(bound->direction, down, mugen::sim::InputSource::Keyboard, physicalId);
     else
-        sampler.setKey(bound->key, down);
+        sampler.setKey(bound->key, down, mugen::sim::InputSource::Keyboard, physicalId);
 }
 }  // namespace gameui

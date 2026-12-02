@@ -15,7 +15,7 @@ namespace mugen::sim::net
 inline constexpr uint32_t kMaxInputLead = 90;
 // 权威世界记录确定性哈希的间隔帧数。
 inline constexpr uint32_t kHashInterval = 30;
-// 接受过期输入的最大回溯窗口；窗口之外既不计迟到也不顺延。
+// 输入质量统计的最大回溯窗口；窗口之外只接续提交链并保留电平。
 inline constexpr uint32_t kReceivedWindowFrames = 64;
 // 权威侧保留已记录哈希的回溯窗口（帧）；更早的哈希丢弃，客户端对账只针对最近的帧。
 inline constexpr uint32_t kHashHistoryFrames = 900;
@@ -27,7 +27,7 @@ struct SlotInputStats
     uint64_t lateInputs = 0;
     // 其中带边沿且边沿并入下一帧执行的帧数。
     uint64_t carriedInputs = 0;
-    // 其中带边沿、迟到过久而丢弃边沿（只保留方向与按住）的帧数。
+    // 带边沿、因过期或无法从世界前态执行而只保留方向与按住的帧数。
     uint64_t droppedInputs = 0;
     // 自上次 resetSlackWindow 以来首次到达输入的最小富余帧数（输入帧号 - 已 tick 帧号 - 1，负数为迟到）、
     // 对应输入帧号与样本数。
@@ -57,12 +57,12 @@ public:
     // 构造时世界引导是否成功（出生了玩家并进入房间）。
     bool bootstrapped() const { return m_bootstrapped; }
 
-    // 该槽位的指定帧输入是否还需要解码提交：未超前过多，且此前没有收到过该帧。
-    // 客户端每次推送都会冗余重发最近若干帧，调用方据此在解码前跳过重复帧。
+    // 未过度超前且高于该槽位最后接受的来源帧；冗余重发与倒序帧在解码前跳过。
+    // 即使落出统计窗口也需解码，才能接续客户端电平链。
     bool needsInput(uint32_t slot, uint64_t frame) const;
     // 各槽位提交帧号必须严格递增；重复或倒序帧、非法状态转换以及过度超前均拒绝。
     // 首次到达时目标帧已 tick 的输入记为迟到：不足 kMaxLateCarryFrames 时按来源帧号顺序补发；
-    // 迟到更久时只保留方向与按住、丢弃边沿并返回 false（不带边沿时返回 true）。
+    // 迟到更久时只保留方向与按住；返回 true 表示已接受（含丢弃边沿），false 才表示拒收。
     bool submitInput(uint32_t slot, uint64_t frame, PlayerInput input);
     // 提交指定帧的房间级系统命令；与输入采用相同的领先限制。
     bool submitSystem(uint64_t frame, SystemCommand command);
@@ -70,6 +70,9 @@ public:
     // 槽位失联时调用：丢弃该槽位已排队的全部输入，并在下一帧排入“全部松开 + Neutral”，
     // 其后缺失输入按状态不变处理，角色停在原地而不是保持断线前的跑动。
     void releaseSlot(uint32_t slot);
+
+    // 发送快照前以当前世界状态重建客户端提交基线，丢弃该槽位尚未消费的输入。
+    void rebaseSlot(uint32_t slot);
 
     // 指定槽位的输入到达统计。
     const SlotInputStats& inputStats(uint32_t slot) const { return m_stats[slot]; }

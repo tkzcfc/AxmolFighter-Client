@@ -34,10 +34,10 @@ struct KeyBindingsLoadResult
 
 // 默认键位的唯一来源，客户端与无引擎测试共用。
 NamedKeyBindings defaultKeyBindings();
-// 校验物理键名和单个逻辑输入；不修改传入的键位。
+// 校验物理键名、单个逻辑输入，以及方向和 Attack/Skill 至少各绑定一次；不修改传入的键位。
 bool validateKeyBindings(const NamedKeyBindings& bindings, std::string& error);
 // 每行存储 KEY_NAME=InputName；非法数据拒绝保存并返回原因。
 std::optional<std::string> serializeKeyBindings(const NamedKeyBindings& bindings, std::string& error);
-// 任一重复物理键、未知键名或格式错误均拒绝整套并返回默认值。
+// 任一重复物理键、未知键名、格式错误或缺少方向/Attack/Skill 均拒绝整套并返回默认值。
 KeyBindingsLoadResult parseKeyBindings(std::string_view text);
 }  // namespace gameui

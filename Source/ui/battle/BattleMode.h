@@ -30,10 +30,16 @@ public:
 
     virtual bool init()                                = 0;
     virtual void onUpdate(float delta)                 = 0;
-    // 逻辑按键按下/松开（键盘与触屏按钮同一通路）。
-    virtual void setKey(mugen::sim::InputKey key, bool down) = 0;
-    // 方向键按下/松开（键盘方向键与虚拟摇杆同一通路）。
-    virtual void setDirectionKey(mugen::sim::DirectionKey key, bool down) = 0;
+    // 逻辑按键按下/松开（键盘与触屏按钮同一通路，按来源聚合）。
+    virtual void setKey(mugen::sim::InputKey key, bool down,
+                        mugen::sim::InputSource source = mugen::sim::InputSource::Keyboard,
+                        uint32_t physicalId            = 0) = 0;
+    // 方向键按下/松开（键盘方向键与虚拟摇杆同一通路，按来源聚合）。
+    virtual void setDirectionKey(mugen::sim::DirectionKey key, bool down,
+                                 mugen::sim::InputSource source = mugen::sim::InputSource::Keyboard,
+                                 uint32_t physicalId            = 0) = 0;
+    // 本地采样器，供焦点丢失时统一释放。
+    virtual mugen::sim::InputSampler& sampler() = 0;
     virtual void onExit() {}
 
     // 本地玩家实体（HUD 状态读取与镜头跟随）。

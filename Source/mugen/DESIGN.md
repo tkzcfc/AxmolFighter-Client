@@ -1127,10 +1127,10 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 ### 8.5 网络、回滚与战斗服
 
 - `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v11 = MGRP + 版本 11 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ 终局 hash。
-- `LockstepAuthority::submitInput` 按槽位要求来源帧严格递增，拒绝重复/非单调提交、客户端非空 lateSteps、相对上一份已接受 held 非法的边沿、超前 >90 帧或超出 64 帧接收窗口的过旧来源帧；补发步骤还须能从当前权威状态与待补发序列向前执行。`needsInput` 在解码前过滤冗余与非递增帧。缺失输入使用 prior direction/held、清零边沿/步骤。
-- 迟到 <`kMaxLateCarryFrames`(12) 帧的输入按来源帧升序写入下一 tick 的 lateSteps，再处理本帧主体；仅连续相同且无边沿步骤可合并，不 OR 或修补边沿。迟到 ≥12 帧只保留最新 direction/held、丢弃边沿。`releaseSlot` 清除待处理输入，下一帧注入 Neutral、held=0、released=上次 held。
+- `LockstepAuthority::submitInput` 按槽位要求来源帧严格递增，拒绝重复/非单调提交、客户端非空 lateSteps、相对上一份已接受 held 非法的边沿或超前 >90 帧的输入。返回 true 表示接受（包括只保留电平），false 表示拒收。`needsInput` 在解码前过滤冗余与非递增帧；超出 64 帧统计窗口的递增来源帧仍接续提交 frame/held 并保留最新电平，但不参与输入质量统计。缺失输入使用 prior direction/held、清零边沿/步骤。
+- 迟到 <`kMaxLateCarryFrames`(12) 帧的输入按来源帧升序写入下一 tick 的 lateSteps，再处理本帧主体；消费时从上次真正应用的 held 逐步校验，无法执行的步骤只保留最终电平，边沿计入 droppedInputs，不阻断客户端后续提交。方向不变且无边沿的步骤省略，不 OR 或修补边沿。迟到 ≥12 帧只保留最新 direction/held、丢弃边沿。InputSystem 的补发步骤只生成方向与按放边沿，按住重复和普攻连发相位每世界帧仅在主体推进一次。`releaseSlot` 清除待处理输入并把提交帧基线重置到当前已推进帧，下一帧注入 Neutral、held=0、released=上次 held。
 - `RollbackSession` 在远端缺失确认、或本地未提交的帧，从当前 World 的 `PlayerInputStateComponent` 预测 unchanged direction/held、无边沿/步骤；不能复制旧边沿，也不能把缺失当成松开。`samePlayerInput` 包括有序 lateSteps，确认不同时回滚重推。`NetBattleSync` 的输入门控/延迟调度使用可选 PlayerInput，未采样时保留采样器边沿；`canAdvance` 应在 `InputSampler::sample` 前检查。
-- `NetBattleSync::resync(frame, snapshot, sampler)` 丢弃全部待发本地输入，将排程进度重置到快照帧，并以快照中本地槽位的 direction/held 重置调度状态与 `InputSampler::resetBaseline`；不改变物理键状态。断线后服务端 `releaseSlot` 已全松开时，物理仍按住的键会在重连后补发按下边沿。服务端保留席位默认 60 秒；rejoin 后等待 Ready，补发 `BattleStartPush{resume=true}` 和当前快照，客户端据此复位及对齐时钟。
+- `NetBattleSync::resync(frame, snapshot, sampler)` 丢弃全部待发本地输入，将排程进度重置到快照帧，并以快照中本地槽位的 direction/held 重置调度状态与 `InputSampler::resetBaseline`；不改变物理键状态。服务端每次发送快照前调用 `rebaseSlot`，以当前世界 held/帧重建该槽位提交基线并清除未来输入与补发队列；对账重同步与重连使用相同契约。断线后服务端 `releaseSlot` 已全松开时，物理仍按住的键会在重连后补发按下边沿。服务端保留席位默认 60 秒；rejoin 后等待 Ready，补发 `BattleStartPush{resume=true}` 和当前快照，客户端据此复位及对齐时钟。
 - 联机必须两端同一套 sim：客户端联网模式与战斗服在切片 7 同时切换；此前 `MG_NEW_SIM` 默认 `OFF`，联网对局两端都用旧实现。
 - 战斗服切换 = CMake 改链接 `mugen_sim`，并把 include/命名空间从 `mugen::sim_legacy` 改回 `mugen::sim`；`BattleRoom` 逻辑不变。
 - 回归：`net_duel_sync_test`、`NetBattleSyncTest`、`RollbackTest`、`LockstepLoopbackTest` 改为驱动新 sim 后全部通过；客户端/服务器哈希对账一致。

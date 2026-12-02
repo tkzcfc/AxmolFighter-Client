@@ -14,6 +14,7 @@
 #include "resource/builtin/MapResource.h"
 #include "resource/builtin/SpineResource.h"
 #include "ui/battle/LocalRoleUtils.h"
+#include "ui/input/InputFocus.h"
 #include "ui/core/FeatureEntry.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "fairygui/GLoader3D.h"
@@ -128,7 +129,7 @@ void TownScreen::onExit()
     }
     m_mainMenuAnimating = false;
     m_joystick.release();
-    m_keyboardHeld.fill(false);
+    InputFocus::setSampler(nullptr);
 
     if (m_keyboardListener)
     {
@@ -616,6 +617,7 @@ bool TownScreen::initInput()
     m_keyboardListener->onKeyReleased = AX_CALLBACK_2(TownScreen::onKeyReleased, this);
     ax::Director::getInstance()->getEventDispatcher()->addEventListenerWithSceneGraphPriority(m_keyboardListener,
                                                                                               scene);
+    InputFocus::setSampler(&m_sampler);
     return true;
 }
 
@@ -635,14 +637,16 @@ void TownScreen::setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed)
     const auto bound = m_keyBindings.find(code);
     if (!bound || !bound->isDirection)
         return;
-    m_keyboardHeld[static_cast<size_t>(bound->direction)] = pressed;
-    refreshDirectionKey(bound->direction);
+    m_sampler.setDirectionKey(bound->direction, pressed, mugen::sim::InputSource::Keyboard,
+                              static_cast<uint32_t>(code));
 }
 
 void TownScreen::bindJoystick()
 {
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
-    if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool /*pressed*/) { refreshDirectionKey(key); }))
+    if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool pressed) {
+            m_sampler.setDirectionKey(key, pressed, mugen::sim::InputSource::Touch);
+        }))
     {
         static bool s_warnedMissingJoystick = false;
         if (!s_warnedMissingJoystick)
@@ -651,12 +655,6 @@ void TownScreen::bindJoystick()
             AXLOGW("TownScreen: joystick is missing in published Screen_Town.fui; skipping virtual joystick");
         }
     }
-}
-
-void TownScreen::refreshDirectionKey(mugen::sim::DirectionKey key)
-{
-    const bool keyboardHeld = m_keyboardHeld[static_cast<size_t>(key)];
-    m_sampler.setDirectionKey(key, keyboardHeld || m_joystick.isDirectionPressed(key));
 }
 
 bool TownScreen::portalContains(const TownPortal& portal) const

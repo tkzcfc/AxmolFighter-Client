@@ -26,6 +26,7 @@
 #include "AppDelegate.h"
 #include "MainScene.h"
 #include "io/VfsFileUtils.h"
+#include "ui/input/InputFocus.h"
 
 #define USE_AUDIO_ENGINE 1
 
@@ -103,12 +104,19 @@ bool AppDelegate::applicationDidFinishLaunching()
     director->runWithScene(scene);
 #endif
 
+#if (AX_TARGET_PLATFORM == AX_PLATFORM_WIN32) || (AX_TARGET_PLATFORM == AX_PLATFORM_MAC) || \
+    (AX_TARGET_PLATFORM == AX_PLATFORM_LINUX)
+    director->getEventDispatcher()->addCustomEventListener(
+        RenderViewImpl::EVENT_WINDOW_UNFOCUSED, [](EventCustom*) { gameui::InputFocus::releaseHeld(); });
+#endif
+
     return true;
 }
 
 // This function will be called when the app is inactive. Note, when receiving a phone call it is invoked.
 void AppDelegate::applicationDidEnterBackground()
 {
+    gameui::InputFocus::releaseHeld();
     Director::getInstance()->stopAnimation();
 
 #if USE_AUDIO_ENGINE

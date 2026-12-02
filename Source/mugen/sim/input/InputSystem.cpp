@@ -85,9 +85,10 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
 
 // 按当前按住状态与本帧边沿生成按键请求：普攻按住每 attackRepeatFrames 帧一次（按下当帧第一次），
 // 其他键按住每帧一次；同帧点按（按下且已松开）请求一次；Skill 只在按下边沿请求（单独按住无动作）。
-// 本帧松开的键另发一条 Released 请求。
+// 迟到步骤只发边沿；连发相位每个世界帧只在主体推进一次。本帧松开的键另发 Released 请求。
 void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& control, InputKeyMask pressed,
-                     InputKeyMask released, uint32_t attackRepeatFrames)
+                     InputKeyMask released, uint32_t attackRepeatFrames, bool frameBody,
+                     InputKeyMask earlierPressed = InputKey::None)
 {
     for (const InputKey key : kRequestKeyOrder)
     {
@@ -112,16 +113,19 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
         {
             if (down)
                 state.attackHeldFrames = 0;
-            if ((down || held) && state.attackHeldFrames == 0)
+            if (down || (frameBody && held && !hasAny(earlierPressed, key) && state.attackHeldFrames == 0))
                 control.pending.push_back({InputDirection::Neutral, key, edge, serial});
-            state.attackHeldFrames = held ? (state.attackHeldFrames + 1) % attackRepeatFrames : 0;
+            if (!held)
+                state.attackHeldFrames = 0;
+            else if (frameBody)
+                state.attackHeldFrames = (state.attackHeldFrames + 1) % attackRepeatFrames;
         }
         else if (key == InputKey::Skill)
         {
             if (down)
                 control.pending.push_back({InputDirection::Neutral, key, edge, serial});
         }
-        else if (down || held)
+        else if (down || (frameBody && held))
             control.pending.push_back({InputDirection::Neutral, key, edge, serial});
         if (hasAny(released, key) && !held)
             control.pending.push_back({InputDirection::Neutral, key, KeyEdge::Released});
@@ -141,6 +145,8 @@ void runInput(World& world)
     // 本帧各实体的按下边沿；缺输入的槽位没有边沿，状态保持。
     std::map<uint32_t, InputKeyMask> pressedBySlot;
     std::map<uint32_t, InputKeyMask> releasedBySlot;
+    // 迟到按下已经生成请求；主体只推进一次连发相位，不在同帧再补一次普攻。
+    std::map<uint32_t, InputKeyMask> latePressedBySlot;
     for (const auto& player : input.players)
     {
         MG_ASSERT(isValidPlayerInput(player) && "PlayerInput must be validated at the boundary");
@@ -162,7 +168,8 @@ void runInput(World& world)
             late.pressed = step.pressed;
             late.released = step.released;
             applyPlayerInput(world, entity, late, *state, *control);
-            emitKeyRequests(*state, *control, late.pressed, late.released, attackRepeatFrames);
+            emitKeyRequests(*state, *control, late.pressed, late.released, attackRepeatFrames, false);
+            latePressedBySlot[player.slot] |= late.pressed;
         }
         applyPlayerInput(world, entity, player, *state, *control);
         pressedBySlot[player.slot] |= player.pressed;
@@ -172,8 +179,10 @@ void runInput(World& world)
         [&](Entity, PlayerControlComponent& control, PlayerInputStateComponent& state) {
             const auto pressed  = pressedBySlot.find(control.slot);
             const auto released = releasedBySlot.find(control.slot);
+            const auto latePressed = latePressedBySlot.find(control.slot);
             emitKeyRequests(state, control, pressed == pressedBySlot.end() ? InputKey::None : pressed->second,
-                            released == releasedBySlot.end() ? InputKey::None : released->second, attackRepeatFrames);
+                            released == releasedBySlot.end() ? InputKey::None : released->second, attackRepeatFrames, true,
+                            latePressed == latePressedBySlot.end() ? InputKey::None : latePressed->second);
         });
     // 房间级系统命令转成 RoomRequest，由 RoomDirectorSystem 统一消费（移植旧实现 World::tick 的分发）。
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>();

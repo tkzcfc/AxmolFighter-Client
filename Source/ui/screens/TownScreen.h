@@ -9,7 +9,6 @@
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/core/math/FixedVec3.h"
 
-#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -105,7 +104,6 @@ private:
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed);
     void bindJoystick();
-    void refreshDirectionKey(mugen::sim::DirectionKey key);
 
     void sendDuelInvite(int64_t targetPlayerId);
     void respondDuelInvite(int32_t accept);
@@ -135,8 +133,6 @@ private:
     std::unique_ptr<TownSync> m_townSync;
     // 物理键 → 逻辑输入。
     KeyBindings m_keyBindings;
-    // 键盘方向键是否按住（与摇杆合并）。
-    std::array<bool, mugen::sim::kDirectionKeyCount> m_keyboardHeld{};
     VirtualJoystick m_joystick;
     ax::EventListenerKeyboard* m_keyboardListener = nullptr;
     float m_accumulator                           = 0.0f;

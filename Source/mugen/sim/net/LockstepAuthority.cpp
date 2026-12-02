@@ -33,9 +33,6 @@ bool LockstepAuthority::needsInput(uint32_t slot, uint64_t frame) const
         return false;
     if (frame > m_lastTickedFrame + kMaxInputLead)
         return false;
-    // 过旧来源帧不再参与电平更新或输入质量统计。
-    if (frame + kReceivedWindowFrames <= m_lastTickedFrame)
-        return false;
     return frame > m_lastSubmittedFrame[slot];
 }
 
@@ -62,18 +59,15 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
         MG_LOG_D("submitInput rejected frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
         return false;
     }
-    // 过期状态可能尚未在世界中落地；补发边沿仍必须能从当前已应用状态向前执行。
-    if (frame <= m_lastTickedFrame && m_lastTickedFrame - frame < kMaxLateCarryFrames)
+    // 提交链独立于世界消费进度；同批次的过期按下和后续松开都必须推进客户端基线。
+    m_lastSubmittedFrame[slot] = frame;
+    m_lastSubmittedHeld[slot] = input.held;
+    input.slot = slot;
+    if (frame <= m_lastTickedFrame && m_lastTickedFrame - frame >= kReceivedWindowFrames)
     {
-        InputKeyMask held = m_lastState[slot].held;
-        for (const auto& [lateFrame, late] : m_carry[slot])
-            if (m_lastTickedFrame - lateFrame < kMaxLateCarryFrames)
-                held = inputHeldAfter(held, late.pressed, late.released);
-        if (!isValidInputStep({input.direction, input.pressed, input.released}, held))
-        {
-            MG_LOG_E("submitInput rejected inconsistent carry step frame {} for slot {}", frame, slot);
-            return false;
-        }
+        // 窗口外不计输入质量，但仍接续提交链并保留最新电平。
+        m_carry[slot].emplace(frame, unchangedInput(input));
+        return true;
     }
 
     // 富余帧数：输入还能领先被消费帧多少帧，0 刚好赶上，负数迟到。
@@ -85,10 +79,6 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
         stats.windowMinFrame = frame;
     }
     ++stats.windowSamples;
-    m_lastSubmittedFrame[slot] = frame;
-    m_lastSubmittedHeld[slot] = input.held;
-
-    input.slot = slot;
     if (frame > m_lastTickedFrame)
     {
         m_submitted[slot].emplace(frame, std::move(input));
@@ -106,7 +96,7 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
             return true;
         ++stats.droppedInputs;
         MG_LOG_D("submitInput dropped stale edges frame {} for slot {} (ticked {})", frame, slot, m_lastTickedFrame);
-        return false;
+        return true;
     }
     if (hasEdges)
         ++stats.carriedInputs;
@@ -148,11 +138,32 @@ void LockstepAuthority::releaseSlot(uint32_t slot)
     }
     m_submitted[slot].clear();
     m_carry[slot].clear();
+    m_lastSubmittedFrame[slot] = m_lastTickedFrame;
     m_lastSubmittedHeld[slot] = InputKey::None;
     PlayerInput idle;
     idle.slot     = slot;
     idle.released = m_lastState[slot].held;
     m_submitted[slot].emplace(m_lastTickedFrame + 1, std::move(idle));
+}
+
+void LockstepAuthority::rebaseSlot(uint32_t slot)
+{
+    if (slot >= m_slotCount)
+    {
+        MG_LOG_E("rebaseSlot slot out of range: {}", slot);
+        return;
+    }
+    const auto entity = m_world.ecs().singleton<PlayerSlots>().entities.at(slot);
+    const auto& state = m_world.ecs().get<PlayerInputStateComponent>(entity);
+    m_submitted[slot].clear();
+    m_carry[slot].clear();
+    m_lastSubmittedFrame[slot] = m_lastTickedFrame;
+    m_lastSubmittedHeld[slot] = state.held;
+    m_lastState[slot] = {};
+    m_lastState[slot].slot = slot;
+    m_lastState[slot].direction = state.direction;
+    m_lastState[slot].held = state.held;
+    m_lastStateFrame[slot] = m_lastTickedFrame;
 }
 
 const FrameInput& LockstepAuthority::step()
@@ -169,9 +180,10 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
     input.frame = frame;
     for (uint32_t slot = 0; slot < m_slotCount; ++slot)
     {
-        // 边界保证每槽位来源帧严格递增：补发从客户端上次提交的电平开始，缺帧保持该电平，
-        // 不可能在已接受的新输入之后插入更早的按放；步骤只能按此前态向前回放，绝不修补边沿。
+        // 客户端提交链可包含已丢边沿的状态；步骤只能从真正进入世界的前态回放。
         PlayerInput used  = unchangedInput(m_lastState[slot]);
+        InputKeyMask replayHeld = used.held;
+        InputDirection replayDirection = used.direction;
         uint64_t usedFrom = m_lastStateFrame[slot];
         auto updateState = [&](uint64_t sourceFrame, const PlayerInput& part) {
             if (sourceFrame >= usedFrom)
@@ -187,10 +199,22 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
             if (m_lastTickedFrame - lateFrame >= kMaxLateCarryFrames)
                 continue;
             const InputStep step{late.direction, late.pressed, late.released};
+            if (!isValidPlayerInput(late, replayHeld))
+            {
+                // 先前过期边沿未执行：此步降为电平更新，不能阻断后续客户端提交。
+                if (step.pressed != InputKey::None || step.released != InputKey::None)
+                {
+                    --m_stats[slot].carriedInputs;
+                    ++m_stats[slot].droppedInputs;
+                }
+                continue;
+            }
             if (step.pressed == InputKey::None && step.released == InputKey::None &&
-                !used.lateSteps.empty() && used.lateSteps.back() == step)
+                step.direction == replayDirection)
                 continue;
             used.lateSteps.push_back(step);
+            replayHeld = inputHeldAfter(replayHeld, step.pressed, step.released);
+            replayDirection = step.direction;
         }
         m_carry[slot].clear();
         auto& submitted = m_submitted[slot];
@@ -198,8 +222,13 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
         if (it != submitted.end())
         {
             updateState(frame, it->second);
-            used.pressed = it->second.pressed;
-            used.released = it->second.released;
+            if (isValidPlayerInput(it->second, replayHeld))
+            {
+                used.pressed = it->second.pressed;
+                used.released = it->second.released;
+            }
+            else if (it->second.pressed != InputKey::None || it->second.released != InputKey::None)
+                ++m_stats[slot].droppedInputs;
         }
         submitted.erase(submitted.begin(), submitted.upper_bound(frame));
         used.slot              = slot;

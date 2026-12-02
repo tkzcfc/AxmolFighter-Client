@@ -10,6 +10,7 @@
 #include "ui/battle/NetBattleMode.h"
 #include "ui/battle/LocalRoleUtils.h"
 #include "ui/core/ScreenManager.h"
+#include "ui/input/InputFocus.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <net/client_game.pb.h>
@@ -82,6 +83,7 @@ void GameScreen::onEnter()
     // 联网战斗由 game 服在创建时已让双方离开城镇，这里不要再发 LeaveSceneReq。
     if (!m_net)
         leaveTownScene();
+    InputFocus::setSampler(&m_battleMode->sampler());
     if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
         getScreenManager()->getUIManager()->open<BattleHudPanel>(*local);
     m_keyBindings.load();
@@ -91,6 +93,7 @@ void GameScreen::onEnter()
 
 void GameScreen::onExit()
 {
+    InputFocus::setSampler(nullptr);
     if (m_keyboardListener)
     {
         ax::Director::getInstance()->getEventDispatcher()->removeEventListener(m_keyboardListener);
@@ -154,10 +157,11 @@ void GameScreen::setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed)
     const auto bound = m_keyBindings.find(code);
     if (!bound)
         return;
+    const auto physicalId = static_cast<uint32_t>(code);
     if (bound->isDirection)
-        m_battleMode->setDirectionKey(bound->direction, pressed);
+        m_battleMode->setDirectionKey(bound->direction, pressed, mugen::sim::InputSource::Keyboard, physicalId);
     else
-        m_battleMode->setKey(bound->key, pressed);
+        m_battleMode->setKey(bound->key, pressed, mugen::sim::InputSource::Keyboard, physicalId);
 }
 
 bool GameScreen::initInput()

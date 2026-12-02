@@ -304,14 +304,16 @@ void LocalBattleMode::toggleCollisionDebug()
     debugDraw.setEnabled(!debugDraw.enabled());
 }
 
-void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down)
+void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
+                             uint32_t physicalId)
 {
-    m_sampler.setKey(key, down);
+    m_sampler.setKey(key, down, source, physicalId);
 }
 
-void LocalBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down)
+void LocalBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
+                                      uint32_t physicalId)
 {
-    m_sampler.setDirectionKey(key, down);
+    m_sampler.setDirectionKey(key, down, source, physicalId);
 }
 
 }  // namespace gameui

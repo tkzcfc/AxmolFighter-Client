@@ -28,8 +28,11 @@ public:
 
     bool init() override;
     void onUpdate(float delta) override;
-    void setKey(mugen::sim::InputKey key, bool down) override;
-    void setDirectionKey(mugen::sim::DirectionKey key, bool down) override;
+    void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
+                uint32_t physicalId) override;
+    void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
+                         uint32_t physicalId) override;
+    mugen::sim::InputSampler& sampler() override { return m_sampler; }
     void onExit() override;
     void renderDebugPanel();
     // 切换碰撞框调试绘制，只影响表现层。
