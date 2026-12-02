@@ -38,3 +38,4 @@ buff_marker ../scenarios/buff_marker.script 2071501 1 1 31 86
 # S4 room flow: full level (victory + portal open) and defense wave spawn.
 copy101_complete ../scenarios/copy101_complete.script 2010101 1 1 31 300
 defense_wave ../scenarios/defense_wave.script 2071601 1 1 31 120
+command_class1 ../scenarios/command_class1.script 2071501 1 1 31 240 0 11

@@ -42,6 +42,8 @@ struct ManifestEntry
     uint64_t seed = 31;
     uint64_t frames = 700;
     int32_t copy = 0;
+    // 可选职业装配；省略时使用创角职业默认值。
+    conf::ProfessionId professionId = conf::ProfessionId::None;
 };
 
 // 打印用法。
@@ -56,7 +58,8 @@ void usage()
                  "  mugen_sim_cli compare-scenario --all [--manifest path]\n"
                  "  mugen_sim_cli run-ai-room <roomId> --frames N [--class 1-7] [--seed N] [--level N] [--stall N]\n"
                  "  mugen_sim_cli compare-summary <golden> <actual> [--deviations file]\n"
-                 "script rows: frame slot controlEvent quadrant angleX1000 pressType\n"
+                  "script rows: frame slot dir <Neutral|Up|UpRight|Right|DownRight|Down|DownLeft|Left|UpLeft>\n"
+                  "script rows: frame slot <press|release|tap> <Key>\n"
                  "script rows: frame cmd <revive|return|warndone>\n"
                  "export-summary also accepts: frame buff <hero|dummy1|dummy2|all-dummies> <buffId>\n");
 }
@@ -94,7 +97,8 @@ WorldSetup roomSetup(int32_t roomId, uint64_t seed)
 }
 
 // 按职业装配离线技能并进入房间的战斗世界，供脚本驱动。
-World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t level = 1, int32_t copyId = 0)
+World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t level = 1, int32_t copyId = 0,
+                  conf::ProfessionId professionId = conf::ProfessionId::None)
 {
     loadAssets();
     World world;
@@ -103,6 +107,8 @@ World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t lev
     if (!characterClass)
         throw std::invalid_argument("Unknown character class: " + std::to_string(occupation));
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(*characterClass));
+    if (professionId != conf::ProfessionId::None)
+        player.professionId = professionId;
     player.level  = level;
     player.camp   = 2;
     player.slot   = 0;
@@ -424,7 +430,7 @@ LoadedScript loadScript(const std::string& path, uint64_t frames, int32_t roomId
     return script;
 }
 
-// 读取场景清单：name script room class level seed frames。
+// 读取场景清单：name script room class level seed frames [copy [professionId]]。
 std::vector<ManifestEntry> loadManifest(const std::string& path)
 {
     std::ifstream file(path);
@@ -447,7 +453,12 @@ std::vector<ManifestEntry> loadManifest(const std::string& path)
             continue;
         if (!(row >> script >> entry.room >> entry.occupation >> entry.level >> entry.seed >> entry.frames))
             throw std::runtime_error("Invalid manifest line " + std::to_string(lineNo));
-        row >> entry.copy;
+        if (row >> entry.copy)
+        {
+            int32_t profession = 0;
+            if (row >> profession)
+                entry.professionId = static_cast<conf::ProfessionId>(profession);
+        }
         entry.script = (!script.empty() && script[0] == '/') ? script : dir + script;
         entries.push_back(std::move(entry));
     }
@@ -484,7 +495,7 @@ int runEmpty(int argc, char** argv)
 void runOne(const ManifestEntry& entry, const std::string& crit, const std::string& outputPath)
 {
     const auto script = loadScript(entry.script, entry.frames, entry.room);
-    World world       = combatWorld(entry.room, entry.seed, entry.occupation, entry.level, entry.copy);
+    World world       = combatWorld(entry.room, entry.seed, entry.occupation, entry.level, entry.copy, entry.professionId);
     sim_cli::ExportParams params;
     params.scenario = entry.name;
     params.room     = entry.room;
@@ -558,7 +569,7 @@ int compareOne(const ManifestEntry& entry, const std::string& crit, const std::s
         throw std::runtime_error("Cannot parse golden: " + parseError);
 
     const auto script = loadScript(entry.script, entry.frames, entry.room);
-    World world       = combatWorld(entry.room, entry.seed, entry.occupation, entry.level, entry.copy);
+    World world       = combatWorld(entry.room, entry.seed, entry.occupation, entry.level, entry.copy, entry.professionId);
     sim_cli::ExportParams params;
     params.scenario = entry.name;
     params.room     = entry.room;

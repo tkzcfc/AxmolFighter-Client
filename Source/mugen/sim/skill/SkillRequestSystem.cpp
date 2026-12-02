@@ -27,12 +27,12 @@ void runSkillRequest(World& world)
                 if (health.dead || health.hp <= Fixed{})
                     return;
             }
-            if (!flags.canControl())
-                return;
-            if (intent.presetSkillIndex >= 0)
+            if (flags.canControl() && intent.presetSkillIndex >= 0)
                 skill::rules::commitPreparedCast(world, entity, intent.presetSkillIndex);
             for (const auto& button : intent.buttons)
-                skill::rules::resolveKeyPress(world, entity, button.key, intent.autoCast);
+                if (flags.canControl() || button.edge == KeyEdge::Released)
+                    skill::rules::resolveKeyPress(world, entity, button.key, button.edge, intent.autoCast,
+                                                 button.historySerial);
         });
 }
 }  // namespace mugen::sim

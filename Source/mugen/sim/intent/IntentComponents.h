@@ -8,6 +8,13 @@
 
 namespace mugen::sim
 {
+// 按键请求的来源边沿。
+enum class KeyEdge : uint8_t
+{
+    Pressed  = 0,  // 本帧按下（含同帧点按）；只有按下边沿能触发指令识别。
+    Held     = 1,  // 按住期间的重复请求（普攻连发、其他键每帧）。
+    Released = 2,  // 本帧松开；只用于 HoldRelease 技能切到松开段。
+};
 // 由按键状态生成、等待 PlayerIntentSystem 消费的一条请求：key 为 None 时是方向变化，否则是一次按键请求。
 struct InputRequest
 {
@@ -15,7 +22,11 @@ struct InputRequest
     InputDirection direction = InputDirection::Neutral;
     // 请求的键；None 表示这是方向请求。
     InputKey key = InputKey::None;
-    MG_REFLECT(InputRequest, direction, key)
+    // 按键请求的边沿（key 为 None 时无意义）。
+    KeyEdge edge = KeyEdge::Pressed;
+    // 按下条目在历史中的单调序号；冻结后仍定位原按下边沿，0 表示没有历史。
+    uint64_t historySerial = 0;
+    MG_REFLECT(InputRequest, direction, key, edge, historySerial)
 };
 // 玩家控制组件：未消费请求按产生顺序保存，暂停期间保留、解冻首帧按原顺序消费（R9）。
 struct PlayerControlComponent
@@ -56,7 +67,10 @@ struct PlayerInputStateComponent
     uint32_t historyHead = 0;
     // 已写入条目数（不超过容量）。
     uint32_t historyCount = 0;
-    MG_REFLECT(PlayerInputStateComponent, direction, held, attackHeldFrames, history, historyHead, historyCount)
+    // 下一条历史序号；不随环形缓冲覆盖归零，同帧不同按键也能分别消费。
+    uint64_t nextHistorySerial = 1;
+    MG_REFLECT(PlayerInputStateComponent, direction, held, attackHeldFrames, history, historyHead, historyCount,
+               nextHistorySerial)
 };
 // 移动意图模式。
 enum class MoveMode : uint8_t
@@ -90,7 +104,11 @@ struct ButtonIntent
 {
     // 请求的键。
     InputKey key = InputKey::None;
-    MG_REFLECT(ButtonIntent, key)
+    // 请求的边沿；AI 生成的请求一律为 Pressed。
+    KeyEdge edge = KeyEdge::Pressed;
+    // 原始按下边沿的历史序号。
+    uint64_t historySerial = 0;
+    MG_REFLECT(ButtonIntent, key, edge, historySerial)
 };
 // 意图组件：PlayerIntent/Ai 每帧重写，供 SkillRequest / RoleFsm / Locomotion 读取。
 struct IntentComponent

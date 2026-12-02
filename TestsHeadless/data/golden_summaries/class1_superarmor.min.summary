@@ -7,54 +7,54 @@
 4 roomstate 4
 4 warning 1
 5 cast role:101#1 920120 C
-5 disp+ role:101#1 922610
 5 buff+ role:101#1 101
+5 disp+ role:101#1 922610
 5 roomstate 5
 5 state role:101#1 Idle Attack,Idle
 5 actionend role:101#1 stand
 5 action role:101#1 10600
 6 roomstate 6
 12 disp- role:101#1 922610 2039.342 0.000 254.000
-13 disp+ role:101#1 922620
+13 buff- role:101#1 101
 13 buff+ role:101#1 102
+13 disp+ role:101#1 922620
 13 actionend role:101#1 10600
 13 action role:101#1 10602
-14 buff- role:101#1 101
 14 spawn role:101#1 fx:920300#1
 14 spawn role:101#1 fx:920310#1
+15 buff- role:101#1 102
+15 buff+ role:101#1 102
 15 disp- role:101#1 922620 1949.342 0.000 254.000
 15 disp+ role:101#1 922630
-15 buff+ role:101#1 102
 15 actionend role:101#1 10602
 15 action role:101#1 10604
-16 buff- role:101#1 102
+17 buff- role:101#1 102
+17 buff+ role:101#1 102
 17 disp- role:101#1 922630 1852.676 0.000 254.000
 17 disp+ role:101#1 922640
-17 buff+ role:101#1 102
 17 actionend role:101#1 10604
 17 action role:101#1 10606
-18 buff- role:101#1 102
 18 spawn role:101#1 fx:920330#1
 20 spawn role:101#1 fx:920320#1
 27 disp- role:101#1 922640 1788.505 0.000 254.000
-28 disp+ role:101#1 922650
+28 buff- role:101#1 102
 28 buff+ role:101#1 102
+28 disp+ role:101#1 922650
 28 actionend role:101#1 10606
 28 action role:101#1 10608
-29 buff- role:101#1 102
+30 buff- role:101#1 102
+30 buff+ role:101#1 102
 30 disp- role:101#1 922650 1774.782 0.000 254.000
 30 disp+ role:101#1 922660
-30 buff+ role:101#1 102
 30 actionend role:101#1 10608
 30 action role:101#1 10610
-31 buff- role:101#1 102
 31 spawn role:101#1 fx:920340#1
 40 disp- role:101#1 922660 1736.582 0.000 254.000
+42 buff- role:101#1 102
 42 disp+ role:101#1 922670
+42 disp- role:101#1 922670 1736.582 0.000 254.000
 42 actionend role:101#1 10610
 42 action role:101#1 10612
-42 disp- role:101#1 922670 1736.582 0.000 254.000
-43 buff- role:101#1 102
 47 castend role:101#1 920120 done
 47 state role:101#1 Attack,Idle Idle
 47 actionend role:101#1 10612

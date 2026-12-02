@@ -17,34 +17,34 @@
 46 action role:101#1 stand
 50 cast role:101#1 920000 A
 50 disp+ role:101#1 922000
+50 disp- role:101#1 922000 53.500 0.000 254.000
 50 state role:101#1 Idle Attack,Idle
 50 actionend role:101#1 stand
 50 action role:101#1 10118
-50 disp- role:101#1 922000 53.500 0.000 254.000
 55 disp+ role:101#1 922010
 55 actionend role:101#1 10118
 55 action role:101#1 10120
 57 spawn role:101#1 fx:920000#1
 58 disp- role:101#1 922010 53.500 0.000 254.000
 58 disp+ role:101#1 922020
+58 disp- role:101#1 922020 53.500 0.000 254.000
 58 actionend role:101#1 10120
 58 action role:101#1 10122
-58 disp- role:101#1 922020 53.500 0.000 254.000
 59 castend role:101#1 920000 done
 59 cast role:101#1 920010 A
 59 disp+ role:101#1 922030
+59 disp- role:101#1 922030 53.500 0.000 254.000
 59 actionend role:101#1 10122
 59 action role:101#1 10124
-59 disp- role:101#1 922030 53.500 0.000 254.000
 65 disp+ role:101#1 922040
 65 actionend role:101#1 10124
 65 action role:101#1 10126
 66 spawn role:101#1 fx:920010#1
 67 disp- role:101#1 922040 53.500 0.000 254.000
 67 disp+ role:101#1 922050
+67 disp- role:101#1 922050 53.500 0.000 254.000
 67 actionend role:101#1 10126
 67 action role:101#1 10128
-67 disp- role:101#1 922050 53.500 0.000 254.000
 80 castend role:101#1 920010 done
 80 state role:101#1 Attack,Idle Idle
 80 actionend role:101#1 10128

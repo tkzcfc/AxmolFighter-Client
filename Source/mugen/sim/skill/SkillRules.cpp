@@ -12,6 +12,8 @@
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/battle/AiDef.h"
 #include "mugen/conf/battle/RoleDef.h"
+#include "mugen/conf/battle/CommandDef.h"
+#include "mugen/conf/tables/InputTables.h"
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -57,21 +59,155 @@ std::string_view basicActionSlotName(conf::EnumBasicAction action)
 constexpr std::array<std::string_view, 12> kHotbarSlotNames = {"B", "C", "D", "G", "H", "I",
                                                                "J", "K", "L", "M", "N", "O"};
 
-// 搓招条目（按学习顺序）→ 技能池槽位名。
-constexpr std::array<std::string_view, 3> kRockSlotNames = {"1+", "2+", "3+"};
 // ---- 过渡映射结束 ----
 
-// 技能 id 是否有搓招配置。
-bool hasRock(int32_t skillId)
+// 条目是否可经指令释放（写了指令）。
+bool hasCommand(int32_t leafId)
 {
-    for (const auto& rock : conf::Config::instance().table<conf::SkillRockConfig>())
-        if (rock.skillId == skillId)
-            return true;
+    return conf::Config::instance().find<conf::battle::CommandDef>(leafId) != nullptr;
+}
+
+// 指令按键 → 逻辑键。
+InputKey commandKey(conf::battle::CommandKey key)
+{
+    switch (key)
+    {
+    case conf::battle::CommandKey::Attack:
+        return InputKey::Attack;
+    case conf::battle::CommandKey::Jump:
+        return InputKey::Jump;
+    case conf::battle::CommandKey::Skill:
+        return InputKey::Skill;
+    }
+    return InputKey::None;
+}
+
+// 指令方向 → 屏幕绝对方向；facing 为首步那一帧的朝向（-1 或 1），横向分量随朝向翻转。
+InputDirection absoluteDirection(conf::battle::CommandDirection direction, int32_t facing)
+{
+    const bool right = facing >= 0;
+    switch (direction)
+    {
+    case conf::battle::CommandDirection::Up:
+        return InputDirection::Up;
+    case conf::battle::CommandDirection::Down:
+        return InputDirection::Down;
+    case conf::battle::CommandDirection::Back:
+        return right ? InputDirection::Left : InputDirection::Right;
+    case conf::battle::CommandDirection::Forward:
+        return right ? InputDirection::Right : InputDirection::Left;
+    case conf::battle::CommandDirection::UpBack:
+        return right ? InputDirection::UpLeft : InputDirection::UpRight;
+    case conf::battle::CommandDirection::UpForward:
+        return right ? InputDirection::UpRight : InputDirection::UpLeft;
+    case conf::battle::CommandDirection::DownBack:
+        return right ? InputDirection::DownLeft : InputDirection::DownRight;
+    case conf::battle::CommandDirection::DownForward:
+        return right ? InputDirection::DownRight : InputDirection::DownLeft;
+    }
+    return InputDirection::Neutral;
+}
+
+// 是否斜向。
+bool isDiagonal(InputDirection direction)
+{
+    switch (direction)
+    {
+    case InputDirection::UpRight:
+    case InputDirection::DownRight:
+    case InputDirection::DownLeft:
+    case InputDirection::UpLeft:
+        return true;
+    case InputDirection::Neutral:
+    case InputDirection::Up:
+    case InputDirection::Right:
+    case InputDirection::Down:
+    case InputDirection::Left:
+        return false;
+    }
     return false;
 }
 
+// 历史第 age 新的条目（0 为最新）。
+const InputHistoryEntry& historyAt(const PlayerInputStateComponent& input, uint32_t age)
+{
+    const uint32_t index = (input.historyHead + kInputHistoryCapacity - 1 - age) % kInputHistoryCapacity;
+    return input.history[index];
+}
+
+// 按假定首步朝向从指定按下边沿向前匹配；历史序号同时隔离冻结期间的后续输入。
+std::optional<uint64_t> matchCommandFacing(const PlayerInputStateComponent& input, const conf::battle::CommandDef& def,
+                                          InputKey endKey, uint64_t serial, uint64_t floor, uint64_t stepFrames, int32_t facing)
+{
+    if (serial == 0 || serial < floor || serial >= input.nextHistorySerial ||
+        input.nextHistorySerial - 1 - serial >= input.historyCount)
+        return std::nullopt;
+    uint32_t age = static_cast<uint32_t>(input.nextHistorySerial - 1 - serial);
+    if (historyAt(input, age).key != endKey)
+        return std::nullopt;
+    const uint64_t endFrame = historyAt(input, age).frame;
+    uint64_t laterFrame     = endFrame;
+    int32_t firstFacing     = historyAt(input, age).facing;
+    ++age;
+    for (size_t step = def.steps.size() - 1; step-- > 0;)
+    {
+        const auto& want = def.steps[step];
+        bool found       = false;
+        for (; age < input.historyCount; ++age)
+        {
+            const auto& entry = historyAt(input, age);
+            if (input.nextHistorySerial - 1 - age < floor || laterFrame - entry.frame > stepFrames)
+                return std::nullopt;
+            if (want.kind == conf::battle::CommandStepKind::Key)
+            {
+                if (entry.key == commandKey(want.key))
+                {
+                    found = true;
+                    break;
+                }
+                continue;  // 方向变化与其他按键都不打断按键步骤。
+            }
+            if (entry.key != InputKey::None)
+                continue;  // 按键条目不打断方向步骤。
+            const InputDirection target = absoluteDirection(want.direction, facing);
+            if (entry.direction == target)
+            {
+                found = true;
+                break;
+            }
+            // Neutral 与未被要求的斜向是方向之间的过渡，跳过；其他方向打断指令。
+            const bool requiredDiagonal = std::any_of(def.steps.begin(), def.steps.end(), [&](const auto& step) {
+                return step.kind == conf::battle::CommandStepKind::Direction &&
+                       absoluteDirection(step.direction, facing) == entry.direction;
+            });
+            if (entry.direction == InputDirection::Neutral || (isDiagonal(entry.direction) && !requiredDiagonal))
+                continue;
+            return std::nullopt;
+        }
+        if (!found)
+            return std::nullopt;
+        laterFrame  = historyAt(input, age).frame;
+        firstFacing = historyAt(input, age).facing;
+        ++age;
+    }
+    // 朝向在首步那一帧锁定。
+    if (firstFacing != facing)
+        return std::nullopt;
+    return serial;
+}
+
+// 首步的朝向只有左右两种，匹配完成后用首步记录验证假定值。
+std::optional<uint64_t> matchCommand(const PlayerInputStateComponent& input, const conf::battle::CommandDef& def,
+                                     InputKey endKey, uint64_t serial, uint64_t floor, uint64_t stepFrames)
+{
+    if (const auto frame = matchCommandFacing(input, def, endKey, serial, floor, stepFrames, 1))
+        return frame;
+    return matchCommandFacing(input, def, endKey, serial, floor, stepFrames, -1);
+}
+
 // 把一条以 firstId 开头的 next 链加入技能簿槽位 slot；同名槽位已存在时作为新的 link 追加。返回槽位下标。
-int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, std::string_view slot, int32_t firstId)
+int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, std::string_view slot, int32_t firstId,
+                     int32_t leafId)
 {
     int32_t slotIndex = kNoSkill;
     int32_t link      = 1;
@@ -101,6 +237,7 @@ int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, std:
         SkillRuntime rt;
         rt.slot         = slotIndex;
         rt.configId     = id;
+        rt.leafId       = leafId;
         rt.step         = step;
         rt.link         = link;
         rt.mode         = 1;
@@ -491,7 +628,7 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.basicAction == conf::EnumBasicAction::None || leaf.skillId <= 0)
             continue;
-        entries.push_back({basicActionSlotName(leaf.basicAction), leafId, leaf.skillId, leaf.basicAction, -1});
+        entries.push_back({std::string(basicActionSlotName(leaf.basicAction)), leafId, leaf.skillId, leaf.basicAction, -1});
     }
 
     const size_t hotbarCount = config.table<conf::HotbarSlotConfig>().size();
@@ -505,17 +642,18 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
         const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
         if (leaf.skillId <= 0)
             continue;
-        entries.push_back({kHotbarSlotNames[i], leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
+        entries.push_back({std::string(kHotbarSlotNames[i]), leafId, leaf.skillId, conf::EnumBasicAction::None, static_cast<int32_t>(i)});
     }
 
-    size_t rockCount = 0;
+    size_t commandCount = 0;
     for (const int32_t leafId : learned)
     {
-        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
-        if (leaf.skillId <= 0 || !hasRock(leaf.skillId))
+        if (!hasCommand(leafId))
             continue;
-        MG_ASSERT(rockCount < kRockSlotNames.size() && "Learned rock leaves exceed the transitional slot names");
-        entries.push_back({kRockSlotNames[rockCount++], leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
+        if (std::find(setup.hotbarLeafIds.begin(), setup.hotbarLeafIds.end(), leafId) != setup.hotbarLeafIds.end())
+            continue;
+        const auto& leaf = config.getById<conf::SkillLeafConfig>(leafId);
+        entries.push_back({std::to_string(++commandCount) + '+', leafId, leaf.skillId, conf::EnumBasicAction::None, -1});
     }
     return entries;
 }
@@ -526,10 +664,23 @@ void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
     book.hotbar.assign(conf::Config::instance().table<conf::HotbarSlotConfig>().size(), kNoSkill);
     for (const auto& entry : loadoutEntries(setup))
     {
-        const int32_t slotIndex = addSlotChain(world, entity, book, entry.slot, entry.skillId);
+        const int32_t slotIndex = addSlotChain(world, entity, book, entry.slot, entry.skillId, entry.leafId);
         if (entry.hotbarIndex >= 0)
             book.hotbar[static_cast<size_t>(entry.hotbarIndex)] = slotIndex;
+        if (hasCommand(entry.leafId))
+            book.commands.push_back({entry.leafId, slotIndex});
     }
+    // 同序候选保留学习顺序，使所有平台上的等价项裁决也确定。
+    const auto& config = conf::Config::instance();
+    std::stable_sort(book.commands.begin(), book.commands.end(), [&](const CommandCandidate& a, const CommandCandidate& b) {
+        const auto& da = config.getById<conf::battle::CommandDef>(a.leafId);
+        const auto& db = config.getById<conf::battle::CommandDef>(b.leafId);
+        if (da.priority != db.priority)
+            return da.priority > db.priority;
+        if (da.steps.size() != db.steps.size())
+            return da.steps.size() > db.steps.size();
+        return da.skillId < db.skillId;
+    });
     world.ecs().add(entity, std::move(book));
     world.ecs().add(entity, SkillCastComponent{});
     world.ecs().add(entity, ActionTimelineComponent{});
@@ -667,14 +818,100 @@ bool canCancel(World& world, Entity entity, int32_t next, int32_t current, bool 
     return isSuperPriority(world, entity, next, current);
 }
 
-// 按键请求 → 槽位处理；普攻在跑动或冲刺未结束时改走冲刺槽。
-bool resolveKeyPress(World& world, Entity entity, InputKey key, bool autoCast)
+// 槽位来源条目在当前对局是否禁止施放（PVP 禁用条目）。
+bool leafForbidden(World& world, int32_t leafId)
 {
+    return world.setup().pvp && leafId != 0 &&
+           conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).pvpForbidden;
+}
+
+// 松开发起施法的键：HoldRelease 条目切到松开动作序列（方向列与按下段同规则选取）。
+void releaseHeldCast(World& world, Entity entity, InputKey key)
+{
+    auto& cast = world.ecs().get<SkillCastComponent>(entity);
+    if (cast.nextCastKey == key && key != InputKey::None)
+        cast.nextKeyReleased = true;
+    if (cast.skill == kNoSkill || cast.castKey != key)
+        return;
+    cast.castKey     = InputKey::None;
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
+    const auto& skill = book.skills[static_cast<size_t>(cast.skill)];
+    const int32_t leafId = skill.leafId;
+    if (leafId == 0 ||
+        conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).castMode != conf::EnumSkillCastMode::HoldRelease)
+        return;
+    const auto& def = conf::Config::instance().getById<conf::battle::SkillDef>(skill.configId);
+    timeline::rules::exitClip(world, entity);
+    ActionTimelineComponent timeline;
+    const auto& intent    = world.ecs().get<IntentComponent>(entity);
+    const auto& transform = world.ecs().get<TransformComponent>(entity);
+    const RelativeDirection direction = relativeDirection(intent.move, transform.towardX);
+    if (const auto column = pickSequenceColumn(def, direction); column && *column < def.releaseSequences.size())
+        timeline.clips = def.releaseSequences[*column];
+    world.ecs().get<ActionTimelineComponent>(entity) = std::move(timeline);
+    auto& clips = world.ecs().get<ActionTimelineComponent>(entity).clips;
+    if (clips.empty() || !timeline::rules::enterClip(world, entity, clips.front(), false, true))
+        endCast(world, entity);
+}
+
+// 指令识别：key 的按下边沿上，按已排好的候选顺序取第一个匹配且可施放的指令；命中后消耗参与匹配的历史。
+bool tryCommand(World& world, Entity entity, InputKey key, uint64_t serial)
+{
+    auto* input = world.ecs().tryGet<PlayerInputStateComponent>(entity);
+    if (!input)
+        return false;
+    const auto& config      = conf::Config::instance();
+    const uint64_t stepFrames = static_cast<uint64_t>(config.getById<conf::InputRuleConfig>(conf::kInputRuleId).commandStepFrames);
+    auto& book = world.ecs().get<SkillBookComponent>(entity);
+    for (size_t i = 0; i < book.commands.size(); ++i)
+    {
+        const CommandCandidate candidate = book.commands[i];
+        const auto& def = config.getById<conf::battle::CommandDef>(candidate.leafId);
+        if (commandKey(def.steps.back().key) != key)
+            continue;
+        const auto endSerial = matchCommand(*input, def, key, serial, book.commandHistoryFloor, stepFrames);
+        if (!endSerial)
+            continue;
+        const int32_t next = prepareSlotCast(world, entity, book.slots[static_cast<size_t>(candidate.slot)], false);
+        if (next == kNoSkill)
+            continue;
+        if (commitPreparedCast(world, entity, next, key))
+        {
+            book.commandHistoryFloor = *endSerial + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+// 按键请求 → 槽位处理（唯一入口）：松开边沿只处理 HoldRelease；按下边沿先查指令，再查键的本义；
+// 普攻在跑动或冲刺未结束时改走冲刺槽。
+bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, bool autoCast, uint64_t historySerial)
+{
+    switch (edge)
+    {
+    case KeyEdge::Released:
+        releaseHeldCast(world, entity, key);
+        return false;
+    case KeyEdge::Pressed:
+        if (!autoCast && tryCommand(world, entity, key, historySerial))
+            return true;
+        break;
+    case KeyEdge::Held:
+        break;
+    }
     auto slot = keySlot(key);
     if (slot.empty())
         return false;
     auto& cast = world.ecs().get<SkillCastComponent>(entity);
     auto& book = world.ecs().get<SkillBookComponent>(entity);
+    if (edge == KeyEdge::Held && cast.skill != kNoSkill && cast.castKey == key)
+    {
+        const int32_t leafId = book.skills[static_cast<size_t>(cast.skill)].leafId;
+        if (leafId != 0 && conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).castMode ==
+                               conf::EnumSkillCastMode::HoldRelease)
+            return false;
+    }
     const auto& state = world.ecs().get<RoleStateComponent>(entity);
     if (key == InputKey::Attack)
     {
@@ -685,21 +922,10 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, bool autoCast)
         if (sprint || state.state == RoleStateId::Run)
             slot = "Y";
     }
-    if (slot == "E" &&
-        (cast.crazy || (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == "E")))
-        return false;
-    if (cast.crazy && hasNamedSlot(book, slot + '+'))
-        slot += '+';
-    const int32_t next = getFightSkill(world, entity, slot);
+    const int32_t next = prepareSlotCast(world, entity, slot, autoCast);
     if (next == kNoSkill)
         return false;
-    BuffContext prepare;
-    prepare.target  = entity;
-    prepare.skillId = book.skills[static_cast<size_t>(next)].configId;
-    buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforePrepareSkill, prepare);
-    if (!isAllowCast(world, entity, next, autoCast))
-        return false;
-    return commitPreparedCast(world, entity, next);
+    return commitPreparedCast(world, entity, next, key);
 }
 
 // 解析槽位并预检下一招。
@@ -716,6 +942,8 @@ int32_t prepareSlotCast(World& world, Entity entity, std::string_view baseSlot, 
     const int32_t next = getFightSkill(world, entity, slot);
     if (next == kNoSkill)
         return kNoSkill;
+    if (leafForbidden(world, book.skills[static_cast<size_t>(next)].leafId))
+        return kNoSkill;
     BuffContext prepare;
     prepare.target  = entity;
     prepare.skillId = book.skills[static_cast<size_t>(next)].configId;
@@ -726,7 +954,7 @@ int32_t prepareSlotCast(World& world, Entity entity, std::string_view baseSlot, 
 }
 
 // 提交已预检的技能下标。
-bool commitPreparedCast(World& world, Entity entity, int32_t next)
+bool commitPreparedCast(World& world, Entity entity, int32_t next, InputKey key)
 {
     if (next == kNoSkill)
         return false;
@@ -734,6 +962,8 @@ bool commitPreparedCast(World& world, Entity entity, int32_t next)
     auto& book = world.ecs().get<SkillBookComponent>(entity);
     if (cast.skill == kNoSkill)
     {
+        cast.nextCastKey = key;
+        cast.nextKeyReleased = false;
         beginCast(world, entity, next);
         return true;
     }
@@ -742,15 +972,18 @@ bool commitPreparedCast(World& world, Entity entity, int32_t next)
     const bool same       = book.skills[static_cast<size_t>(next)].slot == curSkill.slot;
     if (cast.allowInterrupt && isPriority(world, entity, next, current))
     {
-        cast.nextSkill = next;
-        cast.switched  = true;
+        cast.nextSkill   = next;
+        cast.nextCastKey = key;
+        cast.switched    = true;
     }
     else
     {
         if (same && slotOf(book, curSkill) == "F")
             return false;
-        cast.nextSkill = next;
+        cast.nextSkill   = next;
+        cast.nextCastKey = key;
     }
+    cast.nextKeyReleased = false;
     return true;
 }
 
@@ -786,6 +1019,10 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
                 addColdTime(other, skill.cd);
         }
     cast.skill            = index;
+    const bool keyReleased = cast.nextKeyReleased;
+    cast.nextKeyReleased = false;
+    cast.castKey          = cast.nextCastKey;
+    cast.nextCastKey      = InputKey::None;
     cast.nextSkill        = kNoSkill;
     cast.nextRun          = false;
     cast.allowInterrupt   = false;
@@ -836,6 +1073,8 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     auto& clips = world.ecs().get<ActionTimelineComponent>(entity).clips;
     if (clips.empty() || !timeline::rules::enterClip(world, entity, clips.front(), false, deferFirstClip))
         endCast(world, entity);
+    else if (keyReleased)
+        releaseHeldCast(world, entity, cast.castKey);
 }
 
 // 结束当前施法：同步退出当前片段；有缓存下一招则同帧接续。
@@ -869,6 +1108,9 @@ void endCast(World& world, Entity entity, bool deferNext)
     else
     {
         cast.skill  = kNoSkill;
+        cast.castKey = InputKey::None;
+        cast.nextCastKey = InputKey::None;
+        cast.nextKeyReleased = false;
         cast.switched = false;
         auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);
         timeline.finished     = true;
@@ -897,6 +1139,9 @@ void forceInterrupt(World& world, Entity entity)
     world.ecs().singleton<EventQueue<CastEvent>>().push(event);
     cast.skill       = kNoSkill;
     cast.nextSkill   = kNoSkill;
+    cast.castKey     = InputKey::None;
+    cast.nextCastKey = InputKey::None;
+    cast.nextKeyReleased = false;
     cast.switched      = false;
     cast.interrupted = true;
     auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);

@@ -171,8 +171,8 @@ TEST_CASE("skill crazy rejects E and remaps to slot+")
     const int32_t plus = ensureSlot(book, "A+", book.skills[static_cast<size_t>(a)].configId);
 
     cast.crazy = true;
-    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Crazy));
-    CHECK(skill::rules::resolveKeyPress(world, hero, InputKey::Attack));
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Crazy, KeyEdge::Pressed));
+    CHECK(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
     CHECK(world.ecs().get<SkillCastComponent>(hero).skill == plus);
 }
 

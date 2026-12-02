@@ -12,6 +12,7 @@
 #include "battle/BuffDef.h"
 #include "battle/RoleDef.h"
 #include "battle/SkillDef.h"
+#include "battle/CommandDef.h"
 
 #include <cstdint>
 #include <utility>
@@ -106,6 +107,7 @@ struct RoleDef;
 struct BuffDef;
 struct AbilityDef;
 struct AiDef;
+struct CommandDef;
 }  // namespace battle
 
 // 按单一 id 建立索引的表键策略。id 可以是 int32_t 或以 int32_t 为底层类型的强类型 id。
@@ -189,7 +191,8 @@ struct KeyByOrdinal
     X(battle_buff, battle::BuffDef, KeyById)                 \
     X(battle_ability, battle::AbilityDef, KeyById)           \
     X(battle_ai, battle::AiDef, KeyById)                     \
-    X(battle_skill_ai, battle::SkillAiDef, KeyById)
+    X(battle_skill_ai, battle::SkillAiDef, KeyById)          \
+    X(battle_command, battle::CommandDef, KeyById)
 // clang-format on
 
 // 派生表：不读取 Lua，而是由转换器在读取全部源表后降级计算得出。
@@ -205,5 +208,6 @@ struct KeyByOrdinal
     X(battle_buff, battle::BuffDef, KeyById)              \
     X(battle_ability, battle::AbilityDef, KeyById)        \
     X(battle_ai, battle::AiDef, KeyById)                  \
-    X(battle_skill_ai, battle::SkillAiDef, KeyById)
+    X(battle_skill_ai, battle::SkillAiDef, KeyById)          \
+    X(battle_command, battle::CommandDef, KeyById)
 // clang-format on

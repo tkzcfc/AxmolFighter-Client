@@ -297,6 +297,14 @@ function Test-ForbiddenTokens {
         if ($line -match 'MG_LOG_[DIWE]\(' -and $line -match '[\u4e00-\u9fff]') {
             Add-Violation $File.FullName $lineNo 'log macro argument contains Chinese'
         }
+        # 指令字符串只由转换器解析；模拟层只能查询编译步骤，旧搓招表不再参与规则。
+        if ($full -match '/mugen/sim/' -and
+            $line -match 'CommandRules\.h|\bcommand::(compile|build)\b|\bSkillRockConfig\b|\bcommandPriority\b|\bleaf\.command\b') {
+            Add-Violation $File.FullName $lineNo 'sim reads source command strings or legacy command table'
+        }
+        if ($full -match '/mugen/sim/' -and $line -match '\bkPvpForbiddenKeys\b') {
+            Add-Violation $File.FullName $lineNo 'PVP restriction must use leaf configuration'
+        }
     }
 }
 

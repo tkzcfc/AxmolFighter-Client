@@ -528,6 +528,9 @@ void revivePlayers(World& world)
         {
             cast->skill     = kNoSkill;
             cast->nextSkill = kNoSkill;
+            cast->castKey = InputKey::None;
+            cast->nextCastKey = InputKey::None;
+            cast->nextKeyReleased = false;
             cast->switched  = false;
         }
         buff::rules::grantHitProtect(world, entity, conf::battle::HitProtectRole::Revive);

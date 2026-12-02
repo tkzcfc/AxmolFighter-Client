@@ -41,11 +41,11 @@ void applyPuppet(World& world, const PuppetUpdate& update)
     state.puppetRequested = true;
 }
 
-// 生成请求的键顺序，与旧事件码顺序一致（A、B、C、D、E、F、G..O），Jump 排最后；Skill/Awaken 本身不生成请求。
-constexpr std::array<InputKey, 16> kRequestKeyOrder = {
+// 生成请求的键顺序（A、B、C、D、E、F、G..O、Jump、Skill）；Awaken 不生成请求。
+constexpr std::array<InputKey, 17> kRequestKeyOrder = {
     InputKey::Attack,  InputKey::Hotbar1, InputKey::Hotbar2,  InputKey::Hotbar3,  InputKey::Crazy,    InputKey::Dodge,
     InputKey::Hotbar4, InputKey::Hotbar5, InputKey::Hotbar6,  InputKey::Hotbar7,  InputKey::Hotbar8,  InputKey::Hotbar9,
-    InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12, InputKey::Jump,
+    InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12, InputKey::Jump, InputKey::Skill,
 };
 // 历史记录的键顺序：全部合法单键。
 constexpr std::array<InputKey, 18> kHistoryKeyOrder = {
@@ -57,13 +57,15 @@ constexpr std::array<InputKey, 18> kHistoryKeyOrder = {
 // 追加一条历史；满了覆盖最旧的。
 void pushHistory(PlayerInputStateComponent& state, const InputHistoryEntry& entry)
 {
+    ++state.nextHistorySerial;
     state.history[state.historyHead] = entry;
     state.historyHead                = (state.historyHead + 1) % kInputHistoryCapacity;
     if (state.historyCount < kInputHistoryCapacity)
         ++state.historyCount;
 }
 
-// 把一帧输入写入按键状态：方向变化生成方向请求，按下边沿记入历史。
+// 把一帧输入写入按键状态：方向变化生成方向请求（施法中改向的依据；移动本身由 PlayerIntentSystem 按当前方向电平决定），
+// 方向变化与按下边沿记入历史。
 void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, PlayerInputStateComponent& state,
                       PlayerControlComponent& control)
 {
@@ -72,7 +74,7 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
     if (input.direction != state.direction)
     {
         state.direction = input.direction;
-        control.pending.push_back({input.direction, InputKey::None});
+        control.pending.push_back({input.direction, InputKey::None, KeyEdge::Pressed});
         pushHistory(state, {world.frame(), input.direction, InputKey::None, facing});
     }
     for (const InputKey key : kHistoryKeyOrder)
@@ -81,26 +83,48 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
     state.held = input.held;
 }
 
-// 按当前按住状态与本帧按下边沿生成按键请求：普攻按住每 attackRepeatFrames 帧一次（按下当帧第一次），
-// 其他键按住每帧一次；同帧点按（按下且已松开）请求一次。
+// 按当前按住状态与本帧边沿生成按键请求：普攻按住每 attackRepeatFrames 帧一次（按下当帧第一次），
+// 其他键按住每帧一次；同帧点按（按下且已松开）请求一次；Skill 只在按下边沿请求（单独按住无动作）。
+// 本帧松开的键另发一条 Released 请求。
 void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& control, InputKeyMask pressed,
-                     uint32_t attackRepeatFrames)
+                     InputKeyMask released, uint32_t attackRepeatFrames)
 {
     for (const InputKey key : kRequestKeyOrder)
     {
         const bool down = hasAny(pressed, key);
         const bool held = hasAny(state.held, key);
+        const KeyEdge edge = down ? KeyEdge::Pressed : KeyEdge::Held;
+        // 松开后又按下且帧末仍按住：松开必须先结束上一轮蓄力，再解释新的按下。
+        if (hasAny(released, key) && held)
+            control.pending.push_back({InputDirection::Neutral, key, KeyEdge::Released});
+        uint64_t serial = 0;
+        if (down)
+            for (uint32_t age = 0; age < state.historyCount; ++age)
+            {
+                const auto index = (state.historyHead + kInputHistoryCapacity - 1 - age) % kInputHistoryCapacity;
+                if (state.history[index].key == key)
+                {
+                    serial = state.nextHistorySerial - 1 - age;
+                    break;
+                }
+            }
         if (key == InputKey::Attack)
         {
             if (down)
                 state.attackHeldFrames = 0;
             if ((down || held) && state.attackHeldFrames == 0)
-                control.pending.push_back({InputDirection::Neutral, key});
+                control.pending.push_back({InputDirection::Neutral, key, edge, serial});
             state.attackHeldFrames = held ? (state.attackHeldFrames + 1) % attackRepeatFrames : 0;
-            continue;
         }
-        if (down || held)
-            control.pending.push_back({InputDirection::Neutral, key});
+        else if (key == InputKey::Skill)
+        {
+            if (down)
+                control.pending.push_back({InputDirection::Neutral, key, edge, serial});
+        }
+        else if (down || held)
+            control.pending.push_back({InputDirection::Neutral, key, edge, serial});
+        if (hasAny(released, key) && !held)
+            control.pending.push_back({InputDirection::Neutral, key, KeyEdge::Released});
     }
 }
 }  // namespace
@@ -116,6 +140,7 @@ void runInput(World& world)
         conf::Config::instance().getById<conf::InputRuleConfig>(conf::kInputRuleId).attackRepeatFrames);
     // 本帧各实体的按下边沿；缺输入的槽位没有边沿，状态保持。
     std::map<uint32_t, InputKeyMask> pressedBySlot;
+    std::map<uint32_t, InputKeyMask> releasedBySlot;
     for (const auto& player : input.players)
     {
         MG_ASSERT(isValidPlayerInput(player) && "PlayerInput must be validated at the boundary");
@@ -129,12 +154,14 @@ void runInput(World& world)
             continue;
         applyPlayerInput(world, entity, player, *state, *control);
         pressedBySlot[player.slot] |= player.pressed;
+        releasedBySlot[player.slot] |= player.released;
     }
     world.ecs().each<PlayerControlComponent, PlayerInputStateComponent>(
         [&](Entity, PlayerControlComponent& control, PlayerInputStateComponent& state) {
-            const auto found = pressedBySlot.find(control.slot);
-            emitKeyRequests(state, control, found == pressedBySlot.end() ? InputKey::None : found->second,
-                            attackRepeatFrames);
+            const auto pressed  = pressedBySlot.find(control.slot);
+            const auto released = releasedBySlot.find(control.slot);
+            emitKeyRequests(state, control, pressed == pressedBySlot.end() ? InputKey::None : pressed->second,
+                            released == releasedBySlot.end() ? InputKey::None : released->second, attackRepeatFrames);
         });
     // 房间级系统命令转成 RoomRequest，由 RoomDirectorSystem 统一消费（移植旧实现 World::tick 的分发）。
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>();

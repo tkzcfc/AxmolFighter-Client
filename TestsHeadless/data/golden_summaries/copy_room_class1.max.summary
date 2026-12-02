@@ -22,47 +22,50 @@
 50 spawn role:101#1 fx:920210#1
 57 disp- role:101#1 922410 68.000 0.000 130.000
 57 disp+ role:101#1 922420
+57 disp- role:101#1 922420 68.000 0.000 130.000
 57 actionend role:101#1 10302
 57 action role:101#1 10304
-57 disp- role:101#1 922420 68.000 0.000 130.000
 58 castend role:101#1 920090 done
 58 cast role:101#1 920000 A
 58 disp+ role:101#1 922000
+58 disp- role:101#1 922000 68.000 0.000 130.000
 58 actionend role:101#1 10304
 58 action role:101#1 10118
-58 disp- role:101#1 922000 68.000 0.000 130.000
 63 disp+ role:101#1 922010
 63 actionend role:101#1 10118
 63 action role:101#1 10120
 65 spawn role:101#1 fx:920000#1
 66 disp- role:101#1 922010 68.000 0.000 130.000
 66 disp+ role:101#1 922020
+66 disp- role:101#1 922020 68.000 0.000 130.000
 66 actionend role:101#1 10120
 66 action role:101#1 10122
-66 disp- role:101#1 922020 68.000 0.000 130.000
 67 castend role:101#1 920000 done
 67 cast role:101#1 920010 A
 67 disp+ role:101#1 922030
+67 disp- role:101#1 922030 68.000 0.000 130.000
 67 actionend role:101#1 10122
 67 action role:101#1 10124
-67 disp- role:101#1 922030 68.000 0.000 130.000
 73 disp+ role:101#1 922040
 73 actionend role:101#1 10124
 73 action role:101#1 10126
 74 spawn role:101#1 fx:920010#1
 75 disp- role:101#1 922040 68.000 0.000 130.000
 75 disp+ role:101#1 922050
+75 disp- role:101#1 922050 68.000 0.000 130.000
 75 actionend role:101#1 10126
 75 action role:101#1 10128
-75 disp- role:101#1 922050 68.000 0.000 130.000
 88 castend role:101#1 920010 done
 88 state role:101#1 Attack,Idle Idle
 88 actionend role:101#1 10128
 88 action role:101#1 stand
+89 state role:101#1 Idle Run,Idle
+89 actionend role:101#1 stand
+89 action role:101#1 walk
 90 cast role:101#1 920100 B
 90 disp+ role:101#1 922430
-90 state role:101#1 Idle Attack,Idle
-90 actionend role:101#1 stand
+90 state role:101#1 Run,Idle Attack,Idle
+90 actionend role:101#1 walk
 90 action role:101#1 10500
 97 disp- role:101#1 922430 80.832 0.000 130.000
 98 disp+ role:101#1 922440
@@ -89,111 +92,114 @@
 116 spawn role:101#1 fx:920240#1
 125 disp- role:101#1 922480 68.000 0.000 130.000
 126 disp+ role:101#1 922490
+126 disp- role:101#1 922490 68.000 0.000 130.000
 126 actionend role:101#1 10510
 126 action role:101#1 10512
-126 disp- role:101#1 922490 68.000 0.000 130.000
 127 castend role:101#1 920100 done
 127 cast role:101#1 920120 C
-127 disp+ role:101#1 922610
 127 buff+ role:101#1 101
+127 disp+ role:101#1 922610
 127 actionend role:101#1 10512
 127 action role:101#1 10600
 134 disp- role:101#1 922610 70.342 0.000 130.000
-135 disp+ role:101#1 922620
+135 buff- role:101#1 101
 135 buff+ role:101#1 102
+135 disp+ role:101#1 922620
 135 actionend role:101#1 10600
 135 action role:101#1 10602
-136 buff- role:101#1 101
 136 spawn role:101#1 fx:920300#1
 136 spawn role:101#1 fx:920310#1
+137 buff- role:101#1 102
+137 buff+ role:101#1 102
 137 disp- role:101#1 922620 68.000 0.000 130.000
 137 disp+ role:101#1 922630
-137 buff+ role:101#1 102
 137 actionend role:101#1 10602
 137 action role:101#1 10604
-138 buff- role:101#1 102
+139 buff- role:101#1 102
+139 buff+ role:101#1 102
 139 disp- role:101#1 922630 68.000 0.000 130.000
 139 disp+ role:101#1 922640
-139 buff+ role:101#1 102
 139 actionend role:101#1 10604
 139 action role:101#1 10606
-140 buff- role:101#1 102
 140 spawn role:101#1 fx:920330#1
 142 spawn role:101#1 fx:920320#1
 149 disp- role:101#1 922640 68.000 0.000 130.000
-150 disp+ role:101#1 922650
+150 buff- role:101#1 102
 150 buff+ role:101#1 102
+150 disp+ role:101#1 922650
 150 actionend role:101#1 10606
 150 action role:101#1 10608
-151 buff- role:101#1 102
+152 buff- role:101#1 102
+152 buff+ role:101#1 102
 152 disp- role:101#1 922650 68.000 0.000 130.000
 152 disp+ role:101#1 922660
-152 buff+ role:101#1 102
 152 actionend role:101#1 10608
 152 action role:101#1 10610
-153 buff- role:101#1 102
 153 spawn role:101#1 fx:920340#1
 162 disp- role:101#1 922660 68.000 0.000 130.000
+164 buff- role:101#1 102
 164 disp+ role:101#1 922670
+164 disp- role:101#1 922670 68.000 0.000 130.000
 164 actionend role:101#1 10610
 164 action role:101#1 10612
-164 disp- role:101#1 922670 68.000 0.000 130.000
-165 buff- role:101#1 102
 165 castend role:101#1 920120 done
 165 cast role:101#1 920150 D
 165 disp+ role:101#1 922790
+165 disp- role:101#1 922790 68.000 0.000 130.000
 165 actionend role:101#1 10612
 165 action role:101#1 10700
-165 disp- role:101#1 922790 68.000 0.000 130.000
-172 disp+ role:101#1 922800
 172 buff+ role:101#1 101
+172 disp+ role:101#1 922800
 172 actionend role:101#1 10700
 172 action role:101#1 10702
 173 spawn role:101#1 fx:920430#1
+187 buff- role:101#1 101
+187 buff+ role:101#1 102
 187 disp- role:101#1 922800 68.000 0.000 130.000
 187 disp+ role:101#1 922810
-187 buff+ role:101#1 102
+187 disp- role:101#1 922810 68.000 0.000 130.000
 187 actionend role:101#1 10702
 187 action role:101#1 10704
-187 disp- role:101#1 922810 68.000 0.000 130.000
-188 buff- role:101#1 101
 188 spawn role:101#1 fx:920440#1
 188 spawn role:101#1 fx:920450#1
+188 buff- role:101#1 102
 188 disp+ role:101#1 922820
+188 disp- role:101#1 922820 68.000 0.000 130.000
 188 actionend role:101#1 10704
 188 action role:101#1 10706
-188 disp- role:101#1 922820 68.000 0.000 130.000
-189 buff- role:101#1 102
 189 castend role:101#1 920150 done
 189 cast role:101#1 920080 F
-189 disp+ role:101#1 922250
 189 buff+ role:101#1 200
+189 disp+ role:101#1 922250
 189 actionend role:101#1 10706
 189 action role:101#1 10400
 190 spawn role:101#1 fx:920100#1
+194 buff- role:101#1 200
+194 buff+ role:101#1 200
 194 disp- role:101#1 922250 68.000 0.000 130.000
 194 disp+ role:101#1 922260
-194 buff+ role:101#1 200
 194 actionend role:101#1 10400
 194 action role:101#1 10402
-195 buff- role:101#1 200
+202 buff- role:101#1 200
+202 buff+ role:101#1 200
 202 disp- role:101#1 922260 68.000 0.000 130.000
 202 disp+ role:101#1 922270
-202 buff+ role:101#1 200
 202 actionend role:101#1 10402
 202 action role:101#1 10404
-203 buff- role:101#1 200
 203 spawn role:101#1 fx:920110#1
 207 castend role:101#1 920080 done
+207 buff- role:101#1 200
+207 disp- role:101#1 922270 68.002 0.000 130.000
 207 state role:101#1 Attack,Idle Idle
 207 actionend role:101#1 10404
 207 action role:101#1 stand
-207 disp- role:101#1 922270 68.002 0.000 130.000
-208 buff- role:101#1 200
+208 state role:101#1 Idle Run,Idle
+208 actionend role:101#1 stand
+208 action role:101#1 walk
 210 cast role:101#1 920180 G
 210 disp+ role:101#1 922980
-210 state role:101#1 Idle Attack,Idle
-210 actionend role:101#1 stand
+210 state role:101#1 Run,Idle Attack,Idle
+210 actionend role:101#1 walk
 210 action role:101#1 10806
 222 disp- role:101#1 922980 68.000 0.000 130.000
 222 disp+ role:101#1 922990
@@ -204,135 +210,145 @@
 225 spawn role:101#1 fx:920530#1
 232 disp- role:101#1 922990 68.000 0.000 130.000
 236 disp+ role:101#1 923000
+236 disp- role:101#1 923000 68.000 0.000 130.000
 236 actionend role:101#1 10808
 236 action role:101#1 10810
-236 disp- role:101#1 923000 68.000 0.000 130.000
 240 castend role:101#1 920180 done
 240 cast role:101#1 920210 H
 240 disp+ role:101#1 923070
+240 disp- role:101#1 923070 68.000 0.000 130.000
 240 actionend role:101#1 10810
 240 action role:101#1 11000
-240 disp- role:101#1 923070 68.000 0.000 130.000
 243 disp+ role:101#1 923080
 243 actionend role:101#1 11000
 243 action role:101#1 11002
 244 spawn role:101#1 fx:920610#1
 254 disp- role:101#1 923080 68.000 0.000 130.000
 254 disp+ role:101#1 923090
+254 disp- role:101#1 923090 68.000 0.000 130.000
 254 actionend role:101#1 11002
 254 action role:101#1 11004
-254 disp- role:101#1 923090 68.000 0.000 130.000
 260 castend role:101#1 920210 done
 260 state role:101#1 Attack,Idle Idle
 260 actionend role:101#1 11004
 260 action role:101#1 stand
+261 state role:101#1 Idle Run,Idle
+261 actionend role:101#1 stand
+261 action role:101#1 walk
 270 cast role:101#1 920490 I
 270 buff+ role:101#1 200
-270 state role:101#1 Idle Attack,Idle
-270 actionend role:101#1 stand
+270 state role:101#1 Run,Idle Attack,Idle
+270 actionend role:101#1 walk
 270 action role:101#1 20616
 271 spawn role:101#1 fx:921040#1
 271 spawn role:101#1 fx:921060#1
+280 buff- role:101#1 200
 280 buff+ role:101#1 200
 280 actionend role:101#1 20616
 280 action role:101#1 20618
-281 buff- role:101#1 200
 281 spawn role:101#1 fx:921061#1
+281 buff- role:101#1 200
 281 buff+ role:101#1 208
 281 buff+ role:101#1 154
 281 actionend role:101#1 20618
 281 action role:101#1 20620
-282 buff- role:101#1 200
 282 spawn role:101#1 fx:921050#1
 292 castend role:101#1 920490 done
+292 buff- role:101#1 154
 292 state role:101#1 Attack,Idle Idle
 292 actionend role:101#1 20620
 292 action role:101#1 stand
-293 buff- role:101#1 154
+293 state role:101#1 Idle Run,Idle
+293 actionend role:101#1 stand
+293 action role:101#1 walk
 300 cast role:101#1 920460 J
-300 state role:101#1 Idle Attack,Idle
-300 actionend role:101#1 stand
+300 state role:101#1 Run,Idle Attack,Idle
+300 actionend role:101#1 walk
 300 action role:101#1 10200
 313 actionend role:101#1 10200
 313 action role:101#1 10202
 314 spawn role:101#1 fx:920910#1
+314 buff+ role:101#1 11960
 315 actionend role:101#1 10202
 315 action role:101#1 10204
 321 castend role:101#1 920460 done
 321 state role:101#1 Attack,Idle Idle
 321 actionend role:101#1 10204
 321 action role:101#1 stand
+322 state role:101#1 Idle Run,Idle
+322 actionend role:101#1 stand
+322 action role:101#1 walk
 328 buff- role:101#1 208
 330 cast role:101#1 920260 M
-330 disp+ role:101#1 923220
 330 buff+ role:101#1 101
-330 state role:101#1 Idle Attack,Idle
-330 actionend role:101#1 stand
-330 action role:101#1 11100
+330 disp+ role:101#1 923220
 330 disp- role:101#1 923220 68.000 0.000 130.000
-340 disp+ role:101#1 923230
+330 state role:101#1 Run,Idle Attack,Idle
+330 actionend role:101#1 walk
+330 action role:101#1 11100
+340 buff- role:101#1 101
 340 buff+ role:101#1 102
+340 disp+ role:101#1 923230
+340 disp- role:101#1 923230 68.000 0.000 130.000
 340 actionend role:101#1 11100
 340 action role:101#1 11102
-340 disp- role:101#1 923230 68.000 0.000 130.000
-341 buff- role:101#1 101
 341 spawn role:101#1 fx:920670#1
 341 spawn role:101#1 fx:920680#1
-352 disp+ role:101#1 923230
+352 buff- role:101#1 102
 352 buff+ role:101#1 102
+352 disp+ role:101#1 923230
+352 disp- role:101#1 923230 68.000 0.000 130.000
 352 actionend role:101#1 11102
 352 action role:101#1 11104
-352 disp- role:101#1 923230 68.000 0.000 130.000
-353 buff- role:101#1 102
-362 disp+ role:101#1 923230
+362 buff- role:101#1 102
 362 buff+ role:101#1 102
+362 disp+ role:101#1 923230
+362 disp- role:101#1 923230 68.000 0.000 130.000
 362 actionend role:101#1 11104
 362 action role:101#1 11106
-362 disp- role:101#1 923230 68.000 0.000 130.000
-363 buff- role:101#1 102
 364 spawn role:101#1 fx:920690#1
 365 spawn role:101#1 fx:920700#1
+376 buff- role:101#1 102
 376 disp+ role:101#1 923240
+376 disp- role:101#1 923240 68.000 0.000 130.000
 376 actionend role:101#1 11106
 376 action role:101#1 11108
-376 disp- role:101#1 923240 68.000 0.000 130.000
-377 buff- role:101#1 102
 380 castend role:101#1 920260 done
 380 cast role:101#1 920000 A
 380 disp+ role:101#1 922000
+380 disp- role:101#1 922000 68.000 0.000 130.000
 380 actionend role:101#1 11108
 380 action role:101#1 10118
-380 disp- role:101#1 922000 68.000 0.000 130.000
 385 disp+ role:101#1 922010
 385 actionend role:101#1 10118
 385 action role:101#1 10120
 387 spawn role:101#1 fx:920000#2
 388 disp- role:101#1 922010 68.000 0.000 130.000
 388 disp+ role:101#1 922020
+388 disp- role:101#1 922020 68.000 0.000 130.000
 388 actionend role:101#1 10120
 388 action role:101#1 10122
-388 disp- role:101#1 922020 68.000 0.000 130.000
 389 castend role:101#1 920000 done
 389 cast role:101#1 920010 A
 389 disp+ role:101#1 922030
+389 disp- role:101#1 922030 68.000 0.000 130.000
 389 actionend role:101#1 10122
 389 action role:101#1 10124
-389 disp- role:101#1 922030 68.000 0.000 130.000
 395 disp+ role:101#1 922040
 395 actionend role:101#1 10124
 395 action role:101#1 10126
 396 spawn role:101#1 fx:920010#2
 397 disp- role:101#1 922040 68.000 0.000 130.000
 397 disp+ role:101#1 922050
+397 disp- role:101#1 922050 68.000 0.000 130.000
 397 actionend role:101#1 10126
 397 action role:101#1 10128
-397 disp- role:101#1 922050 68.000 0.000 130.000
 398 castend role:101#1 920010 done
 398 cast role:101#1 920020 A
 398 disp+ role:101#1 922060
+398 disp- role:101#1 922060 68.000 0.000 130.000
 398 actionend role:101#1 10128
 398 action role:101#1 10130
-398 disp- role:101#1 922060 68.000 0.000 130.000
 407 disp+ role:101#1 922070
 407 actionend role:101#1 10130
 407 action role:101#1 10132
@@ -342,52 +358,38 @@
 413 actionend role:101#1 10132
 413 action role:101#1 10134
 415 spawn role:101#1 fx:920030#1
-416 hit fx:920030#1 role:21881#1 920030 hit
-416 dmg role:101#1 role:21881#1 920030 17757 1
-416 stop fx:920030#1 1
-416 stop role:101#1 1
 416 spawn role:101#1 fx:882475#1
+416 spawn role:101#1 fx:882475#2
+416 hit fx:920030#1 role:21881#1 920030 hit
+416 dmg role:101#1 role:21881#1 920030 18644 1
 416 hit fx:920030#1 role:21881#3 920030 hit
-416 dmg role:101#1 role:21881#3 920030 17757 1
+416 dmg role:101#1 role:21881#3 920030 18644 1
 416 stop fx:920030#1 1
 416 stop role:101#1 1
-416 spawn role:101#1 fx:882475#2
-416 state role:21881#1 Idle Hit,Idle
-416 state role:21881#3 Idle Hit,Idle
+416 stop fx:920030#1 1
+416 stop role:101#1 1
+416 death role:21881#1
+416 death role:21881#3
 417 stop role:21881#1 1
 417 stop role:21881#3 1
-417 disp+ role:21881#1 920090
-417 disp+ role:21881#3 920090
+417 disp+ role:21881#1 133
+417 disp+ role:21881#3 133
+417 state role:21881#1 Idle Death
 417 actionend role:21881#1 stand
-417 action role:21881#1 hit
+417 action role:21881#1 death
+417 state role:21881#3 Idle Death
 417 actionend role:21881#3 stand
-417 action role:21881#3 hit
-420 state role:21881#1 Hit,Idle HitUp,Hit,Idle
-420 state role:21881#3 Hit,Idle HitUp,Hit,Idle
+417 action role:21881#3 death
 421 disp- role:101#1 922080 492.733 0.000 130.000
 421 disp+ role:101#1 922090
+421 disp- role:101#1 922090 492.733 0.000 130.000
 421 actionend role:101#1 10134
 421 action role:101#1 10136
-421 state role:21881#1 HitUp,Hit,Idle HitUp,Idle
-421 actionend role:21881#1 hit
-421 action role:21881#1 flyup
-421 state role:21881#3 HitUp,Hit,Idle HitUp,Idle
-421 actionend role:21881#3 hit
-421 action role:21881#3 flyup
-421 disp- role:101#1 922090 492.733 0.000 130.000
 422 castend role:101#1 920020 done
 422 cast role:101#1 920030 A
 422 disp+ role:101#1 922100
 422 actionend role:101#1 10136
 422 action role:101#1 10138
-425 state role:21881#1 HitUp,Idle HitDown,HitUp,Idle
-425 state role:21881#3 HitUp,Idle HitDown,HitUp,Idle
-426 state role:21881#1 HitDown,HitUp,Idle HitDown,Idle
-426 actionend role:21881#1 flyup
-426 action role:21881#1 flydown
-426 state role:21881#3 HitDown,HitUp,Idle HitDown,Idle
-426 actionend role:21881#3 flyup
-426 action role:21881#3 flydown
 430 disp- role:101#1 922100 394.545 0.000 130.000
 430 disp+ role:101#1 922110
 430 actionend role:101#1 10138
@@ -395,91 +397,69 @@
 431 spawn role:101#1 fx:920040#1
 439 disp- role:101#1 922110 330.178 0.000 130.000
 439 disp+ role:101#1 922120
+439 disp- role:101#1 922120 330.178 0.000 130.000
 439 actionend role:101#1 10140
 439 action role:101#1 10142
-439 disp- role:101#1 922120 330.178 0.000 130.000
 440 castend role:101#1 920030 done
 440 cast role:101#1 920040 A
 440 disp+ role:101#1 922130
+440 disp- role:101#1 922130 330.178 0.000 130.000
 440 actionend role:101#1 10142
 440 action role:101#1 10144
-440 disp- role:101#1 922130 330.178 0.000 130.000
 441 spawn role:101#1 fx:920050#1
-442 state role:21881#1 HitDown,Idle HitFloor,HitDown,Idle
-442 state role:21881#3 HitDown,Idle HitFloor,HitDown,Idle
-442 disp- role:21881#1 920090 753.333 0.000 107.000
-442 disp- role:21881#3 920090 753.333 0.000 83.000
-443 state role:21881#1 HitFloor,HitDown,Idle HitFloor,Idle
-443 actionend role:21881#1 flydown
-443 action role:21881#1 toground
-443 state role:21881#3 HitFloor,HitDown,Idle HitFloor,Idle
-443 actionend role:21881#3 flydown
-443 action role:21881#3 toground
+444 disp- role:21881#1 133 429.999 0.000 107.000
+444 disp- role:21881#3 133 429.999 0.000 83.000
+445 spawn role:21881#1 fx:8#1
+445 spawn role:21881#3 fx:8#2
 452 disp+ role:101#1 922140
 452 actionend role:101#1 10144
 452 action role:101#1 10146
 453 spawn role:101#1 fx:920060#1
 460 disp- role:101#1 922140 86.846 0.000 130.000
 460 disp+ role:101#1 922150
+460 disp- role:101#1 922150 86.846 0.000 130.000
 460 actionend role:101#1 10146
 460 action role:101#1 10148
-460 disp- role:101#1 922150 86.846 0.000 130.000
 475 castend role:101#1 920040 done
 475 state role:101#1 Attack,Idle Idle
 475 actionend role:101#1 10148
 475 action role:101#1 stand
-475 state role:21881#1 HitFloor,Idle GetUp,Idle
-475 actionend role:21881#1 toground
-475 action role:21881#1 getup
-475 state role:21881#3 HitFloor,Idle GetUp,Idle
-475 actionend role:21881#3 toground
-475 action role:21881#3 getup
 476 cast role:101#1 920000 A
 476 disp+ role:101#1 922000
+476 disp- role:101#1 922000 86.846 0.000 130.000
 476 state role:101#1 Idle Attack,Idle
 476 actionend role:101#1 stand
 476 action role:101#1 10118
-476 disp- role:101#1 922000 86.846 0.000 130.000
 481 disp+ role:101#1 922010
 481 actionend role:101#1 10118
 481 action role:101#1 10120
 483 spawn role:101#1 fx:920000#3
 484 disp- role:101#1 922010 68.000 0.000 130.000
 484 disp+ role:101#1 922020
+484 disp- role:101#1 922020 68.000 0.000 130.000
 484 actionend role:101#1 10120
 484 action role:101#1 10122
-484 disp- role:101#1 922020 68.000 0.000 130.000
 485 castend role:101#1 920000 done
 485 cast role:101#1 920010 A
 485 disp+ role:101#1 922030
+485 disp- role:101#1 922030 68.000 0.000 130.000
 485 actionend role:101#1 10122
 485 action role:101#1 10124
-485 state role:21881#1 GetUp,Idle Wake,GetUp,Idle
-485 state role:21881#3 GetUp,Idle Wake,GetUp,Idle
-485 disp- role:101#1 922030 68.000 0.000 130.000
-486 state role:21881#1 Wake,GetUp,Idle Wake,Idle
-486 actionend role:21881#1 getup
-486 action role:21881#1 stand
-486 state role:21881#3 Wake,GetUp,Idle Wake,Idle
-486 actionend role:21881#3 getup
-486 action role:21881#3 stand
-487 state role:21881#1 Wake,Idle Idle
-487 state role:21881#3 Wake,Idle Idle
 491 disp+ role:101#1 922040
 491 actionend role:101#1 10124
 491 action role:101#1 10126
 492 spawn role:101#1 fx:920010#3
 493 disp- role:101#1 922040 68.000 0.000 130.000
 493 disp+ role:101#1 922050
+493 disp- role:101#1 922050 68.000 0.000 130.000
 493 actionend role:101#1 10126
 493 action role:101#1 10128
-493 disp- role:101#1 922050 68.000 0.000 130.000
 494 castend role:101#1 920010 done
 494 cast role:101#1 920020 A
 494 disp+ role:101#1 922060
+494 disp- role:101#1 922060 68.000 0.000 130.000
 494 actionend role:101#1 10128
 494 action role:101#1 10130
-494 disp- role:101#1 922060 68.000 0.000 130.000
 503 disp+ role:101#1 922070
 503 actionend role:101#1 10130
 503 action role:101#1 10132
@@ -491,9 +471,9 @@
 511 spawn role:101#1 fx:920030#2
 517 disp- role:101#1 922080 492.733 0.000 130.000
 517 disp+ role:101#1 922090
+517 disp- role:101#1 922090 492.733 0.000 130.000
 517 actionend role:101#1 10134
 517 action role:101#1 10136
-517 disp- role:101#1 922090 492.733 0.000 130.000
 518 castend role:101#1 920020 done
 518 cast role:101#1 920030 A
 518 disp+ role:101#1 922100
@@ -506,15 +486,15 @@
 527 spawn role:101#1 fx:920040#2
 535 disp- role:101#1 922110 330.178 0.000 130.000
 535 disp+ role:101#1 922120
+535 disp- role:101#1 922120 330.178 0.000 130.000
 535 actionend role:101#1 10140
 535 action role:101#1 10142
-535 disp- role:101#1 922120 330.178 0.000 130.000
 536 castend role:101#1 920030 done
 536 cast role:101#1 920040 A
 536 disp+ role:101#1 922130
+536 disp- role:101#1 922130 330.178 0.000 130.000
 536 actionend role:101#1 10142
 536 action role:101#1 10144
-536 disp- role:101#1 922130 330.178 0.000 130.000
 537 spawn role:101#1 fx:920050#2
 548 disp+ role:101#1 922140
 548 actionend role:101#1 10144
@@ -522,49 +502,49 @@
 549 spawn role:101#1 fx:920060#2
 556 disp- role:101#1 922140 86.846 0.000 130.000
 556 disp+ role:101#1 922150
+556 disp- role:101#1 922150 86.846 0.000 130.000
 556 actionend role:101#1 10146
 556 action role:101#1 10148
-556 disp- role:101#1 922150 86.846 0.000 130.000
 571 castend role:101#1 920040 done
 571 state role:101#1 Attack,Idle Idle
 571 actionend role:101#1 10148
 571 action role:101#1 stand
 572 cast role:101#1 920000 A
 572 disp+ role:101#1 922000
+572 disp- role:101#1 922000 86.846 0.000 130.000
 572 state role:101#1 Idle Attack,Idle
 572 actionend role:101#1 stand
 572 action role:101#1 10118
-572 disp- role:101#1 922000 86.846 0.000 130.000
 577 disp+ role:101#1 922010
 577 actionend role:101#1 10118
 577 action role:101#1 10120
 579 spawn role:101#1 fx:920000#4
 580 disp- role:101#1 922010 68.000 0.000 130.000
 580 disp+ role:101#1 922020
+580 disp- role:101#1 922020 68.000 0.000 130.000
 580 actionend role:101#1 10120
 580 action role:101#1 10122
-580 disp- role:101#1 922020 68.000 0.000 130.000
 581 castend role:101#1 920000 done
 581 cast role:101#1 920010 A
 581 disp+ role:101#1 922030
+581 disp- role:101#1 922030 68.000 0.000 130.000
 581 actionend role:101#1 10122
 581 action role:101#1 10124
-581 disp- role:101#1 922030 68.000 0.000 130.000
 587 disp+ role:101#1 922040
 587 actionend role:101#1 10124
 587 action role:101#1 10126
 588 spawn role:101#1 fx:920010#4
 589 disp- role:101#1 922040 68.000 0.000 130.000
 589 disp+ role:101#1 922050
+589 disp- role:101#1 922050 68.000 0.000 130.000
 589 actionend role:101#1 10126
 589 action role:101#1 10128
-589 disp- role:101#1 922050 68.000 0.000 130.000
 590 castend role:101#1 920010 done
 590 cast role:101#1 920020 A
 590 disp+ role:101#1 922060
+590 disp- role:101#1 922060 68.000 0.000 130.000
 590 actionend role:101#1 10128
 590 action role:101#1 10130
-590 disp- role:101#1 922060 68.000 0.000 130.000
 599 disp+ role:101#1 922070
 599 actionend role:101#1 10130
 599 action role:101#1 10132
@@ -576,9 +556,9 @@
 607 spawn role:101#1 fx:920030#3
 613 disp- role:101#1 922080 492.733 0.000 130.000
 613 disp+ role:101#1 922090
+613 disp- role:101#1 922090 492.733 0.000 130.000
 613 actionend role:101#1 10134
 613 action role:101#1 10136
-613 disp- role:101#1 922090 492.733 0.000 130.000
 614 castend role:101#1 920020 done
 614 cast role:101#1 920030 A
 614 disp+ role:101#1 922100
@@ -591,15 +571,15 @@
 623 spawn role:101#1 fx:920040#3
 631 disp- role:101#1 922110 330.178 0.000 130.000
 631 disp+ role:101#1 922120
+631 disp- role:101#1 922120 330.178 0.000 130.000
 631 actionend role:101#1 10140
 631 action role:101#1 10142
-631 disp- role:101#1 922120 330.178 0.000 130.000
 632 castend role:101#1 920030 done
 632 cast role:101#1 920040 A
 632 disp+ role:101#1 922130
+632 disp- role:101#1 922130 330.178 0.000 130.000
 632 actionend role:101#1 10142
 632 action role:101#1 10144
-632 disp- role:101#1 922130 330.178 0.000 130.000
 633 spawn role:101#1 fx:920050#3
 644 disp+ role:101#1 922140
 644 actionend role:101#1 10144
@@ -607,55 +587,55 @@
 645 spawn role:101#1 fx:920060#3
 652 disp- role:101#1 922140 86.846 0.000 130.000
 652 disp+ role:101#1 922150
+652 disp- role:101#1 922150 86.846 0.000 130.000
 652 actionend role:101#1 10146
 652 action role:101#1 10148
-652 disp- role:101#1 922150 86.846 0.000 130.000
 667 castend role:101#1 920040 done
 667 state role:101#1 Attack,Idle Idle
 667 actionend role:101#1 10148
 667 action role:101#1 stand
 668 cast role:101#1 920000 A
 668 disp+ role:101#1 922000
+668 disp- role:101#1 922000 86.846 0.000 130.000
 668 state role:101#1 Idle Attack,Idle
 668 actionend role:101#1 stand
 668 action role:101#1 10118
-668 disp- role:101#1 922000 86.846 0.000 130.000
 673 disp+ role:101#1 922010
 673 actionend role:101#1 10118
 673 action role:101#1 10120
 675 spawn role:101#1 fx:920000#5
 676 disp- role:101#1 922010 68.000 0.000 130.000
 676 disp+ role:101#1 922020
+676 disp- role:101#1 922020 68.000 0.000 130.000
 676 actionend role:101#1 10120
 676 action role:101#1 10122
-676 disp- role:101#1 922020 68.000 0.000 130.000
 677 castend role:101#1 920000 done
 677 cast role:101#1 920010 A
 677 disp+ role:101#1 922030
+677 disp- role:101#1 922030 68.000 0.000 130.000
 677 actionend role:101#1 10122
 677 action role:101#1 10124
-677 disp- role:101#1 922030 68.000 0.000 130.000
 683 disp+ role:101#1 922040
 683 actionend role:101#1 10124
 683 action role:101#1 10126
 684 spawn role:101#1 fx:920010#5
 685 disp- role:101#1 922040 68.000 0.000 130.000
 685 disp+ role:101#1 922050
+685 disp- role:101#1 922050 68.000 0.000 130.000
 685 actionend role:101#1 10126
 685 action role:101#1 10128
-685 disp- role:101#1 922050 68.000 0.000 130.000
 686 castend role:101#1 920010 done
 686 cast role:101#1 920020 A
 686 disp+ role:101#1 922060
+686 disp- role:101#1 922060 68.000 0.000 130.000
 686 actionend role:101#1 10128
 686 action role:101#1 10130
-686 disp- role:101#1 922060 68.000 0.000 130.000
 695 disp+ role:101#1 922070
 695 actionend role:101#1 10130
 695 action role:101#1 10132
 696 spawn role:101#1 fx:920020#4
 final role:101#1 382560 68.000 0.000 130.000 Attack,Idle
-final role:21881#1 783 753.333 0.000 107.000 Idle
+final role:21881#1 0 429.999 0.000 107.000 Death
 final role:21881#2 18540 898.000 0.000 107.000 Idle
-final role:21881#3 783 753.333 0.000 83.000 Idle
+final role:21881#3 0 429.999 0.000 83.000 Death
 final role:21881#4 18540 898.000 0.000 83.000 Idle

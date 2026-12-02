@@ -1,0 +1,9 @@
+# 职业 11 学会 11012，默认装配没有该条目；房间出生朝左，指令按首步朝向镜像。
+1 0 dir Right
+3 0 dir Down
+5 0 dir DownLeft
+6 0 dir Left
+7 0 tap Skill
+8 0 dir Neutral
+# 同一串方向已消耗，单独再按指令键不会重复施放。
+100 0 tap Skill

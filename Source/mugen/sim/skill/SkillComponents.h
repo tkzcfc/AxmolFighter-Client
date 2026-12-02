@@ -2,6 +2,7 @@
 #include "mugen/core/math/Fixed.h"
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/ecs/Entity.h"
+#include "mugen/sim/input/InputTypes.h"
 #include <string>
 #include <vector>
 
@@ -16,6 +17,8 @@ struct SkillRuntime
     int32_t slot = 0;
     // 技能配置标识。
     int32_t configId = -1;
+    // 来源叶子 id；怪物或测试直接构造的技能为 0，next 链继承同一来源。
+    int32_t leafId = 0;
     // 槽位链内的步骤序号（1 起）。
     int32_t step = 1;
     // 槽位链内的总步骤数。
@@ -46,7 +49,7 @@ struct SkillRuntime
     int32_t aiUseCount = -1;
     // 单帧移动距离，用于距离条件的容差。
     Fixed aiMoveDistanceFrame;
-    MG_REFLECT(SkillRuntime, slot, configId, step, stepCount, link, mode, cd, coldMaxTime, releaseCount,
+    MG_REFLECT(SkillRuntime, slot, configId, leafId, step, stepCount, link, mode, cd, coldMaxTime, releaseCount,
                releaseMax, timing, finally, aiConfigId, aiLoadCd, aiCheckCd, aiUseCount, aiMoveDistanceFrame)
 };
 // 一条技能修正，按来源实例撤销。
@@ -64,7 +67,16 @@ struct SkillMod
     uint32_t source = 0;
     MG_REFLECT(SkillMod, field, scope, slot, value, source)
 };
-// 角色持有的全部技能运行数据（槽位名 + 技能运行数据）。
+// 一条指令候选：命中后按 slot 的槽位名施放。
+struct CommandCandidate
+{
+    // 来源叶子 id，同时是 battle::CommandDef 的键。
+    int32_t leafId = 0;
+    // 技能簿槽位下标。
+    int32_t slot = 0;
+    MG_REFLECT(CommandCandidate, leafId, slot)
+};
+// 角色持有的全部技能运行数据及预排指令候选。
 struct SkillBookComponent
 {
     // 槽位名（A、Y、F、E、B、C、D…）。
@@ -75,9 +87,13 @@ struct SkillBookComponent
     std::vector<SkillMod> mods;
     // 装配栏位 → 技能簿槽位下标；下标即 hotbar_slot 表顺序，空栏位或条目无技能为 kNoSkill（−1）。
     std::vector<int32_t> hotbar;
+    // 指令候选，建书时按 优先级降序 > 步数降序 > 技能 id 升序 排好；命中时取第一个可施放的。
+    std::vector<CommandCandidate> commands;
+    // 指令历史下界：序号小于它的输入历史已被某次指令命中消耗，不再参与匹配。
+    uint64_t commandHistoryFloor = 0;
     // 查找指定槽位名、步骤、链与模式的技能下标；不存在返回 kNoSkill。
     int32_t find(std::string_view slot, int32_t step, int32_t link = 1, int32_t mode = 1) const;
-    MG_REFLECT(SkillBookComponent, slots, skills, mods, hotbar)
+    MG_REFLECT(SkillBookComponent, slots, skills, mods, hotbar, commands, commandHistoryFloor)
 };
 // 当前施法状态（当前技能、缓存下一招、打断窗口）。
 struct SkillCastComponent
@@ -98,8 +114,14 @@ struct SkillCastComponent
     bool interrupted = false;
     // 是否处于曝气。
     bool crazy = false;
+    // 发起当前施法的键；None 表示非按键发起或已经松开切到松开段。HoldRelease 条目在该键松开时切到 releaseSequences。
+    InputKey castKey = InputKey::None;
+    // 发起缓存下一招（nextSkill）的键，开始该施法时转入 castKey。
+    InputKey nextCastKey = InputKey::None;
+    // 缓存下一招尚未开始时已经松开；开始后立即进入松开段。
+    bool nextKeyReleased = false;
     MG_REFLECT(SkillCastComponent, skill, nextSkill, nextRun, allowInterrupt, allowExtraInterrupt, switched,
-               interrupted, crazy)
+               interrupted, crazy, castKey, nextCastKey, nextKeyReleased)
 };
 // 角色 / 特效的动作时间轴（片段列表与逐片段运行状态）。
 struct ActionTimelineComponent

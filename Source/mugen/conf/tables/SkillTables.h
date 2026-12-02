@@ -102,6 +102,10 @@ struct SkillLeafConfig
     // 连段与碎片列表。碎片表未导入。
     int32_t chain = 0;
     std::vector<int32_t> chipIds;
+    // 指令释放的指令串（如 "↓→<Skill>"）；空串表示不允许指令释放。转换器编译成 battle::CommandDef，sim 不读取该字符串。
+    std::string command;
+    // 指令优先级：同一按键上多条指令同时命中时高者优先。
+    int32_t commandPriority = 0;
     // 描述、伤害类型、图标、标识与名称。
     int32_t descId   = 0;
     int32_t hurtType = 0;
@@ -112,6 +116,8 @@ struct SkillLeafConfig
     int32_t overflowLevelLimit = 0;
     // 被动条目出生时逐个接入的 buff；主动条目为空。
     std::vector<int32_t> passiveBuffIds;
+    // PVP 中禁止施放（无论经装配栏还是指令）。
+    bool pvpForbidden = false;
     // 伤害系数、关联技能、技能类型与标签。
     Fixed skillDamageFactor;
     int32_t skillId   = 0;
@@ -134,6 +140,8 @@ struct SkillLeafConfig
                castMode,
                chain,
                chipIds,
+               command,
+               commandPriority,
                descId,
                hurtType,
                icon,
@@ -141,6 +149,7 @@ struct SkillLeafConfig
                nameId,
                overflowLevelLimit,
                passiveBuffIds,
+               pvpForbidden,
                skillDamageFactor,
                skillId,
                skillType,

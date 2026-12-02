@@ -224,7 +224,7 @@ TEST_CASE("PlayerInputState: held attack repeats every attackRepeatFrames starti
     CHECK(countKey(world.ecs().get<PlayerControlComponent>(hero(world)).pending, InputKey::Attack) == 3);
 }
 
-TEST_CASE("PlayerInputState: tap requests once, direction requests only on change")
+TEST_CASE("PlayerInputState: tap requests once plus a release edge, direction requests only on change")
 {
     World world = makeWorld();
     freeze(world);
@@ -233,15 +233,18 @@ TEST_CASE("PlayerInputState: tap requests once, direction requests only on chang
     world.tick(emptyFrame(world));
     world.tick(inputtest::frameWith(4, inputtest::dirInput(0, InputDirection::Neutral)));
     const auto& pending = world.ecs().get<PlayerControlComponent>(hero(world)).pending;
-    REQUIRE(pending.size() == 3);
+    REQUIRE(pending.size() == 4);
     CHECK(pending[0].key == InputKey::None);
     CHECK(pending[0].direction == InputDirection::Right);
     CHECK(pending[1].key == InputKey::Dodge);
-    CHECK(pending[2].key == InputKey::None);
-    CHECK(pending[2].direction == InputDirection::Neutral);
+    CHECK(pending[1].edge == KeyEdge::Pressed);
+    CHECK(pending[2].key == InputKey::Dodge);
+    CHECK(pending[2].edge == KeyEdge::Released);
+    CHECK(pending[3].key == InputKey::None);
+    CHECK(pending[3].direction == InputDirection::Neutral);
 }
 
-TEST_CASE("PlayerInputState: direction change is dropped while control is lost")
+TEST_CASE("Level movement: a direction held through control loss resumes running")
 {
     World world  = makeWorld();
     const auto h = hero(world);
@@ -249,8 +252,11 @@ TEST_CASE("PlayerInputState: direction change is dropped while control is lost")
     world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Right)));
     world.ecs().get<StatusFlagsComponent>(h).remove(ExtraState::Stun);
     world.tick(emptyFrame(world));
-    // 旧语义：硬直中的方向变化被丢弃，解除后不补发。
-    CHECK(world.ecs().get<IntentComponent>(h).move.mode != MoveMode::Run);
+    // 电平语义：硬直中按下的方向不需要重按，恢复控制后移动意图即为当前按住的方向。
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Run);
+    for (int i = 0; i < 10; ++i)
+        world.tick(emptyFrame(world));
+    CHECK(world.ecs().get<RoleStateComponent>(h).state == RoleStateId::Run);
     CHECK(world.ecs().get<PlayerInputStateComponent>(h).direction == InputDirection::Right);
 }
 
@@ -268,14 +274,17 @@ TEST_CASE("PlayerInputState: attack while running resolves to the sprint slot")
     CHECK(book.slots[static_cast<size_t>(book.skills[static_cast<size_t>(cast.skill)].slot)] == "Y");
 }
 
-TEST_CASE("PlayerInputState: PVP drops hotbar 6/7/8 requests")
+TEST_CASE("PlayerInputState: PVP rejects pvpForbidden leaves, allows others")
 {
     World world = makeWorld(true);
     const auto h = hero(world);
+    const auto& book = world.ecs().get<SkillBookComponent>(h);
+    const int32_t leafId = book.skills[static_cast<size_t>(book.find(book.slots[static_cast<size_t>(book.hotbar[5])], 1))].leafId;
+    REQUIRE(conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).pvpForbidden);
     world.tick(inputtest::frameWith(1, inputtest::tapInput(0, InputKey::Hotbar6)));
-    CHECK(world.ecs().get<IntentComponent>(h).buttons.empty());
+    CHECK(world.ecs().get<SkillCastComponent>(h).skill == kNoSkill);
     world.tick(inputtest::frameWith(2, inputtest::tapInput(0, InputKey::Hotbar5)));
-    REQUIRE(world.ecs().get<IntentComponent>(h).buttons.size() == 1);
+    CHECK(world.ecs().get<SkillCastComponent>(h).skill != kNoSkill);
 }
 
 TEST_CASE("PlayerInputState is part of the snapshot and hash")

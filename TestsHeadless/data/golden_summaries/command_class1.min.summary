@@ -1,0 +1,49 @@
+# mugen effect summary v1
+# scenario command_class1 room 2071501 seed 31 ai off
+# draw crit=min float=mid dodge=never prob=pass choice=first
+1 roomstate 1
+1 state role:101#1 Idle Run,Idle
+1 actionend role:101#1 stand
+1 action role:101#1 walk
+2 roomstate 2
+3 roomstate 3
+4 roomstate 4
+4 warning 1
+5 roomstate 5
+6 roomstate 6
+7 cast role:101#1 920201 1+
+7 buff+ role:101#1 101
+7 buff+ role:101#1 11294
+7 buff+ role:101#1 11293
+7 disp+ role:101#1 921051
+7 state role:101#1 Run,Idle Attack,Idle
+7 actionend role:101#1 walk
+7 action role:101#1 10906
+8 spawn role:101#1 fx:920601#1
+14 disp- role:101#1 921051 2044.025 0.000 226.703
+22 buff- role:101#1 101
+22 buff- role:101#1 11293
+22 buff+ role:101#1 102
+22 disp+ role:101#1 921052
+22 actionend role:101#1 10906
+22 action role:101#1 10908
+23 spawn role:101#1 fx:920602#1
+23 spawn role:101#1 fx:920609#1
+23 buff+ role:101#1 12001
+25 buff+ role:101#1 12001
+26 buff+ role:101#1 12001
+26 disp- role:101#1 921052 1990.692 0.000 226.703
+27 buff+ role:101#1 12001
+28 buff+ role:101#1 12001
+36 buff- role:101#1 102
+36 disp+ role:101#1 921053
+36 disp- role:101#1 921053 1990.692 0.000 226.703
+36 actionend role:101#1 10908
+36 action role:101#1 10910
+46 castend role:101#1 920201 done
+46 state role:101#1 Attack,Idle Idle
+46 actionend role:101#1 10910
+46 action role:101#1 stand
+final role:101#1 382560 1990.692 0.000 226.703 Idle
+final role:61300#1 12101080 1006.000 0.000 250.000 Idle
+final role:61320#1 12101080 1186.000 0.000 250.000 Idle

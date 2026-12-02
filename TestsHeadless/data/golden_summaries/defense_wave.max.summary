@@ -1,6 +1,7 @@
 # mugen effect summary v1
 # scenario defense_wave room 2071601 seed 31 ai off
 # draw crit=max float=mid dodge=never prob=pass choice=first
+1 buff+ role:5005#1 100
 1 roomstate 1
 2 roomstate 2
 3 roomstate 3
