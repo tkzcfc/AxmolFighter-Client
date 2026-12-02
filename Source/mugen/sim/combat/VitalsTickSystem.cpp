@@ -38,7 +38,7 @@ void runVitalsTick(World& world)
             const auto& identity = world.ecs().get<IdentityComponent>(entity);
             const auto& role     = conf::Config::instance().get<conf::battle::RoleDef>(identity.configId);
             const Fixed cpScale  = world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::CpCostScale);
-            health.ep = std::max(Fixed{}, health.ep - dtMs * role.crazyEpDecayPerMs * cpScale);
+            health.ep = std::clamp(health.ep - dtMs * role.crazyEpDecayPerMs * cpScale, Fixed{}, health.maxEp);
             if (!(health.ep > Fixed{}))
             {
                 // 冻结实现里槽位变化默认已置位，能量归零即结束暴气。
