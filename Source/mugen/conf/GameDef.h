@@ -164,24 +164,6 @@ enum class EnumSkillSlot : int32_t
     Max    = Anger, // 当前技能槽位编号的上界。
 };
 
-// 角色技能的配置分组。
-enum class EntitySkillGroup : int32_t
-{
-    Normal        = 1, // 常规战斗技能组。
-    Crazy         = 2, // 爆气期间使用的技能组。
-    JoyStick      = 3, // 摇杆指令触发的技能组。
-    JoyStickCrazy = 4, // 爆气期间由摇杆指令触发的技能组。
-    Special       = 5, // 冲刺等特殊用途的技能组。
-};
-
-// 技能切换模式。
-enum class EntitySkillChange : int32_t
-{
-    Normal = 1, // 普通切换模式。
-    Joy    = 2, // 摇杆切换模式。
-    Anger  = 3, // 怒气切换模式。
-};
-
 // 房间流程状态。
 enum class RoomState : int32_t
 {

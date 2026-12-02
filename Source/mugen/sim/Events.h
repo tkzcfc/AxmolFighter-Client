@@ -366,7 +366,7 @@ struct CastEvent
     Entity entity;
     // 技能标识。
     int32_t skillId = 0;
-    // 技能槽位下标（SkillBookComponent::slots）。摘要导出再映射成字母。
+    // 技能簿槽位下标（SkillBookComponent::slots）。
     int32_t slot = 0;
     // 阶段。
     CastPhase phase = CastPhase::Prepared;

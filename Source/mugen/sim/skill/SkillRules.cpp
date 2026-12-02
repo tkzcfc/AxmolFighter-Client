@@ -32,9 +32,7 @@ int32_t SkillBookComponent::find(std::string_view slot, int32_t step, int32_t li
 
 namespace
 {
-// ---- 过渡映射（第 6 阶段随按键模型改造删除）----
-// 技能簿仍按旧技能池槽位名（A、Y、F、E、B…、1+…）查找技能，输入系统也按这些名字派发。
-// 装配数据（固定动作、装配栏、搓招条目）在这里一次性换算成槽位名；其余代码不得再写这套对应关系。
+// 装配数据（固定动作、装配栏、指令条目）在这里统一换算成技能簿槽位名。
 
 // 固定按键动作 → 技能池槽位名。
 std::string_view basicActionSlotName(conf::EnumBasicAction action)
@@ -58,8 +56,6 @@ std::string_view basicActionSlotName(conf::EnumBasicAction action)
 // 装配栏位（hotbar_slot 表顺序）→ 技能池槽位名。
 constexpr std::array<std::string_view, 12> kHotbarSlotNames = {"B", "C", "D", "G", "H", "I",
                                                                "J", "K", "L", "M", "N", "O"};
-
-// ---- 过渡映射结束 ----
 
 // 条目是否可经指令释放（写了指令）。
 bool hasCommand(int32_t leafId)
@@ -344,15 +340,6 @@ std::optional<size_t> pickSequenceColumn(const conf::battle::SkillDef& def, Rela
     if (column >= def.sequences.size())
         return std::nullopt;
     return column;
-}
-
-// 技能簿是否含指定槽位名。
-bool hasNamedSlot(const SkillBookComponent& book, std::string_view name)
-{
-    for (const auto& slot : book.slots)
-        if (slot == name)
-            return true;
-    return false;
 }
 
 // 从技能修正来源实例取得绑定技能。
@@ -682,17 +669,11 @@ void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
 }
 
 // 由输入槽位解析下一个可施放技能下标。
-int32_t resolveCastSkill(const World& world, Entity entity, std::string_view baseSlot)
+int32_t resolveCastSkill(const World& world, Entity entity, std::string_view slot)
 {
     const auto& book = world.ecs().get<SkillBookComponent>(entity);
     const auto& cast = world.ecs().get<SkillCastComponent>(entity);
-    std::string input(baseSlot);
-    if (input != "E" && cast.crazy && hasNamedSlot(book, input + '+'))
-        input += '+';
-    const auto split           = input.find('_');
-    const std::string_view slot = std::string_view(input).substr(0, split);
-    const int32_t inputMode     = split == std::string_view::npos ? 1 : 2;
-    int32_t link = 1, mode = inputMode, step = 1;
+    int32_t link = 1, mode = 1, step = 1;
     if (cast.skill != kNoSkill)
     {
         const auto& current = book.skills[static_cast<size_t>(cast.skill)];
@@ -709,15 +690,12 @@ int32_t resolveCastSkill(const World& world, Entity entity, std::string_view bas
                 {
                     ++link;
                     step = 1;
-                    mode = inputMode;
+                    mode = 1;
                 }
             }
         }
     }
-    int32_t result = book.find(slot, step, link, mode);
-    if (result == kNoSkill && mode == 2 && book.find(slot, 1, link, 2) == kNoSkill)
-        result = book.find(slot, step, link, 1);
-    return result;
+    return book.find(slot, step, link, mode);
 }
 
 // 这些条件在准备事件之前判定，避免不存在或禁止的条目触发 Buff。
@@ -785,7 +763,7 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
     switch (source)
     {
     case CastSource::PlayerKey:
-    case CastSource::PlayerCommand:
+    case CastSource::Command:
         break;
     case CastSource::AiDirect:
         if (!checkSkillAi(world, entity, skill))
@@ -901,7 +879,7 @@ bool tryCommand(World& world, Entity entity, InputKey key, uint64_t serial)
         if (!endSerial)
             continue;
         const int32_t next = resolveCastSkill(world, entity, book.slots[static_cast<size_t>(candidate.slot)]);
-        const auto prepared = prepareCast(world, entity, next, CastSource::PlayerCommand, key);
+        const auto prepared = prepareCast(world, entity, next, CastSource::Command, key);
         if (!prepared)
             continue;
         if (commitCast(world, entity, *prepared))
@@ -970,7 +948,7 @@ std::optional<PreparedCast> prepareCast(World& world, Entity entity, int32_t nex
     switch (source)
     {
     case CastSource::PlayerKey:
-    case CastSource::PlayerCommand:
+    case CastSource::Command:
         break;
     case CastSource::AiDirect:
     {

@@ -82,39 +82,6 @@ FrameInput runInput(uint64_t frame)
 }
 }  // namespace
 
-TEST_CASE("skill keySlot maps input keys to the legacy pool slots")
-{
-    // 与旧事件码 ATKA..ATKO 的槽位字母一致：A、B、C、D、E、F、G..O；Jump 走冲刺槽 Y。
-    CHECK(skill::rules::keySlot(InputKey::Attack) == "A");
-    CHECK(skill::rules::keySlot(InputKey::Hotbar1) == "B");
-    CHECK(skill::rules::keySlot(InputKey::Hotbar2) == "C");
-    CHECK(skill::rules::keySlot(InputKey::Hotbar3) == "D");
-    CHECK(skill::rules::keySlot(InputKey::Crazy) == "E");
-    CHECK(skill::rules::keySlot(InputKey::Dodge) == "F");
-    CHECK(skill::rules::keySlot(InputKey::Hotbar4) == "G");
-    CHECK(skill::rules::keySlot(InputKey::Hotbar6) == "I");
-    CHECK(skill::rules::keySlot(InputKey::Hotbar12) == "O");
-    CHECK(skill::rules::keySlot(InputKey::Jump) == "Y");
-    CHECK(skill::rules::keySlot(InputKey::Skill).empty());
-    CHECK(skill::rules::keySlot(InputKey::Awaken).empty());
-}
-
-TEST_CASE("skill book from default swordman loadout keeps the legacy slot order")
-{
-    World world       = makeWorld();
-    const Entity hero = roleByConfig(world, 101);
-    const auto& book  = world.ecs().get<SkillBookComponent>(hero);
-    const std::vector<std::string> expected = {"A", "Y", "F", "E", "B", "C", "D", "G", "H", "I", "J", "M"};
-    CHECK(book.slots == expected);
-    for (const auto& skill : book.skills)
-        CHECK(skill.configId > 0);
-    REQUIRE(book.hotbar.size() == 12);
-    CHECK(book.slots[static_cast<size_t>(book.hotbar[0])] == "B");
-    CHECK(book.slots[static_cast<size_t>(book.hotbar[6])] == "J");
-    CHECK(book.slots[static_cast<size_t>(book.hotbar[9])] == "M");
-    CHECK(book.hotbar[7] == kNoSkill);
-}
-
 TEST_CASE("skill dealButton caches a different-slot next skill during sprint")
 {
     World world      = makeWorld();

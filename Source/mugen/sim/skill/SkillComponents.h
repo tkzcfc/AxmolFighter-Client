@@ -79,7 +79,7 @@ struct CommandCandidate
 // 角色持有的全部技能运行数据及预排指令候选。
 struct SkillBookComponent
 {
-    // 槽位名（A、Y、F、E、B、C、D…）。
+    // 技能簿槽位名；装配、指令与怪物技能共用此索引表。
     std::vector<std::string> slots;
     // 全部技能运行数据（按槽位 + 链内顺序）。
     std::vector<SkillRuntime> skills;

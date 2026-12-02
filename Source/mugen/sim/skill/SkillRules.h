@@ -18,7 +18,7 @@ std::string keySlot(InputKey key);
 // 装配换算出的一个技能簿槽位来源。
 struct LoadoutSlotEntry
 {
-    // 技能池槽位名（过渡映射，第 6 阶段删除）。
+    // 装配来源对应的技能簿槽位名。
     std::string slot;
     // 来源条目（skill_leaf id）。
     int32_t leafId = 0;
@@ -77,7 +77,7 @@ struct PreparedCast
     // 发起施法的键；AI 直发为 None。
     InputKey key = InputKey::None;
 };
-// 纯解析槽位的曝气变体和下一连段；不检查资源、不触发事件。
+// 纯解析槽位的下一连段；不检查资源、不触发事件。
 int32_t resolveCastSkill(const World& world, Entity entity, std::string_view slot);
 // 纯查询可施放性，不修改世界、不触发 Buff 或事件。
 CastAvailability queryCastAvailability(const World& world, Entity entity, int32_t skillIndex, CastSource source);

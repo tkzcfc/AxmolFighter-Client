@@ -52,22 +52,6 @@ struct SkillHurtConfig
     MG_REFLECT(SkillHurtConfig, atkStandard, critDamageStandard, critStandard, dodgeStandard, hurt, id, monsterHurt)
 };
 
-// skill_rock 表映射的指令演出配置。
-struct SkillRockConfig
-{
-    // 指令序列、技能、Spine 动作和视频资源。
-    int32_t commandIndex = 0;
-    std::vector<int32_t> commands;
-    int32_t id = 0;
-    Fixed skillDamageFactor;
-    int32_t skillId = 0;
-    std::string spineAction;
-    int32_t spineId = 0;
-    int32_t videoId = 0;
-
-    MG_REFLECT(SkillRockConfig, commandIndex, commands, id, skillDamageFactor, skillId, spineAction, spineId, videoId)
-};
-
 // skill_tree 表映射的技能树配置。
 struct SkillTreeConfig
 {
@@ -118,10 +102,9 @@ struct SkillLeafConfig
     std::vector<int32_t> passiveBuffIds;
     // PVP 中禁止施放（无论经装配栏还是指令）。
     bool pvpForbidden = false;
-    // 伤害系数、关联技能、技能类型与标签。
+    // 伤害系数、关联技能与标签。
     Fixed skillDamageFactor;
-    int32_t skillId   = 0;
-    int32_t skillType = 0;
+    int32_t skillId = 0;
     std::vector<int32_t> tag;
     // 解锁条件：前置叶子、前置等级与角色等级。
     std::vector<int32_t> unlockLeafIds;
@@ -152,7 +135,6 @@ struct SkillLeafConfig
                pvpForbidden,
                skillDamageFactor,
                skillId,
-               skillType,
                tag,
                unlockLeafIds,
                unlockLeafLevels,

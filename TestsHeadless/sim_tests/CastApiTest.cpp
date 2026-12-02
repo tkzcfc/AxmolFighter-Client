@@ -286,7 +286,7 @@ TEST_CASE("cast API only AI direct applies SkillAi and requests prepare in the r
     runtime.aiLoadCd = Fixed::fromInt(1);
     CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::AiDirect) == CastAvailability::SkillAiRejected);
     CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::PlayerKey) == CastAvailability::Ok);
-    CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::PlayerCommand) == CastAvailability::Ok);
+    CHECK(skill::rules::queryCastAvailability(h.world, h.self, 0, CastSource::Command) == CastAvailability::Ok);
     auto& intent = h.world.ecs().get<IntentComponent>(h.self);
     intent.aiCastCandidates[0] = 0;
     intent.aiCastCandidateCount = 1;

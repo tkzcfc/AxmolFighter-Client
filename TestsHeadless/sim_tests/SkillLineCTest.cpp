@@ -160,7 +160,7 @@ conf::battle::SkillDef makeTestSkill(int32_t id, const std::vector<int32_t>& cli
 }
 }  // namespace
 
-TEST_CASE("skill crazy rejects E and remaps to slot+")
+TEST_CASE("skill crazy rejects repeated activation and keeps the attack entry")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
@@ -168,12 +168,10 @@ TEST_CASE("skill crazy rejects E and remaps to slot+")
     auto& cast        = world.ecs().get<SkillCastComponent>(hero);
     const int32_t a   = findSlotIndex(book, "A");
     REQUIRE(a != kNoSkill);
-    const int32_t plus = ensureSlot(book, "A+", book.skills[static_cast<size_t>(a)].configId);
-
     cast.crazy = true;
     CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Crazy, KeyEdge::Pressed));
     CHECK(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
-    CHECK(world.ecs().get<SkillCastComponent>(hero).skill == plus);
+    CHECK(world.ecs().get<SkillCastComponent>(hero).skill == a);
 }
 
 TEST_CASE("skill crazy does not spend MP or EP")

@@ -118,7 +118,7 @@ enum class CastSource : uint8_t
     // AI 直接选择技能。
     AiDirect = 1,
     // 玩家输入历史匹配的指令。
-    PlayerCommand = 2,
+    Command = 2,
 };
 // 普通技能槽的候选上限；怪物 AI 配置在建立大脑时校验，不能截断低优先级技能。
 inline constexpr size_t kAiCastCandidateCapacity = 32;

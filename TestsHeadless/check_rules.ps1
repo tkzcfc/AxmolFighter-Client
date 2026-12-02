@@ -290,11 +290,22 @@ function Test-ForbiddenTokens {
             Add-Violation $File.FullName $lineNo 'removed skill-tree entry (offlineKit|findProfessionTree|treeType|leafBuffId|leafRubId)'
         }
         # 旧的事件码输入模型已删除：sim 只接收按键状态并自行解释，客户端只采样。
-        $legacyInputLine = $line -creplace '\bCastSource::PlayerCommand\b', ''
         if ($full -match '/mugen/sim/|/Source/ui/' -and
-            $legacyInputLine -cnotmatch '^\s*PlayerCommand\s*=' -and
-            $legacyInputLine -cmatch '\b(PlayerCommand|ControlEvent|ControlManagerCore|ControlKey)\b|\bCTR_[A-Z]|\bJOY[0-9A-Z]') {
+            $line -cmatch '\b(PlayerCommand|ControlEvent|ControlManagerCore|ControlKey)\b|\bCTR_[A-Z]|\bJOY[0-9A-Z]') {
             Add-Violation $File.FullName $lineNo 'removed event-code input (PlayerCommand|ControlEvent|ControlManagerCore|ControlKey|CTR_|JOY)'
+        }
+        # 死结构不得回流；槽位编码枚举仅保留现有定义和冷却映射，随显式编码映射一起删除。
+        if ($full -match '/mugen/(sim|conf)/|/Source/ui/') {
+            if ($line -match '\b(SkillRockConfig|skill_rock|EntitySkillGroup|EntitySkillChange)\b') {
+                Add-Violation $File.FullName $lineNo 'removed skill structure'
+            }
+            $retainedSlotEnum =
+                ($full -match '/mugen/conf/GameDef\.h$' -and $line -match '^enum class EnumSkillSlot : int32_t$') -or
+                ($full -match '/mugen/sim/buff/BuffOps\.cpp$' -and
+                 $line -match '^\s*(switch \(static_cast<EnumSkillSlot>\(slot\)\)|case EnumSkillSlot::[A-Za-z]+:)$')
+            if ($line -match '\bEnumSkillSlot\b' -and -not $retainedSlotEnum) {
+                Add-Violation $File.FullName $lineNo 'legacy skill-slot enum outside retained cooldown mapping'
+            }
         }
         # 施放查询、准备和提交各有唯一入口，旧的混合接口与布尔来源不得回流。
         if ($full -match '/mugen/|/Source/ui/' -and
@@ -306,7 +317,7 @@ function Test-ForbiddenTokens {
         }
         # 指令字符串只由转换器解析；模拟层只能查询编译步骤，旧搓招表不再参与规则。
         if ($full -match '/mugen/sim/' -and
-            $line -match 'CommandRules\.h|\bcommand::(compile|build)\b|\bSkillRockConfig\b|\bcommandPriority\b|\bleaf\.command\b') {
+            $line -match 'CommandRules\.h|\bcommand::(compile|build)\b|\bcommandPriority\b|\bleaf\.command\b') {
             Add-Violation $File.FullName $lineNo 'sim reads source command strings or legacy command table'
         }
         if ($full -match '/mugen/sim/' -and $line -match '\bkPvpForbiddenKeys\b') {

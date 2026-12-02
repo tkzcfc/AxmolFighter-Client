@@ -18,7 +18,6 @@
 #include <utility>
 
 // skill_hurt -> SkillHurtConfig -> tables/SkillTables.h
-// skill_rock -> SkillRockConfig -> tables/SkillTables.h
 // skill_tree -> SkillTreeConfig -> tables/SkillTables.h
 // skill_leaf -> SkillLeafConfig -> tables/SkillTables.h
 // profession -> ProfessionConfig -> tables/ProfessionTables.h
@@ -59,7 +58,6 @@
 namespace mugen::conf
 {
 struct SkillHurtConfig;
-struct SkillRockConfig;
 struct SkillTreeConfig;
 struct SkillLeafConfig;
 struct ProfessionConfig;
@@ -145,7 +143,6 @@ struct KeyByOrdinal
 // clang-format off
 #define MG_CONFIG_TABLES(X)                                  \
     X(skill_hurt, SkillHurtConfig, KeyById)                  \
-    X(skill_rock, SkillRockConfig, KeyById)                  \
     X(skill_tree, SkillTreeConfig, KeyById)                  \
     X(skill_leaf, SkillLeafConfig, KeyById)                  \
     X(profession, ProfessionConfig, KeyById)                 \

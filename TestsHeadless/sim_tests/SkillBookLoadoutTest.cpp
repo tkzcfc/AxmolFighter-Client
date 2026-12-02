@@ -75,14 +75,10 @@ TEST_CASE("skill book follows an edited hotbar")
     World world;
     const Entity hero = bootWithLoadout(world, player);
     const auto& book  = world.ecs().get<SkillBookComponent>(hero);
-    const std::vector<std::string> expected = {"A", "Y", "F", "E", "C", "D", "G", "H", "I", "J", "K", "M"};
-    CHECK(book.slots == expected);
     REQUIRE(book.hotbar.size() == player.hotbarLeafIds.size());
     CHECK(book.hotbar[0] == kNoSkill);
     REQUIRE(book.hotbar[7] != kNoSkill);
-    const auto index = static_cast<size_t>(book.hotbar[7]);
-    CHECK(book.slots[index] == "K");
-    // 同一条目换栏位后技能链不变：与默认装配下第 1 栏（B）的首段技能相同。
+    // 同一条目换栏位后保留来源叶子和技能链。
     World reference;
     const Entity defaultHero = bootWithLoadout(
         reference, [] {
@@ -93,13 +89,19 @@ TEST_CASE("skill book follows an edited hotbar")
         }());
     const auto& defaultBook = reference.ecs().get<SkillBookComponent>(defaultHero);
     REQUIRE(defaultBook.hotbar[0] != kNoSkill);
-    const auto defaultSlot = defaultBook.slots[static_cast<size_t>(defaultBook.hotbar[0])];
-    const int32_t moved1   = book.find("K", 1);
-    const int32_t default1 = defaultBook.find(defaultSlot, 1);
-    REQUIRE(moved1 != kNoSkill);
-    REQUIRE(default1 != kNoSkill);
-    CHECK(book.skills[static_cast<size_t>(moved1)].configId ==
-          defaultBook.skills[static_cast<size_t>(default1)].configId);
+    std::vector<int32_t> movedChain;
+    std::vector<int32_t> defaultChain;
+    for (const auto& skill : book.skills)
+        if (skill.slot == book.hotbar[7])
+        {
+            CHECK(skill.leafId == moved);
+            movedChain.push_back(skill.configId);
+        }
+    for (const auto& skill : defaultBook.skills)
+        if (skill.slot == defaultBook.hotbar[0])
+            defaultChain.push_back(skill.configId);
+    REQUIRE_FALSE(movedChain.empty());
+    CHECK(movedChain == defaultChain);
 }
 
 TEST_CASE("skill book with an empty hotbar keeps only basic actions")
@@ -114,8 +116,18 @@ TEST_CASE("skill book with an empty hotbar keeps only basic actions")
     World world;
     const Entity hero = bootWithLoadout(world, player);
     const auto& book  = world.ecs().get<SkillBookComponent>(hero);
-    const std::vector<std::string> expected = {"A", "Y", "F", "E"};
-    CHECK(book.slots == expected);
+    std::vector<conf::EnumBasicAction> actions;
+    for (const auto& skill : book.skills)
+    {
+        const auto& leaf = conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId);
+        CHECK(leaf.basicAction != conf::EnumBasicAction::None);
+        if (skill.step == 1 && skill.link == 1)
+            actions.push_back(leaf.basicAction);
+    }
+    const std::vector<conf::EnumBasicAction> expected = {
+        conf::EnumBasicAction::Attack, conf::EnumBasicAction::Sprint,
+        conf::EnumBasicAction::Dodge, conf::EnumBasicAction::Crazy};
+    CHECK(actions == expected);
     for (const int32_t index : book.hotbar)
         CHECK(index == kNoSkill);
 }

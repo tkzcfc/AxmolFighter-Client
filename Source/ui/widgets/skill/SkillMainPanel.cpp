@@ -171,9 +171,9 @@ void SkillMainPanel::refreshDetail()
     }
 
     m_detailText->setText(fmt::format(
-        "Leaf: {}\nSkillId: {}\nNameId: {}\nType: {}\nUnlockRoleLv: {}\n{}\n\n"
+        "Leaf: {}\nSkillId: {}\nNameId: {}\nUnlockRoleLv: {}\n{}\n\n"
         "All profession skills unlocked (dev).\nOpen 技能槽配置 to assign loadout slots.",
-        leaf->id, leaf->skillId, leaf->nameId, leaf->skillType, leaf->unlockRoleLevel, slotHint));
+        leaf->id, leaf->skillId, leaf->nameId, leaf->unlockRoleLevel, slotHint));
 }
 
 void SkillMainPanel::onClickItem(int32_t leafId)
