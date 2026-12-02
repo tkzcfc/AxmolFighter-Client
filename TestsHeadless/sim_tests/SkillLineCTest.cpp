@@ -14,6 +14,8 @@
 #include "mugen/conf/battle/EffectDef.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/conf/battle/SkillDef.h"
+#include "mugen/conf/BattleConst.h"
+#include "mugen/sim/stats/StatsComponents.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
 #include <algorithm>
@@ -479,4 +481,145 @@ TEST_CASE("skill cooldown and MP modifiers honor their skill scope")
     skill::rules::beginCast(world, hero, index);
     CHECK(book.skills[static_cast<size_t>(index)].coldMaxTime == Fixed::fromInt(100));
     CHECK(health.mp == Fixed{});
+}
+
+TEST_CASE("skill MP cost adds skill and entity scales")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030005;
+    auto def = makeTestSkill(skillId, {clips.front().id});
+    def.costMp = 10;
+    defs.add(std::move(def));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    SkillMod skillScale;
+    skillScale.field = conf::battle::SkillModField::MpCostScale;
+    skillScale.scope = conf::battle::SkillScope::All;
+    skillScale.value = Fixed::fromInt(1);
+    book.mods.push_back(skillScale);
+
+    StatMod entityScale;
+    entityScale.stat  = static_cast<int32_t>(conf::battle::BuffStat::MpCostScale);
+    entityScale.value = "0.5"_fx;
+    world.ecs().get<StatsComponent>(hero).mods.push_back(entityScale);
+
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.mp = Fixed::fromInt(24);
+    CHECK(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) ==
+          skill::rules::CastAvailability::InsufficientMp);
+    health.mp = Fixed::fromInt(25);
+    REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
+    skill::rules::beginCast(world, hero, index);
+    CHECK(health.mp == Fixed{});
+}
+
+TEST_CASE("skill MP cost applies link rate when link is greater than 1")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030006;
+    auto def = makeTestSkill(skillId, {clips.front().id});
+    def.costMp = 10;
+    defs.add(std::move(def));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    book.skills[static_cast<size_t>(index)].link     = 2;
+
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    const Fixed cost = Fixed::fromInt(10) * conf::kLinkSkillMpRate;
+    health.mp        = cost - Fixed::fromRaw(1);
+    CHECK(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) ==
+          skill::rules::CastAvailability::InsufficientMp);
+    health.mp = Fixed::fromInt(10);
+    REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
+    skill::rules::beginCast(world, hero, index);
+    CHECK(health.mp == Fixed::fromInt(10) - cost);
+}
+
+TEST_CASE("skill EP cost multiplies scales and adds EpPlus")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030007;
+    auto def = makeTestSkill(skillId, {clips.front().id});
+    def.costEp = 10;
+    defs.add(std::move(def));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    SkillMod plus;
+    plus.field = conf::battle::SkillModField::EpPlus;
+    plus.scope = conf::battle::SkillScope::All;
+    plus.value = Fixed::fromInt(5);
+    book.mods.push_back(plus);
+
+    StatMod entityScale;
+    entityScale.stat  = static_cast<int32_t>(conf::battle::BuffStat::EpCostScale);
+    entityScale.value = Fixed::fromInt(1);
+    world.ecs().get<StatsComponent>(hero).mods.push_back(entityScale);
+
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.mp = Fixed::fromInt(0);
+    health.ep = Fixed::fromInt(24);
+    CHECK(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) ==
+          skill::rules::CastAvailability::InsufficientEp);
+    health.ep = Fixed::fromInt(25);
+    REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
+    skill::rules::beginCast(world, hero, index);
+    CHECK(health.ep == Fixed{});
+}
+
+TEST_CASE("skill EP plus on zero base cost is gated and deducted")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030008;
+    auto def = makeTestSkill(skillId, {clips.front().id});
+    def.costEp = 0;
+    defs.add(std::move(def));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    SkillMod plus;
+    plus.field = conf::battle::SkillModField::EpPlus;
+    plus.scope = conf::battle::SkillScope::All;
+    plus.value = Fixed::fromInt(5);
+    book.mods.push_back(plus);
+
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.mp = Fixed{};
+    health.ep = Fixed::fromInt(4);
+    CHECK(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) ==
+          skill::rules::CastAvailability::InsufficientEp);
+    health.ep = Fixed::fromInt(5);
+    REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
+    skill::rules::beginCast(world, hero, index);
+    CHECK(health.ep == Fixed{});
 }

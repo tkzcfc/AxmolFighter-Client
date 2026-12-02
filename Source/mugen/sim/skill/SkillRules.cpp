@@ -349,6 +349,9 @@ int32_t boundSkillForMod(const World& world, Entity entity, const SkillMod& mod)
 }
 
 // 计算一次技能施放实际消耗的资源，预检与扣费必须共用这条规则。
+// MP：技能倍率与实体倍率按增量相加；rate = (技能-1)+(实体-1)+(连携? 连锁倍率-1 : 0)，cost = mp*(1+rate)。
+// 连携下标是 SkillRuntime::link（1 起的槽内连携序号）；step 是同链 next 段，不参与此倍率。
+// EP：ep * 技能倍率 * 实体倍率 + 范围内 EpPlus（技能附加与全局附加合并为同一 SkillMod 字段）。
 struct SkillCost
 {
     Fixed mp;
@@ -358,18 +361,45 @@ struct SkillCost
 SkillCost skillCost(const World& world, Entity entity, const SkillBookComponent& book, const SkillRuntime& skill,
                     const conf::battle::SkillDef& def)
 {
-    Fixed mpFactor = Fixed::fromInt(1);
+    const Fixed one = Fixed::fromInt(1);
+    Fixed skillMpScale = one;
+    Fixed skillEpScale = one;
+    Fixed epPlus;
     for (const auto& mod : book.mods)
-        if (mod.field == conf::battle::SkillModField::MpCostScale &&
-            buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
-            mpFactor += mod.value;
-    if (world.ecs().has<StatsComponent>(entity))
-        mpFactor *= world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::MpCostScale);
+    {
+        if (!buff::rules::skillInScope(book, skill, mod, boundSkillForMod(world, entity, mod)))
+            continue;
+        switch (mod.field)
+        {
+        case conf::battle::SkillModField::None:
+        case conf::battle::SkillModField::CdScale:
+        case conf::battle::SkillModField::DisableSlot:
+        case conf::battle::SkillModField::DisableArtifact:
+            break;
+        case conf::battle::SkillModField::MpCostScale:
+            skillMpScale += mod.value;
+            break;
+        case conf::battle::SkillModField::EpPlus:
+            epPlus += mod.value;
+            break;
+        }
+    }
 
-    Fixed epFactor = Fixed::fromInt(1);
+    Fixed entityMpScale = one;
+    Fixed entityEpScale = one;
     if (world.ecs().has<StatsComponent>(entity))
-        epFactor = world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::EpCostScale);
-    return {Fixed::fromInt(def.costMp) * mpFactor, Fixed::fromInt(def.costEp) * epFactor};
+    {
+        const auto& stats = world.ecs().get<StatsComponent>(entity);
+        entityMpScale = stats.finalStat(conf::battle::BuffStat::MpCostScale);
+        entityEpScale = stats.finalStat(conf::battle::BuffStat::EpCostScale);
+    }
+
+    Fixed mpRate = (skillMpScale - one) + (entityMpScale - one);
+    if (skill.link > 1)
+        mpRate += conf::kLinkSkillMpRate - one;
+    const Fixed mpCost = Fixed::fromInt(def.costMp) * (one + mpRate);
+    const Fixed epCost = Fixed::fromInt(def.costEp) * skillEpScale * entityEpScale + epPlus;
+    return {mpCost, epCost};
 }
 
 // 开始冷却：PVP 取 pvpCd，次数制且已在冷却时只续计时。
@@ -1039,13 +1069,13 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
         const SkillCost cost = skillCost(world, entity, book, skill, *def);
         const Fixed mpCost   = cost.mp;
         const Fixed epCost   = cost.ep;
-        if (def->costMp > 0)
+        if (mpCost > Fixed{})
         {
             health.mp = std::max(Fixed{}, health.mp - mpCost);
             castCtx.tpSpent = mpCost;
             buff::rules::fire(world, entity, conf::battle::TriggerPoint::UseTp, castCtx);
         }
-        if (def->costEp > 0)
+        if (epCost > Fixed{})
         {
             health.ep = std::max(Fixed{}, health.ep - epCost);
             buff::rules::fire(world, entity, conf::battle::TriggerPoint::UseEp, castCtx);

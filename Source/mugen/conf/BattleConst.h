@@ -40,6 +40,8 @@ inline constexpr Fixed kMpIncreaseBasicValue = "0.005"_fx;
 inline constexpr Fixed kCrazyFromHurtValue = "15"_fx;
 // 附加冷却时间倍率。
 inline constexpr Fixed kColdTimeSale = "1"_fx;
+// 连锁技能 MP 消耗倍率，Const.lua:278，值为 0.8。link>1 的续招以 (rate-1) 计入 MP 增量。
+inline constexpr Fixed kLinkSkillMpRate = "0.8"_fx;
 // 角色死亡延迟毫秒数。
 inline constexpr int32_t kRoleDeathTime = 0;
 // 受击保护的生命阈值比例。
