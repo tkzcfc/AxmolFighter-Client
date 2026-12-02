@@ -234,8 +234,8 @@ TEST_CASE("ai monster writes cast intent when alerted and skill ready")
     intent.buttons.clear();
 
     ai::rules::updateAgent(world, monster);
-    CHECK(intent.presetSkillIndex >= 0);
-    CHECK(intent.autoCast);
+    CHECK(intent.aiCastCandidateCount > 0);
+    CHECK(intent.castSource == CastSource::AiDirect);
 }
 
 // 追击写 Intent：已警戒、有目标且目标在追击范围外时写移动意图（行走态）。
@@ -273,11 +273,11 @@ TEST_CASE("ai smoke: room 2010101 monsters act without assertion")
     for (uint64_t frame = 1; frame <= 600; ++frame)
     {
         world.tick(FrameInput{frame, {}, {}, {}});
-        world.ecs().each<AiBrainComponent, IntentComponent>([&](Entity, const AiBrainComponent& brain,
-                                                                const IntentComponent& intent) {
+        world.ecs().each<AiBrainComponent, SkillCastComponent>([&](Entity, const AiBrainComponent& brain,
+                                                                 const SkillCastComponent& skillCast) {
             if (brain.alerted)
                 moved = true;
-            if (intent.presetSkillIndex >= 0 || !intent.buttons.empty())
+            if (skillCast.skill != kNoSkill || skillCast.nextSkill != kNoSkill)
                 cast = true;
         });
     }

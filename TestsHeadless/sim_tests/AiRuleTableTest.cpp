@@ -195,10 +195,10 @@ TEST_CASE("ai SkillAi oppDisX blocks out-of-range attacks and allows in-range on
     const int32_t far = row->oppDisX[1] + 400;
     heroTransform.position = monsterTransform.position;
     heroTransform.position.x += Fixed::fromInt(far);
-    CHECK_FALSE(skill::rules::isAllowCast(world, monster, 0, true));
+    CHECK(skill::rules::queryCastAvailability(world, monster, 0, CastSource::AiDirect) == skill::rules::CastAvailability::SkillAiRejected);
     clearSkillAiLoad(world, monster);
     ai::rules::updateAgent(world, monster);
-    CHECK(world.ecs().get<IntentComponent>(monster).presetSkillIndex == kNoSkill);
+    CHECK(world.ecs().get<IntentComponent>(monster).aiCastCandidateCount == 0);
 
     const int32_t mid = (row->oppDisX[0] + row->oppDisX[1]) / 2;
     heroTransform.position = monsterTransform.position;
@@ -206,8 +206,8 @@ TEST_CASE("ai SkillAi oppDisX blocks out-of-range attacks and allows in-range on
     for (auto& interval : brain.skillIntervalMs)
         interval = {};
     clearSkillAiLoad(world, monster);
-    CHECK(skill::rules::isAllowCast(world, monster, 0, true));
+    CHECK(skill::rules::queryCastAvailability(world, monster, 0, CastSource::AiDirect) == skill::rules::CastAvailability::Ok);
     clearSkillAiLoad(world, monster);
     ai::rules::updateAgent(world, monster);
-    CHECK(world.ecs().get<IntentComponent>(monster).presetSkillIndex >= 0);
+    CHECK(world.ecs().get<IntentComponent>(monster).aiCastCandidateCount > 0);
 }

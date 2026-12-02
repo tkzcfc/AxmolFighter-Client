@@ -299,10 +299,13 @@ bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first,
     const size_t otherIndex = first ? 0 : 2;
     if (firstValue(row.otherSkillIds, otherIndex, -1) == -1)
         return false;
-    const int32_t next = skill::rules::prepareSlotCast(world, self, first ? "X" : "Z", !first);
-    if (next == kNoSkill)
+    const int32_t next = skill::rules::resolveCastSkill(world, self, first ? "X" : "Z");
+    if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
         return false;
-    world.ecs().get<IntentComponent>(self).presetSkillIndex = next;
+    auto& intent = world.ecs().get<IntentComponent>(self);
+    intent.aiCastCandidates[0] = next;
+    intent.aiCastCandidateCount = 1;
+    intent.castSource = CastSource::AiDirect;
     if (first && brain.target == self)
     {
         const Entity spotted = sightTarget(world, self, brain, row);
@@ -313,7 +316,7 @@ bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first,
         faceTarget(world, self, brain.target);
     return true;
 }
-// 普通槽按优先级降序、原索引升序检查，成功后重置同优先级间隔。
+// 普通槽按优先级降序、原索引升序收集；准备阶段依次抽样，不能提前重置候选的共享间隔。
 bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::battle::AiDef& row)
 {
     if (candidates(world, self).empty() || !canAct(world, self))
@@ -330,28 +333,20 @@ bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::ba
         const auto pa = firstValue(row.skillPriorityLevel, a, 1), pb = firstValue(row.skillPriorityLevel, b, 1);
         return pa == pb ? a < b : pa > pb;
     });
+    auto& intent = world.ecs().get<IntentComponent>(self);
     for (const size_t index : ready)
     {
         if (index >= row.skillIds.size() || firstValue(row.skillIds, index, -1) == -1)
             continue;
-        const int32_t next = skill::rules::prepareSlotCast(world, self, monsterSkillSlot(index), true);
-        if (next == kNoSkill)
+        const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSkillSlot(index));
+        if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
             continue;
-        auto& intent            = world.ecs().get<IntentComponent>(self);
-        intent.presetSkillIndex = next;
-        intent.autoCast         = true;
-        faceTarget(world, self, brain.target);
-        const auto priority = firstValue(row.skillPriorityLevel, index, 1);
-        for (size_t i = 0; i < row.skillPriorityLevel.size(); ++i)
-            if (firstValue(row.skillPriorityLevel, i, 1) == priority)
-            {
-                if (intervals.size() <= i)
-                    intervals.resize(i + 1);
-                intervals[i] = Fixed::fromInt(firstValue(row.skillPriorityLevelCd, i, row.skillInterval));
-            }
-        return true;
+        intent.aiCastCandidates[intent.aiCastCandidateCount++] = next;
     }
-    return false;
+    if (intent.aiCastCandidateCount == 0)
+        return false;
+    intent.castSource = CastSource::AiDirect;
+    return true;
 }
 // 计算巡逻/追击/游走目标点。
 FixedVec3 calcMoveGoal(World& world, Entity self, Entity targetEntity, AiAction action, const conf::battle::AiDef& row)
@@ -709,11 +704,13 @@ void updateAgent(World& world, Entity entity)
         interval = std::max(Fixed{}, interval - dt);
     tickRuleCooldowns(brain->ruleCooldownMs, dt);
 
-    // 每帧重写意图：清空上一帧的施法按键、预约技能与自动施法标记，默认停止移动。
+    // 每帧重写意图：清空上一帧的施法按键、候选与来源，默认停止移动。
     auto& intent        = ecs.get<IntentComponent>(entity);
     intent.buttons.clear();
-    intent.autoCast         = false;
+    intent.castSource       = CastSource::PlayerKey;
     intent.presetSkillIndex = -1;
+    intent.aiCastCandidates = {};
+    intent.aiCastCandidateCount = 0;
     intent.move.mode        = MoveMode::Stop;
     intent.move.quadrant    = ControlQuadrant::None;
     intent.move.angle       = 0;
@@ -809,6 +806,31 @@ void updateAgent(World& world, Entity entity)
     }
 }
 
+void completeCastSelection(World& world, Entity entity, int32_t skillIndex)
+{
+    auto* brain = world.ecs().tryGet<AiBrainComponent>(entity);
+    if (!brain)
+        return;
+    const auto& row = conf::Config::instance().getById<conf::battle::AiDef>(brain->aiId);
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
+    const auto& skill = book.skills[static_cast<size_t>(skillIndex)];
+    for (size_t index = 0; index < row.skillIds.size(); ++index)
+    {
+        if (book.slots[static_cast<size_t>(skill.slot)] != monsterSkillSlot(index))
+            continue;
+        faceTarget(world, entity, brain->target);
+        const auto priority = firstValue(row.skillPriorityLevel, index, 1);
+        for (size_t i = 0; i < row.skillPriorityLevel.size(); ++i)
+            if (firstValue(row.skillPriorityLevel, i, 1) == priority)
+            {
+                if (brain->skillIntervalMs.size() <= i)
+                    brain->skillIntervalMs.resize(i + 1);
+                brain->skillIntervalMs[i] = Fixed::fromInt(firstValue(row.skillPriorityLevelCd, i, row.skillInterval));
+            }
+        return;
+    }
+}
+
 void addThreat(World& world, Entity entity, Entity source, Fixed damage)
 {
     auto* brain = world.ecs().tryGet<AiBrainComponent>(entity);
@@ -835,6 +857,13 @@ void ensureBrain(World& world, Entity entity, int32_t aiDifficulty)
     const auto* ai     = conf::Config::instance().find<conf::battle::AiDef>(aiId);
     if (!ai)
         return;
+    if (ai->skillIds.size() > kAiCastCandidateCapacity)
+    {
+        MG_LOG_E("AI {} has {} skill slots, exceeding candidate capacity {}", aiId, ai->skillIds.size(),
+                 kAiCastCandidateCapacity);
+        MG_ASSERT(false && "AI skill slots exceed candidate capacity");
+        return;
+    }
     if (!world.ecs().has<SkillBookComponent>(entity))
         buildMonsterSkillBook(world, entity, *ai);
     if (!world.ecs().has<SkillCastComponent>(entity))

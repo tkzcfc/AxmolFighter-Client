@@ -135,7 +135,7 @@ TEST_CASE("skill dealButton caches a different-slot next skill during sprint")
     CHECK(book.slots[static_cast<size_t>(next.slot)] == "A");
 }
 
-TEST_CASE("skill getFightSkill advances to the next link when charges run out")
+TEST_CASE("skill slot resolution advances to the next link when charges run out")
 {
     World world      = makeWorld();
     const Entity hero = roleByConfig(world, 101);
@@ -160,7 +160,7 @@ TEST_CASE("skill getFightSkill advances to the next link when charges run out")
 
     auto& cast   = world.ecs().get<SkillCastComponent>(hero);
     cast.skill = 0;
-    CHECK(skill::rules::getFightSkill(world, hero, slot) == static_cast<int32_t>(book.skills.size() - 1));
+    CHECK(skill::rules::resolveCastSkill(world, hero, slot) == static_cast<int32_t>(book.skills.size() - 1));
 }
 
 TEST_CASE("skill sprint cancel reaches A combo head")

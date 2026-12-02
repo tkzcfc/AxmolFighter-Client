@@ -110,6 +110,18 @@ struct ButtonIntent
     uint64_t historySerial = 0;
     MG_REFLECT(ButtonIntent, key, edge, historySerial)
 };
+// 施法来源：玩家按键、指令与 AI 共用施法规则，仅 AI 直发检查 SkillAi。
+enum class CastSource : uint8_t
+{
+    // 玩家按键本义。
+    PlayerKey = 0,
+    // AI 直接选择技能。
+    AiDirect = 1,
+    // 玩家输入历史匹配的指令。
+    PlayerCommand = 2,
+};
+// 普通技能槽的候选上限；怪物 AI 配置在建立大脑时校验，不能截断低优先级技能。
+inline constexpr size_t kAiCastCandidateCapacity = 32;
 // 意图组件：PlayerIntent/Ai 每帧重写，供 SkillRequest / RoleFsm / Locomotion 读取。
 struct IntentComponent
 {
@@ -117,12 +129,16 @@ struct IntentComponent
     MoveIntent move;
     // 按键意图（施法，B2 使用）。
     std::vector<ButtonIntent> buttons;
-    // 是否由 AI 自动施法。
-    bool autoCast = false;
+    // 施法请求来源，决定是否检查 SkillAi 和采用输入方向列。
+    CastSource castSource = CastSource::PlayerKey;
     // 目标实体。
     Entity target;
-    // 已预检的技能下标；-1 表示无预约。
+    // 玩家直发请求的技能下标；-1 表示无预约。
     int32_t presetSkillIndex = -1;
-    MG_REFLECT(IntentComponent, move, buttons, autoCast, target, presetSkillIndex)
+    // AI 按优先级降序、原槽索引升序排列的技能簿下标；准备失败必须按此顺序继续，保持抽样与检查冷却顺序。
+    std::array<int32_t, kAiCastCandidateCapacity> aiCastCandidates{};
+    // 有效候选数；由 SkillRequest 在同帧依次尝试并消费。
+    uint32_t aiCastCandidateCount = 0;
+    MG_REFLECT(IntentComponent, move, buttons, castSource, target, presetSkillIndex, aiCastCandidates, aiCastCandidateCount)
 };
 }  // namespace mugen::sim

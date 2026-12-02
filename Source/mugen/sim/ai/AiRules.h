@@ -105,6 +105,8 @@ int8_t pickRule(World& world, const AiFacts& facts, std::span<const AiRule> rule
 void tickRuleCooldowns(std::span<Fixed> ruleCooldownMs, Fixed dtMs);
 // 单角色 AI 决策入口：减冷却 → 选目标 → 采集事实 → 选规则 → 执行动作写 IntentComponent。
 void updateAgent(World& world, Entity entity);
+// 准备成功后才面向目标并重置实际选中普通槽的同优先级间隔；失败候选不能重置间隔。
+void completeCastSelection(World& world, Entity entity, int32_t skillIndex);
 // 记录命中伤害（供 Combat 调用，不写非 AI 组件）。
 void addThreat(World& world, Entity entity, Entity source, Fixed damage);
 // 保证角色持有 AiBrain 组件与怪物技能簿（出生时懒初始化）。

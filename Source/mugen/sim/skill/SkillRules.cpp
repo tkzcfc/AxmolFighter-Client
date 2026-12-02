@@ -356,7 +356,7 @@ bool hasNamedSlot(const SkillBookComponent& book, std::string_view name)
 }
 
 // 从技能修正来源实例取得绑定技能。
-int32_t boundSkillForMod(World& world, Entity entity, const SkillMod& mod)
+int32_t boundSkillForMod(const World& world, Entity entity, const SkillMod& mod)
 {
     if (mod.source == 0 || !world.ecs().has<BuffListComponent>(entity))
         return -1;
@@ -373,7 +373,7 @@ struct SkillCost
     Fixed ep;
 };
 
-SkillCost skillCost(World& world, Entity entity, const SkillBookComponent& book, const SkillRuntime& skill,
+SkillCost skillCost(const World& world, Entity entity, const SkillBookComponent& book, const SkillRuntime& skill,
                     const conf::battle::SkillDef& def)
 {
     Fixed mpFactor = Fixed::fromInt(1);
@@ -418,7 +418,7 @@ void addColdTime(SkillRuntime& skill, Fixed time)
 }
 
 // 目标是否可作为 SkillAi 对手：存活、有坐标、未回收。
-bool skillAiTargetValid(World& world, Entity self, Entity opp)
+bool skillAiTargetValid(const World& world, Entity self, Entity opp)
 {
     if (opp.value == 0 || opp == self || !world.ecs().alive(opp))
         return false;
@@ -433,7 +433,7 @@ bool skillAiTargetValid(World& world, Entity self, Entity opp)
 }
 
 // SkillAi 状态码：-1 恒真，1 受击，2 浮空，3 下落，4 倒地，5 起身，6 攻击。
-bool matchesStatus(World& world, Entity entity, int32_t code)
+bool matchesStatus(const World& world, Entity entity, int32_t code)
 {
     if (code == -1)
         return true;
@@ -466,7 +466,7 @@ Fixed absFixed(Fixed value)
 }
 
 // 检查自动施放闸门；未绑定配置时放行。
-bool checkSkillAi(World& world, Entity self, SkillRuntime& skill)
+bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
 {
     if (skill.aiConfigId <= 0)
         return true;
@@ -569,11 +569,6 @@ bool checkSkillAi(World& world, Entity self, SkillRuntime& skill)
             return false;
     }
 
-    skill.aiCheckCd = Fixed::fromInt(row->checkCd);
-    if (!(rng::draw(world, rng::DrawKind::SkillAiProb) < Fixed::fromInt(row->prob)))
-        return false;
-    if (skill.aiUseCount > 0)
-        --skill.aiUseCount;
     return true;
 }
 }  // namespace
@@ -687,12 +682,15 @@ void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
 }
 
 // 由输入槽位解析下一个可施放技能下标。
-int32_t getFightSkill(World& world, Entity entity, std::string_view input)
+int32_t resolveCastSkill(const World& world, Entity entity, std::string_view baseSlot)
 {
-    auto& book = world.ecs().get<SkillBookComponent>(entity);
-    auto& cast = world.ecs().get<SkillCastComponent>(entity);
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
+    const auto& cast = world.ecs().get<SkillCastComponent>(entity);
+    std::string input(baseSlot);
+    if (input != "E" && cast.crazy && hasNamedSlot(book, input + '+'))
+        input += '+';
     const auto split           = input.find('_');
-    const std::string_view slot = input.substr(0, split);
+    const std::string_view slot = std::string_view(input).substr(0, split);
     const int32_t inputMode     = split == std::string_view::npos ? 1 : 2;
     int32_t link = 1, mode = inputMode, step = 1;
     if (cast.skill != kNoSkill)
@@ -722,42 +720,79 @@ int32_t getFightSkill(World& world, Entity entity, std::string_view input)
     return result;
 }
 
-// 检查技能是否可施放。晶体消耗首批不做，不拦、不扣。
-bool isAllowCast(World& world, Entity entity, int32_t index, bool autoCast)
+// 这些条件在准备事件之前判定，避免不存在或禁止的条目触发 Buff。
+static CastAvailability queryCastEntry(const World& world, Entity entity, int32_t index)
 {
-    auto& book  = world.ecs().get<SkillBookComponent>(entity);
-    auto& skill = book.skills[static_cast<size_t>(index)];
+    if (index == kNoSkill)
+        return CastAvailability::NoSkill;
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
+    const auto& cast = world.ecs().get<SkillCastComponent>(entity);
+    const auto& skill = book.skills[static_cast<size_t>(index)];
+    if (slotOf(book, skill) == "E")
+    {
+        if (cast.crazy)
+            return CastAvailability::CrazyActive;
+        if (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == "E")
+            return CastAvailability::CrazyCasting;
+    }
+    if (world.setup().pvp && skill.leafId != 0 &&
+        conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).pvpForbidden)
+        return CastAvailability::PvpForbidden;
+    return CastAvailability::Ok;
+}
+
+// 检查技能是否可施放。晶体消耗首批不做，不拦、不扣。
+CastAvailability queryCastAvailability(const World& world, Entity entity, int32_t index, CastSource source)
+{
+    const auto entry = queryCastEntry(world, entity, index);
+    if (entry != CastAvailability::Ok)
+        return entry;
+    const auto& book  = world.ecs().get<SkillBookComponent>(entity);
+    const auto& skill = book.skills[static_cast<size_t>(index)];
     const auto* def   = conf::Config::instance().find<conf::battle::SkillDef>(skill.configId);
     const auto slot   = slotOf(book, skill);
     const auto& state = world.ecs().get<RoleStateComponent>(entity);
-    if (def && def->type == -1 &&
-        ((role::isTobeHit(state.state) && slot != "L") || (slot == "L" && !role::isCanBreak(state.state))))
-        return false;
+    if (def && def->type == -1)
+    {
+        if (role::isTobeHit(state.state) && slot != "L")
+            return CastAvailability::HitRestricted;
+        if (slot == "L" && !role::isCanBreak(state.state))
+            return CastAvailability::CannotBreak;
+    }
     if (world.ecs().has<StatusFlagsComponent>(entity))
     {
         const auto& flags = world.ecs().get<StatusFlagsComponent>(entity);
-        if (!flags.canControl() || flags.active(mugen::ExtraState::Silence))
-            return false;
+        if (!flags.canControl())
+            return CastAvailability::CannotControl;
+        if (flags.active(mugen::ExtraState::Silence))
+            return CastAvailability::Silenced;
     }
     if (skill.releaseCount == 0 && skill.cd > Fixed{})
-        return false;
+        return CastAvailability::Cooldown;
     for (const auto& mod : book.mods)
         if (mod.field == static_cast<int32_t>(conf::battle::SkillModField::DisableSlot) && mod.value > Fixed{} &&
             (mod.slot < 0 || mod.slot == skill.slot))
-            return false;
+            return CastAvailability::SlotDisabled;
     const auto& health = world.ecs().get<HealthComponent>(entity);
     if (def)
     {
         const SkillCost cost = skillCost(world, entity, book, skill, *def);
-        if (cost.mp > health.mp || cost.ep > health.ep)
-            return false;
+        if (cost.mp > health.mp)
+            return CastAvailability::InsufficientMp;
+        if (cost.ep > health.ep)
+            return CastAvailability::InsufficientEp;
     }
-    const auto& cast = world.ecs().get<SkillCastComponent>(entity);
-    if (slot == "E" && cast.crazy)
-        return false;
-    if (autoCast && !checkSkillAi(world, entity, skill))
-        return false;
-    return true;
+    switch (source)
+    {
+    case CastSource::PlayerKey:
+    case CastSource::PlayerCommand:
+        break;
+    case CastSource::AiDirect:
+        if (!checkSkillAi(world, entity, skill))
+            return CastAvailability::SkillAiRejected;
+        break;
+    }
+    return CastAvailability::Ok;
 }
 
 // 当前施法槽位名是否为指定槽。
@@ -818,13 +853,6 @@ bool canCancel(World& world, Entity entity, int32_t next, int32_t current, bool 
     return isSuperPriority(world, entity, next, current);
 }
 
-// 槽位来源条目在当前对局是否禁止施放（PVP 禁用条目）。
-bool leafForbidden(World& world, int32_t leafId)
-{
-    return world.setup().pvp && leafId != 0 &&
-           conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).pvpForbidden;
-}
-
 // 松开发起施法的键：HoldRelease 条目切到松开动作序列（方向列与按下段同规则选取）。
 void releaseHeldCast(World& world, Entity entity, InputKey key)
 {
@@ -872,10 +900,11 @@ bool tryCommand(World& world, Entity entity, InputKey key, uint64_t serial)
         const auto endSerial = matchCommand(*input, def, key, serial, book.commandHistoryFloor, stepFrames);
         if (!endSerial)
             continue;
-        const int32_t next = prepareSlotCast(world, entity, book.slots[static_cast<size_t>(candidate.slot)], false);
-        if (next == kNoSkill)
+        const int32_t next = resolveCastSkill(world, entity, book.slots[static_cast<size_t>(candidate.slot)]);
+        const auto prepared = prepareCast(world, entity, next, CastSource::PlayerCommand, key);
+        if (!prepared)
             continue;
-        if (commitPreparedCast(world, entity, next, key))
+        if (commitCast(world, entity, *prepared))
         {
             book.commandHistoryFloor = *endSerial + 1;
             return true;
@@ -886,7 +915,7 @@ bool tryCommand(World& world, Entity entity, InputKey key, uint64_t serial)
 
 // 按键请求 → 槽位处理（唯一入口）：松开边沿只处理 HoldRelease；按下边沿先查指令，再查键的本义；
 // 普攻在跑动或冲刺未结束时改走冲刺槽。
-bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, bool autoCast, uint64_t historySerial)
+bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, CastSource source, uint64_t historySerial)
 {
     switch (edge)
     {
@@ -894,7 +923,7 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, bo
         releaseHeldCast(world, entity, key);
         return false;
     case KeyEdge::Pressed:
-        if (!autoCast && tryCommand(world, entity, key, historySerial))
+        if (source != CastSource::AiDirect && tryCommand(world, entity, key, historySerial))
             return true;
         break;
     case KeyEdge::Held:
@@ -922,42 +951,51 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, bo
         if (sprint || state.state == RoleStateId::Run)
             slot = "Y";
     }
-    const int32_t next = prepareSlotCast(world, entity, slot, autoCast);
-    if (next == kNoSkill)
-        return false;
-    return commitPreparedCast(world, entity, next, key);
+    const auto prepared = prepareCast(world, entity, resolveCastSkill(world, entity, slot), source, key);
+    return prepared && commitCast(world, entity, *prepared);
 }
 
-// 解析槽位并预检下一招。
-int32_t prepareSlotCast(World& world, Entity entity, std::string_view baseSlot, bool autoCast)
+// 准备事件可以改变资源或技能修正，因此可施放性必须在事件之后重新查询。
+std::optional<PreparedCast> prepareCast(World& world, Entity entity, int32_t next, CastSource source, InputKey key)
 {
-    auto& cast = world.ecs().get<SkillCastComponent>(entity);
-    auto& book = world.ecs().get<SkillBookComponent>(entity);
-    std::string slot(baseSlot);
-    if (slot == "E" &&
-        (cast.crazy || (cast.skill != kNoSkill && slotOf(book, book.skills[static_cast<size_t>(cast.skill)]) == "E")))
-        return kNoSkill;
-    if (cast.crazy && hasNamedSlot(book, slot + '+'))
-        slot += '+';
-    const int32_t next = getFightSkill(world, entity, slot);
-    if (next == kNoSkill)
-        return kNoSkill;
-    if (leafForbidden(world, book.skills[static_cast<size_t>(next)].leafId))
-        return kNoSkill;
+    if (queryCastEntry(world, entity, next) != CastAvailability::Ok)
+        return std::nullopt;
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
     BuffContext prepare;
     prepare.target  = entity;
     prepare.skillId = book.skills[static_cast<size_t>(next)].configId;
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforePrepareSkill, prepare);
-    if (!isAllowCast(world, entity, next, autoCast))
-        return kNoSkill;
-    return next;
+    if (queryCastAvailability(world, entity, next, source) != CastAvailability::Ok)
+        return std::nullopt;
+    switch (source)
+    {
+    case CastSource::PlayerKey:
+    case CastSource::PlayerCommand:
+        break;
+    case CastSource::AiDirect:
+    {
+        // 抽样、检查间隔和剩余次数属于施放尝试，纯查询不能提前消耗。
+        auto& skill = world.ecs().get<SkillBookComponent>(entity).skills[static_cast<size_t>(next)];
+        const auto* row = conf::Config::instance().find<conf::battle::SkillAiDef>(skill.aiConfigId);
+        if (row)
+        {
+            skill.aiCheckCd = Fixed::fromInt(row->checkCd);
+            if (!(rng::draw(world, rng::DrawKind::SkillAiProb) < Fixed::fromInt(row->prob)))
+                return std::nullopt;
+            if (skill.aiUseCount > 0)
+                --skill.aiUseCount;
+        }
+        break;
+    }
+    }
+    return PreparedCast{next, key};
 }
 
 // 提交已预检的技能下标。
-bool commitPreparedCast(World& world, Entity entity, int32_t next, InputKey key)
+bool commitCast(World& world, Entity entity, const PreparedCast& prepared)
 {
-    if (next == kNoSkill)
-        return false;
+    const int32_t next = prepared.skillIndex;
+    const InputKey key = prepared.key;
     auto& cast = world.ecs().get<SkillCastComponent>(entity);
     auto& book = world.ecs().get<SkillBookComponent>(entity);
     if (cast.skill == kNoSkill)
@@ -1056,7 +1094,7 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
         RelativeDirection direction = RelativeDirection::None;
         const auto& intent          = world.ecs().get<IntentComponent>(entity);
         const auto& transform       = world.ecs().get<TransformComponent>(entity);
-        if (!intent.autoCast)
+        if (intent.castSource != CastSource::AiDirect)
             direction = relativeDirection(intent.move, transform.towardX);
         if (const auto column = pickSequenceColumn(*def, direction))
             timeline.clips = def->sequences[*column];

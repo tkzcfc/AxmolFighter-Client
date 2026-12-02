@@ -5,6 +5,7 @@
 #include "mugen/sim/intent/IntentComponents.h"
 #include "mugen/conf/tables/SkillTables.h"
 #include <string>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -36,14 +37,55 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup);
 void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup);
 // 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate);
-// 由输入槽位解析下一个可施放技能下标；次数用尽后跨到下一段，链结束返回 kNoSkill。
-int32_t getFightSkill(World& world, Entity entity, std::string_view slot);
-// 检查技能是否可施放（受击/挣脱、沉默、槽禁用、冷却、资源、曝气 E；autoCast 时再检 SkillAi）。
-bool isAllowCast(World& world, Entity entity, int32_t index, bool autoCast = false);
-// 解析槽位并预检下一招；失败返回 kNoSkill。
-int32_t prepareSlotCast(World& world, Entity entity, std::string_view baseSlot, bool autoCast);
-// 提交已预检的技能下标：空闲则开始施法，否则写入下一招/切招。key 为发起施法的键（AI 为 None），HoldRelease 依据它判断松开。
-bool commitPreparedCast(World& world, Entity entity, int32_t next, InputKey key = InputKey::None);
+// 施放查询结果；按规则检查顺序报告首个失败原因。
+enum class CastAvailability : uint8_t
+{
+    // 可准备施放。
+    Ok,
+    // 槽位或连段不存在。
+    NoSkill,
+    // 已处于曝气状态，不能再次曝气。
+    CrazyActive,
+    // 正在施放曝气，不能重复预约。
+    CrazyCasting,
+    // 来源条目在 PVP 禁用。
+    PvpForbidden,
+    // 受击状态只能施放挣脱槽。
+    HitRestricted,
+    // 当前状态不能挣脱。
+    CannotBreak,
+    // 无法控制角色。
+    CannotControl,
+    // 沉默禁止施放。
+    Silenced,
+    // 无剩余次数且正在冷却。
+    Cooldown,
+    // 技能槽被禁用。
+    SlotDisabled,
+    // MP 不足。
+    InsufficientMp,
+    // EP 不足。
+    InsufficientEp,
+    // AI 配置闸门未通过。
+    SkillAiRejected,
+};
+// 准备成功的施法请求，保留蓄力释放所需的发起键。
+struct PreparedCast
+{
+    // 技能簿运行下标。
+    int32_t skillIndex = kNoSkill;
+    // 发起施法的键；AI 直发为 None。
+    InputKey key = InputKey::None;
+};
+// 纯解析槽位的曝气变体和下一连段；不检查资源、不触发事件。
+int32_t resolveCastSkill(const World& world, Entity entity, std::string_view slot);
+// 纯查询可施放性，不修改世界、不触发 Buff 或事件。
+CastAvailability queryCastAvailability(const World& world, Entity entity, int32_t skillIndex, CastSource source);
+// 对有效槽位触发准备 Buff，再查询施放条件；失败不产生提交令牌。
+std::optional<PreparedCast> prepareCast(World& world, Entity entity, int32_t skillIndex, CastSource source,
+                                       InputKey key = InputKey::None);
+// 提交准备成功的请求：空闲则开始施放，否则写入下一招或切招。
+bool commitCast(World& world, Entity entity, const PreparedCast& prepared);
 // 当前施法槽位名是否为指定槽。
 bool isCastingSlot(World& world, Entity entity, std::string_view slot);
 // 目标是否正在放闪避（F 槽）。
@@ -55,8 +97,8 @@ bool isSuperPriority(World& world, Entity entity, int32_t next, int32_t current)
 // 取消判定：普通窗同槽或 isPriority；至尊窗走 isSuperPriority（同槽需控制 2）。
 bool canCancel(World& world, Entity entity, int32_t next, int32_t current, bool extra);
 // 一次按键请求的唯一入口：按下边沿先做指令识别再走键的本义，按住重复只走本义，松开边沿只处理 HoldRelease；
-// 返回是否成功预约施法。PVP 禁用条目在这里（经 prepareSlotCast）拦截。
-bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, bool autoCast = false,
+// 返回是否成功预约施法，按键与指令共用准备和提交入口。
+bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, CastSource source = CastSource::PlayerKey,
                      uint64_t historySerial = 0);
 // 开始一次施法：写入 SkillCastComponent，同步进入首片段，发出 CastEvent Began。
 // deferFirstClip 为 true 时，本帧时间轴不推进该片段（施法请求在时间轴之前）。

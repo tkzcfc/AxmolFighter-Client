@@ -228,7 +228,7 @@ TEST_CASE("skill beginCast uses pvpCd and syncs other-mode cooldown")
     CHECK(book.skills[static_cast<size_t>(other)].coldMaxTime == book.skills[static_cast<size_t>(a)].coldMaxTime);
 }
 
-TEST_CASE("skill isAllowCast gates hit L silence disable and crazy")
+TEST_CASE("skill availability gates hit L silence disable and crazy")
 {
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
@@ -243,15 +243,15 @@ TEST_CASE("skill isAllowCast gates hit L silence disable and crazy")
     auto& cast             = world.ecs().get<SkillCastComponent>(hero);
 
     state.state = RoleStateId::Hit;
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, a));
-    CHECK(skill::rules::isAllowCast(world, hero, l));
+    CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::HitRestricted);
+    CHECK(skill::rules::queryCastAvailability(world, hero, l, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
     state.state = RoleStateId::GetUp;
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, l));
+    CHECK(skill::rules::queryCastAvailability(world, hero, l, CastSource::PlayerKey) == skill::rules::CastAvailability::CannotBreak);
     state.state = RoleStateId::Idle;
-    CHECK(skill::rules::isAllowCast(world, hero, a));
+    CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
 
     flags.add(mugen::ExtraState::Silence);
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, a));
+    CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::Silenced);
     flags.remove(mugen::ExtraState::Silence);
 
     SkillMod disable;
@@ -259,12 +259,12 @@ TEST_CASE("skill isAllowCast gates hit L silence disable and crazy")
     disable.slot  = book.skills[static_cast<size_t>(a)].slot;
     disable.value = Fixed::fromInt(1);
     book.mods.push_back(disable);
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, a));
+    CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::SlotDisabled);
     book.mods.clear();
-    CHECK(skill::rules::isAllowCast(world, hero, a));
+    CHECK(skill::rules::queryCastAvailability(world, hero, a, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
 
     cast.crazy = true;
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, e));
+    CHECK(skill::rules::queryCastAvailability(world, hero, e, CastSource::PlayerKey) == skill::rules::CastAvailability::CrazyActive);
     cast.crazy = false;
 
 }
@@ -361,7 +361,7 @@ TEST_CASE("skill direction selects relative action sequence column")
     book.skills[static_cast<size_t>(index)].configId = skillId;
     auto& intent = world.ecs().get<IntentComponent>(hero);
     auto& transform = world.ecs().get<TransformComponent>(hero);
-    intent.autoCast = false;
+    intent.castSource = CastSource::PlayerKey;
     transform.towardX = 1;
     intent.move.quadrant = ControlQuadrant::UpRight;
     intent.move.angle = 45000;
@@ -395,7 +395,7 @@ TEST_CASE("skill AI keeps the default action sequence column")
     REQUIRE(index != kNoSkill);
     book.skills[static_cast<size_t>(index)].configId = skillId;
     auto& intent = world.ecs().get<IntentComponent>(hero);
-    intent.autoCast = true;
+    intent.castSource = CastSource::AiDirect;
     intent.move.quadrant = ControlQuadrant::DownLeft;
     intent.move.angle = 45000;
     skill::rules::beginCast(world, hero, index);
@@ -427,9 +427,9 @@ TEST_CASE("skill availability and deduction use the scaled MP cost")
 
     auto& health = world.ecs().get<HealthComponent>(hero);
     health.mp = Fixed::fromInt(10);
-    CHECK_FALSE(skill::rules::isAllowCast(world, hero, index));
+    CHECK(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::InsufficientMp);
     health.mp = Fixed::fromInt(25);
-    REQUIRE(skill::rules::isAllowCast(world, hero, index));
+    REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
     skill::rules::beginCast(world, hero, index);
     CHECK(health.mp == Fixed::fromInt(5));
 }
@@ -466,7 +466,7 @@ TEST_CASE("skill cooldown and MP modifiers honor their skill scope")
 
     auto& health = world.ecs().get<HealthComponent>(hero);
     health.mp = Fixed::fromInt(10);
-    REQUIRE(skill::rules::isAllowCast(world, hero, index));
+    REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
     skill::rules::beginCast(world, hero, index);
     CHECK(book.skills[static_cast<size_t>(index)].coldMaxTime == Fixed::fromInt(100));
     CHECK(health.mp == Fixed{});

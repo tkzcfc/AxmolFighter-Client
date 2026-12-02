@@ -102,10 +102,12 @@ bool debugCastSlot(World& world, Entity player, std::string_view poolSlot)
         return false;
     if (state->state != RoleStateId::Idle && !role::isMoveState(state->state))
         return false;
-    const int32_t next = skill::rules::getFightSkill(world, player, poolSlot);
-    if (next == kNoSkill || !skill::rules::isAllowCast(world, player, next))
+    const int32_t next = skill::rules::resolveCastSkill(world, player, poolSlot);
+    if (skill::rules::queryCastAvailability(world, player, next, CastSource::PlayerKey) != skill::rules::CastAvailability::Ok)
         return false;
-    skill::rules::beginCast(world, player, next);
+    auto& intent = ecs.get<IntentComponent>(player);
+    intent.presetSkillIndex = next;
+    intent.castSource = CastSource::PlayerKey;
     return true;
 }
 }  // namespace mugen::sim::view
