@@ -1,7 +1,7 @@
 # mugen 战斗模拟 ECS 重写设计（sim v2）
 
 > 状态：S0–S8 全部完成（2026-11-18）。`mugen::sim` 是唯一战斗与城镇模拟实现；`sim_legacy/`、`core/bt/`、`core/ecs/System.h` 与 `MG_NEW_SIM` 已删除。
-> 第 7 阶段联网输入/重连/手机 HUD/AI 施法拆分已实施（2026-12-02）：当前快照 15、`.mgrp` v9、headless Release 453 / Debug 454 个单测。第 6 阶段摘要差异已由用户接受；迁移切片中的旧版本记录仅说明当时状态，当前输入契约见 §3.5、§8.5，施法与 AI 见 §6.1、§7。HUD 翻页逻辑由 `HudPagingTest` 覆盖，翻页截图尚未视觉验收。
+> 第 8 阶段旧结构清理已实施（2026-12-02）：类型化技能条目键、Buff 技能目标与叶子标记已落地，当前快照 17、`.mgrp` v11、headless Release 460 / Debug 461 个单测。第 6 阶段摘要差异已由用户接受；第 8b 阶段按条目键更新 cast 名称，第 8c 阶段 74 份场景摘要及 AI 房间输出逐字节一致，未重生金样。迁移切片中的旧版本记录仅说明当时状态；当前输入契约见 §3.5、§8.5，施法与 AI 见 §6.1、§7，编码边界见 §5.6.1。HUD 翻页逻辑由 `HudPagingTest` 覆盖，翻页截图尚未视觉验收。
 > 适用范围：`Source/mugen/sim`、`core/ecs`、`conf/battle` 运行时表、`AxmolFighter-Tools/config_converter` 降级流水线。
 > 阅读顺序：§1 → §3（帧调度）→ §4（数据）→ 其余按需。§11 是需要用户拍板的问题清单。
 > 约定：本文位于 `Source/**` 下，按仓库规则不写参照产品名，统一称“参照工程”；参照语义见仓库根 `Reference/` 下的“结构 / 战斗逻辑 / 战斗配置 / AI 与行为树”四篇文档。代码注释不得引用本文路径。
@@ -45,7 +45,7 @@
 - 不追求与旧实现比特级一致（不比哈希），不比较 AI 决策。
 - 不移植参照工程中未加载的系统；第 6 阶段已实现 `skill_leaf.castMode=HoldRelease`，尽管当前源数据没有此类条目，使用测试构造配置覆盖。
 - 新 sim 不再用行为树：特效动作改由时间轴驱动；`core/bt` 已在 S8 删除。
-- S0–S8 重写时保留输入格式；第 6 阶段替换玩家输入，第 7 阶段加入有序迟到步骤并将回放升级为 v9，protobuf 消息结构不变（P-8、§8.5）。
+- S0–S8 重写时保留输入格式；第 6 阶段替换玩家输入，第 7 阶段加入有序迟到步骤，第 8 阶段清理技能条目与 Buff 目标后当前回放为 v11，protobuf 消息结构不变（P-8、§8.5）。
 
 ### 1.3 已定决策（用户确认，视为约束）
 
@@ -70,7 +70,7 @@
 | P-5 | 特效不再使用行为树，特效动作与技能动作共用一套时间轴（`TimelineSystem`） | 特效树本质是“动作片段 × n → 销毁”的顺序执行，正好是时间轴 | §6.2、§6.8 |
 | P-6 | 特殊能力（`special_ability`，854 行）并入同一套“触发点 + 条件 + op”解释器 | 它与 Buff 的触发模型相同（事件、条件、概率、CD、生成特效/挂 Buff） | §5.10 |
 | P-7 | 表现层（`render/`、`ui/`）只依赖 `sim/view/*`、`sim/present/PresentationEvent.h`、`sim/World.h` 外观与网络/回滚外观，不 include 组件头 | 组件布局可自由演进；UI 现在直接 include `sim/skill/Skill.h`、`sim/buff/BuffPool.h` | §8.4 |
-| P-8 | S0–S8 时保留玩家输入；第 6 阶段改为状态/边沿并删除 `PlayerCommand`，第 7 阶段在 `PlayerInput` 增加有序 `lateSteps`；`PlayerSetup` 创角职业仍由 `roleId` 推出 | protobuf 继续用 bytes；当前快照 15 / `.mgrp` v9，脚本使用 dir/press/release/tap | §3.5、§8.5 |
+| P-8 | S0–S8 时保留玩家输入；第 6 阶段改为状态/边沿，第 7 阶段在 `PlayerInput` 增加有序 `lateSteps`；`PlayerSetup` 创角职业仍由 `roleId` 推出 | protobuf 继续用 bytes；当前快照 17 / `.mgrp` v11，脚本使用 dir/press/release/tap | §3.5、§8.5 |
 | P-9 | 配置：仍是单一 `config.bin`、单一登记表；新运行时表放 `conf/battle/`；删除旧实现时，参照形状的战斗表结构迁入转换器作为“源表结构”，不再进入运行时 | 少一个加载器与文件；终态运行时只含新格式 | §9 |
 
 ---
@@ -97,7 +97,7 @@ Source/mugen/
     ├── input/                 FrameInput/PlayerInput、InputTypes、ControlQuadrant；InputSampler（客户端采样状态/边沿，不进 World）
     ├── intent/                PlayerControlComponent、PlayerInputStateComponent、IntentComponent；PlayerIntentSystem
     ├── ai/                    AiBrain、kMonsterRules、AiFacts；AiSystem
-    ├── skill/                 SkillBookComponent、SkillCastComponent、ActionTimelineComponent；SkillRequest / Cooldown / Timeline 系统；
+    ├── skill/                 SkillEntryKey、SkillBookComponent、SkillCastComponent、ActionTimelineComponent；SkillRequest / Cooldown / Timeline 系统；
     │                          skill::rules（beginCast / endCast / forceInterrupt / 消耗 / 取消判定）
     ├── role/                  RoleStateComponent、HitStateComponent；RoleFsm / HitReaction / Locomotion 系统；派生状态位
     ├── motion/                TransformComponent、DisplacementComponent、FollowComponent；DisplacementSystem / FollowSystem；MapRegion
@@ -114,7 +114,7 @@ Source/mugen/
     ├── view/                  只读查询：WorldView（可视实体）、HudView（HUD 数据）
     ├── net/                   LockstepAuthority、NetCodec、NetBattleSync（切片 6 迁入）
     ├── rollback/              RollbackSession（切片 6 迁入）
-    ├── replay/                .mgrp v9（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
+    ├── replay/                .mgrp v11（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
     └── debug/                 EffectSummaryWriter（附录 A）、TraceRecorder（不入快照）
 ```
 
@@ -182,7 +182,7 @@ P0 FrameBegin → P1 Input → P2 Tick → P3 Intent → P4 Action → P5 Moveme
 | 0.1 | P0 FrameBegin | ClockSystem | `FrameInput` 系统命令（暂停、慢放）、`SlowMotion` | `WorldClock`、`SlowMotion`、`RoomState.paused`；清空 `PresentationEvents` | — | — |
 | 0.2 | P0 | ScheduledActionSystem | `ScheduledActions`、`WorldClock` | `PauseComponent`（延迟顿帧）、`RoomState`（波次到时） | — | — |
 | 1.1 | P1 Input | InputSystem | `FrameInput`、`PlayerSlots`、`TransformComponent.towardX`、`input_rule` | `PlayerInputStateComponent`（方向/held/连发相位/历史）、`PlayerControlComponent.pending`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` | — | `RoomRequest` |
-| 2.1 | P2 Tick | CooldownSystem | `SkillBookComponent`、`StatsComponent`(CD 缩放) | `SkillBookComponent`（CD、次数、SkillAi 计时、技能组/变化计时） | — | `CastEvent`(ColdEnd)；同步触发 SkillColdEnd |
+| 2.1 | P2 Tick | CooldownSystem | `SkillBookComponent`、`StatsComponent`(CD 缩放) | `SkillBookComponent`（CD、次数、SkillAi 计时） | — | `CastEvent`(ColdEnd)；同步触发 SkillColdEnd |
 | 2.2 | P2 | BuffTickSystem | `BuffListComponent`、`AbilityListComponent`、`BuffDef` | 两个列表的计时；经 op 写 `StatsComponent`/`HealthComponent`/`StatusFlagsComponent`/`SkillBookComponent` | — | `BuffEvent`、`HpEvent`、`DeathRequest`、`SpawnRequest`、`CueEvent` |
 | 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillCastComponent`(曝气)、`IdentityComponent`(→`RoleDef`)、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、曝气 EP 消耗（每毫秒 `RoleDef::crazyEpDecayPerMs` × `CpCostScale`，归零即退出曝气）、狂暴计时、受击保护计时、连击超时与衰减、召唤寿命、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、同步触发 AfterCrazy |
 | 2.4 | P2 | PauseTickSystem | `PauseComponent` | `PauseComponent`（顿帧/定身递减并计算 `paused`） | — | — |
@@ -274,15 +274,15 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 `InputSystem` 更新 `PlayerInputStateComponent`：direction、held、attackHeldFrames、容量 32 的历史环形缓冲及 head/count/nextHistorySerial。历史只记方向变化和按键按下，带逻辑帧、绝对方向或 key、当帧 facing。状态、历史与单调序号全部进入快照/hash。请求带 `KeyEdge`（Pressed/Held/Released）与按下历史序号，冻结后仍定位原来的结尾边沿。普攻按住每 `input_rule.attackRepeatFrames`（6）帧发一次请求，其余动作/装配栏键每帧发；Skill 只在 Pressed 查指令，本身无动作，Awaken 预留。`PlayerIntentSystem` 可控制且非 Attack 时每帧按当前方向生成移动（Neutral Stop，其余 Run），硬直结束后仍按方向会继续移动；Attack 中方向变化仍改写方向意图，否则只清移动模式。不能控制时丢弃其他请求但仍转交 Released，使蓄力可结束。
 
-第 7 阶段 `InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照 15 / hash，步骤归档在 NetCodec 与 replay v9。
+`InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照 17 / hash，步骤归档在 NetCodec 与 replay v11。
 
 指令配置为 `skill_leaf.command`（空串禁用）与 `commandPriority`。转换器调用共享 `conf::command::build`，编译为 `battle_command` / `CommandDef{id=leafId, skillId, steps, priority}`；sim 只读 token，不解析字符串。语法只含 `↑↓←→↖↗↙↘` 与 `<Attack>`/`<Jump>`/`<Skill>`，无空白、最多 8 步、必须以按键结尾；横向相对朝向。Pack 拒绝语法错误、被动/basicAction 叶子带指令、同一基础职业谱系（包括兄弟转职）相同步骤（无论优先级）。`input_rule` 恰有 id=1 一行，两个帧数均须为正；`commandStepFrames=9` 是相邻步骤的最大间隔。
 
-`resolveKeyPress` 仅在结尾键的 Pressed 边沿从历史向前匹配。跳过 Neutral、未被要求的斜向与不相关类型的历史；被要求的斜向必须出现，其他不匹配方向中断。`↓↓` 要求中间松开产生两个独立方向条目。使用首步记录的 facing 锁定整个指令朝向。`SkillBookComponent.commands` 在建书时按优先级降序 > 步数降序 > 技能 id 升序预排；候选为已学主动指令叶子，不必装配。取第一个匹配且可施放的候选，全不可施放则回到键本义；命中推进 `commandHistoryFloor` 到结尾按下之后，防止历史复用。栏外指令条目按学习顺序生成 `1+`/`2+`/`3+`… 过渡槽位，已装配的指令条目复用其栏位。叶子 11012 已加入树 11，使用 `←↓→<Skill>`；`skill_rock` 仍打包但运行时不读，第 8 阶段删除。
+`resolveKeyPress` 仅在结尾键的 Pressed 边沿从历史向前匹配。跳过 Neutral、未被要求的斜向与不相关类型的历史；被要求的斜向必须出现，其他不匹配方向中断。`↓↓` 要求中间松开产生两个独立方向条目。使用首步记录的 facing 锁定整个指令朝向。`SkillBookComponent.commands` 在建书时按优先级降序 > 步数降序 > 技能 id 升序预排；候选为已学主动指令叶子，不必装配。取第一个匹配且可施放的候选，全不可施放则回到键本义；命中推进 `commandHistoryFloor` 到结尾按下之后，防止历史复用。栏外指令条目由 `SkillEntryKey{Command, leafId}` 标识，已装配的指令条目复用其 `Hotbar` 条目。叶子 11012 已加入树 11，使用 `←↓→<Skill>`。
 
-`SkillCastComponent.castKey`/`nextCastKey`/`nextKeyReleased` 保存当前/缓存下一招的发起键与提前松开状态。HoldRelease 在对应键 Released 时切到 `SkillDef.releaseSequences`；缓存招开始前松开则开始后立即切换，Held 重复不重启蓄力，Press/Release 同帧也保留顺序。`skill_leaf.pvpForbidden` 在 `queryCastAvailability` / `prepareCast` 共用的条目检查中同时约束装配栏与指令，不再按 I/J/K 位置禁用。
+`SkillCastComponent.castKey`/`nextCastKey`/`nextKeyReleased` 保存当前/缓存下一招的发起键与提前松开状态。HoldRelease 在对应键 Released 时切到 `SkillDef.releaseSequences`；缓存招开始前松开则开始后立即切换，Held 重复不重启蓄力，Press/Release 同帧也保留顺序。`skill_leaf.pvpForbidden` 在 `queryCastAvailability` / `prepareCast` 共用的条目检查中同时约束装配栏与指令。
 
-客户端 `InputSampler` 共用于本地、联网与城镇，只采样状态和边沿，同轴对向键后按者优先；`hasChange` 检查变化。`ui/input/KeyBindings` 默认：方向键移动；X Attack、C Jump（当前 Sprint）、空格 Skill、Z Dodge、V Crazy、B Awaken；A/S/D/F/G/H 对应 Hotbar1..6，Q/W/E/R/T/Y 对应 Hotbar7..12。HUD/虚拟摇杆回调按下/松开。`KeyBindings::save/load/resetToDefault` 在 Axmol `UserDefault` 的 `input.keyBindings` 存整套 `KEY_NAME=InputName` 文本，GameScreen / TownScreen 启动时加载；空数据、重复物理键、未知物理键/逻辑输入整套拒绝，输出英文错误并保存默认值，不部分合并。无引擎依赖的 `KeyBindingsData` 承担默认值、序列化与校验，`KeyBindingsTest` 覆盖；改键界面留待设置界面。`ControlEvent`、`PlayerCommand`、`ControlManagerCore` 与客户端连招识别已删除。
+客户端 `InputSampler` 共用于本地、联网与城镇，只采样状态和边沿，同轴对向键后按者优先；`hasChange` 检查变化。`ui/input/KeyBindings` 默认：方向键移动；X Attack、C Jump（当前 Sprint）、空格 Skill、Z Dodge、V Crazy、B Awaken；A/S/D/F/G/H 对应 Hotbar1..6，Q/W/E/R/T/Y 对应 Hotbar7..12。HUD/虚拟摇杆回调按下/松开。`KeyBindings::save/load/resetToDefault` 在 Axmol `UserDefault` 的 `input.keyBindings` 存整套 `KEY_NAME=InputName` 文本，GameScreen / TownScreen 启动时加载；空数据、重复物理键、未知物理键/逻辑输入整套拒绝，输出英文错误并保存默认值，不部分合并。无引擎依赖的 `KeyBindingsData` 承担默认值、序列化与校验，`KeyBindingsTest` 覆盖；改键界面留待设置界面。
 
 手机 HUD 固定右下普攻/跳跃/闪避，外圈 6 个弧形技能模板节点，另有翻页、爆气（Crazy）与默认隐藏的觉醒占位。`HotbarPager` 根据 `HudView::hotbarRows` 中的配置 `hotbar_slot.page` 分组，用全局栏位下标绑定 `hotbarKey(index)`；不足一页隐藏多余节点。翻页只改界面页，不进 sim；先发送仍按住栏位键的松开，再绑定新页。冷却从 `HudView` 读取。`HudPagingTest` 覆盖配置分组、循环翻页与松键；翻页截图尚未视觉验收。
 
@@ -327,7 +327,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | 22 | `SummonComponent` | `owner`（直接主人）、`root`（最终主人，主人也是召唤时取其根）、`remainingMs` | EntityFactory、Vitals | 伤害（标准伤害取根）、Death |
 | 23 | `TransformLinkComponent` | `members[]`（全部形态实体）、`index` | TransformSystem | Death、Despawn |
 | 24 | `RoleStateComponent` | `state`(RoleStateId)、`prev`、`stateMs`、`data`（小型 variant）、`deathRequested`、`reviveRequested` | RoleFsm（唯一转移者）；Death/Room 只写请求位 | 多数 |
-| 25 | `SkillBookComponent` | 技能运行数据（含来源 `leafId`）、槽位表、`hotbar`、全局修正登记、预排 `commands[]{leafId, slot}`、`commandHistoryFloor` | SkillRequest、Cooldown、`skill::rules`；`buff::rules`（技能修正） | Skill、AI、view |
+| 25 | `SkillBookComponent` | 技能运行数据（含来源 `leafId`）、`entries: vector<SkillEntryKey>`、`hotbar`（栏位到条目下标）、全局修正登记（含类型化目标）、预排 `commands[]{leafId, slot}`、`commandHistoryFloor` | SkillRequest、Cooldown、`skill::rules`；`buff::rules`（技能修正） | Skill、AI、view |
 | 26 | `SkillCastComponent` | 当前/缓存技能下标、允许打断/至尊打断、`switched`、`nextRun`、`interrupted`、`crazy`、`castKey/nextCastKey/nextKeyReleased`（HoldRelease） | `skill::rules`（SkillRequest、FSM、时间轴、Combat 强制打断） | 时间轴、FSM、条件 |
 | 27 | `ActionTimelineComponent` | 片段 id 列表、当前下标、片段时间 ms、尾延时 ms、下一个 cue 下标、片段 Buff 实例序号[]、召唤/定身/变身已触发位、定身复位时间 | TimelineSystem | FSM（完成位） |
 | 28 | `EffectInfoComponent` | `configId`、`owner`、来源上下文{skillId, baseSkillId, slot, artifactId, artifactIndex}、`capabilityTrigger` | EntityFactory | Combat、Despawn |
@@ -372,7 +372,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | `HitEvent` | 事实 | attacker、effect、target、hitDefId、result(Hit/Evade/Miss/NoDamage)、damage、critical、killed、contact | Combat | Present、Debug |
 | `HpEvent` | 事实 | entity、delta、cause(Hit/Dot/Heal/Cost/Shield)、source | `health::rules` | Present（DOT 飘字）、Debug |
 | `DeathEvent` | 事实 | entity、killer | DeathSystem | Room、Present、Debug |
-| `CastEvent` | 事实 | entity、skillId、slot、phase(Prepared/Began/Ended/Cancelled/ColdStart/ColdEnd/EpZero/AfterCrazy) | Skill、Cooldown、Vitals | Present、Debug |
+| `CastEvent` | 事实 | entity、skillId、slot（`SkillEntryKey`）、phase(Prepared/Began/Ended/Cancelled/ColdStart/ColdEnd/EpZero/AfterCrazy) | Skill、Cooldown、Vitals | Present、Debug |
 | `ActionEvent` | 事实 | entity、actionId、phase(Begin/End) | 时间轴 | Debug |
 | `StateEvent` | 事实 | entity、from、to | RoleFsm | Present（受击亮度等）、Debug |
 | `BuffEvent` | 事实 | entity、buffId、serial、phase(Added/Stacked/Removed) | `buff::rules` | Present（BuffSpine、图标）、Debug |
@@ -504,7 +504,7 @@ BuffDef
 |---|---|---|
 | `Stat` | stat、value(ValueExpr)、live | 向 `StatsComponent.mods` 登记 `{stat, value, source}`；live 时每次 T 重算并替换 |
 | `Flag` | flag | `StatusFlagsComponent` 引用计数 +1。Stun、Frozen 同时在激活瞬间执行 `Interrupt` |
-| `SkillMod` | field(CdScale/MpCostScale/EpPlus/DisableSlot/DisableArtifact)、scope(All/Bound/Demand/Slots[]/Global)、value | 登记技能级修正 |
+| `SkillMod` | field(CdScale/MpCostScale/EpPlus/DisableSlot/DisableArtifact)、scope(All/Bound/Demand/Slots/Global)、targets（`SkillEntryKey[]`）、value | 登记技能级修正；Slots 作用域按类型化目标匹配 |
 | `Immune` | selector(Rules[]/BuffTypes[]/All) | 登记准入免疫 |
 | `HpLock` | value | 登记锁血下限（多个锁相加） |
 | `Shield` | amount、layers | 设置护盾值与层数；撤销时清零 |
@@ -520,7 +520,7 @@ BuffDef
 | `Resource` | res(Hp/Mp/Ep/Anger)、amount、floor | 资源增减；治疗受 `NoHeal`、`HealingScale` 影响；扣血可选无视护盾 |
 | `Apply` | ids[]、to(Self/Applicator/EventTarget/Area{sel, rx, rz})、n(ValueExpr)、pick(All/Weighted[]) | 准入 Buff。未显式给 `to` 时按子 Buff 自己的 target 字段分派（旧实现语义） |
 | `Remove` | by(Id/Rule/Type)、keys[]、stacks(All/N[]) | 移除，结果计数写入寄存器 r0（X1） |
-| `Cooldown` | target(Slots/All/Bound/Demand/ArtifactSlots)、mode(Reset{count, threshold, random}/SetRatio{base}/Add{sec}/Reduce{sec}) | 冷却操作 |
+| `Cooldown` | target(Slots/All/Bound/Demand/ArtifactSlots)、targets（`SkillEntryKey[]`）、mode(Reset{count, threshold, random}/SetRatio{base}/Add{sec}/Reduce{sec}) | 冷却操作；技能目标在转换期解码 |
 | `Extend` | rule、extraTimes | 该规则首个实例的次数上限 += n |
 | `Ability` | id | 授予/触发特殊能力（`AbilityListComponent`） |
 | `SpawnEffect` | effectId、mode | 生成特效（特殊能力用），标记 capabilityTrigger |
@@ -552,8 +552,8 @@ BuffDef
 | `Cur(p, res)` | p × 当前 / 上限 |
 | `SpeedBonus(a, b, cap)` | clamp((MoveScaleX − 1) / a × b, 0, cap) |
 | `TypeCount(pool, types[], per, cap)` | min(池中 buffType 属于 types 的实例数 × per, cap)；pool = 自身或事件目标 |
-| `CoolingSlots(per, cap)` | min(冷却中的基础槽数 × per, cap) |
-| `CoolingSlotTable(t[])` | t[冷却中的基础槽数] |
+| `CoolingSlots(per, cap)` | min(来源叶子标记 baseSkill 的冷却技能数 × per, cap) |
+| `CoolingSlotTable(t[])` | t[来源叶子标记 baseSkill 的冷却技能数] |
 | `ComboTable(t[])` | t[当前评价等级] |
 | `LastDamage(p)` | 触发上下文中本次伤害 × p |
 | `Reg(p)` | 寄存器 r0（上一个 `Remove`/`Count` 的计数）× p（X1） |
@@ -579,6 +579,14 @@ BuffDef
 | `Event{kind}` | 1（目标死亡）、2（暴击）、150/151（暗/光受击特效）、155（用 TP） |
 | `Timer{moved/standing ≥ s}` | 171、172 |
 | `Misc{…}` | 6（MP 足够）、7（晶体足够）、8（连击评价）、263（怒气变身） |
+
+#### 5.6.1 技能目标编码边界（第 8c 阶段）
+
+原始整数有三个独立命名空间，全部在转换器解释：`skill_slot_code.lua` 保存 ModifyCDSkillNew / DisableSlots / SealSkill 技能部分的操作码 1–19；`skill_judge_slot_code.lua` 保存条件 175 SkillList 的编码 1–28；条件 243 JudgeTable 使用独立的 1/2/3 与 −1。两张表均为 `{id, slot}`，只登记在 `MG_SOURCE_TABLES`，不进入运行时归档。`lower/SkillSlotCodeLower.cpp` 共享唯一源槽位名规则，将技能目标写入 `BuffOp::targets` / `Predicate::targets`（`SkillEntryKey[]`）；sim 不解析字母、原始编码或字符串前缀。
+
+编号指令槽、指令组及 JudgeTable 均降为 `SkillEntryKey{Command, 0}`，表示任意栏外指令条目；其他键精确匹配。未知码、未知名、怒气 P（操作码 20 / 条件码 29）均为转换错误；神器 no-op 的 id 保留为独立神器编号。操作参数与条件参数不得混用编码表。
+
+基础技能集合由来源叶子 `skill_leaf.baseSkill` 定义，ResetSkillCD 与冷却条件/表达式都使用它，连段/曝气变体保留来源叶子。该集合与固定动作、装配位置无关；当前九个标记叶子见 §6.1。
 
 ### 5.7 Stat 修正栈
 
@@ -770,7 +778,7 @@ BuffDef
 | 7004 | BuffSpecialAbilityApplicator | 127 | ✓ | ● E: `Ability(bindSpecialAbilityId)` | |
 | 8000 | BuffDodge | 54 | ✓ | ● `[EB/XN] Stat(AddDodge, p1)` | |
 | 8001 | BuffHit | 58 | ✓ | ● `[EB/XN] Stat(AddHit, p1)` | |
-| 9000 | BuffResetSkillCD | 8 | ✗ | ● E,T,B: `Cooldown(基础槽（曝气时取 + 版）, Reset{count=p1, threshold=p2, random})` | 阈值正数表示剩余 > 阈值，负数表示剩余 < 绝对值 |
+| 9000 | BuffResetSkillCD | 8 | ✗ | ● E,T,B: `Cooldown(来源叶子 baseSkill, Reset{count=p1, threshold=p2, random})` | 连段/曝气变体保留来源叶子；阈值正数表示剩余 > 阈值，负数表示剩余 < 绝对值 |
 | 9001 | BuffResetArtifactCD | 3 | ✗ | ◐ E,T,B: `Cooldown(ArtifactSlots{1,2}, Reset{count=p1, threshold=p2, random})` | X5 |
 | 9002 | BuffModifyCDSkillNew | 9 | ✗ | ● E,B: `Cooldown(slots=pv2[3], pick=pv2[1]（1 随机/2 顺序）, n=pv2[2], 每槽{threshold=pv2[4][i], base=pv2[5][i]（1 配置/2 剩余）, amount=pv2[6][i]（绝对值≤1 为比例，否则秒）})` | |
 | 10003 | BuffCDArtifact | 28 | ✗ | ◐ `[EB/XN] Stat(ArtifactCdRate, p1)`；PVP 中宠物/时装来源即时重算神器 CD | X5 |
@@ -778,7 +786,7 @@ BuffDef
 | 20000 | BuffWhiteFrame | 2 | ✓ | ● `[E/X] Visual(WhiteFrame)` | |
 | 20001 | BuffSkyProtect | 4 | ○ | ● 标记 | |
 | 20002 | BuffDisableArt | 4 | ✗ | ◐ `[E/X] SkillMod(DisableArtifact, Slots p[])` | X5 |
-| 20003 | BuffDisableSlots | 3 | ✗ | ● `[E/X] SkillMod(DisableSlot, Slots p[])` | 槽位编号经“技能序号 → 槽位”表 |
+| 20003 | BuffDisableSlots | 3 | ✗ | ● `[E/X] SkillMod(DisableSlot, Slots targets[])` | 操作码经 skill_slot_code 降为 SkillEntryKey（§5.6.1） |
 | 21001 | BuffChangeRoleAcitonScaleTime | 1 | ✗ | ● `[EB/XN] Stat(ActionScale, p1)` | 由动作片段进入/退出触发 |
 | 21002 | BuffSealSkill | 7 | ✗ | ◐ `[E/X] Choice(均匀三选一){DisableArtifact(随机 1..2) / DisableSlot(随机取 p[] 之一) / DisableSlot{8,9}}` | X3；选择结果存在实例上，撤销对称 |
 | 21003 | BuffSummonDummy | 3 | ✗ | ◐ `[E/X] Stat(AvoidHurt,p1) HpLock(上限×p2) Ability(bindSpecialAbilityId)` + `SummonLink` | 被链接的召唤物死亡时提前撤销并广播；X4 |
@@ -826,18 +834,28 @@ BuffDef
 | `aiGate` | `skillAiId` | SkillAi 闸门配置 |
 | `releaseSequences` / `pressTimeMs` | `upActionIds` / `pressTime` | 保留松开动作与时间数据；是否 HoldRelease 由 `skill_leaf.castMode` 决定，运行时按发起键松开切段 |
 
-槽位与技能簿：职业角色由 `skill::rules::buildSkillBook(World&, Entity, const PlayerSetup&)` 构建（装配先经 `loadout::validate`）。`loadoutEntries` 依次给出职业链已学固定动作、按 `hotbar_slot` 顺序的装配条目、不在栏上的已学指令条目。`SkillRules.cpp` 是唯一过渡映射位置：固定动作 → A/Y/F/E，装配栏 → B/C/D/G/H/I/J/K/L/M/N/O，栏外指令条目 → `1+`/`2+`/`3+`…；这些名字留第 8 阶段清理。怪物使用 AI 技能组。`SkillRuntime` 保留来源 `leafId`（next 链继承）、link（同槽链序号，从 1 起）、mode（同链模式号）。被动条目不进技能簿，出生接入 `passiveBuffIds`。指令候选和匹配规则见 §3.5。
+条目键与技能簿：职业角色由 `skill::rules::buildSkillBook(World&, Entity, const PlayerSetup&)` 构建（装配先经 `loadout::validate`）。`loadoutEntries` 依次给出职业链已学固定动作、按 `hotbar_slot` 顺序的装配条目、不在栏上的已学指令条目。`SkillBookComponent::entries` 保存 `sim/skill/SkillEntryKey.h` 定义的 `SkillEntryKey{kind, value}`；运行时下标单独由 `SkillRuntime::slot` 保存，取消规则仍比较条目下标与 sorder。被动条目不进技能簿，出生接入 `passiveBuffIds`。指令候选和匹配规则见 §3.5。
 
-第 7 阶段施法入口分为 `queryCastAvailability(const World&, entity, skillIndex, CastSource) -> CastAvailability`、`prepareCast(...) -> optional<PreparedCast>`、`commitCast(..., const PreparedCast&)`。查询只读世界，不触发 Buff、不抽 RNG、不扣减次数、不设置检查冷却；准备先排除无效/曝气重复/PVP 禁止条目，再触发 `BeforePrepareSkill` 并重查全部条件，仅 AI 准备阶段设置 SkillAi 检查冷却、抽概率并扣减可用次数；提交负责开始或缓存/切招。`CastSource{PlayerKey, AiDirect, PlayerCommand}` 替代 `autoCast`，只有 `AiDirect` 检查 SkillAi。AI 的有序候选由 `SkillRequestSystem` 逐项准备和提交，见 §7。
+| `SkillEntryKind` | `value` 的含义 | 摘要 / 调试名 |
+|---|---|---|
+| `BasicAction` | `EnumBasicAction`：Attack / Sprint / Dodge / Crazy | `basic:attack` / `basic:sprint` / `basic:dodge` / `basic:crazy` |
+| `Hotbar` | `HotbarSlotId` | `hotbar:N` |
+| `Command` | 栏外已学指令的 leaf id | `command:<leafId>` |
+| `Monster` | 怪物普通技能的配置零基下标 | `monster:N` |
+| `MonsterSpecial` | `EnumMonsterSpecialSkill`：Wake / Backup / Idle | `monster:wake` / `monster:backup` / `monster:idle` |
+
+`SkillRuntime` 保留来源 `leafId`（next 链和曝气变体继承）、link（同条目链序号，从 1 起）和 mode（同链模式号）。`skill_leaf.baseSkill` 为 bool，当前九个 true 叶子是 10050/10060/10070、20050/20060/20070、40050/40060/40070；基础技能冷却归属随来源叶子，不随装配位置。`skill_leaf.castWhileHit` 为 bool，当前所有叶子均 false；施法可用性与受击 FSM 共用 `canCastWhileHit` 许可，装配第 9 栏不自动破招。
+
+施法入口分为 `queryCastAvailability(const World&, entity, skillIndex, CastSource) -> CastAvailability`、`prepareCast(...) -> optional<PreparedCast>`、`commitCast(..., const PreparedCast&)`。查询只读世界，不触发 Buff、不抽 RNG、不扣减次数、不设置检查冷却；准备先排除无效/曝气重复/PVP 禁止条目，再触发 `BeforePrepareSkill` 并重查全部条件，仅 AI 准备阶段设置 SkillAi 检查冷却、抽概率并扣减可用次数；提交负责开始或缓存/切招。`CastSource{PlayerKey, AiDirect, Command}` 区分释放来源，只有 `AiDirect` 检查 SkillAi。AI 的有序候选由 `SkillRequestSystem` 逐项准备和提交，见 §7。
 
 `SkillRequestSystem`（4.1）每个玩家按键意图的处理顺序：
 
 1. `resolveKeyPress`：Released 只处理 HoldRelease；Pressed 先试指令，成功即结束本次解释；Held 不匹配指令。未命中或全部候选不可施放时走键本义（Skill 无动作）。
-2. `keySlot` 统一映射 Attack→A、Jump→Y、Dodge→F、Crazy→E、Hotbar1..12→B/C/D/G…O；跑动或冲刺连段中 Attack 转 Y。`resolveCastSkill` 纯解析曝气变体（其他槽有 `slot+` 版本则改用）和连段；`queryCastAvailability` / `prepareCast` 共用条目检查，拒绝重复曝气与来源叶子的 PVP 禁用。
+2. `inputEntryKey` 统一把 Attack/Jump/Dodge/Crazy 映射为 BasicAction Attack/Sprint/Dodge/Crazy，把 Hotbar1..12 映射为 Hotbar 条目；跑动或冲刺连段中 Attack 转 BasicAction Sprint。`resolveCastSkill` 纯解析条目内的连段；`queryCastAvailability` / `prepareCast` 共用条目检查，拒绝重复曝气与来源叶子的 PVP 禁用。
 3. 不在 Attack 时清理残留施法。
-4. `resolveCastSkill`：同槽按当前链/模式续段；次数（`releaseCount`）用尽则 `++link` 从 step=1 起（`_2` 模式位保留到新链）；异槽从首段开始。输入带 `_2` 就按 mode=2 查，查不到再退回 mode=1。
-5. `prepareCast` 触发 BeforePrepareSkill 后调用纯 `queryCastAvailability`：受击（含起身，`isTobeHit`）只允许 L 槽且需 `isCanBreak` 状态；沉默/不可控（`!canControl()`）不可；槽位被禁用（`SkillMod::DisableSlot`）不可；冷却中（`releaseCount==0` 且 `cd>0`）不可；MP/EP 不足不可；E 槽在曝气中无效。晶体消耗首批不拦、不扣（no-op）。PlayerKey/PlayerCommand 不走 SkillAi；AiDirect 的 load_cd → 次数 → check_cd → 组合条件由纯查询检查，概率与状态消耗留在准备阶段。
-6. `commitCast`：没有当前施法 → 立即 `beginCast`；`allowInterrupt` 且 `isPriority` → 置 `nextSkill` 并 `switched = true`；否则缓存为 `nextSkill`（同槽 F 直接拒绝，异槽闪避走缓存）。
+4. `resolveCastSkill`：同条目保留当前 link/mode/step；单次技能或次数用尽时推进 step，链末则 `++link`、step=1、mode=1；不同条目从 link/mode/step=1 开始查找。
+5. `prepareCast` 触发 BeforePrepareSkill 后调用纯 `queryCastAvailability`：玩家技能在受击族（含起身，`isTobeHit`）须有来源叶子的 `castWhileHit` 许可，带许可条目还须处于 `isCanBreak` 状态；沉默/不可控（`!canControl()`）不可；条目被禁用（`SkillMod::DisableSlot` 的类型化目标匹配）不可；冷却中（`releaseCount==0` 且 `cd>0`）不可；MP/EP 不足不可；BasicAction Crazy 在曝气中无效。晶体消耗首批不拦、不扣（no-op）。PlayerKey/Command 不走 SkillAi；AiDirect 的 load_cd → 次数 → check_cd → 组合条件由纯查询检查，概率与状态消耗留在准备阶段。
+6. `commitCast`：没有当前施法 → 立即 `beginCast`；`allowInterrupt` 且 `isPriority` → 置 `nextSkill` 并 `switched = true`；否则缓存为 `nextSkill`（同条目 BasicAction Dodge 直接拒绝，其他条目切闪避走缓存）。
 
 施法的开始与结束是 Attack 状态的进入/退出动作（4.2），由 `skill::rules` 完成：
 
@@ -902,7 +920,7 @@ ClipDef
 | 2 | 复活请求（导演置 `reviveRequested`） | Death → Revive → Idle |
 | 3 | `HitStateComponent` 待处理受击请求 | 非受击族 → Hit（已在 Combat 打断施法）；受击族 → 追击规则（§6.5） |
 | 4 | 受击族自然推进 | §6.5 |
-| 5 | 挣脱：可挣脱状态下开始了 L 槽施法 | → Attack（清位移与硬直） |
+| 5 | 挣脱：可挣脱状态下开始了来源叶子 `castWhileHit=true` 的施法 | → Attack（清位移与硬直） |
 | 6 | `SkillCastComponent` 有当前施法 | Idle/移动 → Attack；Attack 内切招 → 退出旧施法、进入新施法 |
 | 7 | 施法结束（TimelineSystem 同帧经 `role::rules::exitAttack`，见 `sim/role/RoleFsmRules.*`） | Attack → Idle（有移动意图且 `nextRun` → Run） |
 | 8 | 传送门推开 | → Jostled |
@@ -966,7 +984,7 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 | 1 | 门控：特效与目标未 `DespawningComponent`、主人存在、目标可受击（未死或允许鞭尸、`beHitEnabled`）；`hit_target` 与阵营（敌 / 友 / 双方 / 友方也命中）；命中间隔与次数；`hit_interval = −1` 时按目标去重并限制目标数；`hit_condition`（不打倒地 / 不打浮空）；GetUp、Wake 无敌窗口 | — |
 | 2 | 更新 `HitTrackerComponent`（次数 +1、记录目标） | — |
 | 3 | 目标无敌且非必中且 `hit_extra_control[1] = 0` → 若在闪避技能中则 Evade；结束 | 触发 EvadeSuccess |
-| 4 | 目标正在放闪避（F 槽，独立于无敌门）→ Evade；结束 | 触发 EvadeSuccess |
+| 4 | 目标正在放 BasicAction Dodge（独立于无敌门）→ Evade；结束 | 触发 EvadeSuccess |
 | 5 | 属性闪避（非必中）：`rate = clamp((dodge + AddDodge − hit − AddHit)/100, 0, 0.5)` | 抽样 Dodge；成功触发 AttackMiss，结束 |
 | 6 | 受击方 BeforeToBeHit；`hit_type = −1` → 不进入伤害阶段（仍生成受击特效） | 触发 BeforeToBeHit |
 | 7 | 攻击方 BeforeHit 与命中类能力 | 触发 BeforeHit |
@@ -1050,8 +1068,8 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 | 选目标 | 嘲讽优先（`TauntTableComponent` 最高权重，同权取最早）；未警戒取索敌范围内目标；警戒后目标失效从候选中随机重选（RNG） |
 | 事实 | `gather()` 生成只读 `AiFacts`（警戒、被激怒、有目标、目标在视野、目标在追击范围外、技能就绪、上次动作、生命百分比、移动中规则、是否攻击中） |
 | 规则 | `kMonsterRules`（8 行）不变；`pickRule` 返回第一条命中且不在冷却的行；攻击中不决策；移动中只允许更高优先级抢占；`ChancePercent` 必须是一行的最后一项 |
-| 动作 → IntentComponent | `CastWakeSkill`（X 槽）、`CastIdleSkill`（Z 槽）各写一个候选；`CastBestSkill` 将间隔已到的槽按 `skill_priority_level` 降序、原槽索引升序排列，经 `resolveCastSkill` / 纯 `queryCastAvailability` 筛选后写 `aiCastCandidates` / `aiCastCandidateCount`，`castSource=AiDirect`。`Chase` / `Patrol` / `Wander` 写移动意图（巡逻、游走偏移与停留时长按 X、Z 顺序抽样）；`Idle` → `Stop` |
-| 施法尝试 | `SkillRequestSystem` 依候选顺序调用 `prepareCast`，失败继续下一项，首个成功者经 `completeCastSelection` 重置同优先级槽间隔，再 `commitCast`。不能只保留首选或提前消耗共享间隔，否则会改变 RNG、检查冷却与次数消耗顺序；X/Z 无 SkillAi 配置时闸门直接通过。已有技能时按同槽续接连段 |
+| 动作 → IntentComponent | `CastWakeSkill` / `CastIdleSkill` 按 `EnumMonsterSpecialSkill::Wake` / `Idle` 各写一个候选；`CastBestSkill` 将间隔已到的 Monster 条目按 `skill_priority_level` 降序、原配置索引升序排列，经 `resolveCastSkill` / 纯 `queryCastAvailability` 筛选后写 `aiCastCandidates` / `aiCastCandidateCount`，`castSource=AiDirect`。`Chase` / `Patrol` / `Wander` 写移动意图（巡逻、游走偏移与停留时长按 X、Z 坐标轴顺序抽样）；`Idle` → `Stop` |
+| 施法尝试 | `SkillRequestSystem` 依候选顺序调用 `prepareCast`，失败继续下一项，首个成功者经 `completeCastSelection` 重置同优先级条目间隔，再 `commitCast`。不能只保留首选或提前消耗共享间隔，否则会改变 RNG、检查冷却与次数消耗顺序；Wake/Idle 无 SkillAi 配置时闸门直接通过。已有技能时按同条目续接连段 |
 | 开关 | `WorldSetup.aiEnabled = false` 时跳过 AiSystem |
 | 验收 | 不比较决策；要求开 AI 跑完关卡无断言、无“卡住超过 N 秒”、各槽技能都有施放、怪物会追击与巡逻 |
 
@@ -1076,7 +1094,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | 队列 | 进入快照但帧边界为空（§4.5）；`PresentationEvents` 含上一帧事件，与旧实现一致 |
 | 哈希 | xxh64（快照字节），客户端与战斗服每 30 帧对账（沿用） |
 | 克隆 | `World` 可拷贝；`RollbackSession` 环形保存每帧快照（沿用旧接口） |
-| 版本 | 当前 `kWorldSnapshotVersion` 为 **15**（第 7a 阶段 `castSource` / AI 有序候选组件布局）；历史为 2 → 3（召唤/变身、技能链/模式）→ 4（AI/房间实体等）→ 第 5 阶段 13（professionId/hotbarLeafIds/hotbar）→ 第 6 阶段 14（输入状态/历史/序号、指令候选/历史下界、HoldRelease 发起键）。当前 `.mgrp` 为 **v9**（第 7b 阶段 PlayerInput 新增 lateSteps），此前第 5 阶段 v7、第 6 阶段 v8；lateSteps 不直接进入世界快照 |
+| 版本 | 当前 `kWorldSnapshotVersion` 为 **17**（第 8c 阶段类型化 Buff 技能目标）。历史为 2 → 3（召唤/变身、技能链/模式）→ 4（AI/房间实体等）→ 第 5 阶段 13（professionId/hotbarLeafIds/hotbar）→ 第 6 阶段 14（输入状态/历史/序号、指令候选/历史下界、HoldRelease 发起键）→ 第 7a 阶段 15（castSource / AI 有序候选）→ 第 8b 阶段 16（SkillEntryKey）。当前 `.mgrp` 为 **v11**（第 8c 阶段），此前第 5 阶段 v7、第 6 阶段 v8、第 7b 阶段 v9（lateSteps）、第 8b 阶段 v10；lateSteps 不直接进入世界快照 |
 
 ### 8.2 确定性检查表（在 `mugen/AGENTS.md` 禁令之上）
 
@@ -1108,7 +1126,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 ### 8.5 网络、回滚与战斗服
 
-- 第 6 阶段 `PlayerInput` 改为状态+边沿（§3.5），第 7b 阶段加入 lateSteps；`PlayerCommand`/`ControlEvent` 已删除，系统命令与木偶更新通道保留。`NetCodec` 归档字节变化，但 protobuf 仍用 bytes，无需改消息结构；`.mgrp` v9 = MGRP + 版本 9 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ 终局 hash。
+- `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v11 = MGRP + 版本 11 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ 终局 hash。
 - `LockstepAuthority::submitInput` 按槽位要求来源帧严格递增，拒绝重复/非单调提交、客户端非空 lateSteps、相对上一份已接受 held 非法的边沿、超前 >90 帧或超出 64 帧接收窗口的过旧来源帧；补发步骤还须能从当前权威状态与待补发序列向前执行。`needsInput` 在解码前过滤冗余与非递增帧。缺失输入使用 prior direction/held、清零边沿/步骤。
 - 迟到 <`kMaxLateCarryFrames`(12) 帧的输入按来源帧升序写入下一 tick 的 lateSteps，再处理本帧主体；仅连续相同且无边沿步骤可合并，不 OR 或修补边沿。迟到 ≥12 帧只保留最新 direction/held、丢弃边沿。`releaseSlot` 清除待处理输入，下一帧注入 Neutral、held=0、released=上次 held。
 - `RollbackSession` 在远端缺失确认、或本地未提交的帧，从当前 World 的 `PlayerInputStateComponent` 预测 unchanged direction/held、无边沿/步骤；不能复制旧边沿，也不能把缺失当成松开。`samePlayerInput` 包括有序 lateSteps，确认不同时回滚重推。`NetBattleSync` 的输入门控/延迟调度使用可选 PlayerInput，未采样时保留采样器边沿；`canAdvance` 应在 `InputSampler::sample` 前检查。
@@ -1129,7 +1147,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 | 新表 | 源表（`AxmolFighter-Config/table`） | 降级要点 |
 |---|---|---|
-| `BuffDef` | `buff.lua` + `buff_rule.lua` | 规则类 → op 列表（§5.8）；条件编号 → 谓词（§5.6）；began/ended → `TriggerPoint`；参数下标改为具名字段 |
+| `BuffDef` | `buff.lua` + `buff_rule.lua` + 两张技能编码表 | 规则类 → op 列表（§5.8）；条件编号 → 谓词（§5.6）；技能操作/条件目标 → SkillEntryKey（§5.6.1）；began/ended → `TriggerPoint`；参数下标改为具名字段 |
 | `AbilityDef` | `special_ability.lua` | 事件/条件 → 触发点/谓词；`effect_id`、`bind_buff_id` → op（§5.10） |
 | `SkillDef` | `skill.lua` | §6.1；保留 `releaseSequences`/`pressTimeMs`，供条目 HoldRelease 使用 |
 | `CommandDef`（`battle_command`） | `skill_leaf.command` / `commandPriority` | `conf::command::build` 编译；id 为 leafId，步骤为相对方向或按键，最多 8 步，带 skillId/priority；共享派生表登记与 schemaHash |
@@ -1150,6 +1168,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
   → 降级 lower/（新增：BuffLower、AbilityLower、SkillLower、ClipLower、EffectLower、HitLower、RoleLower、AiLower）
   → 校验（引用存在、平行数组等长、触发点与条件编号已知、op 参数个数）
   → 输入/指令校验（input_rule 单行正帧数、hotbar_slot ≤12、command 语法/叶子种类/同谱系冲突）并生成 battle_command
+  → 技能目标解码（skill_slot_code 操作码 / skill_judge_slot_code 条件码；JudgeTable 独立处理）并写入类型化 targets
   → 打包 config.bin
   → 输出 lower_report.txt
 ```
@@ -1164,11 +1183,13 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 ### 9.4 终态
 
-删除旧实现时，参照形状的战斗表结构迁到 `AxmolFighter-Tools/config_converter/source/`（12 张 `MG_SOURCE_TABLES`，只用于读取与降级，不进 `config.bin`）；当前运行时登记为 38 张共享表（含 input_rule）+ 11 张 `conf::battle` 派生表（含 CommandDef）。策划维护 Lua，转换器负责降级/编译。`skill_leaf` 的 command/commandPriority/pvpForbidden 等手写字段不由 Import 生成。
+参照形状的战斗表结构位于 `AxmolFighter-Tools/config_converter/source/`：`MG_SOURCE_TABLES` 当前为 12 张战斗源表 + skill_slot_code / skill_judge_slot_code 两张编码表，共 14 张，只用于读取与降级，不进 `config.bin`。运行时登记为 37 张共享表（含 input_rule）+ 11 张 `conf::battle` 派生表（含 CommandDef）。策划维护 Lua，转换器负责降级/编译。`skill_leaf` 的 command/commandPriority/pvpForbidden/baseSkill/castWhileHit 等手写字段及两张编码表不由 Import 生成；skill / skill_leaf 的 skillType 已删除。
 
 ---
 
 ## 10. 迁移切片与验收标准
+
+本节保留 S0–S8 迁移时的结构、条目名与版本记录；当前技能键和叶子标记见 §6.1，当前快照/回放版本见 §8.1。
 
 每个切片结束都更新 README 对应章节与 `mugen/AGENTS.md`（mugen 架构变化）。
 
@@ -1259,7 +1280,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 | 行 | 字段 | 比对规则 |
 |---|---|---|
-| `cast` | 帧 施法者 技能 id 槽位 | 帧 ±1 |
+| `cast` | 帧 施法者 技能 id 条目名（basic:attack/sprint/dodge/crazy、hotbar:N、command:leafId、monster:N/wake/backup/idle） | 帧 ±1 |
 | `castend` | 帧 施法者 技能 id 原因（done/cancel/interrupt） | 帧 ±1 |
 | `action` / `actionend` | 帧 施法者 动作 id | 帧 ±1 |
 | `spawn` | 帧 主人 新实体键 | 帧 ±1 |
