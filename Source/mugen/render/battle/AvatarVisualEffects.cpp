@@ -59,6 +59,11 @@ bool AvatarVisualEffects::active(uint32_t entity) const
 
 void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin)
 {
+    // 离屏回调和绘制命令借用画布与源子树，帧池在渲染结束后释放临时引用。
+    canvas.retain();
+    canvas.autorelease();
+    node.retain();
+    node.autorelease();
     ax::Mat4 offset;
     ax::Mat4::createTranslation(-origin.x, -origin.y, 0.0f, &offset);
     const ax::Mat4 transform = node.getNodeToParentTransform();
