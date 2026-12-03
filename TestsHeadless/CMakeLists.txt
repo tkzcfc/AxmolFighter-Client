@@ -140,3 +140,8 @@ foreach(target IN LISTS MUGEN_HEADLESS_TARGETS)
     target_compile_definitions(${target} PRIVATE MUGEN_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../Content")
     target_link_libraries(${target} PRIVATE Threads::Threads)
 endforeach()
+
+option(MUGEN_BUILD_SPINE34_LOADER_TESTS "Build focused native Spine 3.4 loader tests" OFF)
+if(MUGEN_BUILD_SPINE34_LOADER_TESTS)
+    add_subdirectory(spine34_tests)
+endif()

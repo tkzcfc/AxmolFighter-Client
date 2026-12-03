@@ -4,6 +4,7 @@
 #    if MG_SPINE_USE_3_4
 
 #        include "mugen/render/spine/MgSpineUtils.h"
+#        include "mugen/render/spine/Spine34AtlasLoader.h"
 
 #        include "spine_3_4/Cocos2dAttachmentLoader.h"
 #        include "spine_3_4/AttachmentVertices.h"
@@ -332,22 +333,9 @@ public:
         if (!atlas)
             return nullptr;
 
-        spAttachmentLoader* attachmentLoader = SUPER(Cocos2dAttachmentLoader_create(atlas));
-        spSkeletonData* skeletonData         = parseSkeletonData(skelData, attachmentLoader, scale, skeletonFile);
-        if (!skeletonData)
-        {
-            spAttachmentLoader_dispose(attachmentLoader);
-            spAtlas_dispose(atlas);
-            return nullptr;
-        }
-
-        auto out = wrapData(skeletonData, atlas, attachmentLoader);
-        if (!out)
-        {
-            spSkeletonData_dispose(skeletonData);
-            spAttachmentLoader_dispose(attachmentLoader);
-            spAtlas_dispose(atlas);
-        }
+        auto out = parseWithAtlas(skelData, atlas, scale, skeletonFile);
+        if (out)
+            materialize(*out);
         return out;
     }
 
@@ -378,9 +366,14 @@ public:
         if (!atlas)
             return nullptr;
 
-        // 纯 spAtlasAttachmentLoader：不建 AttachmentVertices 渲染对象，后台线程安全
-        spAttachmentLoader* attachmentLoader = SUPER(spAtlasAttachmentLoader_create(atlas));
+        // 同步与异步共用纯解析 loader，后台不触发纹理或渲染对象创建。
+        const std::string source(skeletonFile);
+        spAttachmentLoader* attachmentLoader = createSpine34AtlasLoader(atlas, source.c_str());
         spSkeletonData* skeletonData         = parseSkeletonData(skelData, attachmentLoader, scale, skeletonFile);
+        for (auto* missing = spine34MissingRegions(attachmentLoader); missing; missing = missing->next)
+            MG_LOG_E("Spine: missing atlas region: skeleton='{}' skin='{}' attachment='{}' path='{}' type={}; "
+                     "attachment rendering disabled",
+                     missing->skeletonFile, missing->skin, missing->attachment, missing->path, missing->type);
         if (!skeletonData)
         {
             spAttachmentLoader_dispose(attachmentLoader);
