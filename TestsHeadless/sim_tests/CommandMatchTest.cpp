@@ -81,7 +81,6 @@ World makeWorld(bool advanced = false, bool pvp = false, bool offHotbar = false,
     WorldSetup setup;
     setup.seed = 31;
     setup.roomId = 2071501;
-    setup.mapKey = conf::Config::instance().getById<conf::RoomConfig>(setup.roomId).mapKey;
     setup.mode = WorldMode::Battle;
     setup.aiEnabled = false;
     setup.pvp = pvp;

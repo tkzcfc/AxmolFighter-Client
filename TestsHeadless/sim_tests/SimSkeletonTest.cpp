@@ -29,7 +29,7 @@ void tickEmpty(World& world)
 std::vector<uint64_t> runHashes(uint32_t frames)
 {
     World world;
-    world.init(emptySetup());
+    REQUIRE(world.init(emptySetup()));
     std::vector<uint64_t> hashes;
     for (uint32_t i = 0; i < frames; ++i)
     {
@@ -51,7 +51,7 @@ TEST_CASE("sim empty world is deterministic over 1000 frames")
 TEST_CASE("sim clock advances frame and milliseconds")
 {
     World world;
-    world.init(emptySetup());
+    REQUIRE(world.init(emptySetup()));
     for (int i = 0; i < 30; ++i)
         tickEmpty(world);
     CHECK(world.frame() == 30);
@@ -61,7 +61,7 @@ TEST_CASE("sim clock advances frame and milliseconds")
 TEST_CASE("sim snapshot round trip and clone stay equal")
 {
     World world;
-    world.init(emptySetup());
+    REQUIRE(world.init(emptySetup()));
     for (int i = 0; i < 50; ++i)
         tickEmpty(world);
     ByteBuffer buffer;
@@ -85,7 +85,7 @@ TEST_CASE("sim snapshot round trip and clone stay equal")
 TEST_CASE("sim snapshot rejects truncated data and keeps the world")
 {
     World world;
-    world.init(emptySetup());
+    REQUIRE(world.init(emptySetup()));
     tickEmpty(world);
     ByteBuffer buffer;
     world.serialize(buffer);
@@ -139,7 +139,7 @@ TEST_CASE("sim event queue push clear and snapshot round trip")
     CHECK(queue.empty());
 
     World world;
-    world.init(emptySetup());
+    REQUIRE(world.init(emptySetup()));
     SpawnRequest request;
     request.configId = 9;
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
@@ -157,7 +157,7 @@ TEST_CASE("sim event queue push clear and snapshot round trip")
 TEST_CASE("sim frame end flushes destroyed entities and clears fact queues")
 {
     World world;
-    world.init(emptySetup());
+    REQUIRE(world.init(emptySetup()));
     const Entity e = world.ecs().create();
     world.ecs().add(e, DespawningComponent{});
     world.ecs().destroy(e);

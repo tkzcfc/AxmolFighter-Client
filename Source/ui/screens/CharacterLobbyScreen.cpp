@@ -201,6 +201,8 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
             params.battleId = resp->rejoin().battle_id();
             params.roomId   = resp->rejoin().room_id();
             bool validClasses = true;
+            // 重连预热只有 class_ids：本机会话职业会叠到同 class 槽位，对端只用该职业基础默认。
+            // 实际战斗以 BattleStartPush.WorldSetup 为准。完整 players spec 需协议扩展。
             for (const int32_t classId : resp->rejoin().class_ids())
             {
                 auto setup = resolveClassPlayerSetup(classId);

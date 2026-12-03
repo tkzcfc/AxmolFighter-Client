@@ -4,6 +4,7 @@
 #include "mugen/conf/GameDef.h"
 
 #include <cstdint>
+#include <string>
 
 namespace mugen::conf
 {
@@ -18,11 +19,15 @@ struct ProfessionConfig
 {
     // 所属基础职业（创角职业），同一职业链上的各级职业取值相同。
     CharacterClass baseClassId = CharacterClass::kUnknown;
+    // 界面展示用职业描述；不参与仿真。
+    std::string description;
     // 职业 id。
     ProfessionId id = ProfessionId::None;
+    // 界面展示用职业名称；不参与仿真。
+    std::string name;
     // 上一级职业；基础职业为 None。
     ProfessionId parentProfessionId = ProfessionId::None;
 
-    MG_REFLECT(ProfessionConfig, baseClassId, id, parentProfessionId)
+    MG_REFLECT(ProfessionConfig, baseClassId, description, id, name, parentProfessionId)
 };
 }  // namespace mugen::conf

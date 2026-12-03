@@ -40,7 +40,6 @@ World makeWorld(bool pvp = false)
     setup.roomId     = 2071501;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
     REQUIRE(room != nullptr);
-    setup.mapKey       = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level       = 1;
     player.camp        = 2;
@@ -308,6 +307,63 @@ TEST_CASE("Hitstop preserves the latest press serial across held repeats and con
     CHECK(buttons[0].historySerial == serial);
 }
 
+TEST_CASE("Hitstop Held of another key does not overwrite a newer Pressed")
+{
+    auto world = makeWorld();
+    freeze(world);
+    auto hold1 = inputtest::dirInput(0, InputDirection::Neutral);
+    hold1.held = InputKey::Hotbar1;
+    hold1.pressed = InputKey::Hotbar1;
+    world.tick(inputtest::frameWith(1, hold1));
+    const auto h = hero(world);
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.key == InputKey::Hotbar1);
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.edge == KeyEdge::Pressed);
+
+    world.tick(inputtest::frameWith(2, unchangedInput(hold1)));
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.key == InputKey::Hotbar1);
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.edge == KeyEdge::Pressed);
+
+    auto press3 = unchangedInput(hold1);
+    press3.held |= InputKey::Hotbar3;
+    press3.pressed = InputKey::Hotbar3;
+    world.tick(inputtest::frameWith(3, press3));
+    const auto serial = world.ecs().get<PlayerControlComponent>(h).pending.historySerial;
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.key == InputKey::Hotbar3);
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.edge == KeyEdge::Pressed);
+    REQUIRE(serial > 0);
+
+    world.tick(inputtest::frameWith(4, unchangedInput(press3)));
+    const auto& frozen = world.ecs().get<PlayerControlComponent>(h);
+    CHECK(frozen.pending.key == InputKey::Hotbar3);
+    CHECK(frozen.pending.edge == KeyEdge::Pressed);
+    CHECK(frozen.pending.historySerial == serial);
+
+    world.ecs().get<PauseComponent>(h).freezeMs = {};
+    world.tick(inputtest::frameWith(5, unchangedInput(press3)));
+    const auto& buttons = world.ecs().get<IntentComponent>(h).buttons;
+    bool pressed3 = false;
+    for (const auto& button : buttons)
+        if (button.key == InputKey::Hotbar3 && button.edge == KeyEdge::Pressed)
+            pressed3 = true;
+    CHECK(pressed3);
+    const auto& book = world.ecs().get<SkillBookComponent>(h);
+    const auto& cast = world.ecs().get<SkillCastComponent>(h);
+    REQUIRE(cast.skill != kNoSkill);
+    CHECK(book.skills[static_cast<size_t>(cast.skill)].slot == book.hotbar[2]);
+    CHECK(world.ecs().get<PlayerControlComponent>(h).pending.key == InputKey::None);
+
+    auto release3 = unchangedInput(press3);
+    release3.held &= ~InputKey::Hotbar3;
+    release3.released = InputKey::Hotbar3;
+    world.tick(inputtest::frameWith(6, release3));
+    const auto& afterRelease = world.ecs().get<IntentComponent>(h).buttons;
+    bool released3 = false;
+    for (const auto& button : afterRelease)
+        if (button.key == InputKey::Hotbar3 && button.edge == KeyEdge::Released)
+            released3 = true;
+    CHECK(released3);
+}
+
 TEST_CASE("PlayerInputState: late direction steps do not repeat held keys or advance attack time")
 {
     auto world = makeWorld();
@@ -425,9 +481,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 12")
+TEST_CASE("Replay version is 13")
 {
-    CHECK(kReplayVersion == 12);
+    CHECK(kReplayVersion == 13);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")

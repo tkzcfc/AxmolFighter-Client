@@ -16,6 +16,7 @@ enum class FeatureId
     Equip,    // 装备
     Skill,    // 技能
     Pet,      // 宠物
+    Profession,  // 转职
 };
 
 // Global feature open API.

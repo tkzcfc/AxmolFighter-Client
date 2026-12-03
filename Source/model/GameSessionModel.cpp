@@ -1,7 +1,7 @@
 #include "model/GameSessionModel.h"
 
-#include "ui/progress/FeatureProgressSync.h"
 #include "net/client_game.pb.h"
+#include "ui/progress/FeatureProgressSync.h"
 
 namespace game::model
 {
@@ -62,6 +62,14 @@ CharacterModel characterFromProto(const PB::Types::CharacterInfo& c)
         cm.equipments.push_back(equipmentFromProto(c.equipments(i)));
 
     cm.armamentAppearanceId = c.armament_appearance_id();
+    cm.professionId         = c.profession_id();
+
+    cm.skillSlots.reserve(static_cast<size_t>(c.skill_slots_size()));
+    for (int i = 0; i < c.skill_slots_size(); ++i)
+    {
+        const auto& s = c.skill_slots(i);
+        cm.skillSlots.push_back({s.slot(), s.leaf_id()});
+    }
 
     return cm;
 }
@@ -129,6 +137,8 @@ void GameSessionModel::setSelectedFromSelectResp(const PB::Game::SelectCharacter
     {
         selectedCharacter   = characterFromProto(resp.character());
         selectedCharacterID = selectedCharacter.characterID;
+        if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
+            *listed = selectedCharacter;
         gameui::FeatureProgressSync::instance().hydrateFromCharacter(resp.character());
     }
 
@@ -170,6 +180,17 @@ CharacterModel* GameSessionModel::findCharacter(int64_t characterID)
         }
     }
     return nullptr;
+}
+
+void GameSessionModel::applyConfirmedProfession(int32_t professionId, const std::vector<SkillSlotModel>& slots)
+{
+    selectedCharacter.professionId = professionId;
+    selectedCharacter.skillSlots   = slots;
+    if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
+    {
+        listed->professionId = professionId;
+        listed->skillSlots   = slots;
+    }
 }
 
 }  // namespace game::model

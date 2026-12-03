@@ -259,7 +259,7 @@ TEST_CASE("cast API PVP restriction rejects before preparation")
     World world;
     WorldSetup setup;
     setup.pvp = true;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     const Entity entity = buff_test::spawnActor(world, 1, 2, 4);
     addSkill(world, entity, def.id());
     const auto& leaves = conf::Config::instance().table<conf::SkillLeafConfig>();

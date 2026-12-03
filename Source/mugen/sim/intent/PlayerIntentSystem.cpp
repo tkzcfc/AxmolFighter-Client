@@ -29,7 +29,7 @@ void runPlayerIntent(World& world)
         [&](Entity, PlayerControlComponent& control, const PlayerInputStateComponent& input, IntentComponent& intent,
             const StatusFlagsComponent& flags, const PauseComponent& pause, const RoleStateComponent& state) {
             intent.buttons.clear();
-            // 暂停只保留一个施法预输入；同键按住重复不能抹掉触发指令所需的原始按下序号。
+            // 暂停只保留一个施法预输入。新的按下覆盖旧请求；同键 Held 保留原 Pressed 序号；Held 不得覆盖其他键的 Pressed。
             if (paused || pause.paused)
             {
                 for (const auto& request : control.requests)
@@ -37,7 +37,12 @@ void runPlayerIntent(World& world)
                         control.pendingDirection = true;
                     else if (request.edge == KeyEdge::Released)
                         control.pendingReleases |= request.key;
-                    else if (request.edge != KeyEdge::Held || request.key != control.pending.key)
+                    else if (request.edge == KeyEdge::Held)
+                    {
+                        if (control.pending.key == InputKey::None)
+                            control.pending = request;
+                    }
+                    else
                         control.pending = request;
                 control.requests.clear();
                 return;
@@ -63,11 +68,10 @@ void runPlayerIntent(World& world)
             bool hasMove = control.pendingDirection;
             if (hasMove)
                 applyDirection(intent.move, input.direction);
-            // 恢复帧的新按下取代预输入；同键按住只消费已有预输入一次。
+            // 恢复帧的新按下取代预输入；同键按住只消费已有预输入一次。其他键的 Held 不得挤掉预输入。
             bool usePending = control.pending.key != InputKey::None;
             for (const auto& request : control.requests)
-                if (request.key != InputKey::None && request.edge != KeyEdge::Released &&
-                    (request.edge != KeyEdge::Held || request.key != control.pending.key))
+                if (request.key != InputKey::None && request.edge == KeyEdge::Pressed)
                     usePending = false;
             if (usePending)
             {

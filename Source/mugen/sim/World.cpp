@@ -1,29 +1,37 @@
 #include "mugen/sim/World.h"
+#include "mugen/conf/ReflectedConfig.h"
 #include "mugen/core/MacroDefinition.h"
 #include "mugen/sim/Schedule.h"
 
 namespace mugen::sim
 {
 // 重置 ECS 并按配置初始化本场世界。
-void World::init(const WorldSetup& setup)
+bool World::init(const WorldSetup& setup)
 {
-    const bool validMode = setup.mode == WorldMode::Battle || setup.mode == WorldMode::Town;
-    if (!validMode)
+    std::string setupError;
+    if (!validateWorldSetup(setup, setupError))
     {
-        MG_LOG_E("Invalid world mode");
-        MG_ASSERT(validMode && "Invalid world mode");
-        return;
+        MG_LOG_E("{}", setupError);
+        return false;
     }
+    m_initialized = false;
     m_ecs   = WorldECS{};
     m_setup = setup;
     clearTraceLines();
+    clearDebugLines();
     m_ecs.singleton<RngState>().random.seed(m_setup.seed);
     auto& region = m_ecs.singleton<MapRegion>();
-    region.mapKey = m_setup.mapKey;
-    if (!m_setup.mapKey.empty())
-        region.load(m_setup.mapKey.ends_with(".layer") ? m_setup.mapKey : "/mugen/map/" + m_setup.mapKey + ".layer");
+    if (setup.roomId > 0)
+    {
+        const auto& config = conf::Config::instance();
+        region.mapKey = setup.mode == WorldMode::Battle ? config.get<conf::RoomConfig>(setup.roomId).mapKey
+                                                       : config.get<conf::TownConfig>(setup.roomId).mapKey;
+        if (!region.mapKey.empty())
+            region.load(region.mapKey.ends_with(".layer") ? region.mapKey : "/mugen/map/" + region.mapKey + ".layer");
+    }
     m_initialized = true;
     m_input       = nullptr;
+    return true;
 }
 
 // 校验并推进一帧确定性输入。
@@ -37,6 +45,7 @@ void World::tick(const FrameInput& input)
         return;
     }
     m_input = &input;
+    clearDebugLines();
     runSchedule(*this, kSchedule);
     m_input = nullptr;
 }
@@ -59,20 +68,44 @@ bool World::deserialize(ByteBuffer& buffer)
     uint32_t version = 0;
     if (!reader.read(version) || version != kWorldSnapshotVersion || !reader.read(restored.m_setup) ||
         !reader.read(restored.m_initialized) || !restored.m_ecs.deserialize(buffer) ||
-        buffer.getPosition() != buffer.getSize() ||
-        (restored.m_setup.mode != WorldMode::Battle && restored.m_setup.mode != WorldMode::Town))
+        buffer.getPosition() != buffer.getSize())
         return false;
+    std::string mapKey;
+    std::string setupError;
+    if (!validateWorldSetup(restored.m_setup, setupError))
+        return false;
+    if (restored.m_initialized)
+    {
+        if (restored.m_setup.mode == WorldMode::Battle)
+        {
+            const auto& room = restored.m_ecs.singleton<RoomState>();
+            if (room.enabled)
+            {
+                const auto* config = conf::Config::instance().find<conf::RoomConfig>(room.roomId);
+                if (!config)
+                    return false;
+                mapKey = config->mapKey;
+            }
+            else if (restored.m_setup.roomId > 0)
+                mapKey = conf::Config::instance().get<conf::RoomConfig>(restored.m_setup.roomId).mapKey;
+        }
+        else if (restored.m_setup.roomId > 0)
+            mapKey = conf::Config::instance().get<conf::TownConfig>(restored.m_setup.roomId).mapKey;
+        if (restored.m_ecs.singleton<MapRegion>().mapKey != mapKey)
+            return false;
+    }
     *this = std::move(restored);
     return true;
 }
 
-// 复制可序列化状态。抽样策略、追踪行与输入指针属于调试/驱动状态，不进入副本。
+// 复制可序列化状态。抽样策略、追踪行、诊断行与输入指针属于调试/驱动状态，不进入副本。
 World World::clone() const
 {
     World copy       = *this;
     copy.m_input     = nullptr;
     copy.m_drawPolicy = nullptr;
     copy.m_traceLines.clear();
+    copy.m_debugLines.clear();
     copy.m_buffChain = {};
     return copy;
 }

@@ -45,7 +45,6 @@ TEST_CASE("Room 20002 portals keep an empty motion file and a radius damage box"
     setup.roomId = 20002;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(setup.roomId);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
@@ -82,7 +81,6 @@ TEST_CASE("dungeon portal motion follows close, active, then transfer")
     setup.roomId = 2010101;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(setup.roomId);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
@@ -163,8 +161,7 @@ TEST_CASE("town portals spawn active with spine animation in world view")
     setup.seed   = 1;
     setup.mode   = WorldMode::Town;
     setup.roomId = town->id;
-    setup.mapKey = town->mapKey;
-    world.init(setup);
+    REQUIRE(world.init(setup));
 
     const Entity portal = view::spawnTownPortal(world, 106, {Fixed::fromInt(100), {}, Fixed::fromInt(100)});
     REQUIRE(portal.value != 0);

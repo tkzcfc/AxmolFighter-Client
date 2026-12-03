@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
@@ -9,11 +10,15 @@
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/effect/EffectRules.h"
+#include "mugen/sim/net/NetCodec.h"
+#include "mugen/sim/replay/Replay.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/AttributeRules.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+
+#include <limits>
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -46,7 +51,6 @@ World makeWorld(int32_t roomId)
     setup.roomId  = roomId;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
@@ -76,6 +80,185 @@ void tickN(World& world, uint64_t frames)
         world.tick(FrameInput{world.frame() + 1, {}, {}, {}});
 }
 }  // namespace
+
+TEST_CASE("world initialization resolves map keys from room and town config")
+{
+    loadAssets();
+    auto& config = conf::Config::instance();
+    const auto* room = config.find<conf::RoomConfig>(2010101);
+    const auto* town = config.find<conf::TownConfig>(41);
+    REQUIRE(room != nullptr);
+    REQUIRE(town != nullptr);
+
+    World battle;
+    WorldSetup battleSetup;
+    battleSetup.roomId = room->id;
+    REQUIRE(battle.init(battleSetup));
+    REQUIRE(battle.initialized());
+    CHECK(battle.ecs().singleton<MapRegion>().mapKey == room->mapKey);
+
+    World city;
+    WorldSetup townSetup;
+    townSetup.mode = WorldMode::Town;
+    townSetup.roomId = town->id;
+    REQUIRE(city.init(townSetup));
+    REQUIRE(city.initialized());
+    CHECK(city.ecs().singleton<MapRegion>().mapKey == town->mapKey);
+}
+
+TEST_CASE("world setup carries selected copy and derives its stage")
+{
+    loadAssets();
+    const auto& config = conf::Config::instance();
+    const conf::CopyConfig* selectedCopy = nullptr;
+    const conf::StageConfig* selectedStage = nullptr;
+    for (const auto& copy : config.table<conf::CopyConfig>())
+    {
+        const auto* stage = config.find<conf::StageConfig>(copy.stageId);
+        if (stage && stage->roomId > 0 && config.find<conf::RoomConfig>(stage->roomId))
+        {
+            selectedCopy = &copy;
+            selectedStage = stage;
+            break;
+        }
+    }
+    REQUIRE(selectedCopy != nullptr);
+    REQUIRE(selectedStage != nullptr);
+    const auto& copies = config.table<conf::CopyConfig>();
+    const auto alternative = std::find_if(copies.begin(), copies.end(), [&](const conf::CopyConfig& copy) {
+        return copy.id != selectedCopy->id;
+    });
+    REQUIRE(alternative != copies.end());
+    test::ScopedConfigOverride alternativeOverride(*alternative);
+    alternativeOverride.value().stageId = selectedStage->id;
+    alternativeOverride.value().addLevel = selectedCopy->addLevel;
+    alternativeOverride.value().maxRevive = selectedCopy->maxRevive + 1;
+
+    World world;
+    WorldSetup setup;
+    setup.roomId = selectedStage->roomId;
+    setup.copyId = alternative->id;
+    PlayerSetup player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+    player.slot = 0;
+    player.level = 1;
+    player.camp = 2;
+    setup.players.push_back(player);
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    const auto& state = world.ecs().singleton<Room>();
+    CHECK(state.copyId == alternative->id);
+    CHECK(state.stageId == selectedStage->id);
+    CHECK(state.maxRevives == alternative->maxRevive);
+    WorldSetup transported;
+    REQUIRE(net::decodeWorldSetup(net::encodeWorldSetup(setup), transported));
+    CHECK(transported.copyId == alternative->id);
+    std::string error;
+    CHECK(validateWorldSetup(setup, error));
+
+    World direct;
+    WorldSetup directSetup = setup;
+    directSetup.copyId = 0;
+    REQUIRE_FALSE(bootstrapBattle(direct, directSetup).empty());
+    CHECK(direct.ecs().singleton<Room>().stageId == 0);
+    CHECK(direct.ecs().singleton<Room>().copyId == 0);
+    CHECK(direct.ecs().singleton<Room>().maxRevives == 0);
+
+    WorldSetup wrongRoom = setup;
+    for (const auto& candidate : config.table<conf::RoomConfig>())
+        if (candidate.id != setup.roomId)
+        {
+            wrongRoom.roomId = candidate.id;
+            break;
+        }
+    CHECK_FALSE(validateWorldSetup(wrongRoom, error));
+
+    {
+        test::ScopedConfigOverride copyOverride(*alternative);
+        copyOverride.value().stageId = std::numeric_limits<int32_t>::max();
+        CHECK_FALSE(validateWorldSetup(setup, error));
+    }
+    test::ScopedConfigOverride stageOverride(*selectedStage);
+    stageOverride.value().roomId = std::numeric_limits<int32_t>::max();
+    CHECK_FALSE(validateWorldSetup(setup, error));
+}
+
+TEST_CASE("world setup rejects unknown room, town, and selected copy references")
+{
+    loadAssets();
+    const int32_t unknownId = std::numeric_limits<int32_t>::max();
+    WorldSetup setup;
+    setup.roomId = unknownId;
+    std::string error;
+    CHECK_FALSE(validateWorldSetup(setup, error));
+
+    setup.mode = WorldMode::Town;
+    setup.copyId = 0;
+    CHECK_FALSE(validateWorldSetup(setup, error));
+
+    setup.mode = WorldMode::Battle;
+    setup.roomId = 2010101;
+    setup.copyId = unknownId;
+    CHECK_FALSE(validateWorldSetup(setup, error));
+}
+
+TEST_CASE("room entry rejects an unknown selected copy")
+{
+    loadAssets();
+    const auto* room = conf::Config::instance().find<conf::RoomConfig>(2010101);
+    REQUIRE(room != nullptr);
+    World world;
+    WorldSetup setup;
+    setup.roomId = room->id;
+    REQUIRE(world.init(setup));
+    REQUIRE(world.initialized());
+    CHECK_FALSE(room::rules::enter(world, *room, std::numeric_limits<int32_t>::max()));
+    CHECK_FALSE(world.ecs().singleton<Room>().enabled);
+
+    World invalidWorld;
+    WorldSetup invalidSetup;
+    invalidSetup.roomId = room->id;
+    invalidSetup.copyId = std::numeric_limits<int32_t>::max();
+    CHECK_FALSE(invalidWorld.init(invalidSetup));
+    CHECK_FALSE(invalidWorld.initialized());
+}
+
+TEST_CASE("setup decoding rejects invalid references without replacing state")
+{
+    loadAssets();
+    WorldSetup validSetup;
+    validSetup.roomId = 2010101;
+    WorldSetup invalidSetup = validSetup;
+    invalidSetup.copyId = std::numeric_limits<int32_t>::max();
+
+    WorldSetup decoded = validSetup;
+    CHECK_FALSE(net::decodeWorldSetup(net::encodeWorldSetup(invalidSetup), decoded));
+    CHECK(decoded.copyId == 0);
+    CHECK(decoded.roomId == validSetup.roomId);
+
+    Replay invalidReplay;
+    invalidReplay.configSchemaHash = 42;
+    invalidReplay.setup = invalidSetup;
+    ByteBuffer replayBytes;
+    invalidReplay.serialize(replayBytes);
+    replayBytes.resetPosition();
+    Replay replay;
+    replay.setup = validSetup;
+    std::string error;
+    CHECK_FALSE(replay.deserialize(replayBytes, 42, error));
+    CHECK(replay.setup.copyId == 0);
+
+    World world;
+    REQUIRE(world.init(validSetup));
+    const auto before = world.hash();
+    ByteBuffer snapshot;
+    BinaryWriter writer(snapshot);
+    writer.write(kWorldSnapshotVersion);
+    writer.write(invalidSetup);
+    writer.write(true);
+    world.ecs().serialize(snapshot);
+    snapshot.resetPosition();
+    CHECK_FALSE(world.deserialize(snapshot));
+    CHECK(world.hash() == before);
+}
 
 TEST_CASE("role: hero level is supported only where its attribute profile has a row")
 {
@@ -381,6 +564,12 @@ TEST_CASE("room: portal transfer requests a room change after victory")
     tickN(world, 2);
     CHECK(room.roomId == dest);
     CHECK(room.enabled);
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    CHECK(restored.hash() == world.hash());
 }
 
 TEST_CASE("room: defense waves advance after clearing")

@@ -38,6 +38,9 @@ public:
     void appendFromCreateResp(const PB::Game::CreateCharacterResp& resp);
     void setSelectedFromSelectResp(const PB::Game::SelectCharacterResp& resp);
 
+    // 切职成功后写回当前角色与列表中的对应项。
+    void applyConfirmedProfession(int32_t professionId, const std::vector<SkillSlotModel>& slots);
+
     CharacterModel* findCharacter(int64_t characterID);
 };
 

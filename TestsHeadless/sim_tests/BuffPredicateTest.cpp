@@ -403,11 +403,6 @@ TEST_CASE("buff predicate Misc")
     h.world.ecs().get<ComboMeterComponent>(h.self).grade = 3;
     CHECK(firesWhen(h, combo));
 
-    Predicate rage;
-    rage.kind    = PredKind::Misc;
-    rage.subKind = static_cast<int32_t>(MiscCheck::RageTransform);
-    CHECK_FALSE(firesWhen(h, rage));
-
     Predicate never;
     never.kind    = PredKind::Misc;
     never.subKind = static_cast<int32_t>(MiscCheck::Never);

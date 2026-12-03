@@ -37,7 +37,6 @@ World makeWorld()
     setup.roomId = 2071501;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;

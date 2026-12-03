@@ -39,14 +39,12 @@ World makeWorld()
     setup.roomId = 2071501;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
     setup.players.push_back(player);
-    setup.stageId   = 0;
     setup.copyId    = 0;
     setup.aiEnabled = false;
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
@@ -142,7 +140,6 @@ TEST_CASE("ranger 930190 clip 10902 has six FreeMove displacement frames")
     setup.roomId = 2071501;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kRanger));
     player.level  = 1;
     player.camp   = 2;

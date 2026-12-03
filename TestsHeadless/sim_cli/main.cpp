@@ -29,7 +29,7 @@ using namespace mugen;
 using namespace mugen::sim;
 
 // 工具版本号。
-constexpr const char* kVersion = "mugen_sim_cli 1.0 (snapshot v9)";
+constexpr const char* kVersion = "mugen_sim_cli 1.0 (snapshot v19)";
 
 // 场景清单条目。
 struct ManifestEntry
@@ -87,12 +87,10 @@ void loadAssets()
 // 读取房间配置构建世界设置。
 WorldSetup roomSetup(int32_t roomId, uint64_t seed)
 {
-    const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     WorldSetup setup;
     setup.seed   = seed;
     setup.mode   = WorldMode::Battle;
     setup.roomId = roomId;
-    setup.mapKey = room ? room->mapKey : std::string{};
     return setup;
 }
 
@@ -117,7 +115,6 @@ World combatWorld(int32_t roomId, uint64_t seed, int32_t occupation, int32_t lev
     player.slot   = 0;
     player.isAi   = false;
     setup.players.push_back(player);
-    setup.stageId          = 0;
     setup.copyId           = copyId;
     setup.aiEnabled        = false;
     setup.useScenarioHooks = false;
@@ -141,7 +138,6 @@ World combatWorldAi(int32_t roomId, uint64_t seed, int32_t occupation, int32_t l
     player.slot   = 0;
     player.isAi   = false;
     setup.players.push_back(player);
-    setup.stageId          = 0;
     setup.copyId           = 0;
     setup.aiEnabled        = true;
     setup.useScenarioHooks = false;
@@ -483,7 +479,11 @@ int runEmpty(int argc, char** argv)
     }
     World world;
     WorldSetup setup;
-    world.init(setup);
+    if (!world.init(setup))
+    {
+        std::fprintf(stderr, "Cannot initialize empty world\n");
+        return 1;
+    }
     for (uint64_t i = 0; i < frames; ++i)
     {
         FrameInput input;

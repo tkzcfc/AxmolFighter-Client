@@ -16,6 +16,7 @@
 #include "mugen/conf/tables/InputTables.h"
 #include <algorithm>
 #include <optional>
+#include <string>
 
 namespace mugen::sim
 {
@@ -306,7 +307,8 @@ RelativeDirection relativeDirection(const MoveIntent& move, int32_t towardX)
     return z > 0 ? RelativeDirection::Up : RelativeDirection::Down;
 }
 
-// 选择 action_ids 的零基方向列；缺少该列时保持空时间轴，与配置中缺失方向动作的语义一致。
+// 选择 action_ids 的零基方向列。多数技能只配置第 0 列；摇杆带竖直分量时列缺失则回退到第 0 列，避免已扣资源却没有动作。
+// sequences 完全为空是配置错误，由 converter 拒绝，sim 不发明时间轴。
 std::optional<size_t> pickSequenceColumn(const conf::battle::SkillDef& def, RelativeDirection direction)
 {
     size_t column = 0;
@@ -332,8 +334,10 @@ std::optional<size_t> pickSequenceColumn(const conf::battle::SkillDef& def, Rela
         column = 4;
         break;
     }
-    if (column >= def.sequences.size())
+    if (def.sequences.empty())
         return std::nullopt;
+    if (column >= def.sequences.size())
+        column = 0;
     return column;
 }
 
@@ -716,6 +720,59 @@ int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot)
     return book.find(slot, step, link, mode);
 }
 
+// 玩家按键施法被拒绝的诊断（写入 World 调试渠道与 MG_LOG_D；不进快照/哈希）。
+void logPlayerCastReject(World& world, Entity entity, InputKey key, const char* reason)
+{
+    std::string line = "player cast rejected entity ";
+    line += std::to_string(entity.value);
+    line += " key ";
+    line += std::to_string(static_cast<uint32_t>(key));
+    line += " reason ";
+    line += reason;
+    MG_LOG_D("{}", line);
+    world.appendDebug(std::move(line));
+}
+
+namespace
+{
+// 施放查询失败原因的稳定英文名，供调试日志使用。
+const char* castAvailabilityName(CastAvailability value)
+{
+    switch (value)
+    {
+    case CastAvailability::Ok:
+        return "Ok";
+    case CastAvailability::NoSkill:
+        return "NoSkill";
+    case CastAvailability::CrazyActive:
+        return "CrazyActive";
+    case CastAvailability::CrazyCasting:
+        return "CrazyCasting";
+    case CastAvailability::PvpForbidden:
+        return "PvpForbidden";
+    case CastAvailability::HitRestricted:
+        return "HitRestricted";
+    case CastAvailability::CannotBreak:
+        return "CannotBreak";
+    case CastAvailability::CannotControl:
+        return "CannotControl";
+    case CastAvailability::Silenced:
+        return "Silenced";
+    case CastAvailability::Cooldown:
+        return "Cooldown";
+    case CastAvailability::SlotDisabled:
+        return "SlotDisabled";
+    case CastAvailability::InsufficientMp:
+        return "InsufficientMp";
+    case CastAvailability::InsufficientEp:
+        return "InsufficientEp";
+    case CastAvailability::SkillAiRejected:
+        return "SkillAiRejected";
+    }
+    return "Unknown";
+}
+}  // namespace
+
 // 这些条件在准备事件之前判定，避免不存在或禁止的条目触发 Buff。
 static CastAvailability queryCastEntry(const World& world, Entity entity, int32_t index)
 {
@@ -927,7 +984,11 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
     }
     auto slot = inputEntryKey(key);
     if (!slot)
+    {
+        if (source != CastSource::AiDirect && edge == KeyEdge::Pressed)
+            logPlayerCastReject(world, entity, key, "UnmappedKey");
         return false;
+    }
     auto& cast = world.ecs().get<SkillCastComponent>(entity);
     auto& book = world.ecs().get<SkillBookComponent>(entity);
     if (edge == KeyEdge::Held && cast.skill != kNoSkill && cast.castKey == key)
@@ -948,7 +1009,24 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
             slot = basicActionKey(conf::EnumBasicAction::Sprint);
     }
     const auto prepared = prepareCast(world, entity, resolveCastSkill(world, entity, *slot), source, key);
-    return prepared && commitCast(world, entity, *prepared);
+    if (!prepared)
+    {
+        // 只记录按下沿：按住重复每帧都会被拒绝（施法中、冷却、沉默等），记录会刷屏。
+        if (source != CastSource::AiDirect && edge == KeyEdge::Pressed)
+        {
+            const auto reason =
+                queryCastAvailability(world, entity, resolveCastSkill(world, entity, *slot), source);
+            logPlayerCastReject(world, entity, key, castAvailabilityName(reason));
+        }
+        return false;
+    }
+    if (!commitCast(world, entity, *prepared))
+    {
+        if (source != CastSource::AiDirect && edge == KeyEdge::Pressed)
+            logPlayerCastReject(world, entity, key, "CommitRejected");
+        return false;
+    }
+    return true;
 }
 
 // 准备事件可以改变资源或技能修正，因此可施放性必须在事件之后重新查询。

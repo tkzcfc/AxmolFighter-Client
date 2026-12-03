@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -22,11 +23,17 @@ struct FashionModel
     bool worn        = false;
 };
 
+struct SkillSlotModel
+{
+    int32_t slot   = 0;  // HotbarSlotId（hotbar_slot 表 id）
+    int32_t leafId = 0;  // skill_leaf 表 id，0 表示空栏位
+};
+
 struct CharacterModel
 {
     int64_t characterID = 0;  // 角色ID
     std::string name;         // 角色名
-    int32_t classID = 0;      // 职业ID
+    int32_t classID = 0;      // 创角职业ID
     int32_t gender  = 0;      // 性别
     int32_t level   = 1;      // 等级
     int64_t exp     = 0;      // 经验值
@@ -36,6 +43,8 @@ struct CharacterModel
     std::vector<FashionModel> fashions;          // 拥有的全部装扮
     std::vector<EquipmentModel> equipments;      // 拥有+穿上的全部装备
     int32_t armamentAppearanceId = 0;            // 当前武装外观 config_id（0=职业默认武器）
+    int32_t professionId         = 0;            // 当前职业（profession 表 id）
+    std::vector<SkillSlotModel> skillSlots;      // 服务端确认的当前职业装配栏
 };
 
 }  // namespace game::model

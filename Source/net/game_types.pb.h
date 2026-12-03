@@ -1539,6 +1539,7 @@ class CharacterInfo final :
     kLevelFieldNumber = 5,
     kArmamentAppearanceIdFieldNumber = 12,
     kActivePetIdFieldNumber = 15,
+    kProfessionIdFieldNumber = 16,
   };
   // repeated .PB.Types.DefaultSkin default_skins = 8;
   int default_skins_size() const;
@@ -1734,6 +1735,15 @@ class CharacterInfo final :
   void _internal_set_active_pet_id(int32_t value);
   public:
 
+  // int32 profession_id = 16;
+  void clear_profession_id();
+  int32_t profession_id() const;
+  void set_profession_id(int32_t value);
+  private:
+  int32_t _internal_profession_id() const;
+  void _internal_set_profession_id(int32_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Types.CharacterInfo)
  private:
   class _Internal;
@@ -1757,6 +1767,7 @@ class CharacterInfo final :
     int32_t level_;
     int32_t armament_appearance_id_;
     int32_t active_pet_id_;
+    int32_t profession_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -4960,6 +4971,26 @@ inline void CharacterInfo::_internal_set_active_pet_id(int32_t value) {
 inline void CharacterInfo::set_active_pet_id(int32_t value) {
   _internal_set_active_pet_id(value);
   // @@protoc_insertion_point(field_set:PB.Types.CharacterInfo.active_pet_id)
+}
+
+// int32 profession_id = 16;
+inline void CharacterInfo::clear_profession_id() {
+  _impl_.profession_id_ = 0;
+}
+inline int32_t CharacterInfo::_internal_profession_id() const {
+  return _impl_.profession_id_;
+}
+inline int32_t CharacterInfo::profession_id() const {
+  // @@protoc_insertion_point(field_get:PB.Types.CharacterInfo.profession_id)
+  return _internal_profession_id();
+}
+inline void CharacterInfo::_internal_set_profession_id(int32_t value) {
+  
+  _impl_.profession_id_ = value;
+}
+inline void CharacterInfo::set_profession_id(int32_t value) {
+  _internal_set_profession_id(value);
+  // @@protoc_insertion_point(field_set:PB.Types.CharacterInfo.profession_id)
 }
 
 // -------------------------------------------------------------------

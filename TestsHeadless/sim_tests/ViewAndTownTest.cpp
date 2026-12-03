@@ -44,11 +44,12 @@ void step(World& world, InputSampler& sampler)
 
 TEST_CASE("Replay save and load roundtrip")
 {
+    loadAssets();
     Replay replay;
     replay.configSchemaHash = 42;
     replay.setup.seed       = 7;
     replay.setup.mode       = WorldMode::Town;
-    replay.setup.mapKey     = "city_newcity_xueyuan";
+    replay.setup.roomId     = 41;
     PlayerSetup player;
     player.roleId        = 101;
     player.professionId  = static_cast<conf::ProfessionId>(1);
@@ -76,6 +77,7 @@ TEST_CASE("Replay save and load roundtrip")
     CHECK(decoded.configSchemaHash == 42);
     CHECK(decoded.setup.seed == 7);
     CHECK(decoded.setup.mode == WorldMode::Town);
+    CHECK(decoded.setup.roomId == 41);
     REQUIRE(decoded.frames.size() == 1);
     REQUIRE(decoded.frames.front().players.size() == 1);
     CHECK(decoded.frames.front().players.front().direction == InputDirection::UpRight);
@@ -103,7 +105,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     WorldSetup setup;
     setup.seed = 1;
     setup.mode = WorldMode::Town;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     world.ecs().singleton<MapRegion>().moveRanges = {{"-10000"_fx, "-10000"_fx, "20000"_fx, "20000"_fx}};
 
     const Entity hero =
@@ -168,7 +170,7 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     WorldSetup setup;
     setup.seed = 2;
     setup.mode = WorldMode::Town;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     const Entity player =
         spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {}, 1, 0);
     REQUIRE(world.ecs().alive(player));
@@ -222,7 +224,7 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     WorldSetup setup;
     setup.seed = 3;
     setup.mode = WorldMode::Town;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     const Entity player =
         spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {"5"_fx, {}, {}}, 1, 0);
     REQUIRE(playerEntity(world, 0) == player);

@@ -35,7 +35,6 @@ World mageWorld()
     setup.seed = 31;
     setup.mode = WorldMode::Battle;
     setup.roomId = 2010101;
-    setup.mapKey = config.get<conf::RoomConfig>(setup.roomId).mapKey;
     setup.aiEnabled = false;
     auto player = loadout::defaultSetup(104);
     player.slot = 0;

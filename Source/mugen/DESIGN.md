@@ -1,7 +1,7 @@
 # mugen 战斗模拟 ECS 重写设计（sim v2）
 
 > 状态：S0–S8 全部完成（2026-11-18）。`mugen::sim` 是唯一战斗与城镇模拟实现；`sim_legacy/`、`core/bt/`、`core/ecs/System.h` 与 `MG_NEW_SIM` 已删除。
-> 第 8 阶段旧结构清理已实施（2026-12-02）：类型化技能条目键、Buff 技能目标与叶子标记已落地，当前快照 18、`.mgrp` v12、headless Release 460 / Debug 461 个单测。第 6 阶段摘要差异已由用户接受；第 8b 阶段按条目键更新 cast 名称，第 8c 阶段 74 份场景摘要及 AI 房间输出逐字节一致，未重生金样。迁移切片中的旧版本记录仅说明当时状态；当前输入契约见 §3.5、§8.5，施法与 AI 见 §6.1、§7，编码边界见 §5.6.1。HUD 翻页逻辑由 `HudPagingTest` 覆盖，翻页截图尚未视觉验收。
+> 第 8 阶段旧结构清理已实施（2026-12-02）：类型化技能条目键、Buff 技能目标与叶子标记已落地，当前快照 19、`.mgrp` v13、headless Release 460 / Debug 461 个单测。第 6 阶段摘要差异已由用户接受；第 8b 阶段按条目键更新 cast 名称，第 8c 阶段 74 份场景摘要及 AI 房间输出逐字节一致，未重生金样。迁移切片中的旧版本记录仅说明当时状态；当前输入契约见 §3.5、§8.5，施法与 AI 见 §6.1、§7，编码边界见 §5.6.1。HUD 翻页逻辑由 `HudPagingTest` 覆盖，翻页截图尚未视觉验收。
 > 适用范围：`Source/mugen/sim`、`core/ecs`、`conf/battle` 运行时表、`AxmolFighter-Tools/config_converter` 降级流水线。
 > 阅读顺序：§1 → §3（帧调度）→ §4（数据）→ 其余按需。§11 是需要用户拍板的问题清单。
 > 约定：本文位于 `Source/**` 下，按仓库规则不写参照产品名，统一称“参照工程”；参照语义见仓库根 `Reference/` 下的“结构 / 战斗逻辑 / 战斗配置 / AI 与行为树”四篇文档。代码注释不得引用本文路径。
@@ -45,7 +45,7 @@
 - 不追求与旧实现比特级一致（不比哈希），不比较 AI 决策。
 - 不移植参照工程中未加载的系统；第 6 阶段已实现 `skill_leaf.castMode=HoldRelease`，尽管当前源数据没有此类条目，使用测试构造配置覆盖。
 - 新 sim 不再用行为树：特效动作改由时间轴驱动；`core/bt` 已在 S8 删除。
-- S0–S8 重写时保留输入格式；第 6 阶段替换玩家输入，第 7 阶段加入有序迟到步骤，第 8 阶段清理技能条目与 Buff 目标；暂停预输入改为单槽后当前回放为 v12，protobuf 消息结构不变（P-8、§8.5）。
+- S0–S8 重写时保留输入格式；第 6 阶段替换玩家输入，第 7 阶段加入有序迟到步骤，第 8 阶段清理技能条目与 Buff 目标；暂停预输入改为单槽、WorldSetup 移除 mapKey/stageId 后当前回放为 v13，protobuf 消息结构不变（P-8、§8.5）。
 
 ### 1.3 已定决策（用户确认，视为约束）
 
@@ -70,7 +70,7 @@
 | P-5 | 特效不再使用行为树，特效动作与技能动作共用一套时间轴（`TimelineSystem`） | 特效树本质是“动作片段 × n → 销毁”的顺序执行，正好是时间轴 | §6.2、§6.8 |
 | P-6 | 特殊能力（`special_ability`，854 行）并入同一套“触发点 + 条件 + op”解释器 | 它与 Buff 的触发模型相同（事件、条件、概率、CD、生成特效/挂 Buff） | §5.10 |
 | P-7 | 表现层（`render/`、`ui/`）只依赖 `sim/view/*`、`sim/present/PresentationEvent.h`、`sim/World.h` 外观与网络/回滚外观，不 include 组件头 | 组件布局可自由演进；UI 现在直接 include `sim/skill/Skill.h`、`sim/buff/BuffPool.h` | §8.4 |
-| P-8 | S0–S8 时保留玩家输入；第 6 阶段改为状态/边沿，第 7 阶段在 `PlayerInput` 增加有序 `lateSteps`；`PlayerSetup` 创角职业仍由 `roleId` 推出 | protobuf 继续用 bytes；当前快照 18 / `.mgrp` v12，脚本使用 dir/press/release/tap | §3.5、§8.5 |
+| P-8 | S0–S8 时保留玩家输入；第 6 阶段改为状态/边沿，第 7 阶段在 `PlayerInput` 增加有序 `lateSteps`；`PlayerSetup` 创角职业仍由 `roleId` 推出 | protobuf 继续用 bytes；当前快照 19 / `.mgrp` v13，脚本使用 dir/press/release/tap | §3.5、§8.5 |
 | P-9 | 配置：仍是单一 `config.bin`、单一登记表；新运行时表放 `conf/battle/`；删除旧实现时，参照形状的战斗表结构迁入转换器作为“源表结构”，不再进入运行时 | 少一个加载器与文件；终态运行时只含新格式 | §9 |
 
 ---
@@ -92,7 +92,7 @@ Source/mugen/
     ├── Components.h           ★唯一组件登记 MG_COMPONENT_LIST（上限 64，计划约 37 个，§4.2）
     ├── Singletons.h           ★唯一单例登记 MG_SINGLETON_LIST（含全部事件队列，§4.3）
     ├── Events.h               ★全部事件结构体（请求、事实，§4.4）
-    ├── WorldSetup.h           与旧版同形，但 PlayerSetup 只保留 roleId（职业由 roleId 推出）
+    ├── WorldSetup.{h,cpp}     初始 roomId/所选 copyId 与统一引用校验；PlayerSetup 职业由 roleId 推出
     ├── base/                  帧/毫秒换算、SpawnStage、强类型配置 id、eachActive 查询小工具
     ├── input/                 FrameInput/PlayerInput、InputTypes、ControlQuadrant；InputSampler（客户端采样状态/边沿，不进 World）
     ├── intent/                PlayerControlComponent、PlayerInputStateComponent、IntentComponent；PlayerIntentSystem
@@ -114,7 +114,7 @@ Source/mugen/
     ├── view/                  只读查询：WorldView（可视实体）、HudView（HUD 数据）
     ├── net/                   LockstepAuthority、NetCodec、NetBattleSync（切片 6 迁入）
     ├── rollback/              RollbackSession（切片 6 迁入）
-    ├── replay/                .mgrp v12（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
+    ├── replay/                .mgrp v13（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
     └── debug/                 EffectSummaryWriter（附录 A）、TraceRecorder（不入快照）
 ```
 
@@ -274,7 +274,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 `InputSystem` 更新 `PlayerInputStateComponent`：direction、held、attackHeldFrames、容量 32 的历史环形缓冲及 head/count/nextHistorySerial。历史只记方向变化和按键按下，带逻辑帧、绝对方向或 key、当帧 facing。状态、历史与单调序号全部进入快照/hash。请求带 `KeyEdge`（Pressed/Held/Released）与按下历史序号，冻结后仍定位原来的结尾边沿。普攻按住每 `input_rule.attackRepeatFrames`（6）帧发一次请求，其余动作/装配栏键每帧发；Skill 只在 Pressed 查指令，本身无动作，Awaken 预留。`PlayerIntentSystem` 可控制且非 Attack 时每帧按当前方向生成移动（Neutral Stop，其余 Run），硬直结束后仍按方向会继续移动；Attack 中方向变化仍改写方向意图，否则只清移动模式。不能控制时丢弃其他请求但仍转交 Released，使蓄力可结束。
 
-`InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照 18 / hash，步骤归档在 NetCodec 与 replay v12。
+`InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照 19 / hash，步骤归档在 NetCodec 与 replay v13。
 
 指令配置为 `skill_leaf.command`（空串禁用）与 `commandPriority`。转换器调用共享 `conf::command::build`，编译为 `battle_command` / `CommandDef{id=leafId, skillId, steps, priority}`；sim 只读 token，不解析字符串。语法只含 `↑↓←→↖↗↙↘` 与 `<Attack>`/`<Jump>`/`<Skill>`，无空白、最多 8 步、必须以按键结尾；横向相对朝向。Pack 拒绝语法错误、被动/basicAction 叶子带指令、同一基础职业谱系（包括兄弟转职）相同步骤（无论优先级）。`input_rule` 恰有 id=1 一行，两个帧数均须为正；`commandStepFrames=9` 是相邻步骤的最大间隔。
 
@@ -578,7 +578,7 @@ BuffDef
 | `Artifact{…}` | 232、233（依赖神器系统） |
 | `Event{kind}` | 1（目标死亡）、2（暴击）、150/151（暗/光受击特效）、155（用 TP） |
 | `Timer{moved/standing ≥ s}` | 171、172 |
-| `Misc{…}` | 6（MP 足够）、7（晶体足够）、8（连击评价）、263（怒气变身） |
+| `Misc{…}` | 6（MP 足够）、7（晶体足够）、8（连击评价）、263（无运行时判定，恒不成立） |
 
 #### 5.6.1 技能目标编码边界（第 8c 阶段）
 
@@ -1087,6 +1087,8 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 ### 8.1 快照与哈希
 
+`WorldSetup` 的场景身份只保留初始 `roomId` 与所选 `copyId`；`mapKey` 在 `World::init` 根据 RoomConfig/TownConfig 解析。`room::rules::enter` 接收 copyId，并沿 Copy → Stage 派生运行时 `RoomState.stageId`。`copyId=0` 表示直接房间，不从 roomId 反查副本。真实副本选择通过 `DungeonSelectScreen` → `LocalBattleParams` → `LocalBattleMode` 保留 copyId；room/PVP 网络建房保持 copyId=0。`validateWorldSetup` 统一校验选择的 Copy/Stage/初始 Room 引用，由世界初始化、NetCodec、Replay 与快照恢复调用；非法引用直接失败。World snapshot 升至 19，`.mgrp` replay 升至 v13；NetCodec 的 setup bytes 使用魔数 + 版本 1 + WorldSetup 的封套，protobuf 字段不变。
+
 | 项 | 规则 |
 |---|---|
 | 快照内容 | `World::serialize`：版本号（`kWorldSnapshotVersion`）+ `WorldSetup` + 初始化标志 + `ECSManager::serialize()`（实体、按登记顺序的组件池、单例） |
@@ -1094,7 +1096,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | 队列 | 进入快照但帧边界为空（§4.5）；`PresentationEvents` 含上一帧事件，与旧实现一致 |
 | 哈希 | xxh64（快照字节），客户端与战斗服每 30 帧对账（沿用） |
 | 克隆 | `World` 可拷贝；`RollbackSession` 环形保存每帧快照（沿用旧接口） |
-| 版本 | 当前 `kWorldSnapshotVersion` 为 **18**（暂停预输入改为单槽并归档松开/方向状态；第 8c 阶段为 17）。历史为 2 → 3（召唤/变身、技能链/模式）→ 4（AI/房间实体等）→ 第 5 阶段 13（professionId/hotbarLeafIds/hotbar）→ 第 6 阶段 14（输入状态/历史/序号、指令候选/历史下界、HoldRelease 发起键）→ 第 7a 阶段 15（castSource / AI 有序候选）→ 第 8b 阶段 16（SkillEntryKey）。当前 `.mgrp` 为 **v12**（单槽预输入；第 8c 阶段为 v11），此前第 5 阶段 v7、第 6 阶段 v8、第 7b 阶段 v9（lateSteps）、第 8b 阶段 v10；lateSteps 不直接进入世界快照 |
+| 版本 | 当前 `kWorldSnapshotVersion` 为 **19**（WorldSetup 移除 mapKey/stageId；18 为单槽暂停预输入及松开/方向状态，第 8c 阶段为 17）。历史为 2 → 3（召唤/变身、技能链/模式）→ 4（AI/房间实体等）→ 第 5 阶段 13（professionId/hotbarLeafIds/hotbar）→ 第 6 阶段 14（输入状态/历史/序号、指令候选/历史下界、HoldRelease 发起键）→ 第 7a 阶段 15（castSource / AI 有序候选）→ 第 8b 阶段 16（SkillEntryKey）。当前 `.mgrp` 为 **v13**（WorldSetup 移除 mapKey/stageId；v12 为单槽预输入，第 8c 阶段为 v11），此前第 5 阶段 v7、第 6 阶段 v8、第 7b 阶段 v9（lateSteps）、第 8b 阶段 v10；lateSteps 不直接进入世界快照 |
 
 ### 8.2 确定性检查表（在 `mugen/AGENTS.md` 禁令之上）
 
@@ -1126,7 +1128,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 ### 8.5 网络、回滚与战斗服
 
-- `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v12 = MGRP + 版本 12 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ 终局 hash。
+- `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v13 = MGRP + 版本 13 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ 终局 hash。
 - `LockstepAuthority::submitInput` 按槽位要求来源帧严格递增，拒绝重复/非单调提交、客户端非空 lateSteps、相对上一份已接受 held 非法的边沿或超前 >90 帧的输入。返回 true 表示接受（包括只保留电平），false 表示拒收。`needsInput` 在解码前过滤冗余与非递增帧；超出 64 帧统计窗口的递增来源帧仍接续提交 frame/held 并保留最新电平，但不参与输入质量统计。缺失输入使用 prior direction/held、清零边沿/步骤。
 - 迟到 <`kMaxLateCarryFrames`(12) 帧的输入按来源帧升序写入下一 tick 的 lateSteps，再处理本帧主体；消费时从上次真正应用的 held 逐步校验，无法执行的步骤只保留最终电平，边沿计入 droppedInputs，不阻断客户端后续提交。方向不变且无边沿的步骤省略，不 OR 或修补边沿。迟到 ≥12 帧只保留最新 direction/held、丢弃边沿。InputSystem 的补发步骤只生成方向与按放边沿，按住重复和普攻连发相位每世界帧仅在主体推进一次。`releaseSlot` 清除待处理输入并把提交帧基线重置到当前已推进帧，下一帧注入 Neutral、held=0、released=上次 held。
 - `RollbackSession` 在远端缺失确认、或本地未提交的帧，从当前 World 的 `PlayerInputStateComponent` 预测 unchanged direction/held、无边沿/步骤；不能复制旧边沿，也不能把缺失当成松开。`samePlayerInput` 包括有序 lateSteps，确认不同时回滚重推。`NetBattleSync` 的输入门控/延迟调度使用可选 PlayerInput，未采样时保留采样器边沿；`canAdvance` 应在 `InputSampler::sample` 前检查。
@@ -1209,6 +1211,8 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 ---
 
 ## 11. 开放问题（请评审）
+
+> 本节记录早期评审结论，仅作历史背景；伙伴职业与伙伴怒气/变身功能已移除，不属于当前功能范围。
 
 > **评审结论（已定）**：Q1 接受 P-1 同步规则链；Q2 首批为 role 101–107 + 副本 101 / 房间 2010101（备选 2071501）；Q4 以参照语义为准，差异进入已知偏差清单，从未生效的两条规则不实现；Q6/Q7 神器、晶体、可控特效首批不做（op/谓词定义为空作用并在转换报告列出），曝气与伙伴怒气在首批；效果一致标准取宽松档（帧数据、Buff 时机均 ±1 帧）。其余问题（Q3、Q5、Q8–Q14）按“建议”列执行。P-1…P-9 全部采纳。
 

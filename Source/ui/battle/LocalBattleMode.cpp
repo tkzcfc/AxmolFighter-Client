@@ -9,9 +9,9 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/input/FrameInput.h"
 #include "mugen/sim/present/PresentationEvent.h"
-#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/view/HudView.h"
 #include "mugen/sim/view/WorldView.h"
+#include "ui/battle/LocalLoadout.h"
 #include "ui/battle/LocalRoleUtils.h"
 #include "ui/widgets/pet/PetLocalState.h"
 #include "imgui.h"
@@ -25,35 +25,6 @@
 
 namespace gameui
 {
-namespace
-{
-
-// 按房间查询默认关卡与副本，保持离线入口与无头回放使用同一初始化参数。
-std::pair<int32_t, int32_t> resolveStageAndCopy(int32_t roomId)
-{
-    auto& config    = mugen::conf::Config::instance();
-    int32_t stageId = 0;
-    int32_t copyId  = 0;
-    for (const auto& stage : config.table<mugen::conf::StageConfig>())
-    {
-        if (stage.roomId == roomId)
-        {
-            stageId = stage.id;
-            break;
-        }
-    }
-    for (const auto& copy : config.table<mugen::conf::CopyConfig>())
-    {
-        if (copy.stageId == stageId)
-        {
-            copyId = copy.id;
-            break;
-        }
-    }
-    return {stageId, copyId};
-}
-}  // namespace
-
 class LocalBattleMode::WorldPresenterHolder
 {
 public:
@@ -75,7 +46,8 @@ LocalBattleMode::LocalBattleMode() = default;
 LocalBattleMode::LocalBattleMode(int32_t roomId) : m_roomId(roomId) {}
 
 LocalBattleMode::LocalBattleMode(LocalBattleParams params)
-    : m_roomId(params.roomId), m_roleId(params.roleId), m_petId(params.petId), m_autotestFrames(params.autotestFrames)
+    : m_roomId(params.roomId), m_copyId(params.copyId), m_roleId(params.roleId), m_petId(params.petId),
+      m_autotestFrames(params.autotestFrames)
 {}
 
 LocalBattleMode::~LocalBattleMode() = default;
@@ -91,31 +63,35 @@ bool LocalBattleMode::init()
         std::exit(1);
         return false;
     }
-    int32_t roleId = m_roleId;
-    if (roleId <= 0)
-    {
-        const auto resolvedRoleId = resolveLocalPlayerRoleId();
-        if (!resolvedRoleId)
-        {
-            AXLOGE("LocalBattleMode: cannot resolve local player role");
-            return false;
-        }
-        roleId = *resolvedRoleId;
-    }
-    const auto [stageId, copyId] = resolveStageAndCopy(m_roomId);
     mugen::sim::WorldSetup setup;
     setup.seed      = 1;
     setup.mode      = mugen::sim::WorldMode::Battle;
     setup.roomId    = m_roomId;
-    setup.mapKey    = room->mapKey;
     setup.aiEnabled = true;
-    // 离线战斗没有服务器下发的装配，使用该角色创角职业的默认装配。
-    mugen::sim::PlayerSetup playerSetup = mugen::loadout::defaultSetup(roleId);
-    playerSetup.slot                    = 0;
-    playerSetup.level                   = 1;
-    setup.players.push_back(playerSetup);
-    setup.stageId          = stageId;
-    setup.copyId           = copyId;
+    setup.copyId    = m_copyId;
+    std::optional<mugen::sim::PlayerSetup> playerSetup;
+    if (m_roleId > 0)
+    {
+        // 命令行显式角色：创角职业基础默认装配。
+        playerSetup = makeExplicitOfflinePlayerSetup(m_roleId);
+        if (!playerSetup)
+        {
+            AXLOGE("LocalBattleMode: explicit role {} has no default loadout", m_roleId);
+            return false;
+        }
+    }
+    else
+    {
+        playerSetup = resolveSessionPlayerSetup();
+        if (!playerSetup)
+        {
+            AXLOGE("LocalBattleMode: cannot resolve session player loadout");
+            return false;
+        }
+    }
+    playerSetup->slot  = 0;
+    playerSetup->level = 1;
+    setup.players.push_back(*playerSetup);
     const auto players     = mugen::sim::bootstrapBattle(m_world, setup);
     if (players.empty())
         return false;

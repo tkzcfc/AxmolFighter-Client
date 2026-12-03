@@ -13,7 +13,7 @@ struct SpawnRequest;
 namespace room::rules
 {
 // 进入战斗房间：定位玩家、生成怪物与房间实体并初始化房间状态机（移植旧实现 RoomDirector::enter）。
-bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_t copyId);
+bool enter(World& world, const conf::RoomConfig& config, int32_t copyId);
 // 房间怪物按角色类型取 monsterLevels 档位得到的基础等级（未含 levelBonus）；该类型不能出现在房间怪物列表时断言。
 int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type);
 // 按房间配置生成障碍、物品与传送门（移植旧实现 RoomDirector::load）。

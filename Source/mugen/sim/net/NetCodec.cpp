@@ -9,6 +9,8 @@ namespace mugen::sim::net
 {
 namespace
 {
+// 带版本的世界配置封套标识，与旧的裸 WorldSetup 字节区分。
+constexpr uint32_t kWorldSetupMagic = 0x57535450;
 // 将反射值编码为确定性字节串。
 template <class T>
 std::string encode(const T& value)
@@ -40,11 +42,32 @@ bool decode(const std::string& bytes, T& value)
 
 std::string encodeWorldSetup(const WorldSetup& setup)
 {
-    return encode(setup);
+    ByteBuffer buffer;
+    BinaryWriter writer(buffer);
+    writer.write(kWorldSetupMagic);
+    writer.write(kWorldSetupCodecVersion);
+    writer.write(setup);
+    writer.finish();
+    return std::string(reinterpret_cast<const char*>(buffer.data()), buffer.len());
 }
 bool decodeWorldSetup(const std::string& bytes, WorldSetup& setup)
 {
-    return decode(bytes, setup);
+    ByteBuffer buffer;
+    for (uint8_t byte : bytes)
+        buffer.writeByte(byte);
+    buffer.writeFinish();
+    BinaryReader reader(buffer);
+    uint32_t magic = 0;
+    uint32_t version = 0;
+    WorldSetup result;
+    if (!reader.read(magic) || magic != kWorldSetupMagic || !reader.read(version) ||
+        version != kWorldSetupCodecVersion || !reader.read(result) || buffer.getPosition() != buffer.getSize())
+        return false;
+    std::string error;
+    if (!validateWorldSetup(result, error))
+        return false;
+    setup = std::move(result);
+    return true;
 }
 std::string encodePlayerInput(const PlayerInput& input)
 {

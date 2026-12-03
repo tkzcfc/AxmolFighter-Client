@@ -42,7 +42,6 @@ World makeWorld()
     setup.roomId = 2010101;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2010101);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
@@ -320,7 +319,6 @@ TEST_CASE("hit family: copy 105 monster killed by knockdown or launcher does not
     setup.roomId = 2010501;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2010501);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;

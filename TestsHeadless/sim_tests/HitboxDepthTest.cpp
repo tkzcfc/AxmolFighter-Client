@@ -61,7 +61,7 @@ TEST_CASE("collision hits a short box across a deep gap and misses a screen-alig
     WorldSetup setup;
     setup.mode = WorldMode::Battle;
     World deep;
-    deep.init(setup);
+    REQUIRE(deep.init(setup));
     const Entity slash = addCollider(deep, 1, 2, slab(0, 0, 0, 100, 2000, 100), {});
     addCollider(deep, 2, 1, {}, slab(0, 500, 0, 100, 2000, 100));
     runCollision(deep);
@@ -71,7 +71,7 @@ TEST_CASE("collision hits a short box across a deep gap and misses a screen-alig
     CHECK(hit.point.z == Fixed::fromInt(250));
 
     World jumped;
-    jumped.init(setup);
+    REQUIRE(jumped.init(setup));
     const Entity air = addCollider(jumped, 1, 2, slab(0, 0, 200, 100, 40, 100), {});
     addCollider(jumped, 2, 1, {}, slab(0, 200, 0, 100, 40, 100));
     runCollision(jumped);

@@ -250,7 +250,6 @@ void TownScreen::layoutMainMenu(bool offscreen)
 
 void TownScreen::bindMainMenuFeatureButtons()
 {
-    m_mainMenu->getChild("partnerButton")->setVisible(false);
     auto bind = [this](const char* childName, FeatureId featureId) {
         auto* button = m_mainMenu->getChild(childName)->as<GComponent>();
         AXASSERT(button, ("MainMenu child not found: " + std::string(childName)).c_str());
@@ -264,9 +263,9 @@ void TownScreen::bindMainMenuFeatureButtons()
 
     bind("dressButton", FeatureId::Dress);
     bind("weaponButton", FeatureId::Weapon);
-    bind("equipButton", FeatureId::Equip);
     bind("skillButton", FeatureId::Skill);
     bind("petButton", FeatureId::Pet);
+    bind("professionButton", FeatureId::Profession);
 }
 
 void TownScreen::refreshMainMenuPlayerInfo()
@@ -362,7 +361,12 @@ bool TownScreen::initTown()
         return false;
     }
     m_roleRadius              = Fixed::fromInt(conf::Config::instance().getById<conf::battle::RoleDef>(*localRoleId).radius);
-    m_world.init({1, mugen::sim::WorldMode::Town, m_boot.townId, town->mapKey});
+    mugen::sim::WorldSetup setup;
+    setup.seed   = 1;
+    setup.mode   = mugen::sim::WorldMode::Town;
+    setup.roomId = m_boot.townId;
+    if (!m_world.init(setup))
+        return false;
     const mugen::FixedVec3 spawnPos{Fixed::fromInt(spawnX), {}, Fixed::fromInt(spawnZ)};
     const int32_t facing = m_boot.facing < 0 ? -1 : 1;
     m_localEntity        = mugen::sim::view::spawnTownRole(m_world, *localRoleId, 1, spawnPos, facing, 0);

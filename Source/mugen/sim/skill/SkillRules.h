@@ -69,6 +69,8 @@ enum class CastAvailability : uint8_t
     // AI 配置闸门未通过。
     SkillAiRejected,
 };
+// 玩家按键施法被拒绝的诊断（写入 World 调试渠道与 MG_LOG_D；不进快照/哈希）。
+void logPlayerCastReject(World& world, Entity entity, InputKey key, const char* reason);
 // 准备成功的施法请求，保留蓄力释放所需的发起键。
 struct PreparedCast
 {

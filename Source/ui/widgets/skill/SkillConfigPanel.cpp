@@ -58,7 +58,11 @@ void SkillConfigPanel::onCreate()
 
 void SkillConfigPanel::onShow()
 {
-    SkillLocalState::instance().ensureUnlockedForOccupation(occupation());
+    auto* session = AppContext::get().gameSession();
+    if (!session || session->selectedCharacter.professionId <= 0)
+        AXLOGE("SkillConfigPanel: selected profession unset");
+    else
+        SkillLocalState::instance().ensureUnlockedForProfession(session->selectedCharacter.professionId);
     const auto bindings = SkillLocalState::instance().slotBindings();
     if (!bindings.empty())
         m_selectedSlot = bindings.front().slot;

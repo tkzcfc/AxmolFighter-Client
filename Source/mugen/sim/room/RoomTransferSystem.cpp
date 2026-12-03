@@ -59,7 +59,6 @@ void runRoomTransfer(World& world)
             // 复位房间状态并进入新房间。
             const std::vector<int32_t> cleared = std::move(room.clearedRooms);
             const int32_t usedRevives          = room.usedRevives;
-            const int32_t stageId              = room.stageId;
             const int32_t copyId               = room.copyId;
             const FixedVec3 position           = room.transferPosition;
             const int32_t toward               = room.transferToward;
@@ -74,7 +73,7 @@ void runRoomTransfer(World& world)
 
             auto& spawnEvents            = world.ecs().singleton<EventQueue<SpawnEvent>>();
             const size_t beforeSpawn     = spawnEvents.items.size();
-            room::rules::enter(world, *config, stageId, copyId);
+            room::rules::enter(world, *config, copyId);
             for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
             {
                 auto& transform     = world.ecs().get<TransformComponent>(entity);

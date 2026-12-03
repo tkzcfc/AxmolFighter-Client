@@ -41,7 +41,7 @@ World makeWorld()
     WorldSetup setup;
     setup.mode = WorldMode::Battle;
     World world;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     return world;
 }
 

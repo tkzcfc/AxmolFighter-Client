@@ -98,6 +98,7 @@ void DungeonSelectScreen::enterCopy(int32_t copyId)
 
     LocalBattleParams params;
     params.roomId = stage->roomId;
+    params.copyId = copyId;
     getScreenManager()->switchScreen<GameScreen>(params);
 }
 

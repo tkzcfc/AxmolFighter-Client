@@ -1,25 +1,40 @@
 #pragma once
 
+#include "SkillLocalLogic.h"
 #include "SkillTypes.h"
 
 #include "net/game_types.pb.h"
 
+#include <functional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
-#include <vector>
 
 namespace gameui
 {
 
-// Dev/cheat local skill inventory: unlock-all leaves for occupation, free slot loadout.
+// 当前职业的本地技能库存：按 profession 链学习条目，装配栏来自服务端确认或该职业默认。
 class SkillLocalState
 {
 public:
     SkillLocalState() = default;
     static SkillLocalState& instance();
 
-    void ensureUnlockedForOccupation(int32_t occupation);
-    void loadFromServer(int32_t occupation, const PB::Types::CharacterInfo& character);
+    using ProfessionChangeCompletion = std::function<void(bool success, std::string_view error)>;
+
+    void ensureUnlockedForProfession(int32_t professionId);
+    void loadFromServer(const PB::Types::CharacterInfo& character);
     void persistToServer();
+
+    // 转发给 FeatureProgressSync::changeProfession（切职单一入口）。
+    void changeProfession(int32_t professionId, ProfessionChangeCompletion completion);
+
+    // 切职 RPC 成功后原子替换库存并写回 session。失败不改本地状态。
+    bool commitConfirmedProfession(int32_t professionId, const std::vector<game::model::SkillSlotModel>& slots,
+                                   std::string& error);
+
+    int32_t professionId() const { return m_inv.professionId; }
+    const std::unordered_map<int32_t, int32_t>& slotToLeaf() const { return m_inv.slotToLeaf; }
 
     std::vector<SkillLeafState> listLeaves() const;
     const SkillLeafState* findLeaf(int32_t leafId) const;
@@ -32,20 +47,13 @@ public:
     void assignSlot(mugen::conf::HotbarSlotId slot, int32_t leafId);
     // 清空栏位。
     void clearSlot(mugen::conf::HotbarSlotId slot);
-    // 恢复为职业默认装配（default_loadout）。
+    // 恢复为当前职业默认装配（default_loadout）。
     void resetSlotsToDefault();
 
 private:
-    // 列出可装入装配栏的条目：基础职业链已学会、主动、非固定动作。
-    void seedLeaves(int32_t occupation);
-    // 按 default_loadout 填充装配栏。
-    void seedSlotsFromDefaultLoadout(int32_t occupation);
+    void applyConfirmedToSession(int32_t professionId, const std::vector<game::model::SkillSlotModel>& slots);
 
-    int32_t m_seededOccupation = -1;
-    // 条目 id → 状态。
-    std::unordered_map<int32_t, SkillLeafState> m_leaves;
-    // HotbarSlotId → 条目 id。
-    std::unordered_map<int32_t, int32_t> m_slotToLeaf;
+    skill_local::Inventory m_inv;
 };
 
 }  // namespace gameui

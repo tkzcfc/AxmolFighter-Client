@@ -24,10 +24,10 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
     if (!room)
     {
         MG_LOG_E("Room config not found: {}", setup.roomId);
-        MG_ASSERT(room != nullptr && "Room config not found");
         return {};
     }
-    world.init(setup);
+    if (!world.init(setup))
+        return {};
 
     // 出生玩家：按配置写入 SpawnRequest，随后立即在出生阶段实体化。
     for (const auto& playerSetup : setup.players)
@@ -86,7 +86,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         }
     }
 
-    if (!room::rules::enter(world, *room, setup.stageId, setup.copyId))
+    if (!room::rules::enter(world, *room, setup.copyId))
     {
         MG_LOG_E("Battle bootstrap failed to enter room {}", setup.roomId);
         return {};

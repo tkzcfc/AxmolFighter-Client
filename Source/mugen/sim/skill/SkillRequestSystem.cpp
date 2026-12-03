@@ -1,6 +1,6 @@
 // [4.1] SkillRequestSystem
 // 读：`IntentComponent`、`SkillBookComponent`、`SkillCastComponent`、`RoleStateComponent`、`HitStateComponent`、`HealthComponent`、`StatusFlagsComponent`
-// 写：`IntentComponent`、`TransformComponent`（朝向）、`SkillCastComponent`、`ActionTimelineComponent`；玩家请求准备 Buff 的同步副作用
+// 写：`IntentComponent`、`TransformComponent`（朝向）、`SkillCastComponent`、`ActionTimelineComponent`；玩家请求准备 Buff 的同步副作用；World 诊断行
 // 消费：—
 // 产生：`CastEvent`
 #include "mugen/sim/Systems.h"
@@ -9,6 +9,21 @@
 
 namespace mugen::sim
 {
+namespace
+{
+// 门禁早退时记录本帧玩家按下；按住重复每帧都会到达这里，记录会刷屏，Released 仍可能走 HoldRelease，均不记。
+void logRequestGate(World& world, Entity entity, const IntentComponent& intent, const char* reason)
+{
+    for (const auto& button : intent.buttons)
+    {
+        if (button.edge != KeyEdge::Pressed)
+            continue;
+        skill::rules::logPlayerCastReject(world, entity, button.key, reason);
+        return;
+    }
+}
+}  // namespace
+
 // 系统 SkillRequestSystem：4.1 行，见 DESIGN.md §3.2。把按键意图转换为施法请求。
 void runSkillRequest(World& world)
 {
@@ -20,16 +35,35 @@ void runSkillRequest(World& world)
             intent.aiCastCandidates = {};
             intent.aiCastCandidateCount = 0;
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+            {
+                logRequestGate(world, entity, intent,
+                               world.ecs().has<DespawningComponent>(entity) ? "Despawned" : "Inactive");
                 return;
+            }
             // 死亡、木偶、挤开、待处理受击不能开新技能；受击中能否施放由条目的 castWhileHit 许可决定。
             if (state.state == RoleStateId::Death || state.state == RoleStateId::Puppet ||
                 state.state == RoleStateId::Jostled || state.deathRequested || hit.pendingHitDefId != 0)
+            {
+                const char* reason = "PendingHit";
+                if (state.state == RoleStateId::Death)
+                    reason = "Death";
+                else if (state.state == RoleStateId::Puppet)
+                    reason = "Puppet";
+                else if (state.state == RoleStateId::Jostled)
+                    reason = "Jostled";
+                else if (state.deathRequested)
+                    reason = "DeathRequested";
+                logRequestGate(world, entity, intent, reason);
                 return;
+            }
             if (world.ecs().has<HealthComponent>(entity))
             {
                 const auto& health = world.ecs().get<HealthComponent>(entity);
                 if (health.dead || health.hp <= Fixed{})
+                {
+                    logRequestGate(world, entity, intent, health.dead ? "Dead" : "EmptyHp");
                     return;
+                }
             }
             if (flags.canControl() && intent.presetSkillIndex >= 0)
             {
@@ -49,6 +83,8 @@ void runSkillRequest(World& world)
                 if (flags.canControl() || button.edge == KeyEdge::Released)
                     skill::rules::resolveKeyPress(world, entity, button.key, button.edge, intent.castSource,
                                                  button.historySerial);
+                else if (button.edge == KeyEdge::Pressed)
+                    skill::rules::logPlayerCastReject(world, entity, button.key, "CannotControl");
         });
 }
 }  // namespace mugen::sim

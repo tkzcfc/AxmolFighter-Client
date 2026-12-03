@@ -1,6 +1,7 @@
 #include "ui/battle/NetBattleMode.h"
 
 #include "axmol.h"
+#include "mugen/conf/ReflectedConfig.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/net/NetCodec.h"
@@ -122,6 +123,13 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
         MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
         return;
     }
+    const auto* room = mugen::conf::Config::instance().find<mugen::conf::RoomConfig>(setup.roomId);
+    if (!room)
+    {
+        AXLOGE("NetBattleMode: room config not found (battle={}, room={})", m_params.battleId, setup.roomId);
+        MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
+        return;
+    }
 
     m_localSlot = push.local_slot();
     m_frameMs   = push.frame_ms() > 0 ? push.frame_ms() : 33;
@@ -148,7 +156,7 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     auto* root  = ax::Node::create();
     scene->addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
-    m_presenter->presenter->loadMap(setup.mapKey);
+    m_presenter->presenter->loadMap(room->mapKey);
     m_presenter->presenter->prewarmEffects(setup);
     if (m_localPlayer.value != 0)
         m_presenter->presenter->setFollowEntity(m_localPlayer);

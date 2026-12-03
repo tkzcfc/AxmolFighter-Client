@@ -300,7 +300,6 @@ enum class MiscCheck : int32_t
     MpEnough = 1,
     CrystalEnough = 2,
     ComboEval = 3,
-    RageTransform = 4,
     Never = 5,
 };
 

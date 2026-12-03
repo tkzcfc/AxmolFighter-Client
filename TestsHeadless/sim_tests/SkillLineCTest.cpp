@@ -19,6 +19,7 @@
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
 #include <algorithm>
+#include <string>
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -47,14 +48,12 @@ World makeWorld(bool pvp = false)
     setup.pvp  = pvp;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2071501);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
     setup.players.push_back(player);
-    setup.stageId   = 0;
     setup.copyId    = 0;
     setup.aiEnabled = false;
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
@@ -173,8 +172,33 @@ TEST_CASE("skill crazy rejects repeated activation and keeps the attack entry")
     REQUIRE(a != kNoSkill);
     cast.crazy = true;
     CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Crazy, KeyEdge::Pressed));
+    bool crazyReject = false;
+    for (const auto& line : world.debugLines())
+        if (line.find("CrazyActive") != std::string::npos)
+            crazyReject = true;
+    CHECK(crazyReject);
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Skill, KeyEdge::Pressed));
+    bool unmapped = false;
+    for (const auto& line : world.debugLines())
+        if (line.find("UnmappedKey") != std::string::npos)
+            unmapped = true;
+    CHECK(unmapped);
     CHECK(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
     CHECK(world.ecs().get<SkillCastComponent>(hero).skill == a);
+}
+
+TEST_CASE("skill request pending hit logs a reject reason")
+{
+    World world       = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    world.ecs().get<HitStateComponent>(hero).pendingHitDefId = 1;
+    world.tick(cmdInput(1, InputKey::Attack, 1));
+    bool pendingHit = false;
+    for (const auto& line : world.debugLines())
+        if (line.find("PendingHit") != std::string::npos)
+            pendingHit = true;
+    CHECK(pendingHit);
+    CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
 }
 
 TEST_CASE("skill crazy does not spend MP or EP")
@@ -385,6 +409,57 @@ TEST_CASE("skill direction selects relative action sequence column")
     intent.move.angle = 45000;
     skill::rules::beginCast(world, hero, index);
     CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clipIds[2]);
+
+    skill::rules::forceInterrupt(world, hero);
+    transform.towardX = 1;
+    intent.move.quadrant = ControlQuadrant::UpLeft;
+    intent.move.angle = 90000;
+    skill::rules::beginCast(world, hero, index);
+    CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clipIds[3]);
+
+    skill::rules::forceInterrupt(world, hero);
+    intent.move.quadrant = ControlQuadrant::DownRight;
+    intent.move.angle = 90000;
+    skill::rules::beginCast(world, hero, index);
+    CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clipIds[4]);
+}
+
+TEST_CASE("skill missing direction column falls back to the first sequence")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clips.empty());
+
+    SkillDefGuard defs;
+    const int32_t skillId = 99030003;
+    defs.add(makeTestSkill(skillId, {clips.front().id}));
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t index = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(index != kNoSkill);
+    book.skills[static_cast<size_t>(index)].configId = skillId;
+    auto& intent = world.ecs().get<IntentComponent>(hero);
+    auto& transform = world.ecs().get<TransformComponent>(hero);
+    intent.castSource = CastSource::PlayerKey;
+    transform.towardX = 1;
+    intent.move.quadrant = ControlQuadrant::UpLeft;
+    intent.move.angle = 90000;
+    skill::rules::beginCast(world, hero, index);
+    const auto& timeline = world.ecs().get<ActionTimelineComponent>(hero);
+    REQUIRE_FALSE(timeline.clips.empty());
+    CHECK(timeline.clips.front() == clips.front().id);
+    CHECK(world.ecs().get<SkillCastComponent>(hero).skill == index);
+    runRoleFsm(world);
+    CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Attack);
+
+    skill::rules::forceInterrupt(world, hero);
+    intent.move.quadrant = ControlQuadrant::UpRight;
+    intent.move.angle = 45000;
+    skill::rules::beginCast(world, hero, index);
+    CHECK(world.ecs().get<ActionTimelineComponent>(hero).clips.front() == clips.front().id);
+    runRoleFsm(world);
+    CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Attack);
 }
 
 TEST_CASE("skill AI keeps the default action sequence column")

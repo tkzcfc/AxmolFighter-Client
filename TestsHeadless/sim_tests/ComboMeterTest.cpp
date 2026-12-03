@@ -25,7 +25,7 @@ World makeWorld()
     setup.seed      = 31;
     setup.mode      = WorldMode::Battle;
     setup.aiEnabled = false;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     return world;
 }
 

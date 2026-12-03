@@ -75,7 +75,6 @@ WorldSetup duelSetup(int playerCount, uint64_t seed)
     setup.aiEnabled = false;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(kDuelRoom);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     for (int slot = 0; slot < playerCount; ++slot)
     {
         PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
@@ -168,6 +167,7 @@ bool sameInput(const PlayerInput& a, const PlayerInput& b)
 
 TEST_CASE("Net codec round-trips setup, input and frame")
 {
+    CHECK(kWorldSetupCodecVersion == 1);
     const auto setup      = duelSetup(2, kTestSeed);
     const std::string set = encodeWorldSetup(setup);
     WorldSetup decoded;
@@ -178,9 +178,13 @@ TEST_CASE("Net codec round-trips setup, input and frame")
     CHECK(decoded.players[1].camp == 8);
     CHECK(decoded.players[0].professionId == setup.players[0].professionId);
     CHECK(decoded.players[0].hotbarLeafIds == setup.players[0].hotbarLeafIds);
+    CHECK(decoded.copyId == 0);
     CHECK_FALSE(decoded.players[0].hotbarLeafIds.empty());
     CHECK(decoded.pvp);
     CHECK(encodeWorldSetup(decoded) == set);
+    std::string invalidSetup = set;
+    invalidSetup.front() ^= 0x01;
+    CHECK_FALSE(decodeWorldSetup(invalidSetup, decoded));
 
     PlayerInput in;
     in.slot      = 1;

@@ -338,7 +338,7 @@ TEST_CASE("grantHitProtect grants hero markers and revive on any role")
     setup.aiEnabled = false;
     setup.fightType = 7;
     World world;
-    world.init(setup);
+    REQUIRE(world.init(setup));
     world.setDrawPolicy(&policy);
     const Entity self  = spawnActor(world, static_cast<int32_t>(EntityRoleType::kHero), 2, 4);
     const Entity other = spawnActor(world, static_cast<int32_t>(EntityRoleType::kBoss), 4, 2);

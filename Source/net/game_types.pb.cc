@@ -156,6 +156,7 @@ PROTOBUF_CONSTEXPR CharacterInfo::CharacterInfo(
   , /*decltype(_impl_.level_)*/0
   , /*decltype(_impl_.armament_appearance_id_)*/0
   , /*decltype(_impl_.active_pet_id_)*/0
+  , /*decltype(_impl_.profession_id_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct CharacterInfoDefaultTypeInternal {
   PROTOBUF_CONSTEXPR CharacterInfoDefaultTypeInternal()
@@ -2413,6 +2414,7 @@ CharacterInfo::CharacterInfo(const CharacterInfo& from)
     , decltype(_impl_.level_){}
     , decltype(_impl_.armament_appearance_id_){}
     , decltype(_impl_.active_pet_id_){}
+    , decltype(_impl_.profession_id_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
@@ -2425,8 +2427,8 @@ CharacterInfo::CharacterInfo(const CharacterInfo& from)
       _this->GetArenaForAllocation());
   }
   ::memcpy(&_impl_.character_id_, &from._impl_.character_id_,
-    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.active_pet_id_) -
-    reinterpret_cast<char*>(&_impl_.character_id_)) + sizeof(_impl_.active_pet_id_));
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.profession_id_) -
+    reinterpret_cast<char*>(&_impl_.character_id_)) + sizeof(_impl_.profession_id_));
   // @@protoc_insertion_point(copy_constructor:PB.Types.CharacterInfo)
 }
 
@@ -2450,6 +2452,7 @@ inline void CharacterInfo::SharedCtor(
     , decltype(_impl_.level_){0}
     , decltype(_impl_.armament_appearance_id_){0}
     , decltype(_impl_.active_pet_id_){0}
+    , decltype(_impl_.profession_id_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
   _impl_.name_.InitDefault();
@@ -2496,8 +2499,8 @@ void CharacterInfo::Clear() {
   _impl_.pets_.Clear();
   _impl_.name_.ClearToEmpty();
   ::memset(&_impl_.character_id_, 0, static_cast<size_t>(
-      reinterpret_cast<char*>(&_impl_.active_pet_id_) -
-      reinterpret_cast<char*>(&_impl_.character_id_)) + sizeof(_impl_.active_pet_id_));
+      reinterpret_cast<char*>(&_impl_.profession_id_) -
+      reinterpret_cast<char*>(&_impl_.character_id_)) + sizeof(_impl_.profession_id_));
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -2659,6 +2662,14 @@ const char* CharacterInfo::_InternalParse(const char* ptr, ::_pbi::ParseContext*
         } else
           goto handle_unusual;
         continue;
+      // int32 profession_id = 16;
+      case 16:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 128)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
       default:
         goto handle_unusual;
     }  // switch
@@ -2794,6 +2805,12 @@ uint8_t* CharacterInfo::_InternalSerialize(
     target = ::_pbi::WireFormatLite::WriteInt32ToArray(15, this->_internal_active_pet_id(), target);
   }
 
+  // int32 profession_id = 16;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(16, this->_internal_profession_id(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -2899,6 +2916,13 @@ size_t CharacterInfo::ByteSizeLong() const {
     total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_active_pet_id());
   }
 
+  // int32 profession_id = 16;
+  if (this->_internal_profession_id() != 0) {
+    total_size += 2 +
+      ::_pbi::WireFormatLite::Int32Size(
+        this->_internal_profession_id());
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
   }
@@ -2953,6 +2977,9 @@ void CharacterInfo::MergeFrom(const CharacterInfo& from) {
   if (from._internal_active_pet_id() != 0) {
     _this->_internal_set_active_pet_id(from._internal_active_pet_id());
   }
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
   _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
 }
 
@@ -2983,8 +3010,8 @@ void CharacterInfo::InternalSwap(CharacterInfo* other) {
       &other->_impl_.name_, rhs_arena
   );
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(CharacterInfo, _impl_.active_pet_id_)
-      + sizeof(CharacterInfo::_impl_.active_pet_id_)
+      PROTOBUF_FIELD_OFFSET(CharacterInfo, _impl_.profession_id_)
+      + sizeof(CharacterInfo::_impl_.profession_id_)
       - PROTOBUF_FIELD_OFFSET(CharacterInfo, _impl_.character_id_)>(
           reinterpret_cast<char*>(&_impl_.character_id_),
           reinterpret_cast<char*>(&other->_impl_.character_id_));

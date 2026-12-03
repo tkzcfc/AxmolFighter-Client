@@ -75,7 +75,6 @@ WorldSetup duelSetup(int playerCount, uint64_t seed)
     setup.aiEnabled = false;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(kDuelRoom);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     for (int slot = 0; slot < playerCount; ++slot)
     {
         PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));

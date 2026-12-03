@@ -42,14 +42,12 @@ World makeAiWorld()
     setup.roomId = 2010101;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2010101);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
     player.slot   = 0;
     player.isAi   = false;
     setup.players.push_back(player);
-    setup.stageId   = 0;
     setup.copyId    = 0;
     setup.aiEnabled = true;
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());

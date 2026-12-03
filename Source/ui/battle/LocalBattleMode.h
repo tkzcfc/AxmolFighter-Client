@@ -59,6 +59,7 @@ public:
 
 private:
     int32_t m_roomId         = 0;
+    int32_t m_copyId         = 0;
     int32_t m_roleId         = 0;
     int32_t m_petId          = 0;
     int32_t m_autotestFrames = 0;

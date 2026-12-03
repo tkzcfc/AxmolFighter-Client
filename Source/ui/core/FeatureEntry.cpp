@@ -8,6 +8,7 @@
 #include "ui/widgets/weapon/WeaponTypes.h"
 #include "ui/widgets/skill/SkillMainPanel.h"
 #include "ui/widgets/pet/PetMainPanel.h"
+#include "ui/widgets/profession/ProfessionPanel.h"
 
 namespace gameui
 {
@@ -28,6 +29,8 @@ const char* toString(FeatureId id)
         return "Skill";
     case FeatureId::Pet:
         return "Pet";
+    case FeatureId::Profession:
+        return "Profession";
     }
     return "Unknown";
 }
@@ -73,6 +76,8 @@ std::weak_ptr<UIWidget> FeatureEntry::open(FeatureId id, std::any params)
         return uiManager->open<SkillMainPanel>();
     case FeatureId::Pet:
         return uiManager->open<PetMainPanel>();
+    case FeatureId::Profession:
+        return uiManager->open<ProfessionPanel>();
     case FeatureId::Equip:
         AXLOGI("FeatureEntry: {} not implemented", toString(id));
         return {};

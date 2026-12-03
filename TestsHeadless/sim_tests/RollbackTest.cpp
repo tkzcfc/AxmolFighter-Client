@@ -36,7 +36,6 @@ TEST_CASE("Rollback prediction preserves direction and held state without repeat
     setup.seed = 31;
     setup.mode = WorldMode::Battle;
     setup.roomId = 30002;
-    setup.mapKey = config.getById<conf::RoomConfig>(setup.roomId).mapKey;
     setup.aiEnabled = false;
     for (uint32_t slot = 0; slot < 2; ++slot)
     {
@@ -119,7 +118,6 @@ World buildDuelWorld(int32_t roomId, uint64_t seed, int playerCount)
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     if (!room)
         throw std::runtime_error("Room config not found: " + std::to_string(roomId));
-    setup.mapKey = room->mapKey;
     for (int slot = 0; slot < playerCount; ++slot)
     {
         PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));

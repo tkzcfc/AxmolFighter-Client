@@ -270,7 +270,7 @@ struct Harness
         setup.seed        = 31;
         setup.mode        = WorldMode::Battle;
         setup.aiEnabled = false;
-        world.init(setup);
+        REQUIRE(world.init(setup));
         world.setDrawPolicy(&policy);
         self  = spawnActor(world, 1, 2, 4);
         other = spawnActor(world, 4, 4, 2);

@@ -41,7 +41,6 @@ World makeWorld(int32_t roomId)
     setup.roomId = roomId;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     REQUIRE(room != nullptr);
-    setup.mapKey = room->mapKey;
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
     player.level  = 1;
     player.camp   = 2;
@@ -219,7 +218,7 @@ TEST_CASE("presentation buff spine and visual cues")
 
 TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current snapshot version")
 {
-    CHECK(kWorldSnapshotVersion == 18);
+    CHECK(kWorldSnapshotVersion == 19);
     Harness h;
     CueEvent white;
     white.entity = h.self;

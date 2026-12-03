@@ -3,9 +3,10 @@
 #include "AppContext.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/tables/LoadoutTables.h"
-#include "mugen/sim/skill/LoadoutRules.h"
+#include "ui/battle/LocalLoadout.h"
 #include "ui/widgets/skill/SkillLocalState.h"
+
+#include <unordered_map>
 
 namespace gameui
 {
@@ -39,31 +40,43 @@ std::optional<int32_t> resolveLocalPlayerRoleId()
     return roleId;
 }
 
+std::optional<mugen::sim::PlayerSetup> resolveSessionPlayerSetup()
+{
+    auto* session = AppContext::get().gameSession();
+    if (!session || session->selectedCharacter.characterID == 0)
+    {
+        AXLOGE("resolveSessionPlayerSetup: no selected character");
+        return std::nullopt;
+    }
+    auto& skills = SkillLocalState::instance();
+    if (skills.professionId() <= 0)
+        skills.ensureUnlockedForProfession(session->selectedCharacter.professionId);
+    auto setup = makeSessionPlayerSetup(session->selectedCharacter.classID, session->selectedCharacter.professionId,
+                                        skills.slotToLeaf());
+    if (!setup)
+        AXLOGE("resolveSessionPlayerSetup: invalid class {} or profession {}", session->selectedCharacter.classID,
+               session->selectedCharacter.professionId);
+    return setup;
+}
+
 std::optional<mugen::sim::PlayerSetup> resolveClassPlayerSetup(int32_t classId)
 {
-    const auto cls = mugen::character_class::fromId(classId);
-    if (!cls)
-    {
-        AXLOGE("resolveClassPlayerSetup: invalid class {}", classId);
-        return std::nullopt;
-    }
-    const auto roleId = mugen::character_class::defaultRoleId(*cls);
-    if (!roleId)
-    {
-        AXLOGE("resolveClassPlayerSetup: class {} has no default role", classId);
-        return std::nullopt;
-    }
-    auto setup      = mugen::loadout::defaultSetup(*roleId);
-    auto* session   = AppContext::get().gameSession();
-    if (session && session->selectedCharacter.classID == classId)
+    auto* session = AppContext::get().gameSession();
+    const int32_t sessionClassId =
+        session && session->selectedCharacter.characterID != 0 ? session->selectedCharacter.classID : 0;
+    const int32_t sessionProfessionId =
+        session && session->selectedCharacter.characterID != 0 ? session->selectedCharacter.professionId : 0;
+    const std::unordered_map<int32_t, int32_t>* sessionSlots = nullptr;
+    if (sessionClassId == classId && sessionProfessionId > 0)
     {
         auto& skills = SkillLocalState::instance();
-        skills.ensureUnlockedForOccupation(classId);
-        const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
-        setup.hotbarLeafIds.assign(slots.size(), mugen::conf::SkillLeafId::None);
-        for (size_t i = 0; i < slots.size(); ++i)
-            setup.hotbarLeafIds[i] = static_cast<mugen::conf::SkillLeafId>(skills.leafInSlot(slots[i].id));
+        if (skills.professionId() != sessionProfessionId)
+            skills.ensureUnlockedForProfession(sessionProfessionId);
+        sessionSlots = &skills.slotToLeaf();
     }
+    auto setup = makeClassPlayerSetup(classId, sessionClassId, sessionProfessionId, sessionSlots);
+    if (!setup)
+        AXLOGE("resolveClassPlayerSetup: invalid class {}", classId);
     return setup;
 }
 

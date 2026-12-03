@@ -119,6 +119,8 @@ add_executable(mugen_sim_tests
     ${MUGEN_SIM_TEST_SOURCES}
     ${SUMMARY_TEST_SOURCES}
     "${CLIENT_SOURCE_DIR}/ui/input/KeyBindingsData.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/widgets/skill/SkillLocalLogic.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/battle/LocalLoadout.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")

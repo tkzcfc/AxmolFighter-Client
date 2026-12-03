@@ -492,6 +492,7 @@ PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORIT
 PROTOBUF_CONSTEXPR SkillSlotsSyncReq::SkillSlotsSyncReq(
     ::_pbi::ConstantInitialized): _impl_{
     /*decltype(_impl_.slots_)*/{}
+  , /*decltype(_impl_.profession_id_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct SkillSlotsSyncReqDefaultTypeInternal {
   PROTOBUF_CONSTEXPR SkillSlotsSyncReqDefaultTypeInternal()
@@ -544,6 +545,35 @@ struct PetSyncRespDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 PetSyncRespDefaultTypeInternal _PetSyncResp_default_instance_;
+PROTOBUF_CONSTEXPR ProfessionChangeReq::ProfessionChangeReq(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.profession_id_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct ProfessionChangeReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR ProfessionChangeReqDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~ProfessionChangeReqDefaultTypeInternal() {}
+  union {
+    ProfessionChangeReq _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ProfessionChangeReqDefaultTypeInternal _ProfessionChangeReq_default_instance_;
+PROTOBUF_CONSTEXPR ProfessionChangeResp::ProfessionChangeResp(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.slots_)*/{}
+  , /*decltype(_impl_.message_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.code_)*/0
+  , /*decltype(_impl_.profession_id_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct ProfessionChangeRespDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR ProfessionChangeRespDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~ProfessionChangeRespDefaultTypeInternal() {}
+  union {
+    ProfessionChangeResp _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ProfessionChangeRespDefaultTypeInternal _ProfessionChangeResp_default_instance_;
 }  // namespace Game
 }  // namespace PB
 namespace PB {
@@ -2577,6 +2607,122 @@ constexpr PetSyncResp_MsgId PetSyncResp::Id;
 constexpr PetSyncResp_MsgId PetSyncResp::MsgId_MIN;
 constexpr PetSyncResp_MsgId PetSyncResp::MsgId_MAX;
 constexpr int PetSyncResp::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool ProfessionChangeReq_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1508:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> ProfessionChangeReq_MsgId_strings[2] = {};
+
+static const char ProfessionChangeReq_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry ProfessionChangeReq_MsgId_entries[] = {
+  { {ProfessionChangeReq_MsgId_names + 0, 2}, 1508 },
+  { {ProfessionChangeReq_MsgId_names + 2, 4}, 0 },
+};
+
+static const int ProfessionChangeReq_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1508 -> Id
+};
+
+const std::string& ProfessionChangeReq_MsgId_Name(
+    ProfessionChangeReq_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          ProfessionChangeReq_MsgId_entries,
+          ProfessionChangeReq_MsgId_entries_by_number,
+          2, ProfessionChangeReq_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      ProfessionChangeReq_MsgId_entries,
+      ProfessionChangeReq_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     ProfessionChangeReq_MsgId_strings[idx].get();
+}
+bool ProfessionChangeReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, ProfessionChangeReq_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      ProfessionChangeReq_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<ProfessionChangeReq_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr ProfessionChangeReq_MsgId ProfessionChangeReq::None;
+constexpr ProfessionChangeReq_MsgId ProfessionChangeReq::Id;
+constexpr ProfessionChangeReq_MsgId ProfessionChangeReq::MsgId_MIN;
+constexpr ProfessionChangeReq_MsgId ProfessionChangeReq::MsgId_MAX;
+constexpr int ProfessionChangeReq::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool ProfessionChangeResp_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1509:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> ProfessionChangeResp_MsgId_strings[2] = {};
+
+static const char ProfessionChangeResp_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry ProfessionChangeResp_MsgId_entries[] = {
+  { {ProfessionChangeResp_MsgId_names + 0, 2}, 1509 },
+  { {ProfessionChangeResp_MsgId_names + 2, 4}, 0 },
+};
+
+static const int ProfessionChangeResp_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1509 -> Id
+};
+
+const std::string& ProfessionChangeResp_MsgId_Name(
+    ProfessionChangeResp_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          ProfessionChangeResp_MsgId_entries,
+          ProfessionChangeResp_MsgId_entries_by_number,
+          2, ProfessionChangeResp_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      ProfessionChangeResp_MsgId_entries,
+      ProfessionChangeResp_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     ProfessionChangeResp_MsgId_strings[idx].get();
+}
+bool ProfessionChangeResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, ProfessionChangeResp_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      ProfessionChangeResp_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<ProfessionChangeResp_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::None;
+constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::Id;
+constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::MsgId_MIN;
+constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::MsgId_MAX;
+constexpr int ProfessionChangeResp::MsgId_ARRAYSIZE;
 #endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
 
 // ===================================================================
@@ -10704,9 +10850,11 @@ SkillSlotsSyncReq::SkillSlotsSyncReq(const SkillSlotsSyncReq& from)
   SkillSlotsSyncReq* const _this = this; (void)_this;
   new (&_impl_) Impl_{
       decltype(_impl_.slots_){from._impl_.slots_}
+    , decltype(_impl_.profession_id_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.profession_id_ = from._impl_.profession_id_;
   // @@protoc_insertion_point(copy_constructor:PB.Game.SkillSlotsSyncReq)
 }
 
@@ -10716,6 +10864,7 @@ inline void SkillSlotsSyncReq::SharedCtor(
   (void)is_message_owned;
   new (&_impl_) Impl_{
       decltype(_impl_.slots_){arena}
+    , decltype(_impl_.profession_id_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
 }
@@ -10745,6 +10894,7 @@ void SkillSlotsSyncReq::Clear() {
   (void) cached_has_bits;
 
   _impl_.slots_.Clear();
+  _impl_.profession_id_ = 0;
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -10764,6 +10914,14 @@ const char* SkillSlotsSyncReq::_InternalParse(const char* ptr, ::_pbi::ParseCont
             CHK_(ptr);
             if (!ctx->DataAvailable(ptr)) break;
           } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<10>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 profession_id = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
         } else
           goto handle_unusual;
         continue;
@@ -10804,6 +10962,12 @@ uint8_t* SkillSlotsSyncReq::_InternalSerialize(
         InternalWriteMessage(1, repfield, repfield.GetCachedSize(), target, stream);
   }
 
+  // int32 profession_id = 2;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(2, this->_internal_profession_id(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -10825,6 +10989,11 @@ size_t SkillSlotsSyncReq::ByteSizeLong() const {
   for (const auto& msg : this->_impl_.slots_) {
     total_size +=
       ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(msg);
+  }
+
+  // int32 profession_id = 2;
+  if (this->_internal_profession_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_profession_id());
   }
 
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
@@ -10849,6 +11018,9 @@ void SkillSlotsSyncReq::MergeFrom(const SkillSlotsSyncReq& from) {
   (void) cached_has_bits;
 
   _this->_impl_.slots_.MergeFrom(from._impl_.slots_);
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
   _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
 }
 
@@ -10867,6 +11039,7 @@ void SkillSlotsSyncReq::InternalSwap(SkillSlotsSyncReq* other) {
   using std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   _impl_.slots_.InternalSwap(&other->_impl_.slots_);
+  swap(_impl_.profession_id_, other->_impl_.profession_id_);
 }
 
 std::string SkillSlotsSyncReq::GetTypeName() const {
@@ -11555,6 +11728,488 @@ std::string PetSyncResp::GetTypeName() const {
 }
 
 
+// ===================================================================
+
+class ProfessionChangeReq::_Internal {
+ public:
+};
+
+ProfessionChangeReq::ProfessionChangeReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.ProfessionChangeReq)
+}
+ProfessionChangeReq::ProfessionChangeReq(const ProfessionChangeReq& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  ProfessionChangeReq* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.profession_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.profession_id_ = from._impl_.profession_id_;
+  // @@protoc_insertion_point(copy_constructor:PB.Game.ProfessionChangeReq)
+}
+
+inline void ProfessionChangeReq::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.profession_id_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+ProfessionChangeReq::~ProfessionChangeReq() {
+  // @@protoc_insertion_point(destructor:PB.Game.ProfessionChangeReq)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void ProfessionChangeReq::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void ProfessionChangeReq::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void ProfessionChangeReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.ProfessionChangeReq)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.profession_id_ = 0;
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* ProfessionChangeReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 profession_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* ProfessionChangeReq::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.ProfessionChangeReq)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 profession_id = 1;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_profession_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.ProfessionChangeReq)
+  return target;
+}
+
+size_t ProfessionChangeReq::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.ProfessionChangeReq)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // int32 profession_id = 1;
+  if (this->_internal_profession_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_profession_id());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void ProfessionChangeReq::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const ProfessionChangeReq*>(
+      &from));
+}
+
+void ProfessionChangeReq::MergeFrom(const ProfessionChangeReq& from) {
+  ProfessionChangeReq* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.ProfessionChangeReq)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void ProfessionChangeReq::CopyFrom(const ProfessionChangeReq& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.ProfessionChangeReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool ProfessionChangeReq::IsInitialized() const {
+  return true;
+}
+
+void ProfessionChangeReq::InternalSwap(ProfessionChangeReq* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_.profession_id_, other->_impl_.profession_id_);
+}
+
+std::string ProfessionChangeReq::GetTypeName() const {
+  return "PB.Game.ProfessionChangeReq";
+}
+
+
+// ===================================================================
+
+class ProfessionChangeResp::_Internal {
+ public:
+};
+
+void ProfessionChangeResp::clear_slots() {
+  _impl_.slots_.Clear();
+}
+ProfessionChangeResp::ProfessionChangeResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.ProfessionChangeResp)
+}
+ProfessionChangeResp::ProfessionChangeResp(const ProfessionChangeResp& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  ProfessionChangeResp* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.slots_){from._impl_.slots_}
+    , decltype(_impl_.message_){}
+    , decltype(_impl_.code_){}
+    , decltype(_impl_.profession_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (!from._internal_message().empty()) {
+    _this->_impl_.message_.Set(from._internal_message(), 
+      _this->GetArenaForAllocation());
+  }
+  ::memcpy(&_impl_.code_, &from._impl_.code_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.profession_id_) -
+    reinterpret_cast<char*>(&_impl_.code_)) + sizeof(_impl_.profession_id_));
+  // @@protoc_insertion_point(copy_constructor:PB.Game.ProfessionChangeResp)
+}
+
+inline void ProfessionChangeResp::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.slots_){arena}
+    , decltype(_impl_.message_){}
+    , decltype(_impl_.code_){0}
+    , decltype(_impl_.profession_id_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+}
+
+ProfessionChangeResp::~ProfessionChangeResp() {
+  // @@protoc_insertion_point(destructor:PB.Game.ProfessionChangeResp)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void ProfessionChangeResp::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.slots_.~RepeatedPtrField();
+  _impl_.message_.Destroy();
+}
+
+void ProfessionChangeResp::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void ProfessionChangeResp::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.ProfessionChangeResp)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.slots_.Clear();
+  _impl_.message_.ClearToEmpty();
+  ::memset(&_impl_.code_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.profession_id_) -
+      reinterpret_cast<char*>(&_impl_.code_)) + sizeof(_impl_.profession_id_));
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* ProfessionChangeResp::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 code = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.code_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // string message = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          auto str = _internal_mutable_message();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+          CHK_(::_pbi::VerifyUTF8(str, nullptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 profession_id = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated .PB.Types.SkillSlotInfo slots = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 34)) {
+          ptr -= 1;
+          do {
+            ptr += 1;
+            ptr = ctx->ParseMessage(_internal_add_slots(), ptr);
+            CHK_(ptr);
+            if (!ctx->DataAvailable(ptr)) break;
+          } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<34>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* ProfessionChangeResp::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.ProfessionChangeResp)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_code(), target);
+  }
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
+      this->_internal_message().data(), static_cast<int>(this->_internal_message().length()),
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
+      "PB.Game.ProfessionChangeResp.message");
+    target = stream->WriteStringMaybeAliased(
+        2, this->_internal_message(), target);
+  }
+
+  // int32 profession_id = 3;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(3, this->_internal_profession_id(), target);
+  }
+
+  // repeated .PB.Types.SkillSlotInfo slots = 4;
+  for (unsigned i = 0,
+      n = static_cast<unsigned>(this->_internal_slots_size()); i < n; i++) {
+    const auto& repfield = this->_internal_slots(i);
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+        InternalWriteMessage(4, repfield, repfield.GetCachedSize(), target, stream);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.ProfessionChangeResp)
+  return target;
+}
+
+size_t ProfessionChangeResp::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.ProfessionChangeResp)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // repeated .PB.Types.SkillSlotInfo slots = 4;
+  total_size += 1UL * this->_internal_slots_size();
+  for (const auto& msg : this->_impl_.slots_) {
+    total_size +=
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(msg);
+  }
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
+        this->_internal_message());
+  }
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_code());
+  }
+
+  // int32 profession_id = 3;
+  if (this->_internal_profession_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_profession_id());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void ProfessionChangeResp::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const ProfessionChangeResp*>(
+      &from));
+}
+
+void ProfessionChangeResp::MergeFrom(const ProfessionChangeResp& from) {
+  ProfessionChangeResp* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.ProfessionChangeResp)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_impl_.slots_.MergeFrom(from._impl_.slots_);
+  if (!from._internal_message().empty()) {
+    _this->_internal_set_message(from._internal_message());
+  }
+  if (from._internal_code() != 0) {
+    _this->_internal_set_code(from._internal_code());
+  }
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void ProfessionChangeResp::CopyFrom(const ProfessionChangeResp& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.ProfessionChangeResp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool ProfessionChangeResp::IsInitialized() const {
+  return true;
+}
+
+void ProfessionChangeResp::InternalSwap(ProfessionChangeResp* other) {
+  using std::swap;
+  auto* lhs_arena = GetArenaForAllocation();
+  auto* rhs_arena = other->GetArenaForAllocation();
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  _impl_.slots_.InternalSwap(&other->_impl_.slots_);
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.message_, lhs_arena,
+      &other->_impl_.message_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(ProfessionChangeResp, _impl_.profession_id_)
+      + sizeof(ProfessionChangeResp::_impl_.profession_id_)
+      - PROTOBUF_FIELD_OFFSET(ProfessionChangeResp, _impl_.code_)>(
+          reinterpret_cast<char*>(&_impl_.code_),
+          reinterpret_cast<char*>(&other->_impl_.code_));
+}
+
+std::string ProfessionChangeResp::GetTypeName() const {
+  return "PB.Game.ProfessionChangeResp";
+}
+
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace Game
 }  // namespace PB
@@ -11702,6 +12357,14 @@ Arena::CreateMaybeMessage< ::PB::Game::PetSyncReq >(Arena* arena) {
 template<> PROTOBUF_NOINLINE ::PB::Game::PetSyncResp*
 Arena::CreateMaybeMessage< ::PB::Game::PetSyncResp >(Arena* arena) {
   return Arena::CreateMessageInternal< ::PB::Game::PetSyncResp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::ProfessionChangeReq*
+Arena::CreateMaybeMessage< ::PB::Game::ProfessionChangeReq >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::ProfessionChangeReq >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::ProfessionChangeResp*
+Arena::CreateMaybeMessage< ::PB::Game::ProfessionChangeResp >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::ProfessionChangeResp >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

@@ -186,15 +186,39 @@ int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type)
     return 0;
 }
 // 进入战斗房间：定位玩家、生成怪物与房间实体并初始化房间状态机。
-bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_t copyId)
+bool enter(World& world, const conf::RoomConfig& config, int32_t copyId)
 {
     auto& room = world.ecs().singleton<RoomState>();
     if (room.enabled)
         return false;
+    const conf::CopyConfig* copy = nullptr;
+    const conf::StageConfig* stage = nullptr;
+    if (copyId < 0)
+    {
+        MG_LOG_E("Invalid copy id: {}", copyId);
+        return false;
+    }
+    if (copyId > 0)
+    {
+        copy = conf::Config::instance().find<conf::CopyConfig>(copyId);
+        if (!copy)
+        {
+            MG_LOG_E("Copy config not found: {}", copyId);
+            return false;
+        }
+        stage = conf::Config::instance().find<conf::StageConfig>(copy->stageId);
+        if (!stage || stage->roomId <= 0 ||
+            !conf::Config::instance().find<conf::RoomConfig>(stage->roomId) ||
+            stage->roomId != world.setup().roomId)
+        {
+            MG_LOG_E("Copy {} has an invalid stage or starting room", copyId);
+            return false;
+        }
+    }
     room.enabled    = true;
     room.roomId     = config.id;
     room.config     = config;
-    room.stageId    = stageId;
+    room.stageId    = stage ? stage->id : 0;
     room.copyId     = copyId;
     room.levelBonus = 0;
     room.roomType       = config.roomType;
@@ -218,16 +242,15 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t stageId, int32_
     room.winnerCamp     = 0;
     room.transferRoom   = 0;
     room.transferToward = 1;
-    if (const auto* copy = conf::Config::instance().find<conf::CopyConfig>(copyId))
+    if (copy)
     {
         room.maxRevives = copy->maxRevive;
         room.levelBonus = copy->addLevel;
     }
     if (room.pvp)
         room.maxRevives = 0;
-    if (const auto* stage = conf::Config::instance().find<conf::StageConfig>(stageId))
-        if (static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Clear)
-            room.limitSeconds = Fixed::fromInt(stage->openTime);
+    if (stage && static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Clear)
+        room.limitSeconds = Fixed::fromInt(stage->openTime);
     if (static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Survive)
         room.limitSeconds = Fixed::fromInt(at(config.battleRuleParam, 0, 0));
 

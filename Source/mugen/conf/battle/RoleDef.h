@@ -57,7 +57,7 @@ struct RoleDef
     // 音效与受击音效类型。
     std::vector<int32_t> soundId;
     int32_t soundType = 0;
-    // 怒气变身时间（timeRage）。
+    // 限时狂暴计时（timeRage）：到期后按配置准入一次 Buff 列表。
     std::vector<std::vector<int32_t>> timeRage;
     // 移动速度。
     Fixed velocity;

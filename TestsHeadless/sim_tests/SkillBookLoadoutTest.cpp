@@ -46,7 +46,6 @@ Entity bootWithLoadout(World& world, const PlayerSetup& player)
     setup.seed       = 31;
     setup.mode       = WorldMode::Battle;
     setup.roomId     = 2071501;
-    setup.mapKey     = conf::Config::instance().getById<conf::RoomConfig>(2071501).mapKey;
     setup.aiEnabled  = false;
     setup.players.push_back(player);
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());

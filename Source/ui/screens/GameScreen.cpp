@@ -2,14 +2,14 @@
 
 #include "TownScreen.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/sim/skill/LoadoutRules.h"
 #include "resource/builtin/MapResource.h"
 #include "resource/builtin/RoleEffectHelper.h"
 #include "ui/battle/BattleHudPanel.h"
 #include "ui/battle/BattleResultPanel.h"
 #include "ui/battle/LocalBattleMode.h"
-#include "ui/battle/NetBattleMode.h"
+#include "ui/battle/LocalLoadout.h"
 #include "ui/battle/LocalRoleUtils.h"
+#include "ui/battle/NetBattleMode.h"
 #include "ui/core/ScreenManager.h"
 #include "ui/input/InputFocus.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -54,15 +54,21 @@ void GameScreen::onPrepareLoad()
     if (!m_local)
         return;
 
-    const auto preloadLocal = [&](int32_t roleId) {
-        gameres::addPlayerEffects(loader, mugen::loadout::defaultSetup(roleId));
-    };
     if (m_local->roleId > 0)
-        preloadLocal(m_local->roleId);
-    else if (const auto playerRole = resolveLocalPlayerRoleId())
-        preloadLocal(*playerRole);
+    {
+        if (const auto setup = makeExplicitOfflinePlayerSetup(m_local->roleId))
+            gameres::addPlayerEffects(loader, *setup);
+        else
+            AXLOGE("GameScreen: cannot preload explicit role {}", m_local->roleId);
+    }
+    else if (const auto setup = resolveSessionPlayerSetup())
+    {
+        gameres::addPlayerEffects(loader, *setup);
+    }
     else
-        AXLOGE("GameScreen: cannot preload local player role");
+    {
+        AXLOGE("GameScreen: cannot preload session player loadout");
+    }
     for (const int32_t monsterId : room->monsterIds)
         if (monsterId > 0)
             gameres::addRoleEffects(loader, monsterId, difficulty);

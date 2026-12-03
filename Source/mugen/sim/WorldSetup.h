@@ -45,10 +45,8 @@ struct WorldSetup
     uint64_t seed = 1;
     // 本世界运行的模式。
     WorldMode mode = WorldMode::Battle;
-    // 房间实例标识。
+    // 初始战斗房间或城镇标识。
     int32_t roomId = 0;
-    // 地图配置键。
-    std::string mapKey;
     // 驱动明确指定竞技战斗，避免根据房间标识猜测规则。
     bool pvp = false;
     // 场景驱动提供的战斗类型编号，供效果区域过滤使用，不从房间主键猜测。
@@ -61,9 +59,7 @@ struct WorldSetup
     bool aiEnabled = true;
     // 参与本场战斗的玩家槽位，按出生顺序保存。
     std::vector<PlayerSetup> players;
-    // 进入房间时使用的关卡标识。
-    int32_t stageId = 0;
-    // 进入房间时使用的副本标识。
+    // 选中的 PvE 副本标识；0 表示直接进入房间。
     int32_t copyId = 0;
     // 为真时，调用方应使用 ScenarioHarness 的房间钩子驱动。
     bool useScenarioHooks = false;
@@ -72,17 +68,17 @@ struct WorldSetup
                seed,
                mode,
                roomId,
-               mapKey,
                pvp,
                fightType,
                pvpTimeLimit,
                pvpHpScale,
                aiEnabled,
                players,
-               stageId,
                copyId,
                useScenarioHooks)
 };
+// 校验初始房间/城镇与所选副本的正向引用；roomId=copyId=0 允许无地图的独立模拟。
+bool validateWorldSetup(const WorldSetup& setup, std::string& error);
 // 固定逻辑帧的秒数。
 inline constexpr Fixed kLogicDtSec = "0.03333332"_fx;
 // 固定逻辑帧的毫秒数。

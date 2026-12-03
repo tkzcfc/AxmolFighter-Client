@@ -54,6 +54,8 @@ bool Replay::deserialize(ByteBuffer& buffer, uint64_t loadedSchemaHash, std::str
         error = "Invalid or truncated replay payload";
         return false;
     }
+    if (!validateWorldSetup(result.setup, error))
+        return false;
     uint64_t frame = 0;
     for (const auto& input : result.frames)
         if (input.frame != ++frame || !isValidFrameInput(input))

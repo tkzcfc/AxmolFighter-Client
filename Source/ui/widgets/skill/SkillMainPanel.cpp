@@ -50,7 +50,11 @@ void SkillMainPanel::onCreate()
 
 void SkillMainPanel::onShow()
 {
-    SkillLocalState::instance().ensureUnlockedForOccupation(occupation());
+    auto* session = AppContext::get().gameSession();
+    if (!session || session->selectedCharacter.professionId <= 0)
+        AXLOGE("SkillMainPanel: selected profession unset");
+    else
+        SkillLocalState::instance().ensureUnlockedForProfession(session->selectedCharacter.professionId);
     rebuildList();
     refreshDetail();
 }
