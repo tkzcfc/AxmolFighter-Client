@@ -4,7 +4,9 @@ file(GLOB SPINE34_NATIVE_SOURCES CONFIGURE_DEPENDS
 add_executable(mugen_spine34_loader_tests
     ${SPINE34_NATIVE_SOURCES}
     "${MUGEN_DIR}/render/spine/Spine34AtlasLoader.cpp"
+    "${MUGEN_DIR}/render/spine/Spine34VertexBuffer.cpp"
     Spine34AtlasLoaderTest.cpp
+    Spine34VertexBufferTest.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}/../sim_tests/Main.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
