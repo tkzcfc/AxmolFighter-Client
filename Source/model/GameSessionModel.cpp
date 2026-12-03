@@ -70,6 +70,8 @@ CharacterModel characterFromProto(const PB::Types::CharacterInfo& c)
         const auto& s = c.skill_slots(i);
         cm.skillSlots.push_back({s.slot(), s.leaf_id()});
     }
+    for (const auto& skill : c.skill_levels())
+        cm.skillLevels[skill.leaf_id()] = skill.level();
 
     return cm;
 }
@@ -191,6 +193,17 @@ void GameSessionModel::applyConfirmedProfession(int32_t professionId, const std:
         listed->professionId = professionId;
         listed->skillSlots   = slots;
     }
+}
+
+bool GameSessionModel::applyConfirmedSkillLevel(int64_t characterId, int32_t professionId,
+                                               int32_t leafId, int32_t level)
+{
+    if (selectedCharacter.characterID != characterId || selectedCharacter.professionId != professionId)
+        return false;
+    selectedCharacter.skillLevels[leafId] = level;
+    if (CharacterModel* listed = findCharacter(characterId))
+        listed->skillLevels[leafId] = level;
+    return true;
 }
 
 }  // namespace game::model

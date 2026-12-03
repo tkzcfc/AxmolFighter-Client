@@ -8,6 +8,7 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "mugen/avatar/render/Avatar.h"
+#    include "mugen/render/battle/AvatarPhantom.h"
 #    include "mugen/render/battle/PetFollower.h"
 #    include "mugen/render/battle/PoseTrack.h"
 #    include "mugen/render/battle/AvatarVisualEffects.h"
@@ -70,6 +71,12 @@ private:
         Avatar* avatar = nullptr;
         // 逻辑侧未绑定动作文件的实体（传送门）直接按动作名播放 Spine 动画。
         MgSkeletonAnimation* skeleton = nullptr;
+        // 装备幻影时才创建；实体状态销毁时同时释放全部随身和地面实例。
+        std::unique_ptr<AvatarPhantom> phantom;
+        // 幻影绑定的外观版本，保证同资源换装也不会保留旧地面实例。
+        uint64_t phantomAppearanceRevision = 0;
+        // 地面幻影与实体使用相同配置 tier，独立按生成位置的纵深排序。
+        int32_t tier = 0;
         // 外观已解析；无 Spine 资源的实体两者均为空，身份不变时不再重试。
         bool resolved = false;
         // 已解析外观对应的实体身份。
@@ -139,6 +146,9 @@ private:
     };
     // 用 previous/current 与 alpha 计算显示姿态。
     static RenderPose interpolatePose(const AvatarState& state, float alpha);
+    // 消费 Avatar 当前描述和权威活动，管理该实体的独立幻影生命周期。
+    void presentPhantom(AvatarState& state, sim::VisualRoleActivity activity, const RenderPose& pose,
+                        float renderDelta);
     // 读取实体当前插值姿态，失败时返回 false。
     bool samplePose(uint32_t entityValue, float alpha, RenderPose* out) const;
     // 按缓存角色信息构造当前应应用的外观。

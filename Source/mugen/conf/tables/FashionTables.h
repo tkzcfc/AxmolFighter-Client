@@ -35,6 +35,7 @@ struct FashionConfig
     // 文本、职业、部位、品质、稀有度与评分参数。
     int32_t nameId      = 0;
     int32_t occupation  = 0;
+    // 幻影行为表 FashionPhantomConfig 的 id；非幻影部位为 0。
     int32_t phantomId   = 0;
     int32_t position    = 0;
     int32_t quality     = 0;
@@ -94,6 +95,19 @@ struct FashionConfig
                starupNum,
                suitId,
                timeType)
+};
+
+// fashion_phantom 表映射的幻影行为，不包含预览专用参数。
+struct FashionPhantomConfig
+{
+    // 幻影行为 id，由 FashionConfig.phantomId 引用。
+    int32_t id = 0;
+    // 移动地面幻影的生成间隔，单位毫秒，必须为正。
+    int32_t intervalMs = 0;
+    // 常驻幻影是否位于角色身体前方。
+    bool foreground = false;
+
+    MG_REFLECT(FashionPhantomConfig, id, intervalMs, foreground)
 };
 
 // fashion_suit 表映射的时装套装配置。

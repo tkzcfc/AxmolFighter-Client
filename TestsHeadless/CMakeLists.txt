@@ -141,6 +141,12 @@ foreach(target IN LISTS MUGEN_HEADLESS_TARGETS)
     target_link_libraries(${target} PRIVATE Threads::Threads)
 endforeach()
 
+# 仅定向验证真实客户端状态/模型；传输和 AppContext 使用测试替身，不启动引擎。
+option(MUGEN_BUILD_SKILL_CLIENT_TESTS "Build focused skill client state tests" OFF)
+if(MUGEN_BUILD_SKILL_CLIENT_TESTS)
+    add_subdirectory(skill_client_tests)
+endif()
+
 option(MUGEN_BUILD_SPINE34_LOADER_TESTS "Build focused native Spine 3.4 loader tests" OFF)
 if(MUGEN_BUILD_SPINE34_LOADER_TESTS)
     add_subdirectory(spine34_tests)

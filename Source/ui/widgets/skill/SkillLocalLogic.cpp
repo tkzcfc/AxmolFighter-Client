@@ -6,6 +6,7 @@
 #include "mugen/conf/tables/SkillTables.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -32,10 +33,9 @@ bool fillLeaves(Inventory& inv, int32_t professionId, std::string& error)
             error = "learned leaf is missing from skill_leaf";
             return false;
         }
-        if (leaf->activation != mugen::conf::EnumSkillActivation::Active ||
-            leaf->basicAction != mugen::conf::EnumBasicAction::None)
-            continue;
-        if (leaf->skillId <= 0)
+        const bool equippable = leaf->activation == mugen::conf::EnumSkillActivation::Active &&
+                                leaf->basicAction == mugen::conf::EnumBasicAction::None;
+        if (equippable && leaf->skillId <= 0)
         {
             error = "active leaf has no skill id";
             return false;
@@ -45,6 +45,9 @@ bool fillLeaves(Inventory& inv, int32_t professionId, std::string& error)
         st.leafId   = id;
         st.skillId  = leaf->skillId;
         st.unlocked = true;
+        st.equippable = equippable;
+        const auto level = inv.skillLevels.find(id);
+        st.level = level == inv.skillLevels.end() ? 1 : level->second;
     }
     return true;
 }
@@ -90,6 +93,8 @@ bool seedProfession(Inventory& inv, int32_t professionId, std::string& error)
     Inventory next;
     next.characterId  = inv.characterId;
     next.professionId = professionId;
+    next.roleLevel    = inv.roleLevel;
+    next.skillLevels  = inv.skillLevels;
     if (!fillLeaves(next, professionId, error))
         return false;
     if (!fillDefaultSlots(next, professionId, error))
@@ -138,7 +143,8 @@ bool applyServerSlots(Inventory& inv, const std::vector<game::model::SkillSlotMo
         }
         if (leafId == 0)
             continue;
-        if (!findLeaf(inv, leafId))
+        const auto* leaf = findLeaf(inv, leafId);
+        if (!leaf || !leaf->unlocked || !leaf->equippable)
         {
             error = "unknown leaf in skill slot";
             return false;
@@ -171,6 +177,8 @@ bool applyConfirmedProfession(Inventory& inv, int32_t professionId,
     }
     Inventory next;
     next.characterId = inv.characterId;
+    next.roleLevel   = inv.roleLevel;
+    next.skillLevels = inv.skillLevels;
     if (!seedProfession(next, professionId, error))
         return false;
     if (!applyServerSlots(next, slots, error))
@@ -180,11 +188,14 @@ bool applyConfirmedProfession(Inventory& inv, int32_t professionId,
 }
 
 bool loadForCharacter(Inventory& inv, int64_t characterId, int32_t professionId,
-                      const std::vector<game::model::SkillSlotModel>& slots, std::string& error)
+                       const std::vector<game::model::SkillSlotModel>& slots, std::string& error,
+                       const std::unordered_map<int32_t, int32_t>& skillLevels, int32_t roleLevel)
 {
-    reset(inv);
     Inventory next;
     next.characterId = characterId;
+    next.roleLevel   = roleLevel;
+    next.skillLevels = skillLevels;
+    reset(inv);
     if (!seedProfession(next, professionId, error))
         return false;
     if (!applyServerSlots(next, slots, error))
@@ -194,6 +205,13 @@ bool loadForCharacter(Inventory& inv, int64_t characterId, int32_t professionId,
 }
 
 std::vector<SkillLeafState> listLeaves(const Inventory& inv)
+{
+    auto out = allLeaves(inv);
+    std::erase_if(out, [](const SkillLeafState& leaf) { return !leaf.equippable; });
+    return out;
+}
+
+std::vector<SkillLeafState> allLeaves(const Inventory& inv)
 {
     std::vector<SkillLeafState> out;
     out.reserve(inv.leaves.size());
@@ -209,6 +227,96 @@ const SkillLeafState* findLeaf(const Inventory& inv, int32_t leafId)
 {
     auto it = inv.leaves.find(leafId);
     return it == inv.leaves.end() ? nullptr : &it->second;
+}
+
+SkillUpgradeState queryUpgradeState(const mugen::conf::SkillLeafConfig& leaf, int32_t level,
+                                   int32_t roleLevel, bool pending)
+{
+    SkillUpgradeState state;
+    state.level    = level;
+    state.maxLevel = leaf.upgradeLevelLimit;
+    state.pending  = pending;
+    // 上限按配置原值比较；角色门槛使用有符号公式，与服务端保持一致。
+    if (level < 1 || leaf.upgradeLevelLimit < 1)
+        state.reason = "该技能不可升级";
+    else if (level >= leaf.upgradeLevelLimit)
+        state.reason = "已达等级上限";
+    else
+    {
+        const int64_t required = int64_t{leaf.unlockRoleLevel} + int64_t{level} * leaf.upgradeLevelStep;
+        if (required > std::numeric_limits<int32_t>::max())
+            state.reason = "角色等级要求超出范围";
+        else
+        {
+            state.requiredRoleLevel = static_cast<int32_t>(
+                std::max(required, int64_t{std::numeric_limits<int32_t>::min()}));
+            if (int64_t{roleLevel} < required)
+                state.reason = "需要角色等级" + std::to_string(state.requiredRoleLevel) + "级";
+            else
+            {
+                state.canUpgrade = true;
+                state.reason     = "免费升级";
+            }
+        }
+    }
+    if (pending)
+    {
+        state.canUpgrade = false;
+        state.reason = "升级中";
+    }
+    return state;
+}
+
+SkillUpgradeState upgradeState(const Inventory& inv, int32_t leafId, int32_t roleLevel, bool pending)
+{
+    const auto* state = findLeaf(inv, leafId);
+    const auto* config = mugen::conf::Config::instance().find<mugen::conf::SkillLeafConfig>(leafId);
+    if (!state || !state->unlocked || !config)
+    {
+        SkillUpgradeState unavailable;
+        unavailable.reason = "当前职业不可用";
+        return unavailable;
+    }
+    return queryUpgradeState(*config, state->level, roleLevel, pending);
+}
+
+bool applyConfirmedUpgrade(Inventory& inv, int64_t characterId, int32_t professionId,
+                           int32_t leafId, int32_t expectedLevel, int32_t level, std::string& error)
+{
+    error.clear();
+    if (inv.characterId != characterId || inv.professionId != professionId)
+    {
+        error = "selected character or profession changed";
+        return false;
+    }
+    const auto* leaf = findLeaf(inv, leafId);
+    const auto* config = mugen::conf::Config::instance().find<mugen::conf::SkillLeafConfig>(leafId);
+    if (!leaf || !config || expectedLevel < 1 || leaf->level != expectedLevel ||
+        int64_t{level} != int64_t{expectedLevel} + 1 || level > config->upgradeLevelLimit)
+    {
+        error = "server returned invalid skill level";
+        return false;
+    }
+    return applyAuthoritativeLevel(inv, characterId, professionId, leafId, level, error);
+}
+
+bool applyAuthoritativeLevel(Inventory& inv, int64_t characterId, int32_t professionId,
+                             int32_t leafId, int32_t level, std::string& error)
+{
+    error.clear();
+    if (inv.characterId != characterId || inv.professionId != professionId)
+    {
+        error = "selected character or profession changed";
+        return false;
+    }
+    if (!findLeaf(inv, leafId) || level < 1)
+    {
+        error = "server returned invalid skill level";
+        return false;
+    }
+    inv.skillLevels[leafId] = level;
+    inv.leaves.at(leafId).level = level;
+    return true;
 }
 
 std::vector<SkillSlotBinding> slotBindings(const Inventory& inv)
@@ -254,7 +362,10 @@ int32_t leafInSlot(const Inventory& inv, mugen::conf::HotbarSlotId slot)
 
 bool assignSlot(Inventory& inv, mugen::conf::HotbarSlotId slot, int32_t leafId)
 {
-    if (leafId <= 0 || !findLeaf(inv, leafId))
+    const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+    const auto* leaf = findLeaf(inv, leafId);
+    if (std::none_of(slots.begin(), slots.end(), [slot](const auto& row) { return row.id == slot; }) ||
+        leafId <= 0 || !leaf || !leaf->unlocked || !leaf->equippable)
         return false;
     for (auto it = inv.slotToLeaf.begin(); it != inv.slotToLeaf.end();)
     {

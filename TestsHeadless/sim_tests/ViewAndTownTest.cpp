@@ -40,6 +40,20 @@ void step(World& world, InputSampler& sampler)
         input.players.push_back(sampler.sample(0));
     world.tick(input);
 }
+
+// 验证可视实体查询保持世界快照与哈希不变。
+void collectVisualsWithoutMutation(const World& world, std::vector<VisualEntityView>& visuals)
+{
+    ByteBuffer before;
+    world.serialize(before);
+    const uint64_t hashBefore = world.hash();
+    collectVisualEntities(world, visuals);
+    CHECK(world.hash() == hashBefore);
+    ByteBuffer after;
+    world.serialize(after);
+    REQUIRE(after.len() == before.len());
+    CHECK(std::memcmp(before.data(), after.data(), before.len()) == 0);
+}
 }  // namespace
 
 TEST_CASE("Replay save and load roundtrip")
@@ -122,6 +136,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     CHECK(moved.valid);
     CHECK(moved.position.x > startX);
     CHECK(moved.moving);
+    CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Run);
 
     const Entity puppet = spawnTownPuppet(world, 1001, *character_class::defaultRoleId(CharacterClass::kSwordman),
                                          {"100"_fx, {}, "20"_fx}, -1);
@@ -133,25 +148,33 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     update.position   = {"120"_fx, {}, "25"_fx};
     update.towardX    = -1;
     update.motionName = "walk";
-    update.status     = EntityRoleStatus::Run | EntityRoleStatus::Idle;
+    update.status     = EntityRoleStatus::Walk | EntityRoleStatus::Idle;
     puppetInput.puppetUpdates.push_back(update);
     world.tick(puppetInput);
     const auto puppetMove = readTownMovement(world, puppet);
     CHECK(puppetMove.valid);
     CHECK(puppetMove.position.x == "120"_fx);
     CHECK(puppetMove.towardX == -1);
+    CHECK(puppetMove.moving);
+    CHECK(world.ecs().get<RoleStateComponent>(puppet).state == RoleStateId::Walk);
 
     std::vector<VisualEntityView> visuals;
-    collectVisualEntities(world, visuals);
+    collectVisualsWithoutMutation(world, visuals);
     CHECK(visuals.size() >= 2);
     bool foundHero = false;
     bool foundPuppet = false;
     for (const auto& visual : visuals)
     {
         if (visual.entity == hero)
+        {
             foundHero = true;
+            CHECK(visual.roleActivity == VisualRoleActivity::Moving);
+        }
         if (visual.entity == puppet)
+        {
             foundPuppet = true;
+            CHECK(visual.roleActivity == VisualRoleActivity::Moving);
+        }
         CHECK(visual.kind == VisualEntityKind::Role);
     }
     CHECK(foundHero);
@@ -161,6 +184,79 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     CHECK_FALSE(world.ecs().alive(hero));
     CHECK(world.ecs().singleton<PlayerSlots>().entities.find(0) ==
           world.ecs().singleton<PlayerSlots>().entities.end());
+    collectVisualsWithoutMutation(world, visuals);
+    CHECK(std::none_of(visuals.begin(), visuals.end(), [&](const auto& visual) { return visual.entity == hero; }));
+    CHECK(std::any_of(visuals.begin(), visuals.end(), [&](const auto& visual) { return visual.entity == puppet; }));
+}
+
+TEST_CASE("WorldView role activity follows state and resets reused non-role views")
+{
+    World world;
+    const Entity role = world.ecs().create();
+    IdentityComponent identity;
+    identity.kind = SpawnKind::Role;
+    world.ecs().add(role, identity);
+    world.ecs().add(role, RoleStateComponent{});
+    world.ecs().add(role, TransformComponent{});
+    MotionStateComponent motion;
+    motion.motionName = "walk";
+    world.ecs().add(role, motion);
+    DisplacementComponent displacement;
+    displacement.velocity.x = "10"_fx;
+    world.ecs().add(role, displacement);
+
+    const std::pair<RoleStateId, VisualRoleActivity> activities[] = {
+        {RoleStateId::Idle, VisualRoleActivity::Idle},
+        {RoleStateId::Walk, VisualRoleActivity::Moving},
+        {RoleStateId::Patrol, VisualRoleActivity::Other},
+        {RoleStateId::Chase, VisualRoleActivity::Other},
+        {RoleStateId::Alert, VisualRoleActivity::Other},
+        {RoleStateId::Finding, VisualRoleActivity::Other},
+        {RoleStateId::Jostled, VisualRoleActivity::Other},
+        {RoleStateId::Attack, VisualRoleActivity::Other},
+        {RoleStateId::Hit, VisualRoleActivity::Other},
+        {RoleStateId::HitSwitch, VisualRoleActivity::Other},
+        {RoleStateId::HitUp, VisualRoleActivity::Other},
+        {RoleStateId::HitDown, VisualRoleActivity::Other},
+        {RoleStateId::HitFloor, VisualRoleActivity::Other},
+        {RoleStateId::GetUp, VisualRoleActivity::Other},
+        {RoleStateId::Wake, VisualRoleActivity::Other},
+        {RoleStateId::Death, VisualRoleActivity::Other},
+        {RoleStateId::Revive, VisualRoleActivity::Other},
+        {RoleStateId::Puppet, VisualRoleActivity::Other},
+        {RoleStateId::Run, VisualRoleActivity::Moving},
+    };
+    std::vector<VisualEntityView> visuals;
+    for (const auto& [state, activity] : activities)
+    {
+        CAPTURE(state);
+        world.ecs().get<RoleStateComponent>(role).state = state;
+        collectVisualsWithoutMutation(world, visuals);
+        REQUIRE(visuals.size() == 1);
+        CHECK(visuals.front().entity == role);
+        CHECK(visuals.front().kind == VisualEntityKind::Role);
+        CHECK(visuals.front().roleActivity == activity);
+        CHECK(readTownMovement(world, role).moving == (activity == VisualRoleActivity::Moving));
+    }
+
+    for (const auto kind : {SpawnKind::Effect, SpawnKind::Obstacle, SpawnKind::Goods, SpawnKind::Portal})
+    {
+        const Entity entity = world.ecs().create();
+        identity.kind = kind;
+        world.ecs().add(entity, identity);
+        RoleStateComponent state;
+        state.state = RoleStateId::Run;
+        world.ecs().add(entity, state);
+    }
+    destroyTownEntity(world, role);
+    collectVisualsWithoutMutation(world, visuals);
+    REQUIRE(visuals.size() == 4);
+    for (const auto& visual : visuals)
+    {
+        CHECK(visual.entity != role);
+        CHECK(visual.kind != VisualEntityKind::Role);
+        CHECK(visual.roleActivity == VisualRoleActivity::Other);
+    }
 }
 
 TEST_CASE("HudView kit cooldown buffs and battle room combo")

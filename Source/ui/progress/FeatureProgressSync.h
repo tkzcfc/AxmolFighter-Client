@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <string_view>
+#include <string>
 
 namespace gameui
 {
@@ -34,11 +35,20 @@ public:
     void syncFashionWear(const PB::Game::FashionWearReq& req);
     void syncArmaments();
     void syncSkillSlots();
+    // level>0 为已核验的权威等级；success=false 且 level>0 仅表示 code=7 的过期刷新。
+    // 其余失败 level=0，拒绝、发送失败和超时均通知 completion。
+    using SkillUpgradeCompletion = std::function<void(bool, int32_t, const std::string&)>;
+    void upgradeSkill(int32_t leafId, int32_t professionId, int32_t expectedLevel,
+                      SkillUpgradeCompletion completion);
+    bool professionChangePending() const { return m_professionChangeInFlight; }
     void syncPets();
 
 private:
     bool m_professionChangeInFlight = false;
     uint32_t m_professionChangeEpoch = 0;
+    bool m_skillSlotsInFlight = false;
+    bool m_skillSlotsDirty = false;
+    uint64_t m_skillSlotsEpoch = 0;
 };
 
 }  // namespace gameui

@@ -52,6 +52,11 @@ public:
     // 身体与初始挂件均已加载并浮现
     bool isReady() const { return m_revealed; }
 
+    // 暴露当前已解析的幻影描述，表现层不再重复解析外观。
+    const std::optional<AvatarPhantomDesc>& phantomDesc() const { return m_desc.phantom; }
+    // 相同幻影描述也可能经历一次整体换装，表现层据此清理旧实例。
+    uint64_t appearanceRevision() const { return m_appearanceRevision; }
+
     // 骨骼包围盒（Avatar 本地，脚底原点）；未就绪时为空
     ax::Rect localSkeletonBounds() const;
 
@@ -103,6 +108,8 @@ private:
     // 当前资源描述和加载方式。
     AvatarDesc m_desc;
     AvatarLoadMode m_mode = AvatarLoadMode::kSyncShared;
+    // 每次成功提交外观递增，包括重建以及幻影资源未变的换装。
+    uint64_t m_appearanceRevision = 0;
 
     // 已绑定的动作图和当前动作。
     const MotionMap* m_motionMap = nullptr;

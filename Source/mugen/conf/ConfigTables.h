@@ -47,6 +47,7 @@
 // sound_sendmessage -> SoundSendMessageConfig -> tables/SoundTables.h
 // equip -> EquipConfig -> tables/EquipTables.h
 // fashion -> FashionConfig -> tables/FashionTables.h
+// fashion_phantom -> FashionPhantomConfig -> tables/FashionTables.h
 // fashion_suit -> FashionSuitConfig -> tables/FashionTables.h
 // res_fashion -> ResFashionConfig -> tables/FashionTables.h
 // item_base -> ItemBaseConfig -> tables/ItemTables.h
@@ -87,6 +88,7 @@ struct SoundTalkConfig;
 struct SoundSendMessageConfig;
 struct EquipConfig;
 struct FashionConfig;
+struct FashionPhantomConfig;
 struct FashionSuitConfig;
 struct ResFashionConfig;
 struct ItemBaseConfig;
@@ -182,6 +184,7 @@ struct KeyByOrdinal
     X(sound_sendmessage, SoundSendMessageConfig, KeyById)    \
     X(equip, EquipConfig, KeyByIdAndOccupation)              \
     X(fashion, FashionConfig, KeyByIdAndOccupation)          \
+    X(fashion_phantom, FashionPhantomConfig, KeyById)         \
     X(fashion_suit, FashionSuitConfig, KeyById)              \
     X(res_fashion, ResFashionConfig, KeyById)                \
     X(item_base, ItemBaseConfig, KeyById)                    \

@@ -32,6 +32,17 @@ enum class VisualEntityKind : uint8_t
     Portal = 4,
 };
 
+// 由角色当前逻辑状态导出的只读表现活动。
+enum class VisualRoleActivity : uint8_t
+{
+    // 非角色或不属于待机、走跑的状态。
+    Other,
+    // 角色处于待机状态。
+    Idle,
+    // 角色处于走或跑状态。
+    Moving,
+};
+
 // 表现层遍历用的可视实体快照。
 struct VisualEntityView
 {
@@ -39,6 +50,8 @@ struct VisualEntityView
     Entity entity;
     // 可视种类。
     VisualEntityKind kind = VisualEntityKind::Role;
+    // 当前角色活动；非角色或缺少角色状态时为 Other。
+    VisualRoleActivity roleActivity = VisualRoleActivity::Other;
     // 配置标识。
     int32_t configId = 0;
     // 世界坐标。

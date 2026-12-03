@@ -39,6 +39,38 @@ bool isAccessoryPosition(FashionPosition pos)
     return pos == FashionPosition::kWeapon || pos == FashionPosition::kWing || pos == FashionPosition::kHalo;
 }
 
+// 幻影行为与资源分别引用独立表，动画名由职业显式提供。
+bool resolvePhantom(const conf::FashionConfig& item, CharacterClass cls, AvatarPhantomDesc& out)
+{
+    const auto& config = conf::Config::instance();
+    const auto* behavior = config.find<conf::FashionPhantomConfig>(item.phantomId);
+    if (item.phantomId <= 0 || !behavior || behavior->intervalMs <= 0)
+    {
+        MG_LOG_E("FashionResolver: invalid FashionPhantom {} for fashion {}", item.phantomId, item.id);
+        return false;
+    }
+    const auto* resource = config.find<conf::ResSpineConfig>(item.spineUiId);
+    if (item.spineUiId <= 0 || !resource || resource->fileName.empty())
+    {
+        MG_LOG_E("FashionResolver: ResSpine {} missing for phantom fashion {}", item.spineUiId, item.id);
+        return false;
+    }
+    const auto* avatarClass = config.find<conf::AvatarClassConfig>(static_cast<int32_t>(cls));
+    if (!avatarClass || avatarClass->phantomIdleAnimation.empty() || avatarClass->phantomMoveAnimation.empty() ||
+        avatarClass->phantomFadeAnimation.empty())
+    {
+        MG_LOG_E("FashionResolver: phantom animations missing for class {}", static_cast<int32_t>(cls));
+        return false;
+    }
+    out.resourceId = item.spineUiId;
+    out.intervalMs = behavior->intervalMs;
+    out.foreground = behavior->foreground;
+    out.idleAnimation = avatarClass->phantomIdleAnimation;
+    out.moveAnimation = avatarClass->phantomMoveAnimation;
+    out.fadeAnimation = avatarClass->phantomFadeAnimation;
+    return true;
+}
+
 // 解析时装图集路径。
 std::string pickResFashionAtlas(const conf::ResFashionConfig& cfg)
 {
@@ -73,7 +105,7 @@ void mergeRoleFallbackFashion(const conf::battle::RoleDef& role, std::unordered_
 
 }  // namespace
 
-// 将外观选择解析为身体图集、皮肤和挂件描述。
+// 将外观选择解析为身体图集、皮肤、挂件和幻影描述。
 bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& out)
 {
     out = AvatarDesc{};
@@ -109,7 +141,7 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
     mergeClassDefaultFashion(out.characterClass, baseFashion);
     mergeRoleFallbackFashion(*role, baseFashion);
 
-    // 已穿时装：身体部位 → ResFashion id；挂件部位 → ResSpine id
+    // 已穿时装：身体部位 → ResFashion id；挂件与幻影分别解析 ResSpine id。
     std::unordered_map<FashionPosition, int32_t> equipBody;
     std::unordered_map<FashionPosition, int32_t> equipAccessory;
     for (const auto& kv : appearance.equipFashion)
@@ -122,10 +154,28 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
             item = conf::Config::instance().find<conf::FashionConfig>({kv.second, 0});
         if (!item)
         {
+            if (kv.first == FashionPosition::kPhantom)
+            {
+                MG_LOG_E("FashionResolver: phantom FashionConfig {} missing", kv.second);
+                return false;
+            }
             MG_LOG_W("FashionResolver: FashionConfig {} missing", kv.second);
             continue;
         }
         const auto pos = static_cast<FashionPosition>(item->position);
+        if ((kv.first == FashionPosition::kPhantom) != (pos == FashionPosition::kPhantom))
+        {
+            MG_LOG_E("FashionResolver: phantom fashion {} has mismatched position {}", item->id, item->position);
+            return false;
+        }
+        if (pos == FashionPosition::kPhantom)
+        {
+            AvatarPhantomDesc phantom;
+            if (!resolvePhantom(*item, out.characterClass, phantom))
+                return false;
+            out.phantom = std::move(phantom);
+            continue;
+        }
         if (isAccessoryPosition(pos))
         {
             if (item->spineUiId != 0)
@@ -163,7 +213,7 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
     for (int i = 0; i < static_cast<int>(FashionPosition::kCount); ++i)
     {
         const auto pos = static_cast<FashionPosition>(i);
-        if (isAccessoryPosition(pos))
+        if (isAccessoryPosition(pos) || pos == FashionPosition::kPhantom)
             continue;
         const int32_t id = pick(equipBody, pos);
         if (id == 0)

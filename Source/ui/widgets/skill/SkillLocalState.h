@@ -18,9 +18,13 @@ class SkillLocalState
 {
 public:
     SkillLocalState() = default;
+    ~SkillLocalState();
+    SkillLocalState(const SkillLocalState&) = delete;
+    SkillLocalState& operator=(const SkillLocalState&) = delete;
     static SkillLocalState& instance();
 
     using ProfessionChangeCompletion = std::function<void(bool success, std::string_view error)>;
+    using UpgradeCompletion = std::function<void(bool, const std::string&)>;
 
     void ensureUnlockedForProfession(int32_t professionId);
     void loadFromServer(const PB::Types::CharacterInfo& character);
@@ -37,7 +41,19 @@ public:
     const std::unordered_map<int32_t, int32_t>& slotToLeaf() const { return m_inv.slotToLeaf; }
 
     std::vector<SkillLeafState> listLeaves() const;
+    std::vector<SkillLeafState> allLeaves() const;
     const SkillLeafState* findLeaf(int32_t leafId) const;
+    SkillUpgradeState upgradeState(int32_t leafId) const;
+    // 每次调用恰好通知一次；仅成功升级返回 true。code=7 刷新权威等级后返回 false。
+    void upgradeLeaf(int32_t leafId, UpgradeCompletion onComplete);
+    bool upgradePending() const { return m_pendingUpgradeLeaf != 0; }
+
+    const SkillSlotSaveState& slotSaveState() const { return m_slotSaveState; }
+    // 同步器只在本次角色/职业上下文中调用；失败恢复最近确认快照。
+    void beginSlotSave();
+    void finishSlotSave(bool success, const std::vector<game::model::SkillSlotModel>& slots,
+                        bool morePending, const std::string& reason);
+    int64_t characterId() const { return m_inv.characterId; }
 
     // 按 hotbar_slot 表顺序列出全部装配栏位的当前绑定。
     std::vector<SkillSlotBinding> slotBindings() const;
@@ -52,8 +68,14 @@ public:
 
 private:
     void applyConfirmedToSession(int32_t professionId, const std::vector<game::model::SkillSlotModel>& slots);
+    void cancelUpgrade(const std::string& reason);
 
     skill_local::Inventory m_inv;
+    std::vector<game::model::SkillSlotModel> m_confirmedSlots;
+    SkillSlotSaveState m_slotSaveState;
+    uint64_t m_upgradeEpoch = 0;
+    int32_t m_pendingUpgradeLeaf = 0;
+    UpgradeCompletion m_upgradeCompletion;
 };
 
 }  // namespace gameui

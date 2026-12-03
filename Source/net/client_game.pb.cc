@@ -574,6 +574,39 @@ struct ProfessionChangeRespDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ProfessionChangeRespDefaultTypeInternal _ProfessionChangeResp_default_instance_;
+PROTOBUF_CONSTEXPR SkillUpgradeReq::SkillUpgradeReq(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.leaf_id_)*/0
+  , /*decltype(_impl_.profession_id_)*/0
+  , /*decltype(_impl_.expected_level_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct SkillUpgradeReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR SkillUpgradeReqDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~SkillUpgradeReqDefaultTypeInternal() {}
+  union {
+    SkillUpgradeReq _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 SkillUpgradeReqDefaultTypeInternal _SkillUpgradeReq_default_instance_;
+PROTOBUF_CONSTEXPR SkillUpgradeResp::SkillUpgradeResp(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.message_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.code_)*/0
+  , /*decltype(_impl_.leaf_id_)*/0
+  , /*decltype(_impl_.level_)*/0
+  , /*decltype(_impl_.profession_id_)*/0
+  , /*decltype(_impl_.character_id_)*/int64_t{0}
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct SkillUpgradeRespDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR SkillUpgradeRespDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~SkillUpgradeRespDefaultTypeInternal() {}
+  union {
+    SkillUpgradeResp _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 SkillUpgradeRespDefaultTypeInternal _SkillUpgradeResp_default_instance_;
 }  // namespace Game
 }  // namespace PB
 namespace PB {
@@ -2723,6 +2756,122 @@ constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::Id;
 constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::MsgId_MIN;
 constexpr ProfessionChangeResp_MsgId ProfessionChangeResp::MsgId_MAX;
 constexpr int ProfessionChangeResp::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool SkillUpgradeReq_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1510:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> SkillUpgradeReq_MsgId_strings[2] = {};
+
+static const char SkillUpgradeReq_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry SkillUpgradeReq_MsgId_entries[] = {
+  { {SkillUpgradeReq_MsgId_names + 0, 2}, 1510 },
+  { {SkillUpgradeReq_MsgId_names + 2, 4}, 0 },
+};
+
+static const int SkillUpgradeReq_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1510 -> Id
+};
+
+const std::string& SkillUpgradeReq_MsgId_Name(
+    SkillUpgradeReq_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          SkillUpgradeReq_MsgId_entries,
+          SkillUpgradeReq_MsgId_entries_by_number,
+          2, SkillUpgradeReq_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      SkillUpgradeReq_MsgId_entries,
+      SkillUpgradeReq_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     SkillUpgradeReq_MsgId_strings[idx].get();
+}
+bool SkillUpgradeReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, SkillUpgradeReq_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      SkillUpgradeReq_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<SkillUpgradeReq_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr SkillUpgradeReq_MsgId SkillUpgradeReq::None;
+constexpr SkillUpgradeReq_MsgId SkillUpgradeReq::Id;
+constexpr SkillUpgradeReq_MsgId SkillUpgradeReq::MsgId_MIN;
+constexpr SkillUpgradeReq_MsgId SkillUpgradeReq::MsgId_MAX;
+constexpr int SkillUpgradeReq::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool SkillUpgradeResp_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1511:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> SkillUpgradeResp_MsgId_strings[2] = {};
+
+static const char SkillUpgradeResp_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry SkillUpgradeResp_MsgId_entries[] = {
+  { {SkillUpgradeResp_MsgId_names + 0, 2}, 1511 },
+  { {SkillUpgradeResp_MsgId_names + 2, 4}, 0 },
+};
+
+static const int SkillUpgradeResp_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1511 -> Id
+};
+
+const std::string& SkillUpgradeResp_MsgId_Name(
+    SkillUpgradeResp_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          SkillUpgradeResp_MsgId_entries,
+          SkillUpgradeResp_MsgId_entries_by_number,
+          2, SkillUpgradeResp_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      SkillUpgradeResp_MsgId_entries,
+      SkillUpgradeResp_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     SkillUpgradeResp_MsgId_strings[idx].get();
+}
+bool SkillUpgradeResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, SkillUpgradeResp_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      SkillUpgradeResp_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<SkillUpgradeResp_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::None;
+constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::Id;
+constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::MsgId_MIN;
+constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::MsgId_MAX;
+constexpr int SkillUpgradeResp::MsgId_ARRAYSIZE;
 #endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
 
 // ===================================================================
@@ -12210,6 +12359,580 @@ std::string ProfessionChangeResp::GetTypeName() const {
 }
 
 
+// ===================================================================
+
+class SkillUpgradeReq::_Internal {
+ public:
+};
+
+SkillUpgradeReq::SkillUpgradeReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.SkillUpgradeReq)
+}
+SkillUpgradeReq::SkillUpgradeReq(const SkillUpgradeReq& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  SkillUpgradeReq* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.leaf_id_){}
+    , decltype(_impl_.profession_id_){}
+    , decltype(_impl_.expected_level_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  ::memcpy(&_impl_.leaf_id_, &from._impl_.leaf_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.expected_level_) -
+    reinterpret_cast<char*>(&_impl_.leaf_id_)) + sizeof(_impl_.expected_level_));
+  // @@protoc_insertion_point(copy_constructor:PB.Game.SkillUpgradeReq)
+}
+
+inline void SkillUpgradeReq::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.leaf_id_){0}
+    , decltype(_impl_.profession_id_){0}
+    , decltype(_impl_.expected_level_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+SkillUpgradeReq::~SkillUpgradeReq() {
+  // @@protoc_insertion_point(destructor:PB.Game.SkillUpgradeReq)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void SkillUpgradeReq::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void SkillUpgradeReq::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void SkillUpgradeReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.SkillUpgradeReq)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  ::memset(&_impl_.leaf_id_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.expected_level_) -
+      reinterpret_cast<char*>(&_impl_.leaf_id_)) + sizeof(_impl_.expected_level_));
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* SkillUpgradeReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 leaf_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.leaf_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 profession_id = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 expected_level = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _impl_.expected_level_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* SkillUpgradeReq::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.SkillUpgradeReq)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 leaf_id = 1;
+  if (this->_internal_leaf_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_leaf_id(), target);
+  }
+
+  // int32 profession_id = 2;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(2, this->_internal_profession_id(), target);
+  }
+
+  // int32 expected_level = 3;
+  if (this->_internal_expected_level() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(3, this->_internal_expected_level(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.SkillUpgradeReq)
+  return target;
+}
+
+size_t SkillUpgradeReq::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.SkillUpgradeReq)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // int32 leaf_id = 1;
+  if (this->_internal_leaf_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_leaf_id());
+  }
+
+  // int32 profession_id = 2;
+  if (this->_internal_profession_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_profession_id());
+  }
+
+  // int32 expected_level = 3;
+  if (this->_internal_expected_level() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_expected_level());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void SkillUpgradeReq::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const SkillUpgradeReq*>(
+      &from));
+}
+
+void SkillUpgradeReq::MergeFrom(const SkillUpgradeReq& from) {
+  SkillUpgradeReq* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.SkillUpgradeReq)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_leaf_id() != 0) {
+    _this->_internal_set_leaf_id(from._internal_leaf_id());
+  }
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
+  if (from._internal_expected_level() != 0) {
+    _this->_internal_set_expected_level(from._internal_expected_level());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void SkillUpgradeReq::CopyFrom(const SkillUpgradeReq& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.SkillUpgradeReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool SkillUpgradeReq::IsInitialized() const {
+  return true;
+}
+
+void SkillUpgradeReq::InternalSwap(SkillUpgradeReq* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(SkillUpgradeReq, _impl_.expected_level_)
+      + sizeof(SkillUpgradeReq::_impl_.expected_level_)
+      - PROTOBUF_FIELD_OFFSET(SkillUpgradeReq, _impl_.leaf_id_)>(
+          reinterpret_cast<char*>(&_impl_.leaf_id_),
+          reinterpret_cast<char*>(&other->_impl_.leaf_id_));
+}
+
+std::string SkillUpgradeReq::GetTypeName() const {
+  return "PB.Game.SkillUpgradeReq";
+}
+
+
+// ===================================================================
+
+class SkillUpgradeResp::_Internal {
+ public:
+};
+
+SkillUpgradeResp::SkillUpgradeResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.SkillUpgradeResp)
+}
+SkillUpgradeResp::SkillUpgradeResp(const SkillUpgradeResp& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  SkillUpgradeResp* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.message_){}
+    , decltype(_impl_.code_){}
+    , decltype(_impl_.leaf_id_){}
+    , decltype(_impl_.level_){}
+    , decltype(_impl_.profession_id_){}
+    , decltype(_impl_.character_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (!from._internal_message().empty()) {
+    _this->_impl_.message_.Set(from._internal_message(), 
+      _this->GetArenaForAllocation());
+  }
+  ::memcpy(&_impl_.code_, &from._impl_.code_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.character_id_) -
+    reinterpret_cast<char*>(&_impl_.code_)) + sizeof(_impl_.character_id_));
+  // @@protoc_insertion_point(copy_constructor:PB.Game.SkillUpgradeResp)
+}
+
+inline void SkillUpgradeResp::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.message_){}
+    , decltype(_impl_.code_){0}
+    , decltype(_impl_.leaf_id_){0}
+    , decltype(_impl_.level_){0}
+    , decltype(_impl_.profession_id_){0}
+    , decltype(_impl_.character_id_){int64_t{0}}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+}
+
+SkillUpgradeResp::~SkillUpgradeResp() {
+  // @@protoc_insertion_point(destructor:PB.Game.SkillUpgradeResp)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void SkillUpgradeResp::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.message_.Destroy();
+}
+
+void SkillUpgradeResp::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void SkillUpgradeResp::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.SkillUpgradeResp)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.message_.ClearToEmpty();
+  ::memset(&_impl_.code_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.character_id_) -
+      reinterpret_cast<char*>(&_impl_.code_)) + sizeof(_impl_.character_id_));
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* SkillUpgradeResp::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 code = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.code_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // string message = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          auto str = _internal_mutable_message();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+          CHK_(::_pbi::VerifyUTF8(str, nullptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 leaf_id = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _impl_.leaf_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 level = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _impl_.level_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int32 profession_id = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _impl_.profession_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int64 character_id = 6;
+      case 6:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 48)) {
+          _impl_.character_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* SkillUpgradeResp::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.SkillUpgradeResp)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_code(), target);
+  }
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
+      this->_internal_message().data(), static_cast<int>(this->_internal_message().length()),
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
+      "PB.Game.SkillUpgradeResp.message");
+    target = stream->WriteStringMaybeAliased(
+        2, this->_internal_message(), target);
+  }
+
+  // int32 leaf_id = 3;
+  if (this->_internal_leaf_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(3, this->_internal_leaf_id(), target);
+  }
+
+  // int32 level = 4;
+  if (this->_internal_level() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(4, this->_internal_level(), target);
+  }
+
+  // int32 profession_id = 5;
+  if (this->_internal_profession_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(5, this->_internal_profession_id(), target);
+  }
+
+  // int64 character_id = 6;
+  if (this->_internal_character_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(6, this->_internal_character_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.SkillUpgradeResp)
+  return target;
+}
+
+size_t SkillUpgradeResp::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.SkillUpgradeResp)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
+        this->_internal_message());
+  }
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_code());
+  }
+
+  // int32 leaf_id = 3;
+  if (this->_internal_leaf_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_leaf_id());
+  }
+
+  // int32 level = 4;
+  if (this->_internal_level() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_level());
+  }
+
+  // int32 profession_id = 5;
+  if (this->_internal_profession_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_profession_id());
+  }
+
+  // int64 character_id = 6;
+  if (this->_internal_character_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_character_id());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void SkillUpgradeResp::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const SkillUpgradeResp*>(
+      &from));
+}
+
+void SkillUpgradeResp::MergeFrom(const SkillUpgradeResp& from) {
+  SkillUpgradeResp* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.SkillUpgradeResp)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (!from._internal_message().empty()) {
+    _this->_internal_set_message(from._internal_message());
+  }
+  if (from._internal_code() != 0) {
+    _this->_internal_set_code(from._internal_code());
+  }
+  if (from._internal_leaf_id() != 0) {
+    _this->_internal_set_leaf_id(from._internal_leaf_id());
+  }
+  if (from._internal_level() != 0) {
+    _this->_internal_set_level(from._internal_level());
+  }
+  if (from._internal_profession_id() != 0) {
+    _this->_internal_set_profession_id(from._internal_profession_id());
+  }
+  if (from._internal_character_id() != 0) {
+    _this->_internal_set_character_id(from._internal_character_id());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void SkillUpgradeResp::CopyFrom(const SkillUpgradeResp& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.SkillUpgradeResp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool SkillUpgradeResp::IsInitialized() const {
+  return true;
+}
+
+void SkillUpgradeResp::InternalSwap(SkillUpgradeResp* other) {
+  using std::swap;
+  auto* lhs_arena = GetArenaForAllocation();
+  auto* rhs_arena = other->GetArenaForAllocation();
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.message_, lhs_arena,
+      &other->_impl_.message_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(SkillUpgradeResp, _impl_.character_id_)
+      + sizeof(SkillUpgradeResp::_impl_.character_id_)
+      - PROTOBUF_FIELD_OFFSET(SkillUpgradeResp, _impl_.code_)>(
+          reinterpret_cast<char*>(&_impl_.code_),
+          reinterpret_cast<char*>(&other->_impl_.code_));
+}
+
+std::string SkillUpgradeResp::GetTypeName() const {
+  return "PB.Game.SkillUpgradeResp";
+}
+
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace Game
 }  // namespace PB
@@ -12365,6 +13088,14 @@ Arena::CreateMaybeMessage< ::PB::Game::ProfessionChangeReq >(Arena* arena) {
 template<> PROTOBUF_NOINLINE ::PB::Game::ProfessionChangeResp*
 Arena::CreateMaybeMessage< ::PB::Game::ProfessionChangeResp >(Arena* arena) {
   return Arena::CreateMessageInternal< ::PB::Game::ProfessionChangeResp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::SkillUpgradeReq*
+Arena::CreateMaybeMessage< ::PB::Game::SkillUpgradeReq >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::SkillUpgradeReq >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::SkillUpgradeResp*
+Arena::CreateMaybeMessage< ::PB::Game::SkillUpgradeResp >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::SkillUpgradeResp >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

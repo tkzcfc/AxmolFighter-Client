@@ -13,7 +13,7 @@ Source/mugen/
     ecs/     ECSManager, entity handles, ComponentPool, singletons (data ECS; no System.h)
     io/ utils/ StdC.h MacroDefinition.h。io 只持有进程入口 set 的 VFS 指针（实现在 Source/3rd/vfs）；Content 挂在虚根 `/`，资源路径为 /mugen/...
   conf/      namespace mugen::conf. Reflected config tables and runtime Config.
-             config.bin packs 37 shared tables (incl. profession, hotbar_slot, default_loadout, input_rule) plus 11 conf::battle derived tables
+             config.bin packs 38 shared tables (incl. profession, hotbar_slot, default_loadout, input_rule, fashion_phantom) plus 11 conf::battle derived tables
              (SkillDef, ClipDef, EffectClipDef, EffectDef, HitDef, RoleDef, BuffDef, AbilityDef, AiDef, SkillAiDef, CommandDef).
              14 converter-only tables live in AxmolFighter-Tools/config_converter/source/ (MG_SOURCE_TABLES): 12 battle tables plus skill_slot_code and skill_judge_slot_code.
   avatar/    MotionPlayer and avatar/data (.motion, .box, avatar.bin). No engine headers.
@@ -98,7 +98,7 @@ No compatibility shim. Interfaces can change. Do not null-check a value the type
 
 ## Config
 
-- `MG_CONFIG_TABLES` in `conf/ConfigTables.h` is the runtime table registry (37 shared tables + 11 `MG_DERIVED_TABLES` in `conf/battle/`). `MG_CONFIG_REFS` declares cross-table references among packed tables.
+- `MG_CONFIG_TABLES` in `conf/ConfigTables.h` is the runtime table registry (38 shared tables + 11 `MG_DERIVED_TABLES` in `conf/battle/`). `MG_CONFIG_REFS` declares cross-table references among packed tables.
 - 14 converter-only tables are registered in `AxmolFighter-Tools/config_converter/source/SourceTables.h` (`MG_SOURCE_TABLES`, plus `SourceRefs.h` and `BuffRules.h`): 12 battle tables (`skill`, `skill_hit`, `skill_ai`, `skill_change_system`, `action`, `action_effect`, `role`, `effect`, `ai`, `buff`, `buff_rule`, `special_ability`) plus `skill_slot_code` and `skill_judge_slot_code`. Pack reads them for reference checking and lowering; they are not serialized into `config.bin`.
 - Buff skill targets: `skill_slot_code` maps operation codes 1–19 for ModifyCDSkillNew/DisableSlots/the skill part of SealSkill; `skill_judge_slot_code` separately maps condition-175 codes 1–28. Both contain `{id, slot}` rows and share the converter-only rule in `lower/SkillSlotCodeLower.cpp`. Numbered command slots/groups and condition-243 JudgeTable (its own namespace, 1/2/3 or -1) lower to `SkillEntryKey{Command, 0}`, matching any off-hotbar command entry; other targets match exactly. `BuffOp::targets` / `Predicate::targets` carry typed keys. Unknown codes/names and anger P (operation 20 / condition 29) are rejected; artifact no-op ids remain artifact ids. Sim never decodes source slot names or numeric codes.
 - A C++ struct is the schema. The packer matches Lua fields both ways and reports the path of every mismatch.

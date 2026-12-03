@@ -9,9 +9,56 @@
 #include "mugen/conf/tables/ArmamentTables.h"
 #include "mugen/avatar/FashionResolver.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/core/serialize/BinaryArchive.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+
+namespace
+{
+
+// 测试通过正常归档加载注入边界数据，离开作用域时恢复共享配置。
+class ScopedResolverConfig
+{
+public:
+    // 保存调用方已加载的生产配置。
+    ScopedResolverConfig() : m_original(mugen::conf::Config::instance()) {}
+    // 包括断言提前退出时也恢复配置，避免影响后续用例。
+    ~ScopedResolverConfig() { mugen::conf::Config::instance() = std::move(m_original); }
+
+    // 复制各表以构造测试归档，不修改配置的只读查询结果。
+    mugen::conf::ConfigArchive archive() const
+    {
+        mugen::conf::ConfigArchive result;
+#define MG_COPY_RESOLVER_TABLE(kind, Type, Key) result.kind = m_original.table<mugen::conf::Type>();
+        MG_CONFIG_TABLES(MG_COPY_RESOLVER_TABLE)
+#undef MG_COPY_RESOLVER_TABLE
+        return result;
+    }
+
+    // 使用与生产一致的文件头、模式哈希和二进制归档加载路径。
+    bool load(const mugen::conf::ConfigArchive& archive) const
+    {
+        mugen::ByteBuffer buffer;
+        for (const auto value : mugen::conf::kConfigMagic)
+            buffer.writeByte(value);
+        buffer.writeUint32(mugen::conf::kConfigVersion);
+        buffer.writeUint64(mugen::conf::configSchemaHash());
+        mugen::BinaryWriter writer(buffer);
+        if (!writer.write(archive))
+            return false;
+        writer.finish();
+        return mugen::conf::Config::instance().loadBytes(
+            std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len()));
+    }
+
+private:
+    // 原始配置的完整所有权副本。
+    mugen::conf::Config m_original;
+};
+
+}  // namespace
 
 TEST_CASE("ConfigLoad finds real skill 920000")
 {
@@ -195,6 +242,213 @@ TEST_CASE("FashionResolver uses baseFashion weapon ResSpine as weapon accessory"
     mugen::AvatarDesc desc;
     REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
     CHECK(desc.accessory(mugen::AvatarAccessorySlot::kWeapon) == arm->spineId);
+}
+
+TEST_CASE("FashionResolver resolves phantom resources and animations without changing body or accessories")
+{
+    REQUIRE(mugen::test::ensureContentVfs());
+    REQUIRE(mugen::conf::Config::instance().load("/mugen/config/config.bin"));
+
+    // 职业动画与时装资源均为显式映射，测试不从编号或字符串推导。
+    struct ClassExpectation
+    {
+        // 角色配置 id。
+        int32_t roleId;
+        // 幻影待机动画。
+        const char* idle;
+        // 幻影移动动画。
+        const char* move;
+        // 幻影消散动画。
+        const char* fade;
+    };
+    const ClassExpectation classes[] = {
+        {101, "shenyue_stand", "shenyue_run", "shenyue_fade"},
+        {102, "ling_stand", "ling_run", "ling_fade"},
+        {104, "lilimu_stand", "lilimu_run", "lilimu_fade"},
+    };
+    // 三款已导入时装，各自引用独立行为与 Spine 资源。
+    struct FashionExpectation
+    {
+        // 时装 id。
+        int32_t fashionId;
+        // 行为表 id。
+        int32_t behaviorId;
+        // ResSpine 资源 id。
+        int32_t resourceId;
+    };
+    const FashionExpectation fashions[] = {
+        {7300, 73001, 17101},
+        {7301, 73011, 17102},
+        {7302, 73021, 17103},
+    };
+    for (const auto& cls : classes)
+    {
+        CAPTURE(cls.roleId);
+        mugen::FashionAppearance appearance;
+        appearance.roleId = cls.roleId;
+        appearance.equipFashion[mugen::FashionPosition::kHalo] = 6161;
+        appearance.baseFashion[mugen::FashionPosition::kPhantom] = 17101;
+        mugen::AvatarDesc baseline;
+        REQUIRE(mugen::FashionResolver::resolve(appearance, baseline));
+        CHECK_FALSE(baseline.phantom.has_value());
+        CHECK(baseline.accessory(mugen::AvatarAccessorySlot::kHaloFront) == 15015);
+        CHECK(baseline.accessory(mugen::AvatarAccessorySlot::kHaloBack) == 15015);
+        for (const auto& fashion : fashions)
+        {
+            CAPTURE(fashion.fashionId);
+            const auto* behavior = mugen::conf::Config::instance().find<mugen::conf::FashionPhantomConfig>(
+                fashion.behaviorId);
+            REQUIRE(behavior != nullptr);
+            CHECK(behavior->intervalMs == 500);
+            CHECK(behavior->foreground);
+            appearance.equipFashion[mugen::FashionPosition::kPhantom] = fashion.fashionId;
+            mugen::AvatarDesc desc;
+            REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
+            REQUIRE(desc.phantom.has_value());
+            CHECK(desc.phantom->resourceId == fashion.resourceId);
+            CHECK(desc.phantom->intervalMs == 500);
+            CHECK(desc.phantom->foreground);
+            CHECK(desc.phantom->idleAnimation == cls.idle);
+            CHECK(desc.phantom->moveAnimation == cls.move);
+            CHECK(desc.phantom->fadeAnimation == cls.fade);
+            CHECK(desc.atlases == baseline.atlases);
+            CHECK(desc.skeleton == baseline.skeleton);
+            CHECK(desc.skin == baseline.skin);
+            CHECK(desc.scale == baseline.scale);
+            CHECK(desc.motionFile == baseline.motionFile);
+            CHECK(desc.characterClass == baseline.characterClass);
+            CHECK(desc.accessories == baseline.accessories);
+
+            // 复用输出描述并卸下幻影时不得残留旧描述。
+            appearance.equipFashion[mugen::FashionPosition::kPhantom] = 0;
+            REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
+            CHECK_FALSE(desc.phantom.has_value());
+            CHECK(desc.atlases == baseline.atlases);
+            CHECK(desc.accessories == baseline.accessories);
+        }
+    }
+}
+
+TEST_CASE("FashionResolver rejects unknown or misplaced phantom fashion")
+{
+    REQUIRE(mugen::test::ensureContentVfs());
+    REQUIRE(mugen::conf::Config::instance().load("/mugen/config/config.bin"));
+    mugen::FashionAppearance appearance;
+    appearance.roleId = 101;
+    for (const int32_t id : {-123456, 7310, 7320, 6001})
+    {
+        CAPTURE(id);
+        appearance.equipFashion[mugen::FashionPosition::kPhantom] = id;
+        mugen::AvatarDesc desc;
+        CHECK_FALSE(mugen::FashionResolver::resolve(appearance, desc));
+        CHECK_FALSE(desc.phantom.has_value());
+    }
+    appearance.equipFashion.clear();
+    appearance.equipFashion[mugen::FashionPosition::kHat] = 7300;
+    mugen::AvatarDesc desc;
+    CHECK_FALSE(mugen::FashionResolver::resolve(appearance, desc));
+}
+
+TEST_CASE("FashionResolver rejects invalid phantom behavior resource and animations")
+{
+    REQUIRE(mugen::test::ensureContentVfs());
+    REQUIRE(mugen::conf::Config::instance().load("/mugen/config/config.bin"));
+    const ScopedResolverConfig scopedConfig;
+    auto archive = scopedConfig.archive();
+    auto fashion = std::find_if(archive.fashion.begin(), archive.fashion.end(), [](const auto& row) {
+        return row.id == 7300 && row.occupation == 1;
+    });
+    auto behavior = std::find_if(archive.fashion_phantom.begin(), archive.fashion_phantom.end(), [](const auto& row) {
+        return row.id == 73001;
+    });
+    auto resource = std::find_if(archive.res_spine.begin(), archive.res_spine.end(), [](const auto& row) {
+        return row.id == 17101;
+    });
+    auto avatarClass = std::find_if(archive.avatar_class.begin(), archive.avatar_class.end(), [](const auto& row) {
+        return row.id == 1;
+    });
+    REQUIRE(fashion != archive.fashion.end());
+    REQUIRE(behavior != archive.fashion_phantom.end());
+    REQUIRE(resource != archive.res_spine.end());
+    REQUIRE(avatarClass != archive.avatar_class.end());
+    SUBCASE("unknown behavior") { fashion->phantomId = 2147483647; }
+    SUBCASE("zero behavior id") { fashion->phantomId = 0; }
+    SUBCASE("negative behavior id") { fashion->phantomId = -1; }
+    SUBCASE("zero interval") { behavior->intervalMs = 0; }
+    SUBCASE("negative interval") { behavior->intervalMs = -1; }
+    SUBCASE("unknown resource") { fashion->spineUiId = 2147483647; }
+    SUBCASE("zero resource id") { fashion->spineUiId = 0; }
+    SUBCASE("negative resource id") { fashion->spineUiId = -1; }
+    SUBCASE("empty resource path") { resource->fileName.clear(); }
+    SUBCASE("missing idle animation") { avatarClass->phantomIdleAnimation.clear(); }
+    SUBCASE("missing move animation") { avatarClass->phantomMoveAnimation.clear(); }
+    SUBCASE("missing fade animation") { avatarClass->phantomFadeAnimation.clear(); }
+    SUBCASE("missing avatar class") { archive.avatar_class.erase(avatarClass); }
+
+    REQUIRE(scopedConfig.load(archive));
+    mugen::FashionAppearance appearance;
+    appearance.roleId = 101;
+    appearance.equipFashion[mugen::FashionPosition::kPhantom] = 7300;
+    mugen::AvatarDesc desc;
+    CHECK_FALSE(mugen::FashionResolver::resolve(appearance, desc));
+    CHECK_FALSE(desc.phantom.has_value());
+}
+
+TEST_CASE("FashionResolver prefers class phantom fashion and then uses common fashion")
+{
+    REQUIRE(mugen::test::ensureContentVfs());
+    REQUIRE(mugen::conf::Config::instance().load("/mugen/config/config.bin"));
+    const ScopedResolverConfig scopedConfig;
+    auto archive = scopedConfig.archive();
+    auto fashion = std::find_if(archive.fashion.begin(), archive.fashion.end(), [](const auto& row) {
+        return row.id == 7300 && row.occupation == 1;
+    });
+    auto behavior = std::find_if(archive.fashion_phantom.begin(), archive.fashion_phantom.end(), [](const auto& row) {
+        return row.id == 73001;
+    });
+    REQUIRE(fashion != archive.fashion.end());
+    REQUIRE(behavior != archive.fashion_phantom.end());
+    // 用同一时装编号的不同资源证明优先级，不从编号推导关联。
+    auto common = *fashion;
+    common.occupation = 0;
+    common.spineUiId = 17103;
+    fashion->spineUiId = 17102;
+    behavior->intervalMs = 250;
+    behavior->foreground = false;
+    REQUIRE(std::none_of(archive.fashion.begin(), archive.fashion.end(), [](const auto& row) {
+        return row.id == 7300 && row.occupation == 0;
+    }));
+    archive.fashion.push_back(common);
+    std::sort(archive.fashion.begin(), archive.fashion.end(), [](const auto& lhs, const auto& rhs) {
+        return mugen::conf::KeyByIdAndOccupation::get(lhs) < mugen::conf::KeyByIdAndOccupation::get(rhs);
+    });
+    REQUIRE(scopedConfig.load(archive));
+
+    mugen::FashionAppearance appearance;
+    appearance.roleId = 101;
+    appearance.equipFashion[mugen::FashionPosition::kPhantom] = 7300;
+    mugen::AvatarDesc desc;
+    REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
+    REQUIRE(desc.phantom.has_value());
+    CHECK(desc.phantom->resourceId == 17102);
+    CHECK(desc.phantom->intervalMs == 250);
+    CHECK_FALSE(desc.phantom->foreground);
+
+    // 已找到但无效的职业行必须报错，不能改用公共行掩盖数据错误。
+    auto specific = std::find_if(archive.fashion.begin(), archive.fashion.end(), [](const auto& row) {
+        return row.id == 7300 && row.occupation == 1;
+    });
+    REQUIRE(specific != archive.fashion.end());
+    specific->phantomId = 2147483647;
+    REQUIRE(scopedConfig.load(archive));
+    CHECK_FALSE(mugen::FashionResolver::resolve(appearance, desc));
+    CHECK_FALSE(desc.phantom.has_value());
+
+    std::erase_if(archive.fashion, [](const auto& row) { return row.id == 7300 && row.occupation == 1; });
+    REQUIRE(scopedConfig.load(archive));
+    REQUIRE(mugen::FashionResolver::resolve(appearance, desc));
+    REQUIRE(desc.phantom.has_value());
+    CHECK(desc.phantom->resourceId == 17103);
 }
 
 TEST_CASE("CharacterClassRules accepts enabled classes and rejects retired classes")

@@ -185,6 +185,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             if (!node)
                 continue;
             state.spineOffset = look.spineOffset;
+            state.tier        = look.tier;
             tierLayer(look.tier).addChild(node);
         }
         ax::Node* node = displayNode(state);
@@ -228,6 +229,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
                           pose.y + offsetAxis(state.spineOffset, 1) + depth);
         node->setLocalZOrder(-static_cast<int>(std::floor(depth)));
         node->setScaleX(pose.towardX);
+        presentPhantom(state, v.roleActivity, pose, renderDelta);
         if (m_effects.active(v.entity.value))
         {
             const ax::Rect bounds = state.avatar ? state.avatar->localSkeletonBounds() : state.skeleton->getBoundingBox();
@@ -311,6 +313,26 @@ AvatarPresenter::RenderPose AvatarPresenter::interpolatePose(const AvatarState& 
     pose.towardX = state.towardX;
     pose.towardZ = state.towardZ;
     return pose;
+}
+
+void AvatarPresenter::presentPhantom(AvatarState& state, sim::VisualRoleActivity activity,
+                                    const RenderPose& pose, float renderDelta)
+{
+    if (!state.avatar || !state.avatar->phantomDesc())
+    {
+        state.phantom.reset();
+        return;
+    }
+    const auto& desc = *state.avatar->phantomDesc();
+    const uint64_t revision = state.avatar->appearanceRevision();
+    if (!state.phantom || state.phantomAppearanceRevision != revision)
+    {
+        state.phantom.reset();
+        state.phantom = std::make_unique<AvatarPhantom>(desc);
+        state.phantomAppearanceRevision = revision;
+    }
+    state.phantom->present(*state.avatar, tierLayer(state.tier), activity,
+                          pose.x, pose.z, pose.towardX, renderDelta);
 }
 
 bool AvatarPresenter::renderOffset(uint32_t entityValue, float alpha, VisualPos* out) const
@@ -411,6 +433,7 @@ bool AvatarPresenter::acquirePooled(AvatarState& state)
 
 void AvatarPresenter::releaseNode(AvatarState& state)
 {
+    state.phantom.reset();
     ax::Node* node = displayNode(state);
     if (!node)
         return;
@@ -514,6 +537,8 @@ void AvatarPresenter::prewarmEffects(const std::vector<int32_t>& effectIds)
 
 void AvatarPresenter::setEntityLayer(ax::Node& layer)
 {
+    for (auto& [_, state] : m_avatars)
+        state.phantom.reset();
     m_tierLayers.clear();
     m_entityLayer = &layer;
 }
@@ -535,8 +560,11 @@ void AvatarPresenter::clear()
 {
     m_effects.clear();
     for (auto& [_, state] : m_avatars)
+    {
+        state.phantom.reset();
         if (ax::Node* node = displayNode(state))
             node->removeFromParent();
+    }
     m_avatars.clear();
     for (auto& [_, pet] : m_petFollowers)
         pet->clear();
@@ -553,6 +581,7 @@ bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionApp
         return true;
     if (!state.avatar->setAppearance(appearance))
         return false;
+    state.phantom.reset();
     state.motionName.clear();
     state.entryId.clear();
     state.simMoving = false;

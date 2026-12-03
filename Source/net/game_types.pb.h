@@ -86,6 +86,9 @@ extern SceneInfoDefaultTypeInternal _SceneInfo_default_instance_;
 class ServerConfig;
 struct ServerConfigDefaultTypeInternal;
 extern ServerConfigDefaultTypeInternal _ServerConfig_default_instance_;
+class SkillLevelInfo;
+struct SkillLevelInfoDefaultTypeInternal;
+extern SkillLevelInfoDefaultTypeInternal _SkillLevelInfo_default_instance_;
 class SkillSlotInfo;
 struct SkillSlotInfoDefaultTypeInternal;
 extern SkillSlotInfoDefaultTypeInternal _SkillSlotInfo_default_instance_;
@@ -124,6 +127,7 @@ template<> ::PB::Types::ItemInfo* Arena::CreateMaybeMessage<::PB::Types::ItemInf
 template<> ::PB::Types::PetInfo* Arena::CreateMaybeMessage<::PB::Types::PetInfo>(Arena*);
 template<> ::PB::Types::SceneInfo* Arena::CreateMaybeMessage<::PB::Types::SceneInfo>(Arena*);
 template<> ::PB::Types::ServerConfig* Arena::CreateMaybeMessage<::PB::Types::ServerConfig>(Arena*);
+template<> ::PB::Types::SkillLevelInfo* Arena::CreateMaybeMessage<::PB::Types::SkillLevelInfo>(Arena*);
 template<> ::PB::Types::SkillSlotInfo* Arena::CreateMaybeMessage<::PB::Types::SkillSlotInfo>(Arena*);
 template<> ::PB::Types::TownAppearance* Arena::CreateMaybeMessage<::PB::Types::TownAppearance>(Arena*);
 template<> ::PB::Types::TownFashionItem* Arena::CreateMaybeMessage<::PB::Types::TownFashionItem>(Arena*);
@@ -1530,6 +1534,7 @@ class CharacterInfo final :
     kArmamentsFieldNumber = 11,
     kSkillSlotsFieldNumber = 13,
     kPetsFieldNumber = 14,
+    kSkillLevelsFieldNumber = 17,
     kNameFieldNumber = 2,
     kCharacterIdFieldNumber = 1,
     kClassIdFieldNumber = 3,
@@ -1649,6 +1654,24 @@ class CharacterInfo final :
   const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PetInfo >&
       pets() const;
 
+  // repeated .PB.Types.SkillLevelInfo skill_levels = 17;
+  int skill_levels_size() const;
+  private:
+  int _internal_skill_levels_size() const;
+  public:
+  void clear_skill_levels();
+  ::PB::Types::SkillLevelInfo* mutable_skill_levels(int index);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo >*
+      mutable_skill_levels();
+  private:
+  const ::PB::Types::SkillLevelInfo& _internal_skill_levels(int index) const;
+  ::PB::Types::SkillLevelInfo* _internal_add_skill_levels();
+  public:
+  const ::PB::Types::SkillLevelInfo& skill_levels(int index) const;
+  ::PB::Types::SkillLevelInfo* add_skill_levels();
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo >&
+      skill_levels() const;
+
   // string name = 2;
   void clear_name();
   const std::string& name() const;
@@ -1758,6 +1781,7 @@ class CharacterInfo final :
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArmamentInfo > armaments_;
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo > skill_slots_;
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PetInfo > pets_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo > skill_levels_;
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr name_;
     int64_t character_id_;
     int32_t class_id_;
@@ -2101,6 +2125,147 @@ class SkillSlotInfo final :
 };
 // -------------------------------------------------------------------
 
+class SkillLevelInfo final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Types.SkillLevelInfo) */ {
+ public:
+  inline SkillLevelInfo() : SkillLevelInfo(nullptr) {}
+  ~SkillLevelInfo() override;
+  explicit PROTOBUF_CONSTEXPR SkillLevelInfo(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  SkillLevelInfo(const SkillLevelInfo& from);
+  SkillLevelInfo(SkillLevelInfo&& from) noexcept
+    : SkillLevelInfo() {
+    *this = ::std::move(from);
+  }
+
+  inline SkillLevelInfo& operator=(const SkillLevelInfo& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline SkillLevelInfo& operator=(SkillLevelInfo&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const SkillLevelInfo& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const SkillLevelInfo* internal_default_instance() {
+    return reinterpret_cast<const SkillLevelInfo*>(
+               &_SkillLevelInfo_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    11;
+
+  friend void swap(SkillLevelInfo& a, SkillLevelInfo& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(SkillLevelInfo* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(SkillLevelInfo* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  SkillLevelInfo* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<SkillLevelInfo>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const SkillLevelInfo& from);
+  void MergeFrom(const SkillLevelInfo& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(SkillLevelInfo* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Types.SkillLevelInfo";
+  }
+  protected:
+  explicit SkillLevelInfo(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kLeafIdFieldNumber = 1,
+    kLevelFieldNumber = 2,
+  };
+  // int32 leaf_id = 1;
+  void clear_leaf_id();
+  int32_t leaf_id() const;
+  void set_leaf_id(int32_t value);
+  private:
+  int32_t _internal_leaf_id() const;
+  void _internal_set_leaf_id(int32_t value);
+  public:
+
+  // int32 level = 2;
+  void clear_level();
+  int32_t level() const;
+  void set_level(int32_t value);
+  private:
+  int32_t _internal_level() const;
+  void _internal_set_level(int32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Types.SkillLevelInfo)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    int32_t leaf_id_;
+    int32_t level_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5ftypes_2eproto;
+};
+// -------------------------------------------------------------------
+
 class PetInfo final :
     public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Types.PetInfo) */ {
  public:
@@ -2140,7 +2305,7 @@ class PetInfo final :
                &_PetInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    11;
+    12;
 
   friend void swap(PetInfo& a, PetInfo& b) {
     a.Swap(&b);
@@ -2292,7 +2457,7 @@ class TownVec3 final :
                &_TownVec3_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    12;
+    13;
 
   friend void swap(TownVec3& a, TownVec3& b) {
     a.Swap(&b);
@@ -2444,7 +2609,7 @@ class TownVel final :
                &_TownVel_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    13;
+    14;
 
   friend void swap(TownVel& a, TownVel& b) {
     a.Swap(&b);
@@ -2596,7 +2761,7 @@ class TownMovement final :
                &_TownMovement_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    14;
+    15;
 
   friend void swap(TownMovement& a, TownMovement& b) {
     a.Swap(&b);
@@ -2793,7 +2958,7 @@ class TownFashionItem final :
                &_TownFashionItem_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    15;
+    16;
 
   friend void swap(TownFashionItem& a, TownFashionItem& b) {
     a.Swap(&b);
@@ -2934,7 +3099,7 @@ class TownAppearance final :
                &_TownAppearance_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    16;
+    17;
 
   friend void swap(TownAppearance& a, TownAppearance& b) {
     a.Swap(&b);
@@ -3153,7 +3318,7 @@ class TownPlayerInfo final :
                &_TownPlayerInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    17;
+    18;
 
   friend void swap(TownPlayerInfo& a, TownPlayerInfo& b) {
     a.Swap(&b);
@@ -3323,7 +3488,7 @@ class SceneInfo final :
                &_SceneInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    18;
+    19;
 
   friend void swap(SceneInfo& a, SceneInfo& b) {
     a.Swap(&b);
@@ -3475,7 +3640,7 @@ class BattlePlayerSpec final :
                &_BattlePlayerSpec_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    19;
+    20;
 
   friend void swap(BattlePlayerSpec& a, BattlePlayerSpec& b) {
     a.Swap(&b);
@@ -3738,7 +3903,7 @@ class BattlePlayerResult final :
                &_BattlePlayerResult_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    20;
+    21;
 
   friend void swap(BattlePlayerResult& a, BattlePlayerResult& b) {
     a.Swap(&b);
@@ -4993,6 +5158,46 @@ inline void CharacterInfo::set_profession_id(int32_t value) {
   // @@protoc_insertion_point(field_set:PB.Types.CharacterInfo.profession_id)
 }
 
+// repeated .PB.Types.SkillLevelInfo skill_levels = 17;
+inline int CharacterInfo::_internal_skill_levels_size() const {
+  return _impl_.skill_levels_.size();
+}
+inline int CharacterInfo::skill_levels_size() const {
+  return _internal_skill_levels_size();
+}
+inline void CharacterInfo::clear_skill_levels() {
+  _impl_.skill_levels_.Clear();
+}
+inline ::PB::Types::SkillLevelInfo* CharacterInfo::mutable_skill_levels(int index) {
+  // @@protoc_insertion_point(field_mutable:PB.Types.CharacterInfo.skill_levels)
+  return _impl_.skill_levels_.Mutable(index);
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo >*
+CharacterInfo::mutable_skill_levels() {
+  // @@protoc_insertion_point(field_mutable_list:PB.Types.CharacterInfo.skill_levels)
+  return &_impl_.skill_levels_;
+}
+inline const ::PB::Types::SkillLevelInfo& CharacterInfo::_internal_skill_levels(int index) const {
+  return _impl_.skill_levels_.Get(index);
+}
+inline const ::PB::Types::SkillLevelInfo& CharacterInfo::skill_levels(int index) const {
+  // @@protoc_insertion_point(field_get:PB.Types.CharacterInfo.skill_levels)
+  return _internal_skill_levels(index);
+}
+inline ::PB::Types::SkillLevelInfo* CharacterInfo::_internal_add_skill_levels() {
+  return _impl_.skill_levels_.Add();
+}
+inline ::PB::Types::SkillLevelInfo* CharacterInfo::add_skill_levels() {
+  ::PB::Types::SkillLevelInfo* _add = _internal_add_skill_levels();
+  // @@protoc_insertion_point(field_add:PB.Types.CharacterInfo.skill_levels)
+  return _add;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo >&
+CharacterInfo::skill_levels() const {
+  // @@protoc_insertion_point(field_list:PB.Types.CharacterInfo.skill_levels)
+  return _impl_.skill_levels_;
+}
+
 // -------------------------------------------------------------------
 
 // ArmamentInfo
@@ -5159,6 +5364,50 @@ inline void SkillSlotInfo::_internal_set_leaf_id(int32_t value) {
 inline void SkillSlotInfo::set_leaf_id(int32_t value) {
   _internal_set_leaf_id(value);
   // @@protoc_insertion_point(field_set:PB.Types.SkillSlotInfo.leaf_id)
+}
+
+// -------------------------------------------------------------------
+
+// SkillLevelInfo
+
+// int32 leaf_id = 1;
+inline void SkillLevelInfo::clear_leaf_id() {
+  _impl_.leaf_id_ = 0;
+}
+inline int32_t SkillLevelInfo::_internal_leaf_id() const {
+  return _impl_.leaf_id_;
+}
+inline int32_t SkillLevelInfo::leaf_id() const {
+  // @@protoc_insertion_point(field_get:PB.Types.SkillLevelInfo.leaf_id)
+  return _internal_leaf_id();
+}
+inline void SkillLevelInfo::_internal_set_leaf_id(int32_t value) {
+  
+  _impl_.leaf_id_ = value;
+}
+inline void SkillLevelInfo::set_leaf_id(int32_t value) {
+  _internal_set_leaf_id(value);
+  // @@protoc_insertion_point(field_set:PB.Types.SkillLevelInfo.leaf_id)
+}
+
+// int32 level = 2;
+inline void SkillLevelInfo::clear_level() {
+  _impl_.level_ = 0;
+}
+inline int32_t SkillLevelInfo::_internal_level() const {
+  return _impl_.level_;
+}
+inline int32_t SkillLevelInfo::level() const {
+  // @@protoc_insertion_point(field_get:PB.Types.SkillLevelInfo.level)
+  return _internal_level();
+}
+inline void SkillLevelInfo::_internal_set_level(int32_t value) {
+  
+  _impl_.level_ = value;
+}
+inline void SkillLevelInfo::set_level(int32_t value) {
+  _internal_set_level(value);
+  // @@protoc_insertion_point(field_set:PB.Types.SkillLevelInfo.level)
 }
 
 // -------------------------------------------------------------------
@@ -6584,6 +6833,8 @@ inline void BattlePlayerResult::set_win(bool value) {
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
+// -------------------------------------------------------------------
+
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------

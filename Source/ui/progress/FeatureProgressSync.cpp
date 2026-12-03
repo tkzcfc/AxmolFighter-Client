@@ -12,6 +12,7 @@
 #include "mugen/conf/tables/ProfessionTables.h"
 
 #include <string>
+#include <memory>
 #include <vector>
 
 namespace gameui
@@ -22,6 +23,25 @@ namespace
 std::string_view fallbackChangeError(std::string_view err)
 {
     return err.empty() ? std::string_view("profession change failed") : err;
+}
+
+std::string skillUpgradeError(int32_t code)
+{
+    switch (code)
+    {
+        case 2: return "未选择角色或无角色权限";
+        case 3: return "技能不存在";
+        case 4: return "当前职业不可用";
+        case 5: return "已达等级上限";
+        case 6: return "角色等级不足";
+        case 7: return "技能等级已刷新，请重试";
+        case 8: return "当前职业已切换";
+        case 401: return "登录已失效，请重新登录";
+        case 405: return "战斗中无法升级";
+        case 409: return "角色切换中，请稍后重试";
+        case -1: return "升级失败，请稍后重试";
+        default: return "升级被拒绝，请刷新后重试";
+    }
 }
 
 }  // namespace
@@ -37,6 +57,9 @@ void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& c
 {
     ++m_professionChangeEpoch;
     m_professionChangeInFlight = false;
+    ++m_skillSlotsEpoch;
+    m_skillSlotsInFlight = false;
+    m_skillSlotsDirty = false;
 
     const int32_t occupation = character.class_id();
 
@@ -107,6 +130,11 @@ void FeatureProgressSync::changeProfession(int32_t professionId, ProfessionChang
         finish(true, {});
         return;
     }
+    if (m_skillSlotsInFlight || skills.upgradePending())
+    {
+        finish(false, "skill progress save already in progress");
+        return;
+    }
 
     // Each send gets its own epoch so a late 1509 cannot clear a newer in-flight request.
     m_professionChangeInFlight = true;
@@ -173,6 +201,8 @@ void FeatureProgressSync::changeProfession(int32_t professionId, ProfessionChang
             done(false, error);
             return;
         }
+        ++m_skillSlotsEpoch;
+        m_skillSlotsDirty = false;
         AXLOGI("FeatureProgressSync: profession changed to {}", skills.professionId());
         done(true, {});
     });
@@ -223,29 +253,141 @@ void FeatureProgressSync::syncArmaments()
 void FeatureProgressSync::syncSkillSlots()
 {
     auto& skills = SkillLocalState::instance();
-    if (skills.professionId() <= 0)
+    if (m_skillSlotsInFlight)
     {
-        AXLOGE("FeatureProgressSync: skip skill slot sync, profession unset");
+        m_skillSlotsDirty = true;
+        skills.beginSlotSave();
+        return;
+    }
+    auto* session = AppContext::get().gameSession();
+    if (skills.professionId() <= 0 || !session || skills.characterId() == 0 ||
+        skills.characterId() != session->selectedCharacter.characterID ||
+        skills.professionId() != session->selectedCharacter.professionId || m_professionChangeInFlight)
+    {
+        AXLOGE("FeatureProgressSync: skill slot sync has no matching selected character or profession");
+        skills.finishSlotSave(false, {}, false, "当前角色或职业不可保存");
         return;
     }
 
+    const int64_t characterId = skills.characterId();
+    const int32_t professionId = skills.professionId();
+    const uint64_t epoch = ++m_skillSlotsEpoch;
+    std::vector<game::model::SkillSlotModel> sentSlots;
     PB::Game::SkillSlotsSyncReq req;
     for (const auto& b : skills.slotBindings())
     {
         auto* slot = req.add_slots();
         slot->set_slot(static_cast<int32_t>(b.slot));
         slot->set_leaf_id(b.leafId);
+        sentSlots.push_back({static_cast<int32_t>(b.slot), b.leafId});
     }
-    req.set_profession_id(skills.professionId());
-    call(req, [](const PB::Game::SkillSlotsSyncResp* resp, std::string_view err) {
+    req.set_profession_id(professionId);
+    m_skillSlotsInFlight = true;
+    m_skillSlotsDirty = false;
+    skills.beginSlotSave();
+    // call 在无 NetClient 时返回 0 且不通知；共享完成标记也覆盖同步序列化失败。
+    auto completed = std::make_shared<bool>(false);
+    const auto done = [this, epoch, characterId, professionId, sentSlots, completed](
+                          const PB::Game::SkillSlotsSyncResp* resp, std::string_view err) {
+        if (*completed)
+            return;
+        *completed = true;
+        if (epoch != m_skillSlotsEpoch)
+            return;
+        m_skillSlotsInFlight = false;
+        auto* session = AppContext::get().gameSession();
+        auto& skills = SkillLocalState::instance();
+        if (!session || session->selectedCharacter.characterID != characterId ||
+            session->selectedCharacter.professionId != professionId ||
+            skills.characterId() != characterId || skills.professionId() != professionId)
+        {
+            m_skillSlotsDirty = false;
+            return;
+        }
+        const bool success = resp && resp->code() == 0;
+        const bool morePending = success && m_skillSlotsDirty;
+        if (!success)
+        {
+            AXLOGW("SkillSlotsSync failed: {}", resp ? resp->message() : std::string(err));
+            m_skillSlotsDirty = false;
+        }
+        skills.finishSlotSave(success, sentSlots, morePending,
+                              resp ? "保存被拒绝，已恢复确认装配" : "保存未确认，已恢复；请重新选角刷新");
+        if (morePending)
+            syncSkillSlots();
+    };
+    if (call(req, done) == 0)
+        done(nullptr, "skill slot request was not sent");
+}
+
+void FeatureProgressSync::upgradeSkill(int32_t leafId, int32_t professionId, int32_t expectedLevel,
+                                       SkillUpgradeCompletion completion)
+{
+    auto once = std::make_shared<SkillUpgradeCompletion>(std::move(completion));
+    const auto finish = [once](bool success, int32_t level, const std::string& reason) {
+        auto callback = std::move(*once);
+        *once = {};
+        if (callback)
+            callback(success, level, reason);
+    };
+    const auto* session = AppContext::get().gameSession();
+    if (!session || session->selectedCharacter.characterID == 0 ||
+        session->selectedCharacter.professionId != professionId || m_professionChangeInFlight)
+    {
+        finish(false, 0, "当前角色或职业不可升级");
+        return;
+    }
+    const int64_t characterId = session->selectedCharacter.characterID;
+    const uint32_t epoch = m_professionChangeEpoch;
+    PB::Game::SkillUpgradeReq req;
+    req.set_leaf_id(leafId);
+    req.set_profession_id(professionId);
+    req.set_expected_level(expectedLevel);
+    const auto done = [this, epoch, characterId, professionId, leafId, expectedLevel, finish](
+                          const PB::Game::SkillUpgradeResp* resp, std::string_view err) {
+        const auto* session = AppContext::get().gameSession();
+        if (epoch != m_professionChangeEpoch || !session ||
+            session->selectedCharacter.characterID != characterId ||
+            session->selectedCharacter.professionId != professionId)
+        {
+            finish(false, 0, "当前角色或职业已切换");
+            return;
+        }
         if (!resp)
         {
-            AXLOGW("SkillSlotsSync failed: {}", err);
+            AXLOGW("SkillUpgrade failed: {}", err);
+            finish(false, 0, "升级未确认，请重新选择角色刷新");
             return;
         }
         if (resp->code() != 0)
-            AXLOGW("SkillSlotsSync code={} msg={}", resp->code(), resp->message());
-    });
+        {
+            AXLOGW("SkillUpgrade rejected: code={} message={}", resp->code(), resp->message());
+            if (resp->code() == 7)
+            {
+                if (resp->character_id() != characterId || resp->profession_id() != professionId ||
+                    resp->leaf_id() != leafId || resp->level() < 1)
+                {
+                    AXLOGE("SkillUpgrade returned a mismatched stale-level confirmation");
+                    finish(false, 0, "技能升级确认无效");
+                    return;
+                }
+                finish(false, resp->level(), skillUpgradeError(resp->code()));
+            }
+            else
+                finish(false, 0, skillUpgradeError(resp->code()));
+            return;
+        }
+        if (resp->character_id() != characterId || resp->profession_id() != professionId ||
+            resp->leaf_id() != leafId || int64_t{resp->level()} != int64_t{expectedLevel} + 1)
+        {
+            AXLOGE("SkillUpgrade returned a mismatched confirmation");
+            finish(false, 0, "技能升级确认无效");
+            return;
+        }
+        finish(true, resp->level(), {});
+    };
+    if (call(req, done) == 0)
+        done(nullptr, "skill upgrade request was not sent");
 }
 
 void FeatureProgressSync::syncPets()

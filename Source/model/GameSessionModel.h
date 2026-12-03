@@ -40,6 +40,8 @@ public:
 
     // 切职成功后写回当前角色与列表中的对应项。
     void applyConfirmedProfession(int32_t professionId, const std::vector<SkillSlotModel>& slots);
+    // 仅当前角色/职业可接纳升级确认，同时更新选角列表缓存。
+    bool applyConfirmedSkillLevel(int64_t characterId, int32_t professionId, int32_t leafId, int32_t level);
 
     CharacterModel* findCharacter(int64_t characterID);
 };

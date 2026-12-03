@@ -156,6 +156,12 @@ extern SkillSlotsSyncReqDefaultTypeInternal _SkillSlotsSyncReq_default_instance_
 class SkillSlotsSyncResp;
 struct SkillSlotsSyncRespDefaultTypeInternal;
 extern SkillSlotsSyncRespDefaultTypeInternal _SkillSlotsSyncResp_default_instance_;
+class SkillUpgradeReq;
+struct SkillUpgradeReqDefaultTypeInternal;
+extern SkillUpgradeReqDefaultTypeInternal _SkillUpgradeReq_default_instance_;
+class SkillUpgradeResp;
+struct SkillUpgradeRespDefaultTypeInternal;
+extern SkillUpgradeRespDefaultTypeInternal _SkillUpgradeResp_default_instance_;
 class TownServerOfflinePush;
 struct TownServerOfflinePushDefaultTypeInternal;
 extern TownServerOfflinePushDefaultTypeInternal _TownServerOfflinePush_default_instance_;
@@ -199,6 +205,8 @@ template<> ::PB::Game::SelectCharacterReq* Arena::CreateMaybeMessage<::PB::Game:
 template<> ::PB::Game::SelectCharacterResp* Arena::CreateMaybeMessage<::PB::Game::SelectCharacterResp>(Arena*);
 template<> ::PB::Game::SkillSlotsSyncReq* Arena::CreateMaybeMessage<::PB::Game::SkillSlotsSyncReq>(Arena*);
 template<> ::PB::Game::SkillSlotsSyncResp* Arena::CreateMaybeMessage<::PB::Game::SkillSlotsSyncResp>(Arena*);
+template<> ::PB::Game::SkillUpgradeReq* Arena::CreateMaybeMessage<::PB::Game::SkillUpgradeReq>(Arena*);
+template<> ::PB::Game::SkillUpgradeResp* Arena::CreateMaybeMessage<::PB::Game::SkillUpgradeResp>(Arena*);
 template<> ::PB::Game::TownServerOfflinePush* Arena::CreateMaybeMessage<::PB::Game::TownServerOfflinePush>(Arena*);
 PROTOBUF_NAMESPACE_CLOSE
 namespace PB {
@@ -981,6 +989,48 @@ inline const std::string& ProfessionChangeResp_MsgId_Name(T enum_t_value) {
 }
 bool ProfessionChangeResp_MsgId_Parse(
     ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, ProfessionChangeResp_MsgId* value);
+enum SkillUpgradeReq_MsgId : int {
+  SkillUpgradeReq_MsgId_None = 0,
+  SkillUpgradeReq_MsgId_Id = 1510,
+  SkillUpgradeReq_MsgId_SkillUpgradeReq_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  SkillUpgradeReq_MsgId_SkillUpgradeReq_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool SkillUpgradeReq_MsgId_IsValid(int value);
+constexpr SkillUpgradeReq_MsgId SkillUpgradeReq_MsgId_MsgId_MIN = SkillUpgradeReq_MsgId_None;
+constexpr SkillUpgradeReq_MsgId SkillUpgradeReq_MsgId_MsgId_MAX = SkillUpgradeReq_MsgId_Id;
+constexpr int SkillUpgradeReq_MsgId_MsgId_ARRAYSIZE = SkillUpgradeReq_MsgId_MsgId_MAX + 1;
+
+const std::string& SkillUpgradeReq_MsgId_Name(SkillUpgradeReq_MsgId value);
+template<typename T>
+inline const std::string& SkillUpgradeReq_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, SkillUpgradeReq_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function SkillUpgradeReq_MsgId_Name.");
+  return SkillUpgradeReq_MsgId_Name(static_cast<SkillUpgradeReq_MsgId>(enum_t_value));
+}
+bool SkillUpgradeReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, SkillUpgradeReq_MsgId* value);
+enum SkillUpgradeResp_MsgId : int {
+  SkillUpgradeResp_MsgId_None = 0,
+  SkillUpgradeResp_MsgId_Id = 1511,
+  SkillUpgradeResp_MsgId_SkillUpgradeResp_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  SkillUpgradeResp_MsgId_SkillUpgradeResp_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool SkillUpgradeResp_MsgId_IsValid(int value);
+constexpr SkillUpgradeResp_MsgId SkillUpgradeResp_MsgId_MsgId_MIN = SkillUpgradeResp_MsgId_None;
+constexpr SkillUpgradeResp_MsgId SkillUpgradeResp_MsgId_MsgId_MAX = SkillUpgradeResp_MsgId_Id;
+constexpr int SkillUpgradeResp_MsgId_MsgId_ARRAYSIZE = SkillUpgradeResp_MsgId_MsgId_MAX + 1;
+
+const std::string& SkillUpgradeResp_MsgId_Name(SkillUpgradeResp_MsgId value);
+template<typename T>
+inline const std::string& SkillUpgradeResp_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, SkillUpgradeResp_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function SkillUpgradeResp_MsgId_Name.");
+  return SkillUpgradeResp_MsgId_Name(static_cast<SkillUpgradeResp_MsgId>(enum_t_value));
+}
+bool SkillUpgradeResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, SkillUpgradeResp_MsgId* value);
 // ===================================================================
 
 class CommonSuccessResp final :
@@ -7841,6 +7891,400 @@ class ProfessionChangeResp final :
   union { Impl_ _impl_; };
   friend struct ::TableStruct_client_5fgame_2eproto;
 };
+// -------------------------------------------------------------------
+
+class SkillUpgradeReq final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Game.SkillUpgradeReq) */ {
+ public:
+  inline SkillUpgradeReq() : SkillUpgradeReq(nullptr) {}
+  ~SkillUpgradeReq() override;
+  explicit PROTOBUF_CONSTEXPR SkillUpgradeReq(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  SkillUpgradeReq(const SkillUpgradeReq& from);
+  SkillUpgradeReq(SkillUpgradeReq&& from) noexcept
+    : SkillUpgradeReq() {
+    *this = ::std::move(from);
+  }
+
+  inline SkillUpgradeReq& operator=(const SkillUpgradeReq& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline SkillUpgradeReq& operator=(SkillUpgradeReq&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const SkillUpgradeReq& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const SkillUpgradeReq* internal_default_instance() {
+    return reinterpret_cast<const SkillUpgradeReq*>(
+               &_SkillUpgradeReq_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    38;
+
+  friend void swap(SkillUpgradeReq& a, SkillUpgradeReq& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(SkillUpgradeReq* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(SkillUpgradeReq* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  SkillUpgradeReq* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<SkillUpgradeReq>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const SkillUpgradeReq& from);
+  void MergeFrom(const SkillUpgradeReq& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(SkillUpgradeReq* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Game.SkillUpgradeReq";
+  }
+  protected:
+  explicit SkillUpgradeReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef SkillUpgradeReq_MsgId MsgId;
+  static constexpr MsgId None =
+    SkillUpgradeReq_MsgId_None;
+  static constexpr MsgId Id =
+    SkillUpgradeReq_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return SkillUpgradeReq_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    SkillUpgradeReq_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    SkillUpgradeReq_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    SkillUpgradeReq_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return SkillUpgradeReq_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return SkillUpgradeReq_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kLeafIdFieldNumber = 1,
+    kProfessionIdFieldNumber = 2,
+    kExpectedLevelFieldNumber = 3,
+  };
+  // int32 leaf_id = 1;
+  void clear_leaf_id();
+  int32_t leaf_id() const;
+  void set_leaf_id(int32_t value);
+  private:
+  int32_t _internal_leaf_id() const;
+  void _internal_set_leaf_id(int32_t value);
+  public:
+
+  // int32 profession_id = 2;
+  void clear_profession_id();
+  int32_t profession_id() const;
+  void set_profession_id(int32_t value);
+  private:
+  int32_t _internal_profession_id() const;
+  void _internal_set_profession_id(int32_t value);
+  public:
+
+  // int32 expected_level = 3;
+  void clear_expected_level();
+  int32_t expected_level() const;
+  void set_expected_level(int32_t value);
+  private:
+  int32_t _internal_expected_level() const;
+  void _internal_set_expected_level(int32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Game.SkillUpgradeReq)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    int32_t leaf_id_;
+    int32_t profession_id_;
+    int32_t expected_level_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_client_5fgame_2eproto;
+};
+// -------------------------------------------------------------------
+
+class SkillUpgradeResp final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Game.SkillUpgradeResp) */ {
+ public:
+  inline SkillUpgradeResp() : SkillUpgradeResp(nullptr) {}
+  ~SkillUpgradeResp() override;
+  explicit PROTOBUF_CONSTEXPR SkillUpgradeResp(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  SkillUpgradeResp(const SkillUpgradeResp& from);
+  SkillUpgradeResp(SkillUpgradeResp&& from) noexcept
+    : SkillUpgradeResp() {
+    *this = ::std::move(from);
+  }
+
+  inline SkillUpgradeResp& operator=(const SkillUpgradeResp& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline SkillUpgradeResp& operator=(SkillUpgradeResp&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const SkillUpgradeResp& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const SkillUpgradeResp* internal_default_instance() {
+    return reinterpret_cast<const SkillUpgradeResp*>(
+               &_SkillUpgradeResp_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    39;
+
+  friend void swap(SkillUpgradeResp& a, SkillUpgradeResp& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(SkillUpgradeResp* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(SkillUpgradeResp* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  SkillUpgradeResp* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<SkillUpgradeResp>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const SkillUpgradeResp& from);
+  void MergeFrom(const SkillUpgradeResp& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(SkillUpgradeResp* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Game.SkillUpgradeResp";
+  }
+  protected:
+  explicit SkillUpgradeResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef SkillUpgradeResp_MsgId MsgId;
+  static constexpr MsgId None =
+    SkillUpgradeResp_MsgId_None;
+  static constexpr MsgId Id =
+    SkillUpgradeResp_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return SkillUpgradeResp_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    SkillUpgradeResp_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    SkillUpgradeResp_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    SkillUpgradeResp_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return SkillUpgradeResp_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return SkillUpgradeResp_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kMessageFieldNumber = 2,
+    kCodeFieldNumber = 1,
+    kLeafIdFieldNumber = 3,
+    kLevelFieldNumber = 4,
+    kProfessionIdFieldNumber = 5,
+    kCharacterIdFieldNumber = 6,
+  };
+  // string message = 2;
+  void clear_message();
+  const std::string& message() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_message(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_message();
+  PROTOBUF_NODISCARD std::string* release_message();
+  void set_allocated_message(std::string* message);
+  private:
+  const std::string& _internal_message() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_message(const std::string& value);
+  std::string* _internal_mutable_message();
+  public:
+
+  // int32 code = 1;
+  void clear_code();
+  int32_t code() const;
+  void set_code(int32_t value);
+  private:
+  int32_t _internal_code() const;
+  void _internal_set_code(int32_t value);
+  public:
+
+  // int32 leaf_id = 3;
+  void clear_leaf_id();
+  int32_t leaf_id() const;
+  void set_leaf_id(int32_t value);
+  private:
+  int32_t _internal_leaf_id() const;
+  void _internal_set_leaf_id(int32_t value);
+  public:
+
+  // int32 level = 4;
+  void clear_level();
+  int32_t level() const;
+  void set_level(int32_t value);
+  private:
+  int32_t _internal_level() const;
+  void _internal_set_level(int32_t value);
+  public:
+
+  // int32 profession_id = 5;
+  void clear_profession_id();
+  int32_t profession_id() const;
+  void set_profession_id(int32_t value);
+  private:
+  int32_t _internal_profession_id() const;
+  void _internal_set_profession_id(int32_t value);
+  public:
+
+  // int64 character_id = 6;
+  void clear_character_id();
+  int64_t character_id() const;
+  void set_character_id(int64_t value);
+  private:
+  int64_t _internal_character_id() const;
+  void _internal_set_character_id(int64_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Game.SkillUpgradeResp)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr message_;
+    int32_t code_;
+    int32_t leaf_id_;
+    int32_t level_;
+    int32_t profession_id_;
+    int64_t character_id_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_client_5fgame_2eproto;
+};
 // ===================================================================
 
 
@@ -11538,9 +11982,231 @@ ProfessionChangeResp::slots() const {
   return _impl_.slots_;
 }
 
+// -------------------------------------------------------------------
+
+// SkillUpgradeReq
+
+// int32 leaf_id = 1;
+inline void SkillUpgradeReq::clear_leaf_id() {
+  _impl_.leaf_id_ = 0;
+}
+inline int32_t SkillUpgradeReq::_internal_leaf_id() const {
+  return _impl_.leaf_id_;
+}
+inline int32_t SkillUpgradeReq::leaf_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeReq.leaf_id)
+  return _internal_leaf_id();
+}
+inline void SkillUpgradeReq::_internal_set_leaf_id(int32_t value) {
+  
+  _impl_.leaf_id_ = value;
+}
+inline void SkillUpgradeReq::set_leaf_id(int32_t value) {
+  _internal_set_leaf_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeReq.leaf_id)
+}
+
+// int32 profession_id = 2;
+inline void SkillUpgradeReq::clear_profession_id() {
+  _impl_.profession_id_ = 0;
+}
+inline int32_t SkillUpgradeReq::_internal_profession_id() const {
+  return _impl_.profession_id_;
+}
+inline int32_t SkillUpgradeReq::profession_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeReq.profession_id)
+  return _internal_profession_id();
+}
+inline void SkillUpgradeReq::_internal_set_profession_id(int32_t value) {
+  
+  _impl_.profession_id_ = value;
+}
+inline void SkillUpgradeReq::set_profession_id(int32_t value) {
+  _internal_set_profession_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeReq.profession_id)
+}
+
+// int32 expected_level = 3;
+inline void SkillUpgradeReq::clear_expected_level() {
+  _impl_.expected_level_ = 0;
+}
+inline int32_t SkillUpgradeReq::_internal_expected_level() const {
+  return _impl_.expected_level_;
+}
+inline int32_t SkillUpgradeReq::expected_level() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeReq.expected_level)
+  return _internal_expected_level();
+}
+inline void SkillUpgradeReq::_internal_set_expected_level(int32_t value) {
+  
+  _impl_.expected_level_ = value;
+}
+inline void SkillUpgradeReq::set_expected_level(int32_t value) {
+  _internal_set_expected_level(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeReq.expected_level)
+}
+
+// -------------------------------------------------------------------
+
+// SkillUpgradeResp
+
+// int32 code = 1;
+inline void SkillUpgradeResp::clear_code() {
+  _impl_.code_ = 0;
+}
+inline int32_t SkillUpgradeResp::_internal_code() const {
+  return _impl_.code_;
+}
+inline int32_t SkillUpgradeResp::code() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeResp.code)
+  return _internal_code();
+}
+inline void SkillUpgradeResp::_internal_set_code(int32_t value) {
+  
+  _impl_.code_ = value;
+}
+inline void SkillUpgradeResp::set_code(int32_t value) {
+  _internal_set_code(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeResp.code)
+}
+
+// string message = 2;
+inline void SkillUpgradeResp::clear_message() {
+  _impl_.message_.ClearToEmpty();
+}
+inline const std::string& SkillUpgradeResp::message() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeResp.message)
+  return _internal_message();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void SkillUpgradeResp::set_message(ArgT0&& arg0, ArgT... args) {
+ 
+ _impl_.message_.Set(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeResp.message)
+}
+inline std::string* SkillUpgradeResp::mutable_message() {
+  std::string* _s = _internal_mutable_message();
+  // @@protoc_insertion_point(field_mutable:PB.Game.SkillUpgradeResp.message)
+  return _s;
+}
+inline const std::string& SkillUpgradeResp::_internal_message() const {
+  return _impl_.message_.Get();
+}
+inline void SkillUpgradeResp::_internal_set_message(const std::string& value) {
+  
+  _impl_.message_.Set(value, GetArenaForAllocation());
+}
+inline std::string* SkillUpgradeResp::_internal_mutable_message() {
+  
+  return _impl_.message_.Mutable(GetArenaForAllocation());
+}
+inline std::string* SkillUpgradeResp::release_message() {
+  // @@protoc_insertion_point(field_release:PB.Game.SkillUpgradeResp.message)
+  return _impl_.message_.Release();
+}
+inline void SkillUpgradeResp::set_allocated_message(std::string* message) {
+  if (message != nullptr) {
+    
+  } else {
+    
+  }
+  _impl_.message_.SetAllocated(message, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.message_.IsDefault()) {
+    _impl_.message_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.Game.SkillUpgradeResp.message)
+}
+
+// int32 leaf_id = 3;
+inline void SkillUpgradeResp::clear_leaf_id() {
+  _impl_.leaf_id_ = 0;
+}
+inline int32_t SkillUpgradeResp::_internal_leaf_id() const {
+  return _impl_.leaf_id_;
+}
+inline int32_t SkillUpgradeResp::leaf_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeResp.leaf_id)
+  return _internal_leaf_id();
+}
+inline void SkillUpgradeResp::_internal_set_leaf_id(int32_t value) {
+  
+  _impl_.leaf_id_ = value;
+}
+inline void SkillUpgradeResp::set_leaf_id(int32_t value) {
+  _internal_set_leaf_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeResp.leaf_id)
+}
+
+// int32 level = 4;
+inline void SkillUpgradeResp::clear_level() {
+  _impl_.level_ = 0;
+}
+inline int32_t SkillUpgradeResp::_internal_level() const {
+  return _impl_.level_;
+}
+inline int32_t SkillUpgradeResp::level() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeResp.level)
+  return _internal_level();
+}
+inline void SkillUpgradeResp::_internal_set_level(int32_t value) {
+  
+  _impl_.level_ = value;
+}
+inline void SkillUpgradeResp::set_level(int32_t value) {
+  _internal_set_level(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeResp.level)
+}
+
+// int32 profession_id = 5;
+inline void SkillUpgradeResp::clear_profession_id() {
+  _impl_.profession_id_ = 0;
+}
+inline int32_t SkillUpgradeResp::_internal_profession_id() const {
+  return _impl_.profession_id_;
+}
+inline int32_t SkillUpgradeResp::profession_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeResp.profession_id)
+  return _internal_profession_id();
+}
+inline void SkillUpgradeResp::_internal_set_profession_id(int32_t value) {
+  
+  _impl_.profession_id_ = value;
+}
+inline void SkillUpgradeResp::set_profession_id(int32_t value) {
+  _internal_set_profession_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeResp.profession_id)
+}
+
+// int64 character_id = 6;
+inline void SkillUpgradeResp::clear_character_id() {
+  _impl_.character_id_ = int64_t{0};
+}
+inline int64_t SkillUpgradeResp::_internal_character_id() const {
+  return _impl_.character_id_;
+}
+inline int64_t SkillUpgradeResp::character_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SkillUpgradeResp.character_id)
+  return _internal_character_id();
+}
+inline void SkillUpgradeResp::_internal_set_character_id(int64_t value) {
+  
+  _impl_.character_id_ = value;
+}
+inline void SkillUpgradeResp::set_character_id(int64_t value) {
+  _internal_set_character_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.SkillUpgradeResp.character_id)
+}
+
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------
@@ -11660,6 +12326,8 @@ template <> struct is_proto_enum< ::PB::Game::PetSyncReq_MsgId> : ::std::true_ty
 template <> struct is_proto_enum< ::PB::Game::PetSyncResp_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::ProfessionChangeReq_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::ProfessionChangeResp_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::Game::SkillUpgradeReq_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::Game::SkillUpgradeResp_MsgId> : ::std::true_type {};
 
 PROTOBUF_NAMESPACE_CLOSE
 

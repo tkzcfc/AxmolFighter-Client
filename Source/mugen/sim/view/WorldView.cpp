@@ -376,6 +376,17 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
         view.loop = true;
         view.timeMs = {};
         view.actionScale = Fixed::fromInt(1);
+        view.roleActivity = VisualRoleActivity::Other;
+        if (view.kind == VisualEntityKind::Role)
+        {
+            if (const auto* state = ecs.tryGet<RoleStateComponent>(entity))
+            {
+                if (state->state == RoleStateId::Idle)
+                    view.roleActivity = VisualRoleActivity::Idle;
+                else if (state->state == RoleStateId::Walk || state->state == RoleStateId::Run)
+                    view.roleActivity = VisualRoleActivity::Moving;
+            }
+        }
         if (const auto* transform = ecs.tryGet<TransformComponent>(entity))
         {
             view.position = transform->position;

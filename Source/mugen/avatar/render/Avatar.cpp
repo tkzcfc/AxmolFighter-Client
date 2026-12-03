@@ -89,6 +89,7 @@ bool Avatar::rebuild(const AvatarDesc& desc)
     m_desc      = desc;
     m_motionMap = motionMap;
     m_motion    = m_motionName.empty() ? nullptr : m_motionMap->findMotion(m_motionName);
+    ++m_appearanceRevision;
     normalizeTime();
 
     // 先建全部部件再开始加载：同步/命中缓存的回调会立即触发 tryReveal
@@ -131,6 +132,7 @@ bool Avatar::setAppearance(const FashionAppearance& appearance)
 
     m_body->setLook(desc.atlases, desc.skin);
     m_desc = std::move(desc);
+    ++m_appearanceRevision;
     syncAccessories();
     return true;
 }

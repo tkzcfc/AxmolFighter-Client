@@ -40,6 +40,12 @@ struct AvatarClassConfig
     int32_t haloBackZOrder = 0;
     // 光环前层相对身体的层级。
     int32_t haloFrontZOrder = 0;
+    // 幻影常驻待机动画名；未支持该职业时为空。
+    std::string phantomIdleAnimation;
+    // 幻影移动地面残影动画名。
+    std::string phantomMoveAnimation;
+    // 幻影从移动回到待机时的消散动画名。
+    std::string phantomFadeAnimation;
 
     MG_REFLECT(AvatarClassConfig,
                id,
@@ -55,7 +61,10 @@ struct AvatarClassConfig
                wingZOrder,
                wingGraftSlots,
                haloBackZOrder,
-               haloFrontZOrder)
+               haloFrontZOrder,
+               phantomIdleAnimation,
+               phantomMoveAnimation,
+               phantomFadeAnimation)
 };
 
 }  // namespace mugen::conf
