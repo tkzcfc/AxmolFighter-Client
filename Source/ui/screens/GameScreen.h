@@ -28,11 +28,13 @@ public:
     virtual void onExit() override;
     void onUpdate(float delta) override;
     virtual void onImGUIRender() override;
+    bool isReadyToReveal() const override;
 
     void onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
 
 private:
+    void onLoadingRevealed() override;
     void onPrepareLoad() override;
     bool initInput();
     std::unique_ptr<IBattleMode> createBattleMode();
@@ -49,6 +51,8 @@ private:
     // 物理键 → 逻辑输入。
     KeyBindings m_keyBindings;
     ax::EventListenerKeyboard* m_keyboardListener = nullptr;
+    // 战斗模式完成初始化。
+    bool m_battleInitialized                    = false;
     bool m_hudOpened                              = false;
     bool m_resultShown                            = false;
 };

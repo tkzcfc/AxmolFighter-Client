@@ -26,8 +26,9 @@ public:
     explicit LocalBattleMode(LocalBattleParams params);
     ~LocalBattleMode() override;
 
-    bool init() override;
+    bool init(ax::Node& screenRoot) override;
     void onUpdate(float delta) override;
+    bool presentationReady() const override;
     void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
                 uint32_t physicalId) override;
     void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,

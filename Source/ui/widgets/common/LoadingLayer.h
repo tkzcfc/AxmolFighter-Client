@@ -4,6 +4,8 @@
 
 #include "FairyGUI.h"
 
+#include <string>
+
 namespace gameui
 {
 using namespace fairygui;
@@ -20,6 +22,8 @@ public:
 
     // 当前的真实进度（0..1），每帧由调用方设置
     void setTarget(float progress01);
+    // 设置进度条上方的状态文案。
+    void setMessage(const std::string& message);
     // 标记真实加载已经全部完成；之后 update() 会让显示进度加速冲到 100%
     void finish();
 
@@ -30,6 +34,8 @@ public:
 private:
     GComponent* m_root          = nullptr;
     GProgressBar* m_progressBar = nullptr;
+    // 状态文案由 Common_Base 包提供。
+    GTextField* m_statusText    = nullptr;
     ProgressSmoother m_smoother;
     float m_target  = 0.0f;
     bool m_finished = false;

@@ -370,9 +370,8 @@ bool TownScreen::initTown()
     const mugen::FixedVec3 spawnPos{Fixed::fromInt(spawnX), {}, Fixed::fromInt(spawnZ)};
     const int32_t facing = m_boot.facing < 0 ? -1 : 1;
     m_localEntity        = mugen::sim::view::spawnTownRole(m_world, *localRoleId, 1, spawnPos, facing, 0);
-    auto* scene = ax::Director::getInstance()->getRunningScene();
-    auto* root  = ax::Node::create();
-    scene->addChild(root, 0);
+    auto* root = ax::Node::create();
+    getContent()->displayObject()->addChild(root, -1);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
     m_presenter->presenter->loadMap(town->mapKey);
     m_presenter->presenter->setFollowEntity(m_localEntity);
@@ -621,11 +620,15 @@ bool TownScreen::initInput()
 
 void TownScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event*)
 {
+    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+        return;
     setInputFromKey(code, true);
 }
 
 void TownScreen::onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event*)
 {
+    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+        return;
     setInputFromKey(code, false);
 }
 

@@ -14,9 +14,19 @@ LoadingLayer::LoadingLayer()
         m_root->setSize(GRoot::getInstance()->getWidth(), GRoot::getInstance()->getHeight());
         if (auto* child = m_root->getChild("progressBar"))
             m_progressBar = child->as<GProgressBar>();
+        auto* statusText = m_root->getChild("loadingStatus");
+        AXASSERT(statusText, "LoadingLayer: loadingStatus text field is missing from Common_Base.fui");
+        m_statusText = statusText->as<GTextField>();
+        AXASSERT(m_statusText, "LoadingLayer: loadingStatus is not a text field");
         if (m_progressBar)
             m_progressBar->setValue(0.0);
+        m_root->setOpaque(true);
     }
+}
+
+void LoadingLayer::setMessage(const std::string& message)
+{
+    m_statusText->setText(message);
 }
 
 void LoadingLayer::setTarget(float progress01)

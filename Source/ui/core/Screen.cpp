@@ -22,6 +22,15 @@ void Screen::setResourceLoader(std::shared_ptr<gameres::ResourceLoader> loader)
     m_resourceLoader = std::move(loader);
 }
 
+void Screen::setLoadingMessage(const std::string& message)
+{
+    if (m_loadingMessage == message)
+        return;
+    m_loadingMessage = message;
+    if (m_loadingLayer)
+        m_loadingLayer->setMessage(message);
+}
+
 bool Screen::onResourceLoadFailed(const std::vector<gameres::ResourcePtr>& failedResources)
 {
     for (const auto& res : failedResources)
@@ -44,7 +53,10 @@ void Screen::_create()
         return;
     }
 
+    if (m_loadingMessage.empty())
+        m_loadingMessage = "正在加载战斗资源…";
     m_loadingLayer = std::make_unique<LoadingLayer>();
+    m_loadingLayer->setMessage(m_loadingMessage);
     m_loadingRoot  = m_loadingLayer->getRoot();
     m_state        = ScreenState::Loading;
 }
@@ -85,15 +97,17 @@ void Screen::_destroy()
         // 确保和 onEnter 成对调用
         onExit();
 
-        // Active 状态时，loadingRoot 和加载界面应该已经被释放
-        AXASSERT(m_loadingRoot == nullptr && m_loadingLayer == nullptr,
-                 "loading state must be released before an active screen unloads");
-
         if (m_root)
         {
             m_root->removeFromParent();
             m_root = nullptr;
         }
+        if (m_loadingRoot)
+        {
+            m_loadingRoot->removeFromParent();
+            m_loadingRoot = nullptr;
+        }
+        m_loadingLayer.reset();
         FGUIPackageManager::getInstance().unload(getPackages());
         break;
     }
@@ -156,16 +170,27 @@ void Screen::_finishLoading()
 {
     AX_ASSERT(m_state == ScreenState::Loading && m_loadingLayer != nullptr);
 
-    // 加载完成,移除loading界面
-    if (m_loadingRoot)
-    {
-        m_loadingRoot->removeFromParent();
-        m_loadingRoot = nullptr;
-    }
-    m_loadingLayer.reset();
-
-    // 创建正式内容（资源加载器继续持有，直到 _destroy()）
+    // 正式内容先创建并挂到遮盖层下方；由 ScreenManager 在正常更新后揭盖。
     _createContent();
+}
+
+void Screen::_revealLoading()
+{
+    if (!m_loadingRoot)
+        return;
+
+    onLoadingRevealed();
+    m_loadingRoot->removeFromParent();
+    m_loadingRoot = nullptr;
+    m_loadingLayer.reset();
+}
+
+void Screen::_setDisplayVisible(bool visible)
+{
+    if (m_root)
+        m_root->setVisible(visible);
+    if (m_loadingRoot)
+        m_loadingRoot->setVisible(visible);
 }
 
 void Screen::_failFatal(std::string_view message)

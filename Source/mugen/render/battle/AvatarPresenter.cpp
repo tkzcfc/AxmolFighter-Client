@@ -271,6 +271,22 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
     }
 }
 
+bool AvatarPresenter::presentationReady() const
+{
+    for (const auto& view : m_visuals)
+    {
+        if (view.kind != sim::VisualEntityKind::Role)
+            continue;
+
+        const auto it = m_avatars.find(view.entity.value);
+        if (it == m_avatars.end() || !displayNode(it->second))
+            return false;
+        if (it->second.avatar && !it->second.avatar->isReady())
+            return false;
+    }
+    return true;
+}
+
 void AvatarPresenter::driveAvatarTime(AvatarState& state, const sim::VisualEntityView& view, float renderDelta,
                                       uint64_t frame, Fixed worldDtMs, Fixed logicDt, bool motionChanged)
 {

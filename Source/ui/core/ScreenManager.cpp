@@ -76,12 +76,15 @@ void ScreenManager::update(float dt)
 
                 current->_finishLoading();
                 if (auto* content = current->getContent())
-                    m_screenLayer->addChild(content);
+                    m_screenLayer->addChildAt(content, 0);
             }
         }
         else
         {
             current->onUpdate(dt);
+
+            if (current->isLoadingCovered() && current->isReadyToReveal())
+                current->_revealLoading();
 
             // 新 Screen 已经进入 Active：它这时已经把自己要用的共享数据标记为"在用"，
             // 现在清理才不会把它刚预热、还没来得及引用的数据当成"无人引用"误删
@@ -170,8 +173,10 @@ void ScreenManager::_pushScreen(std::unique_ptr<Screen> newScreen)
     current->m_screenManager = this;
     current->_create();
 
-    if (auto* displayContent = current->getDisplayContent())
-        m_screenLayer->addChild(displayContent);
+    if (auto* content = current->getContent())
+        m_screenLayer->addChildAt(content, 0);
+    if (auto* loading = current->m_loadingRoot)
+        m_screenLayer->addChild(loading);
 }
 
 bool ScreenManager::popScreen()
@@ -203,8 +208,7 @@ void ScreenManager::_showScreen(Screen* screen, bool visible)
     if (!screen)
         return;
 
-    if (auto* displayContent = screen->getDisplayContent())
-        displayContent->setVisible(visible);
+    screen->_setDisplayVisible(visible);
     if (m_uiManager)
         m_uiManager->setVisibleByOwner(screen, visible);
 }

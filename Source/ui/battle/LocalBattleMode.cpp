@@ -52,7 +52,7 @@ LocalBattleMode::LocalBattleMode(LocalBattleParams params)
 
 LocalBattleMode::~LocalBattleMode() = default;
 
-bool LocalBattleMode::init()
+bool LocalBattleMode::init(ax::Node& screenRoot)
 {
     auto& config     = mugen::conf::Config::instance();
     const auto* room = config.find<mugen::conf::RoomConfig>(m_roomId);
@@ -96,9 +96,8 @@ bool LocalBattleMode::init()
     if (players.empty())
         return false;
     const mugen::Entity player = players.front();
-    auto* scene                = ax::Director::getInstance()->getRunningScene();
-    auto* root                 = ax::Node::create();
-    scene->addChild(root, 10);
+    auto* root = ax::Node::create();
+    screenRoot.addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
     m_presenter->presenter->loadMap(room->mapKey);
     m_presenter->presenter->prewarmEffects(setup);
@@ -112,6 +111,11 @@ bool LocalBattleMode::init()
     subscribeAppearanceEvents();
     AXLOGI("LocalBattleMode: ready (room={})", m_roomId);
     return true;
+}
+
+bool LocalBattleMode::presentationReady() const
+{
+    return m_initialized && m_presenter && m_presenter->presenter->presentationReady();
 }
 
 void LocalBattleMode::onUpdate(float delta)

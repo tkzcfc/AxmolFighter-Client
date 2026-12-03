@@ -6,6 +6,7 @@
 #include <functional>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include "FairyGUI.h"
 #include "GLoader3D.h"
 #include "ScreenManager.h"
@@ -38,12 +39,18 @@ public:
     virtual void onUpdate(float /*dt*/) {}
     // ImGui 渲染回调
     virtual void onImGUIRender() {}
+    // 内容可见前的子类就绪条件；普通界面无需延迟揭盖。
+    virtual bool isReadyToReveal() const { return true; }
 
     GComponent* getContent() const { return m_root; }
     GComponent* getDisplayContent() const { return m_loadingRoot ? m_loadingRoot : m_root; }
     ScreenManager* getScreenManager() const { return m_screenManager; }
     bool isLoading() const { return m_state == ScreenState::Loading; }
+    // 资源加载完后仍显示的遮盖层不属于资源加载状态。
+    bool isLoadingCovered() const { return m_loadingRoot != nullptr; }
     bool isActive() const { return m_state == ScreenState::Active; }
+    // 设置遮盖层状态提示；Common_Base 包必须包含 loadingStatus 文本。
+    void setLoadingMessage(const std::string& message);
 
     void addClickListener(UIEventDispatcher* dispatcher, const std::function<void(EventContext*)>& callback);
 
@@ -90,6 +97,9 @@ private:
     bool _updateLoading(float dt);
     void _finishLoading();
     void _createContent();
+    void _revealLoading();
+    void _setDisplayVisible(bool visible);
+    virtual void onLoadingRevealed() {}
     void _failFatal(std::string_view message);
 
 private:
@@ -98,10 +108,11 @@ private:
     ScreenManager* m_screenManager = nullptr;
 
 private:
-    // 加载流程：资源加载器持有到本 Screen 销毁为止（见 getResourceLoader() 的说明）；
-    // 加载界面只在 Loading 状态存在，完成后立刻释放。
+    // 资源加载器持有到 Screen 销毁，加载遮盖持有到揭盖。
     std::shared_ptr<gameres::ResourceLoader> m_resourceLoader;
     std::unique_ptr<LoadingLayer> m_loadingLayer;
+    // 当前遮盖层消息，避免无变化时重复更新文本。
+    std::string m_loadingMessage;
     bool m_resourcesDone = false;
     bool m_loadFatal     = false;
     // 当前界面状态

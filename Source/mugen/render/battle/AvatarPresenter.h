@@ -26,6 +26,8 @@ class AvatarPresenter
 {
 public:
     void present(sim::World& world, float alpha, float renderDelta);
+    // 检查上一轮呈现中所有活跃 Role 的节点与 Avatar 初始资源。
+    bool presentationReady() const;
     void setFollowEntity(Entity entity) { m_followEntity = entity; }
     void setPet(int32_t petId, int32_t spineId);
     void clearPet();

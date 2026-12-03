@@ -80,8 +80,9 @@ public:
     NetBattleMode(NetBattleParams params, net::NetAgent& agent);
     ~NetBattleMode() override;
 
-    bool init() override;
+    bool init(ax::Node& screenRoot) override;
     void onUpdate(float delta) override;
+    bool presentationReady() const override;
     void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
                 uint32_t physicalId) override;
     void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
@@ -97,6 +98,10 @@ public:
 
     // 世界已引导且已就位（重连时需等快照复位完成），供 GameScreen 延迟打开 HUD。
     bool isStarted() const { return m_started && !m_awaitSnapshot; }
+    // 已收到 BattleStartPush；重连快照完成前仍不可进入战斗。
+    bool hasReceivedStart() const { return m_started; }
+    // 重连开始后等待权威快照恢复的状态。
+    bool isAwaitingSnapshot() const { return m_awaitSnapshot; }
     // 战斗结束并确认返回后置位，供 GameScreen 切回城镇。
     bool returnToTownRequested() const { return m_returnToTown; }
     // 投降：发送 BattleLeaveReq。仅由玩家显式操作触发，关闭客户端 / 断线 / 切屏都不会调用。
@@ -139,6 +144,8 @@ private:
     class WorldPresenterHolder;
     std::unique_ptr<WorldPresenterHolder> m_presenter;
     std::unique_ptr<mugen::sim::net::NetBattleSync> m_sync;
+    // 所属 Screen 的原生显示节点，战斗世界挂在此节点下。
+    ax::Node* m_screenRoot = nullptr;
 
     NetBattleParams m_params;
     net::NetAgent& m_agent;

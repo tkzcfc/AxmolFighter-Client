@@ -71,8 +71,9 @@ NetBattleMode::NetBattleMode(NetBattleParams params, net::NetAgent& agent)
 
 NetBattleMode::~NetBattleMode() = default;
 
-bool NetBattleMode::init()
+bool NetBattleMode::init(ax::Node& screenRoot)
 {
+    m_screenRoot = &screenRoot;
     registerPushes();
     sendReady();
     m_initialized = true;
@@ -152,9 +153,8 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     m_sync->session().setSnapshotProbe(this, &NetBattleMode::snapshotProbe);
     m_sync->start(std::move(world), push.start_server_time_ms(), static_cast<uint64_t>(monotonicNowMs()));
 
-    auto* scene = ax::Director::getInstance()->getRunningScene();
-    auto* root  = ax::Node::create();
-    scene->addChild(root, 10);
+    auto* root = ax::Node::create();
+    m_screenRoot->addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
     m_presenter->presenter->loadMap(room->mapKey);
     m_presenter->presenter->prewarmEffects(setup);
@@ -617,6 +617,12 @@ void NetBattleMode::onExit()
     // 保持 world() 在 HUD 关闭前始终有效。
     m_initialized = false;
     m_started     = false;
+    m_screenRoot  = nullptr;
+}
+
+bool NetBattleMode::presentationReady() const
+{
+    return isStarted() && m_presenter && m_presenter->presenter->presentationReady();
 }
 
 void NetBattleMode::subscribeAppearanceEvents()

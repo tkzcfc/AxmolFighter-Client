@@ -101,6 +101,7 @@ void WorldPresenter::loadMap(const std::string& mapKey)
 {
     if (mapKey.empty())
         return;
+    m_presented = false;
     // 换图会销毁旧地图树（含 entity 层上的角色节点），先摘下显示节点再加载。
     m_avatars.clear();
     m_map.load(mapKey);
@@ -116,6 +117,12 @@ void WorldPresenter::present(sim::World& world, float interpolationAlpha, float 
     m_camera.follow(world, m_followEntity);
     m_camera.update(renderDelta);
     m_debugDraw.present(world, &m_avatars, std::clamp(interpolationAlpha, 0.0f, 1.0f));
+    m_presented = true;
+}
+
+bool WorldPresenter::presentationReady() const
+{
+    return m_presented && m_map.camera() && m_avatars.presentationReady();
 }
 
 void WorldPresenter::prewarmEffects(const sim::WorldSetup& setup)
@@ -134,6 +141,7 @@ void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& ev
     m_camera.follow(world, m_followEntity);
     m_camera.update(renderDelta);
     m_debugDraw.present(world, &m_avatars, std::clamp(interpolationAlpha, 0.0f, 1.0f));
+    m_presented = true;
 }
 
 void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& events,

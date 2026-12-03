@@ -29,6 +29,8 @@ public:
     // 地图和装配确定后预建战斗特效节点。
     void prewarmEffects(const sim::WorldSetup& setup);
     void present(sim::World& world, float interpolationAlpha, float renderDelta);
+    // 首轮呈现结束且地图相机与所有活跃 Role 均可显示。
+    bool presentationReady() const;
     // 消费回滚会话去重后的表现事件列表（联机路径），不做 seq 单调去重。
     void presentEvents(const std::vector<sim::PresentationEvent>& events,
                        sim::World& world,
@@ -64,6 +66,8 @@ private:
     DebugDraw m_debugDraw;
     Entity m_followEntity{};
     uint64_t m_lastEventSequence = 0;
+    // 至少完成一轮地图、角色与相机呈现。
+    bool m_presented = false;
 };
 
 NS_MG_END

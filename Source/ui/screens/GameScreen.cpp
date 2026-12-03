@@ -83,26 +83,27 @@ void GameScreen::onEnter()
         return;
     }
     m_battleMode = createBattleMode();
-    if (!m_battleMode || !m_battleMode->init())
+    if (!m_battleMode || !m_battleMode->init(*getContent()->displayObject()))
     {
         AXLOGE("GameScreen: battle mode init failed");
         m_battleMode = nullptr;
         MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
         return;
     }
+    m_battleInitialized = true;
     // 联网战斗由 game 服在创建时已让双方离开城镇，这里不要再发 LeaveSceneReq。
     if (!m_net)
         leaveTownScene();
     InputFocus::setSampler(&m_battleMode->sampler());
-    if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
-        getScreenManager()->getUIManager()->open<BattleHudPanel>(*local);
     m_keyBindings.load();
+    setLoadingMessage(m_net ? "等待双方准备就绪…" : "正在准备战斗场景…");
     AXLOGI("GameScreen: entered (localRoom={}, netBattle={})", m_local.has_value() ? m_local->roomId : 0,
            m_net.has_value() ? m_net->battleId : 0);
 }
 
 void GameScreen::onExit()
 {
+    m_battleInitialized = false;
     InputFocus::setSampler(nullptr);
     if (m_keyboardListener)
     {
@@ -123,6 +124,23 @@ void GameScreen::onUpdate(float delta)
 {
     if (m_battleMode)
         m_battleMode->onUpdate(delta);
+
+    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
+    {
+        if (!net->hasReceivedStart())
+            setLoadingMessage("等待双方准备就绪…");
+        else if (net->isAwaitingSnapshot())
+            setLoadingMessage("正在恢复战斗进度…");
+        else
+            setLoadingMessage("正在准备战斗场景…");
+    }
+
+    if (m_battleMode && m_battleMode->presentationReady() && !m_hudOpened)
+    {
+        m_hudOpened = true;
+        getScreenManager()->getUIManager()->open<BattleHudPanel>(*m_battleMode);
+    }
+
     if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
     {
         if (!m_resultShown && local->result())
@@ -132,19 +150,26 @@ void GameScreen::onUpdate(float delta)
     }
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
-        // 世界引导完成后才打开 HUD（HUD 需要读取已初始化的世界）。
-        if (net->isStarted() && !m_hudOpened)
-        {
-            m_hudOpened = true;
-            getScreenManager()->getUIManager()->open<BattleHudPanel>(*net);
-        }
         if (net->returnToTownRequested())
             getScreenManager()->switchScreen<TownScreen>();
     }
 }
 
+bool GameScreen::isReadyToReveal() const
+{
+    return m_battleInitialized && m_hudOpened && m_battleMode->presentationReady();
+}
+
+void GameScreen::onLoadingRevealed()
+{
+    InputFocus::releaseHeld();
+}
+
 void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
+    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+        return;
+
     if (code == ax::EventKeyboard::KeyCode::KEY_F8)
     {
         if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
@@ -156,6 +181,8 @@ void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*even
 
 void GameScreen::onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
+    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+        return;
     setInputFromKey(code, false);
 }
 

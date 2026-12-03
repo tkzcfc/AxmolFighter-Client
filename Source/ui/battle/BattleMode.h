@@ -5,6 +5,11 @@
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/sim/World.h"
 
+namespace ax
+{
+class Node;
+}
+
 namespace gameui
 {
 
@@ -28,8 +33,10 @@ class IBattleMode
 public:
     virtual ~IBattleMode() = default;
 
-    virtual bool init()                                = 0;
+    virtual bool init(ax::Node& screenRoot)            = 0;
     virtual void onUpdate(float delta)                 = 0;
+    // 地图、相机及首轮角色节点已完成呈现。
+    virtual bool presentationReady() const             = 0;
     // 逻辑按键按下/松开（键盘与触屏按钮同一通路，按来源聚合）。
     virtual void setKey(mugen::sim::InputKey key, bool down,
                         mugen::sim::InputSource source = mugen::sim::InputSource::Keyboard,
