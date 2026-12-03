@@ -3,6 +3,7 @@
 #ifdef RUNTIME_IN_AXMOL
 #    if MG_SPINE_USE_3_4
 
+#        include "mugen/render/spine/InnerSpine34Animation.h"
 #        include "mugen/render/spine/MgSpineUtils.h"
 #        include "mugen/render/spine/Spine34AtlasLoader.h"
 
@@ -13,21 +14,13 @@
 #        include "spine_3_4/spine-cocos2dx.h"
 
 #        include <limits>
+#        include <memory>
 #        include <new>
 
 NS_MG_BEGIN
 
 namespace
 {
-
-// 此处继承并实现onEnter是为了取消掉父类在onEnter中调用的scheduleUpdate()
-// 让MgSkeletonAnimation可以手动控制驱动 update
-class InnerSpine34Animation : public spine34::SkeletonAnimation
-{
-public:
-    void onEnter() override { ax::Node::onEnter(); }
-    void onExit() override { ax::Node::onExit(); }
-};
 
 MgAnimation wrapAnimation(spAnimation* anim)
 {
@@ -459,12 +452,15 @@ public:
 
     ax::Node* createInner(MgSkeletonData* data) const override
     {
-        auto* node = new (std::nothrow) InnerSpine34Animation();
+        const auto releaseNode = [](ax::Node* node) { node->release(); };
+        std::unique_ptr<InnerSpine34Animation, decltype(releaseNode)> node(
+            new (std::nothrow) InnerSpine34Animation(static_cast<spSkeletonData*>(data->nativeSkeletonData())),
+            releaseNode);
         if (!node)
             return nullptr;
-        node->initWithData(static_cast<spSkeletonData*>(data->nativeSkeletonData()), false);
+        node->initialize();
         node->autorelease();
-        return node;
+        return node.release();
     }
 
     bool isInnerValid(ax::Node* inner) const override

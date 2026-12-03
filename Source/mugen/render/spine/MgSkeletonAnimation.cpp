@@ -7,6 +7,8 @@
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 
 #    include <algorithm>
+#    include <memory>
+#    include <new>
 
 NS_MG_BEGIN
 
@@ -14,14 +16,13 @@ MgSkeletonAnimation* MgSkeletonAnimation::createWithData(MgSkeletonDataPtr data)
 {
     if (!data)
         return nullptr;
-    auto* node = new (std::nothrow) MgSkeletonAnimation();
-    if (node && node->initWithData(std::move(data)))
-    {
-        node->autorelease();
-        return node;
-    }
-    AX_SAFE_DELETE(node);
-    return nullptr;
+    const auto releaseNode = [](ax::Node* node) { node->release(); };
+    std::unique_ptr<MgSkeletonAnimation, decltype(releaseNode)> node(new (std::nothrow) MgSkeletonAnimation(),
+                                                                  releaseNode);
+    if (!node || !node->initWithData(std::move(data)))
+        return nullptr;
+    node->autorelease();
+    return node.release();
 }
 
 MgSkeletonAnimation* MgSkeletonAnimation::createFromCache(int32_t resSpineId)
@@ -72,7 +73,10 @@ bool MgSkeletonAnimation::initWithData(MgSkeletonDataPtr data)
     if (!ax::Node::init())
         return false;
 
-    m_data  = std::move(data);
+    m_data = std::move(data);
+    // 在数据仍由外层持有时清掉 inner 的临时 autorelease 引用。
+    // 成功后只由子节点引用保活，外层析构便能先销毁 inner 再释放数据。
+    ax::AutoreleasePool innerPool;
     m_inner = MgSpineBackend::of(m_data->runtime()).createInner(m_data.get());
     if (!m_inner)
         return false;
