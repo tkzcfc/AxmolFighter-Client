@@ -1,6 +1,7 @@
 #include "mugen/sim/view/WorldView.h"
 
 #include "mugen/sim/World.h"
+#include "mugen/sim/buff/BuffComponents.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -417,6 +418,21 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
             view.actionScale = {};
     });
     out.resize(count);
+}
+
+// 收集实体的 Buff Spine 所需只读事实，包括等待移除的实例。
+void collectBuffPresentation(const World& world, Entity entity, std::vector<BuffPresentationView>& out)
+{
+    out.clear();
+    const auto& ecs = world.ecs();
+    if (!ecs.alive(entity) || hidden(ecs, entity))
+        return;
+    const auto* list = ecs.tryGet<BuffListComponent>(entity);
+    if (!list)
+        return;
+    out.reserve(list->instances.size());
+    for (const auto& instance : list->instances)
+        out.push_back({instance.serial, instance.id, instance.removing});
 }
 
 // 返回槽位对应的玩家实体；越界或不存在时返回空实体。

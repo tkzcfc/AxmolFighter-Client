@@ -5,6 +5,7 @@
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/conf/CharacterClassRules.h"
+#    include "mugen/conf/battle/BuffDef.h"
 #    include "ui/progress/SessionFashionAppearance.h"
 
 #    include <algorithm>
@@ -73,7 +74,9 @@ AvatarLook resolveLook(sim::VisualEntityKind kind, int32_t configId)
 Avatar* createAvatar(const AvatarLook& look,
                      const SpineInfo& spine,
                      const std::string& motionFile,
-                     bool useSessionFashion)
+                     bool useSessionFashion,
+                     bool decorations = true,
+                     bool deferredBody = false)
 {
     if (look.characterClass != CharacterClass::kUnknown)
     {
@@ -86,7 +89,7 @@ Avatar* createAvatar(const AvatarLook& look,
         }
         else
             appearance.roleId = look.roleId;
-        return Avatar::create(appearance);
+        return Avatar::create(appearance, decorations, deferredBody);
     }
     AvatarDesc desc;
     desc.skeleton       = spine.skeleton;
@@ -128,6 +131,70 @@ void applyIntensity(ax::Node& node, float value)
     for (auto* child : node.getChildren())
         applyIntensity(*child, value);
 }
+
+// 四角独立变换可覆盖身体镜像、缩放与 entity 层偏移。
+ax::Rect projectRect(const ax::Rect& bounds, const ax::Node& coordinates, const ax::Node& layer)
+{
+    const std::array<ax::Vec2, 4> corners{
+        ax::Vec2(bounds.getMinX(), bounds.getMinY()), ax::Vec2(bounds.getMaxX(), bounds.getMinY()),
+        ax::Vec2(bounds.getMinX(), bounds.getMaxY()), ax::Vec2(bounds.getMaxX(), bounds.getMaxY())};
+    ax::Vec2 minimum = layer.convertToNodeSpace(coordinates.convertToWorldSpace(corners.front()));
+    ax::Vec2 maximum = minimum;
+    for (const auto& corner : corners)
+    {
+        const ax::Vec2 point = layer.convertToNodeSpace(coordinates.convertToWorldSpace(corner));
+        minimum.x = std::min(minimum.x, point.x);
+        minimum.y = std::min(minimum.y, point.y);
+        maximum.x = std::max(maximum.x, point.x);
+        maximum.y = std::max(maximum.y, point.y);
+    }
+    return {minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y};
+}
+
+// 面积较小的一方决定遮挡比例，大体型角色不能稀释对小门的遮挡。
+float overlapRatio(const ax::Rect& player, const ax::Rect& zone)
+{
+    const float area = std::min(player.size.width * player.size.height, zone.size.width * zone.size.height);
+    if (area <= 0.0f)
+        return 0.0f;
+    const float width = std::max(0.0f, std::min(player.getMaxX(), zone.getMaxX()) -
+                                      std::max(player.getMinX(), zone.getMinX()));
+    const float height = std::max(0.0f, std::min(player.getMaxY(), zone.getMaxY()) -
+                                       std::max(player.getMinY(), zone.getMinY()));
+    return width * height / area;
+}
+
+// CastRejected 只能来自已映射的玩家键；保留单个技能键并拒绝保留键或位集。
+bool isMappedSkillKey(sim::InputKey key)
+{
+    switch (key)
+    {
+    case sim::InputKey::Attack:
+    case sim::InputKey::Jump:
+    case sim::InputKey::Skill:
+    case sim::InputKey::Dodge:
+    case sim::InputKey::Crazy:
+    case sim::InputKey::Hotbar1:
+    case sim::InputKey::Hotbar2:
+    case sim::InputKey::Hotbar3:
+    case sim::InputKey::Hotbar4:
+    case sim::InputKey::Hotbar5:
+    case sim::InputKey::Hotbar6:
+    case sim::InputKey::Hotbar7:
+    case sim::InputKey::Hotbar8:
+    case sim::InputKey::Hotbar9:
+    case sim::InputKey::Hotbar10:
+    case sim::InputKey::Hotbar11:
+    case sim::InputKey::Hotbar12:
+        return true;
+    case sim::InputKey::None:
+    case sim::InputKey::Awaken:
+    case sim::InputKey::HotbarAll:
+    case sim::InputKey::Any:
+        return false;
+    }
+    return false;
+}
 }  // namespace
 
 void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
@@ -138,6 +205,10 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
     const Fixed logicDt = sim::view::logicDtMs();
     for (auto& [_, state] : m_avatars)
         state.live = false;
+    // 请求与真正的骨架节点创建分别限流，异步批量完成也不能突破每帧一个身体。
+    bool remoteRequestStarted = false;
+    bool remoteBodyCreated = false;
+    size_t hiddenCached = 0;
     sim::view::collectVisualEntities(world, m_visuals);
     for (const auto& v : m_visuals)
     {
@@ -147,90 +218,231 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         if (state.resolved && state.identity != identity)
             resetState(v.entity.value, state);
         state.live = true;
+        const bool remote = m_townRemotes.contains(v.entity.value);
+        const TownRemotePresentation presentation = presentationFor(v.entity.value);
         if (!state.resolved)
         {
             state.resolved        = true;
             state.identity        = identity;
             const AvatarLook look = resolveLook(v.kind, v.configId);
             const SpineInfo spine = AvatarPaths::resolveSpine(look.resSpineId);
-            if (!spine.valid)
-                continue;
+            state.resSpineId = spine.valid ? look.resSpineId : 0;
             const bool roleEntity = v.kind == sim::VisualEntityKind::Role;
             state.fashionAvatar   = roleEntity && look.characterClass != CharacterClass::kUnknown;
             // 只有被镜头跟随的本地玩家使用会话时装；对端玩家按各自职业默认外观创建。
             state.useSessionFashion = roleEntity && v.entity == m_followEntity;
             state.roleId            = look.roleId;
             // 无显式换装且非职业角色的节点按外观键复用；时装角色实例私有，不入池。
-            const bool poolable = v.motionFile.empty() ||
-                                  (!state.m_overrideAppearance.has_value() &&
-                                   look.characterClass == CharacterClass::kUnknown);
+            const bool poolable = !remote && (v.motionFile.empty() ||
+                                  (!state.overrideAppearance.has_value() &&
+                                   look.characterClass == CharacterClass::kUnknown));
             if (poolable)
                 state.poolKey = v.motionFile.empty() ? fmt::format("s:{}", look.resSpineId)
                                                      : fmt::format("a:{}:{}", look.resSpineId, v.motionFile);
-            if (!poolable || !acquirePooled(state))
+            state.spineOffset = look.spineOffset;
+            state.tier        = look.tier;
+            if (roleEntity)
+            {
+                const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(v.configId);
+                state.roleType = static_cast<EntityRoleType>(role.roleType);
+                state.groundAuraScale = role.shadow.toFloatForRender();
+            }
+        }
+
+        // 降低骨骼频率或休眠都不影响每帧的位置采样和插值。
+        state.track.setProfile(v.entity == m_followEntity ? CorrectionProfile::Local : CorrectionProfile::Remote);
+        state.track.sample(frame,
+                           {renderValue(v.position.x), renderValue(v.position.y), renderValue(v.position.z)});
+        state.track.advance(renderDelta);
+        state.towardX = v.towardX < 0 ? -1.0f : 1.0f;
+        state.towardZ = v.vectorZ < Fixed{} ? -1.0f : 1.0f;
+        if (presentation.detail == TownRemoteDetail::Hidden)
+        {
+            if (state.presentationActive)
+                suspendTownRemote(v.entity.value, state);
+            releaseGroundAura(state);
+            state.hiddenSeconds += std::max(0.0f, renderDelta);
+            if (displayNode(state) &&
+                (state.hiddenSeconds >= kHiddenCacheSeconds || ++hiddenCached > kHiddenCacheMax))
+                releaseDormantNode(state);
+            continue;
+        }
+
+        state.hiddenSeconds = 0.0f;
+        if (!displayNode(state) && state.resSpineId != 0)
+        {
+            const bool deferredBody = !v.motionFile.empty() &&
+                                      (state.fashionAvatar || state.overrideAppearance.has_value());
+            if (remote && (remoteRequestStarted || (!deferredBody && remoteBodyCreated)))
+                continue;
+            if (remote)
+                remoteRequestStarted = true;
+            const AvatarLook look = resolveLook(v.kind, v.configId);
+            const SpineInfo spine = AvatarPaths::resolveSpine(state.resSpineId);
+            if (state.poolKey.empty() || !acquirePooled(state))
             {
                 if (v.motionFile.empty())
                     state.skeleton = MgSkeletonAnimation::createFromCache(look.resSpineId);
-                else if (state.m_overrideAppearance.has_value())
+                else if (state.overrideAppearance.has_value())
                 {
-                    FashionAppearance appearance = *state.m_overrideAppearance;
+                    FashionAppearance appearance = *state.overrideAppearance;
                     if (appearance.roleId == 0)
                         appearance.roleId = look.roleId;
-                    state.avatar          = Avatar::create(appearance);
+                    state.avatar = Avatar::create(appearance, presentation.decorations, remote);
                 }
                 else
-                    state.avatar = createAvatar(look, spine, v.motionFile, state.useSessionFashion);
+                    state.avatar = createAvatar(look, spine, v.motionFile, state.useSessionFashion,
+                                                presentation.decorations, remote);
             }
             ax::Node* node = displayNode(state);
             if (!node)
                 continue;
-            state.spineOffset = look.spineOffset;
-            state.tier        = look.tier;
+            if (remote && !deferredBody)
+                remoteBodyCreated = true;
+            if (remote)
+            {
+                node->setCascadeOpacityEnabled(true);
+                node->setOpacity(static_cast<uint8_t>(std::lround(state.opacity)));
+            }
+            state.appearanceDirty = false;
+            state.needsResync = true;
             tierLayer(look.tier).addChild(node);
+            if (v.kind == sim::VisualEntityKind::Role)
+                createBuffAnchors(state, look.tier);
         }
         ax::Node* node = displayNode(state);
         if (!node)
             continue;
-        if (state.intensity != 1.0f)
-            applyIntensity(*node, state.intensity);
-        const bool motionChanged = state.motionName != v.motionName || state.entryId != v.entryId;
-        if (motionChanged)
+        if (!state.presentationActive)
         {
+            state.presentationActive = true;
+            state.needsResync = true;
+            state.poseElapsed = 0.0f;
             if (state.avatar)
-                state.avatar->setMotion(v.motionName, v.entryId, v.loop);
+                state.avatar->setPresentationActive(true);
             else
-            {
-                state.skeleton->setSlotsToSetupPose();
-                if (!state.skeleton->setAnimation(0, v.motionName, v.loop))
-                    MG_LOG_W("AvatarPresenter: spine animation '{}' not found for entity {}", v.motionName,
-                             v.entity.value);
-            }
-            state.motionName = v.motionName;
-            state.entryId    = v.entryId;
-            state.loop       = v.loop;
+                node->setVisible(true);
         }
         if (state.avatar)
-            driveAvatarTime(state, v, renderDelta, frame, worldDtMs, logicDt, motionChanged);
+        {
+            if (state.appearanceDirty)
+            {
+                state.avatar->setAppearance(buildRoleAppearance(state));
+                state.appearanceDirty = false;
+                state.needsResync = true;
+            }
+            state.avatar->setDecorationsEnabled(presentation.decorations);
+            if (remote && !remoteBodyCreated && state.avatar->materializePendingBody())
+            {
+                remoteBodyCreated = true;
+                state.needsResync = true;
+            }
+        }
+        else if (remote)
+            state.skeleton->setAutoUpdate(false);
+        if (state.intensity != 1.0f)
+            applyIntensity(*node, state.intensity);
 
-        // 仅逻辑帧推进时滚动采样：previous 取上一逻辑帧，current 取最新逻辑帧，
-        // 渲染帧按 alpha 在两者间插值，得到平滑运动而非 30Hz 阶梯；回滚纠正偏移随渲染时间衰减。
-        // 本地玩家用短时间常数跟手，其余实体（对端英雄等）的回滚纠正用长时间常数与大吸附阈值滑行消化。
-        state.track.setProfile(v.entity == m_followEntity ? CorrectionProfile::Local : CorrectionProfile::Remote);
-        state.track.sample(frame,
-                           {renderValue(v.position.x), renderValue(v.position.y),
-                            renderValue(v.position.z)});
-        state.track.advance(renderDelta);
-        state.towardX = v.towardX < 0 ? -1.0f : 1.0f;
-        state.towardZ = v.vectorZ < Fixed{} ? -1.0f : 1.0f;
+        state.poseElapsed += std::max(0.0f, renderDelta);
+        const bool poseDue = presentation.detail == TownRemoteDetail::Full || state.needsResync ||
+                             state.poseElapsed + 0.000001f >= kReducedPoseInterval;
+        const float poseDelta = state.poseElapsed;
+        if (poseDue)
+        {
+            const bool motionChanged = state.motionName != v.motionName || state.entryId != v.entryId ||
+                                       state.loop != v.loop;
+            if (motionChanged)
+            {
+                if (state.avatar)
+                    state.avatar->setMotion(v.motionName, v.entryId, v.loop);
+                else
+                {
+                    state.skeleton->setSlotsToSetupPose();
+                    if (!state.skeleton->setAnimation(0, v.motionName, v.loop))
+                        MG_LOG_W("AvatarPresenter: spine animation '{}' not found for entity {}", v.motionName,
+                                 v.entity.value);
+                }
+                state.motionName = v.motionName;
+                state.entryId    = v.entryId;
+                state.loop       = v.loop;
+            }
+            if (state.avatar)
+            {
+                if (remote && (presentation.detail == TownRemoteDetail::Reduced || state.needsResync))
+                {
+                    state.avatar->seek(static_cast<int>(v.timeMs.toInt()));
+                    state.avatar->stepAccessories(poseDelta);
+                    state.lastSimTimeMs = static_cast<int>(v.timeMs.toInt());
+                    state.lastLogicFrame = frame;
+                    state.hasSimTime = true;
+                    state.simMoving = false;
+                }
+                else
+                    driveAvatarTime(state, v, poseDelta, frame, worldDtMs, logicDt, motionChanged);
+            }
+            else if (remote)
+            {
+                if (presentation.detail == TownRemoteDetail::Reduced || state.needsResync || motionChanged)
+                {
+                    state.skeleton->seekCurrentTrack(0, v.timeMs.toFloatForRender() / 1000.0f);
+                    state.skeleton->update(0.0f);
+                }
+                else if (poseDelta > 0.0f)
+                    state.skeleton->update(poseDelta);
+            }
+            state.needsResync = false;
+            state.poseElapsed = 0.0f;
+        }
         const RenderPose pose = interpolatePose(state, alpha);
+        float shakeOffset = 0.0f;
+        if (v.entity != m_followEntity || v.position.y != Fixed{} ||
+            (v.roleActivity != sim::VisualRoleActivity::Idle && v.roleActivity != sim::VisualRoleActivity::Moving))
+            state.bodyShakeActive = false;
+        if (state.bodyShakeActive)
+        {
+            state.bodyShakeElapsed += std::max(0.0f, renderDelta);
+            if (state.bodyShakeElapsed >= 0.12f)
+                state.bodyShakeActive = false;
+            else
+            {
+                const int step = static_cast<int>(state.bodyShakeElapsed / 0.02f);
+                if (step > 0)
+                    shakeOffset = step % 2 == 1 ? -4.0f : 4.0f;
+            }
+        }
         // Spine 偏移：x 随水平朝向翻转，z 随纵深朝向翻转；层内按偏移后的纵深排序。
         const float depth = pose.z + pose.towardZ * offsetAxis(state.spineOffset, 2);
-        node->setPosition(pose.x + pose.towardX * offsetAxis(state.spineOffset, 0),
+        node->setPosition(pose.x + shakeOffset + pose.towardX * offsetAxis(state.spineOffset, 0),
                           pose.y + offsetAxis(state.spineOffset, 1) + depth);
         node->setLocalZOrder(-static_cast<int>(std::floor(depth)));
         node->setScaleX(pose.towardX);
-        presentPhantom(state, v.roleActivity, pose, renderDelta);
-        if (m_effects.active(v.entity.value))
+        if (state.buffBack)
+        {
+            state.buffBack->setPosition(node->getPosition());
+            state.buffBack->setScaleX(pose.towardX);
+            state.buffBack->setLocalZOrder(node->getLocalZOrder() - 99);
+        }
+        if (state.buffFront)
+        {
+            state.buffFront->setPosition(node->getPosition());
+            state.buffFront->setScaleX(pose.towardX);
+            state.buffFront->setLocalZOrder(node->getLocalZOrder());
+        }
+        reconcileBuffSpines(world, v, state, presentation);
+        const bool auraBudget = !remote || presentation.decorations;
+        const bool bodyVisible = !state.avatar || (state.avatar->isReady() && node->isVisible());
+        presentGroundAura(state, pose.x + shakeOffset + pose.towardX * offsetAxis(state.spineOffset, 0), depth,
+                          poseDue ? poseDelta : 0.0f, auraBudget && bodyVisible,
+                          v.entity == m_followEntity && state.roleType == EntityRoleType::kHero);
+        if (presentation.decorations && poseDue && (!remote || (state.avatar && state.avatar->isReady())))
+        {
+            // 原始衣饰幻影只在角色 Run 状态（逻辑动作名 walk）期间产生地面影像。
+            auto phantomActivity = v.roleActivity;
+            if (phantomActivity == sim::VisualRoleActivity::Moving && v.motionName != "walk")
+                phantomActivity = sim::VisualRoleActivity::Other;
+            presentPhantom(state, phantomActivity, pose, poseDelta);
+        }
+        if (presentation.decorations && m_effects.active(v.entity.value))
         {
             const ax::Rect bounds = state.avatar ? state.avatar->localSkeletonBounds() : state.skeleton->getBoundingBox();
             m_effects.present(v.entity.value, *node, bounds, renderDelta);
@@ -240,34 +452,144 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
     {
         if (!it->second.live)
         {
-            m_effects.erase(it->first);
-            releaseNode(it->second);
-            // 实体消失时同步清理其宠物。
-            auto pet = m_petFollowers.find(it->first);
-            if (pet != m_petFollowers.end())
+            if (m_townRemotes.contains(it->first))
             {
-                pet->second->clear();
-                m_petFollowers.erase(pet);
+                suspendTownRemote(it->first, it->second);
+                releaseDormantNode(it->second);
+                ++it;
+                continue;
             }
+            m_effects.erase(it->first);
+            m_buffSpines.remove(it->first);
+            releaseNode(it->second);
+            clearEntityPet(Entity{it->first});
             it = m_avatars.erase(it);
         }
         else
             ++it;
     }
 
-    for (auto it = m_petFollowers.begin(); it != m_petFollowers.end();)
+    for (const auto& [entityValue, intent] : m_petIntents)
     {
-        RenderPose hero;
-        if (samplePose(it->first, alpha, &hero))
+        const TownRemotePresentation presentation = presentationFor(entityValue);
+        const auto state = m_avatars.find(entityValue);
+        const bool remote = m_townRemotes.contains(entityValue);
+        if (presentation.detail == TownRemoteDetail::Hidden || !presentation.decorations ||
+            (remote && (state == m_avatars.end() || !state->second.presentationActive ||
+                        (state->second.avatar && !state->second.avatar->isReady()))))
         {
-            it->second->present({hero.x, hero.y, hero.z, hero.towardX, hero.towardZ}, renderDelta);
-            ++it;
+            releasePet(entityValue);
+            continue;
+        }
+        RenderPose hero;
+        if (samplePose(entityValue, alpha, &hero))
+        {
+            auto& follower = m_petFollowers[entityValue];
+            if (!follower)
+                follower = std::make_unique<PetFollower>(tierLayer(2), remote);
+            follower->setPet(intent.petId, intent.spineId);
+            follower->present({hero.x, hero.y, hero.z, hero.towardX, hero.towardZ}, renderDelta,
+                              presentation.detail == TownRemoteDetail::Reduced ? kReducedPoseInterval : 0.0f);
         }
         else
+            releasePet(entityValue);
+    }
+    presentTownHotspots(renderDelta);
+}
+
+ax::Rect AvatarPresenter::projectedBounds(const AvatarState& state) const
+{
+    if (state.avatar)
+        return projectRect(state.avatar->localSkeletonBounds(), *state.avatar, *m_entityLayer);
+    return projectRect(state.skeleton->getBoundingBox(), *state.skeleton->getParent(), *m_entityLayer);
+}
+
+bool AvatarPresenter::drawnInFront(const AvatarState& player, const AvatarState& hotspot)
+{
+    if (player.tier != hotspot.tier)
+        return player.tier > hotspot.tier;
+    auto* playerNode = displayNode(player);
+    auto* hotspotNode = displayNode(hotspot);
+    if (playerNode->getLocalZOrder() != hotspotNode->getLocalZOrder())
+        return playerNode->getLocalZOrder() > hotspotNode->getLocalZOrder();
+    const auto& children = playerNode->getParent()->getChildren();
+    return children.getIndex(playerNode) > children.getIndex(hotspotNode);
+}
+
+void AvatarPresenter::presentTownHotspots(float renderDelta)
+{
+    // 先采用本帧位置排序，确保同深度比较使用实际绘制顺序。
+    if (!m_townHotspots.empty())
+        for (const auto& [_, layer] : m_tierLayers)
+            layer->sortAllChildren();
+    struct Hotspot
+    {
+        const AvatarState* state;  // 已存在且可见的门身体。
+        ax::Rect zone;             // 门中央六成宽、底部七成高的保护区。
+    };
+    std::vector<Hotspot> hotspots;
+    hotspots.reserve(m_townHotspots.size());
+    for (const auto entity : m_townHotspots)
+    {
+        const auto it = m_avatars.find(entity.value);
+        if (it == m_avatars.end() || !it->second.live || !it->second.presentationActive)
+            continue;
+        const auto& state = it->second;
+        auto* node = displayNode(state);
+        if (!node || !node->isVisible() || (state.avatar && !state.avatar->isReady()))
+            continue;
+        const ax::Rect bounds = projectedBounds(state);
+        hotspots.push_back({&state, {bounds.origin.x + bounds.size.width * 0.2f, bounds.origin.y,
+                                    bounds.size.width * 0.6f, bounds.size.height * 0.7f}});
+    }
+    const float delta = std::max(0.0f, renderDelta);
+    for (const auto& [entityValue, _] : m_townRemotes)
+    {
+        const auto it = m_avatars.find(entityValue);
+        if (it == m_avatars.end() || !it->second.live || !it->second.presentationActive)
+            continue;
+        auto& state = it->second;
+        auto* node = displayNode(state);
+        if (!node || !node->isVisible() || (state.avatar && !state.avatar->isReady()))
+            continue;
+        if (entityValue == m_followEntity.value || entityValue == m_townImportantEntity.value)
         {
-            it->second->clear();
-            it = m_petFollowers.erase(it);
+            state.hotspotFaded = false;
+            state.opacity = state.opacityFrom = state.opacityTarget = 255.0f;
+            state.hotspotClearSeconds = state.opacityElapsed = 0.0f;
+            node->setOpacity(255);
+            continue;
         }
+        float ratio = 0.0f;
+        const ax::Rect bounds = projectedBounds(state);
+        for (const auto& hotspot : hotspots)
+            if (drawnInFront(state, *hotspot.state))
+                ratio = std::max(ratio, overlapRatio(bounds, hotspot.zone));
+        if (ratio >= 0.15f)
+        {
+            state.hotspotFaded = true;
+            state.hotspotClearSeconds = 0.0f;
+        }
+        else if (ratio < 0.05f)
+        {
+            state.hotspotClearSeconds = std::min(0.15f, state.hotspotClearSeconds + delta);
+            if (state.hotspotClearSeconds >= 0.15f)
+                state.hotspotFaded = false;
+        }
+        else
+            state.hotspotClearSeconds = 0.0f;
+        const float target = state.hotspotFaded ? 51.0f : 255.0f;
+        if (target != state.opacityTarget)
+        {
+            state.opacityFrom = state.opacity;
+            state.opacityTarget = target;
+            state.opacityElapsed = 0.0f;
+        }
+        const float duration = state.hotspotFaded ? 0.12f : 0.22f;
+        state.opacityElapsed = std::min(duration, state.opacityElapsed + delta);
+        const float fraction = std::min(state.opacityElapsed / duration, 1.0f);
+        state.opacity = state.opacityFrom + (state.opacityTarget - state.opacityFrom) * fraction;
+        node->setOpacity(static_cast<uint8_t>(std::lround(state.opacity)));
     }
 }
 
@@ -275,7 +597,7 @@ bool AvatarPresenter::presentationReady() const
 {
     for (const auto& view : m_visuals)
     {
-        if (view.kind != sim::VisualEntityKind::Role)
+        if (view.kind != sim::VisualEntityKind::Role || m_townRemotes.contains(view.entity.value))
             continue;
 
         const auto it = m_avatars.find(view.entity.value);
@@ -331,8 +653,55 @@ AvatarPresenter::RenderPose AvatarPresenter::interpolatePose(const AvatarState& 
     return pose;
 }
 
+void AvatarPresenter::presentGroundAura(AvatarState& state, float x, float floorDepth, float delta, bool visible,
+                                        bool controlled)
+{
+    if (state.roleType == EntityRoleType::kNone || state.groundAuraScale <= 0.0f || !visible || !m_groundAuraLayer)
+    {
+        releaseGroundAura(state);
+        return;
+    }
+    if (!state.groundAura)
+    {
+        state.groundAura = MgSkeletonAnimation::createFromCache(2203);
+        if (!state.groundAura)
+            return;
+        state.groundAura->setAutoUpdate(false);
+        state.groundAura->setTimeScale(1.0f);
+        state.groundAura->setScale(state.groundAuraScale);
+    }
+    ax::Node* auraLayer = state.roleType == EntityRoleType::kHero ? m_heroGroundAuraLayer : m_groundAuraLayer;
+    if (state.groundAura->getParent() != auraLayer)
+        auraLayer->addChild(state.groundAura);
+
+    const std::string motion = controlled ? "action" : (state.roleType == EntityRoleType::kBoss ? "boss" : "");
+    if (state.groundAuraMotion != motion)
+    {
+        state.groundAura->clearTracks();
+        state.groundAura->setSlotsToSetupPose();
+        if (!motion.empty() && !state.groundAura->setAnimation(0, motion, true))
+            MG_LOG_W("AvatarPresenter: ground aura animation '{}' is unavailable", motion);
+        state.groundAuraMotion = motion;
+        state.groundAura->update(0.0f);
+    }
+    state.groundAura->setVisible(visible);
+    state.groundAura->setPosition(x, floorDepth);
+    state.groundAura->setLocalZOrder(-static_cast<int>(std::floor(floorDepth)));
+    if (delta > 0.0f)
+        state.groundAura->update(delta);
+}
+
+void AvatarPresenter::releaseGroundAura(AvatarState& state)
+{
+    if (!state.groundAura)
+        return;
+    state.groundAura->removeFromParent();
+    state.groundAura = nullptr;
+    state.groundAuraMotion.clear();
+}
+
 void AvatarPresenter::presentPhantom(AvatarState& state, sim::VisualRoleActivity activity,
-                                    const RenderPose& pose, float renderDelta)
+                                     const RenderPose& pose, float renderDelta)
 {
     if (!state.avatar || !state.avatar->phantomDesc())
     {
@@ -347,7 +716,7 @@ void AvatarPresenter::presentPhantom(AvatarState& state, sim::VisualRoleActivity
         state.phantom = std::make_unique<AvatarPhantom>(desc);
         state.phantomAppearanceRevision = revision;
     }
-    state.phantom->present(*state.avatar, tierLayer(state.tier), activity,
+    state.phantom->present(*state.avatar, *m_phantomGroundLayer, activity,
                           pose.x, pose.z, pose.towardX, renderDelta);
 }
 
@@ -379,8 +748,8 @@ void AvatarPresenter::applyCorrection(Entity entity, const VisualPos& shift)
 FashionAppearance AvatarPresenter::buildRoleAppearance(const AvatarState& state)
 {
     FashionAppearance appearance;
-    if (state.m_overrideAppearance.has_value())
-        appearance = *state.m_overrideAppearance;
+    if (state.overrideAppearance.has_value())
+        appearance = *state.overrideAppearance;
     else if (state.useSessionFashion)
         appearance = gameui::buildSessionFashionAppearance();
     if (appearance.roleId == 0)
@@ -405,6 +774,15 @@ void AvatarPresenter::setEntityPet(Entity entity, int32_t petId, int32_t spineId
         clearEntityPet(entity);
         return;
     }
+    m_petIntents[entity.value] = {petId, spineId};
+    // 远端的资源入口统一在 present 中，首个策略可先于身体与宠物意图登记。
+    if (m_townRemotes.contains(entity.value))
+    {
+        const auto presentation = presentationFor(entity.value);
+        if (presentation.detail == TownRemoteDetail::Hidden || !presentation.decorations)
+            releasePet(entity.value);
+        return;
+    }
     auto& slot = m_petFollowers[entity.value];
     if (!slot)
         slot = std::make_unique<PetFollower>(tierLayer(2));
@@ -413,11 +791,101 @@ void AvatarPresenter::setEntityPet(Entity entity, int32_t petId, int32_t spineId
 
 void AvatarPresenter::clearEntityPet(Entity entity)
 {
-    const auto it = m_petFollowers.find(entity.value);
+    m_petIntents.erase(entity.value);
+    releasePet(entity.value);
+}
+
+void AvatarPresenter::releasePet(uint32_t entityValue)
+{
+    const auto it = m_petFollowers.find(entityValue);
     if (it == m_petFollowers.end())
         return;
     it->second->clear();
     m_petFollowers.erase(it);
+}
+
+TownRemotePresentation AvatarPresenter::presentationFor(uint32_t entityValue) const
+{
+    const auto it = m_townRemotes.find(entityValue);
+    return it == m_townRemotes.end() ? TownRemotePresentation{TownRemoteDetail::Full, true} : it->second;
+}
+
+void AvatarPresenter::setTownRemotePresentation(Entity entity, TownRemotePresentation presentation)
+{
+    const auto previous = presentationFor(entity.value);
+    m_townRemotes[entity.value] = presentation;
+    const auto it = m_avatars.find(entity.value);
+    if (it != m_avatars.end())
+    {
+        auto& state = it->second;
+        // 显式登记后的身体不进入战斗共享池。
+        state.poolKey.clear();
+        if (previous.detail != presentation.detail)
+            state.needsResync = true;
+        if (presentation.detail == TownRemoteDetail::Hidden)
+            suspendTownRemote(entity.value, state);
+        else if (!presentation.decorations && state.avatar)
+            state.avatar->setDecorationsEnabled(false);
+    }
+    if (presentation.detail == TownRemoteDetail::Hidden || !presentation.decorations)
+    {
+        m_buffSpines.remove(entity.value);
+        releasePet(entity.value);
+        m_effects.suppress(entity.value);
+        if (it != m_avatars.end())
+            it->second.phantom.reset();
+    }
+}
+
+void AvatarPresenter::clearTownRemotePresentation(Entity entity)
+{
+    m_townRemotes.erase(entity.value);
+    m_effects.suppress(entity.value);
+    clearEntityPet(entity);
+    const auto it = m_avatars.find(entity.value);
+    if (it != m_avatars.end())
+    {
+        releaseNode(it->second);
+        m_avatars.erase(it);
+    }
+}
+
+void AvatarPresenter::suspendTownRemote(uint32_t entityValue, AvatarState& state)
+{
+    state.presentationActive = false;
+    state.needsResync = true;
+    state.poseElapsed = 0.0f;
+    state.phantom.reset();
+    releaseGroundAura(state);
+    releasePet(entityValue);
+    m_effects.suppress(entityValue);
+    if (state.avatar)
+    {
+        // 未完成的初始部件不进入缓存，令牌失效后回调不能再创建节点。
+        if (!state.avatar->isReady())
+            releaseDormantNode(state);
+        else
+        {
+            state.avatar->setPresentationActive(false);
+            state.avatar->setDecorationsEnabled(false);
+        }
+    }
+    else if (state.skeleton)
+    {
+        state.skeleton->setAutoUpdate(false);
+        state.skeleton->setVisible(false);
+    }
+}
+
+void AvatarPresenter::releaseDormantNode(AvatarState& state)
+{
+    releaseNode(state);
+    state.motionName.clear();
+    state.entryId.clear();
+    state.hasSimTime = false;
+    state.presentationActive = false;
+    state.needsResync = true;
+    state.poseElapsed = 0.0f;
 }
 
 ax::Node* AvatarPresenter::displayNode(const AvatarState& state)
@@ -425,6 +893,78 @@ ax::Node* AvatarPresenter::displayNode(const AvatarState& state)
     if (state.avatar)
         return state.avatar;
     return state.skeleton;
+}
+
+void AvatarPresenter::createBuffAnchors(AvatarState& state, int32_t tier)
+{
+    releaseBuffAnchors(state);
+    auto& layer = tierLayer(tier);
+    state.buffBack = ax::Node::create();
+    state.buffBack->setName("buff_back");
+    layer.addChild(state.buffBack, -1);
+    state.buffFront = ax::Node::create();
+    state.buffFront->setName("buff_front");
+    layer.addChild(state.buffFront, 1);
+}
+
+void AvatarPresenter::releaseBuffAnchors(AvatarState& state)
+{
+    if (state.buffFront)
+    {
+        state.buffFront->removeFromParent();
+        state.buffFront = nullptr;
+    }
+    if (state.buffBack)
+    {
+        state.buffBack->removeFromParent();
+        state.buffBack = nullptr;
+    }
+}
+
+void AvatarPresenter::reconcileBuffSpines(const sim::World& world,
+                                          const sim::VisualEntityView& view,
+                                          const AvatarState& state,
+                                          TownRemotePresentation presentation)
+{
+    if (view.kind != sim::VisualEntityKind::Role)
+        return;
+    if (presentation.detail == TownRemoteDetail::Hidden || !presentation.decorations)
+    {
+        m_buffSpines.remove(view.entity.value);
+        return;
+    }
+    if (!state.buffFront || !state.buffBack)
+        return;
+
+    sim::view::collectBuffPresentation(world, view.entity, m_buffPresentationViews);
+    m_buffSpineFacts.clear();
+    for (const auto& active : m_buffPresentationViews)
+    {
+        sim::BuffSpine fact;
+        fact.serial = active.serial;
+        fact.buffId = active.buffId;
+        const auto* definition = conf::Config::instance().find<conf::battle::BuffDef>(active.buffId);
+        if (!definition || definition->presentation.spineId <= 0)
+        {
+            fact.stage = 0;
+        }
+        else
+        {
+            fact.spineId = definition->presentation.spineId;
+            if (active.removing)
+            {
+                const auto& step = definition->presentation.spineStep;
+                fact.stage = step.size() >= 3 && step[2] == 1 ? 3 : 0;
+            }
+            else
+            {
+                const auto& step = definition->presentation.spineStep;
+                fact.stage = !step.empty() && step[0] == 1 ? 1 : 2;
+            }
+        }
+        m_buffSpineFacts.push_back(fact);
+    }
+    m_buffSpines.reconcileEntity(view.entity, state.roleId, state.buffFront, state.buffBack, m_buffSpineFacts);
 }
 
 
@@ -450,9 +990,14 @@ bool AvatarPresenter::acquirePooled(AvatarState& state)
 void AvatarPresenter::releaseNode(AvatarState& state)
 {
     state.phantom.reset();
+    releaseGroundAura(state);
+    releaseBuffAnchors(state);
     ax::Node* node = displayNode(state);
     if (!node)
         return;
+    const PooledNode released{state.avatar, state.skeleton};
+    state.avatar = nullptr;
+    state.skeleton = nullptr;
     if (state.poolKey.empty() || m_poolCount >= m_poolCapacity)
     {
         node->removeFromParent();
@@ -472,26 +1017,23 @@ void AvatarPresenter::releaseNode(AvatarState& state)
     node->setOpacity(255);
     node->setScale(1.0f);
     node->setLocalZOrder(0);
+    node->setVisible(true);
     applyIntensity(*node, 1.0f);
-    if (state.skeleton)
+    if (released.skeleton)
     {
-        state.skeleton->clearTracks();
-        state.skeleton->setSlotsToSetupPose();
+        released.skeleton->clearTracks();
+        released.skeleton->setSlotsToSetupPose();
     }
-    bucket.push_back({state.avatar, state.skeleton});
+    bucket.push_back(released);
     ++m_poolCount;
 }
 
 void AvatarPresenter::resetState(uint32_t entityValue, AvatarState& state)
 {
     m_effects.erase(entityValue);
+    m_buffSpines.remove(entityValue);
     releaseNode(state);
-    const auto pet = m_petFollowers.find(entityValue);
-    if (pet != m_petFollowers.end())
-    {
-        pet->second->clear();
-        m_petFollowers.erase(pet);
-    }
+    clearEntityPet(Entity{entityValue});
     state = AvatarState{};
 }
 
@@ -553,10 +1095,30 @@ void AvatarPresenter::prewarmEffects(const std::vector<int32_t>& effectIds)
 
 void AvatarPresenter::setEntityLayer(ax::Node& layer)
 {
+    m_buffSpines.clear();
     for (auto& [_, state] : m_avatars)
+    {
         state.phantom.reset();
+        releaseGroundAura(state);
+        releaseBuffAnchors(state);
+    }
+    if (m_groundAuraLayer)
+        m_groundAuraLayer->removeFromParent();
+    if (m_heroGroundAuraLayer)
+        m_heroGroundAuraLayer->removeFromParent();
+    if (m_phantomGroundLayer)
+        m_phantomGroundLayer->removeFromParent();
     m_tierLayers.clear();
     m_entityLayer = &layer;
+    m_groundAuraLayer = ax::Node::create();
+    m_groundAuraLayer->setName("ground_shadow_1");
+    m_entityLayer->addChild(m_groundAuraLayer, -1);
+    m_heroGroundAuraLayer = ax::Node::create();
+    m_heroGroundAuraLayer->setName("ground_shadow_2");
+    m_entityLayer->addChild(m_heroGroundAuraLayer, 0);
+    m_phantomGroundLayer = ax::Node::create();
+    m_phantomGroundLayer->setName("phantom_ground");
+    m_entityLayer->addChild(m_phantomGroundLayer, -2);
 }
 
 ax::Node& AvatarPresenter::tierLayer(int32_t tier)
@@ -575,9 +1137,12 @@ ax::Node& AvatarPresenter::tierLayer(int32_t tier)
 void AvatarPresenter::clear()
 {
     m_effects.clear();
+    m_buffSpines.clear();
     for (auto& [_, state] : m_avatars)
     {
         state.phantom.reset();
+        releaseGroundAura(state);
+        releaseBuffAnchors(state);
         if (ax::Node* node = displayNode(state))
             node->removeFromParent();
     }
@@ -585,18 +1150,40 @@ void AvatarPresenter::clear()
     for (auto& [_, pet] : m_petFollowers)
         pet->clear();
     m_petFollowers.clear();
+    m_petIntents.clear();
+    m_townRemotes.clear();
+    m_townHotspots.clear();
+    m_townImportantEntity = {};
     m_tierLayers.clear();
+    if (m_groundAuraLayer)
+        m_groundAuraLayer->removeFromParent();
+    if (m_heroGroundAuraLayer)
+        m_heroGroundAuraLayer->removeFromParent();
+    if (m_phantomGroundLayer)
+        m_phantomGroundLayer->removeFromParent();
+    m_heroGroundAuraLayer = nullptr;
+    m_groundAuraLayer = nullptr;
+    m_phantomGroundLayer = nullptr;
+    m_entityLayer = nullptr;
     clearPool();
 }
 
 bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionAppearance& appearance)
 {
     auto& state             = m_avatars[entityValue];
-    state.m_overrideAppearance = appearance;
+    state.overrideAppearance = appearance;
+    state.appearanceDirty = true;
+    if (m_townRemotes.contains(entityValue))
+    {
+        state.phantom.reset();
+        state.needsResync = true;
+        return true;
+    }
     if (!state.avatar)
         return true;
     if (!state.avatar->setAppearance(appearance))
         return false;
+    state.appearanceDirty = false;
     state.phantom.reset();
     state.motionName.clear();
     state.entryId.clear();
@@ -619,7 +1206,39 @@ bool AvatarPresenter::setEntityIntensity(uint32_t entityValue, float intensity)
 
 void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
 {
-    if (!m_avatars.contains(event.entity.value))
+    if (std::holds_alternative<sim::EntityDespawned>(event.payload))
+    {
+        m_buffSpines.remove(event.entity.value);
+        return;
+    }
+    if (const auto* rejected = std::get_if<sim::CastRejected>(&event.payload))
+    {
+        if (event.entity == m_followEntity && isMappedSkillKey(rejected->key))
+        {
+            auto it = m_avatars.find(event.entity.value);
+            if (it != m_avatars.end())
+            {
+                it->second.bodyShakeActive = true;
+                it->second.bodyShakeElapsed = 0.0f;
+            }
+        }
+        return;
+    }
+    const auto avatar = m_avatars.find(event.entity.value);
+    if (const auto* buff = std::get_if<sim::BuffSpine>(&event.payload))
+    {
+        const bool canPresent = avatar != m_avatars.end() &&
+                                presentationFor(event.entity.value).detail != TownRemoteDetail::Hidden &&
+                                presentationFor(event.entity.value).decorations;
+        m_buffSpines.consume(event, canPresent ? avatar->second.roleId : 0,
+                             canPresent ? avatar->second.buffFront : nullptr,
+                             canPresent ? avatar->second.buffBack : nullptr);
+        return;
+    }
+    if (avatar == m_avatars.end())
+        return;
+    const auto presentation = presentationFor(event.entity.value);
+    if (presentation.detail == TownRemoteDetail::Hidden || !presentation.decorations)
         return;
     if (const auto* ghost = std::get_if<sim::Ghost>(&event.payload))
         m_effects.setGhost(event.entity.value, ghost->durationMs.toFloatForRender() / 1000.0f);

@@ -22,7 +22,10 @@ public:
 
 private:
     MapPresenter& m_map;
-    float m_displaySlowScale = 1.0f;
+    // 用于识别跟随目标切换，而不是位置变化。
+    Entity m_followEntity;
+    // 首次跟随前没有已缓存目标。
+    bool m_hasFollowEntity = false;
 };
 
 NS_MG_END

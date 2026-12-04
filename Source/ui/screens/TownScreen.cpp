@@ -44,11 +44,34 @@ constexpr int32_t DEFAULT_TOWN_ID = 41;
 constexpr float REPORT_INTERVAL   = 1.0f / 10.0f;
 constexpr float LOGIC_DT          = 1.0f / 30.0f;
 constexpr float MAIN_MENU_SLIDE_TIME = 0.25f;
+constexpr int32_t kDestTypeFunction = 1;
+constexpr int32_t kDestTypeCity     = 5;
 
 int64_t monotonicNowMs()
 {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// 功能门统一打开副本选择，热点只登记该界面确有有效副本入口的门。
+bool hasAvailableDungeonTarget()
+{
+    const auto& config = conf::Config::instance();
+    for (const auto& chapter : config.table<conf::ChapterConfig>())
+    {
+        if (chapter.isHide != 0)
+            continue;
+        for (const int32_t copyId : chapter.mainCopys)
+        {
+            const auto* copy = config.find<conf::CopyConfig>(copyId);
+            if (!copy)
+                continue;
+            const auto* stage = config.find<conf::StageConfig>(copy->stageId);
+            if (stage && stage->roomId > 0 && config.find<conf::RoomConfig>(stage->roomId))
+                return true;
+        }
+    }
+    return false;
 }
 }  // namespace
 
@@ -167,6 +190,7 @@ void TownScreen::onUpdate(float delta)
         m_accumulator -= LOGIC_DT;
         ++catchUp;
     }
+    m_townSync->updatePresentation(m_localEntity, m_selectedPlayerId, m_interactingPlayerId);
     m_presenter->presenter->present(m_world, m_accumulator / LOGIC_DT, delta);
     if (m_enteredScene && m_initialized)
         updatePortalTriggers();
@@ -415,26 +439,42 @@ void TownScreen::refreshLocalPet()
 
 void TownScreen::sendEnterScene()
 {
+    const uint64_t enterId = m_townSync->beginEnterAttempt();
+    m_enterId = enterId;
+    m_enteredScene = false;
+    m_pendingCorrection.reset();
+    m_lastCorrectionSeq = 0;
+    m_ackCorrectionSeq = 0;
+    m_forceReport = false;
     PB::Game::EnterSceneReq req;
+    req.set_enter_id(enterId);
     req.set_type(PB::Types::SceneEnterType::Map);
     req.set_map_id(static_cast<uint32_t>(m_boot.townId));
     fillLocalMovement(req.mutable_movement());
 
-    this->call(req, [this](const PB::Game::EnterSceneResp* resp, std::string_view error) {
+    this->call(req, [this, enterId](const PB::Game::EnterSceneResp* resp, std::string_view error) {
+        if (!m_townSync->isCurrentEnterAttempt(enterId))
+            return;
         if (!resp)
         {
+            m_townSync->abortEnterAttempt(enterId);
             MessageDialog::showNetErr(error, [this]() { sendEnterScene(); });
             return;
         }
 
+        if (resp->enter_id() != enterId)
+            return;
+
         if (resp->code() != 0)
         {
+            m_townSync->abortEnterAttempt(enterId);
             MessageDialog::show(resp->message().empty() ? "进入城镇失败" : resp->message());
             return;
         }
 
+        if (!m_townSync->applyEnterPlayers(*resp))
+            return;
         m_enteredScene = true;
-        m_townSync->applyEnterPlayers(*resp);
         initializePortalLatches();
         // 新场景进入：服务端已重置校正 pending，本端 ack 状态也重置。
         m_ackCorrectionSeq = 0;
@@ -478,6 +518,7 @@ void TownScreen::reportLocalState(float delta)
         return;
 
     PB::Town::TownMoveReport report;
+    report.set_enter_id(m_enterId);
     report.set_client_seq(++m_clientSeq);
     report.set_client_time_ms(static_cast<uint64_t>(monotonicNowMs()));
     report.set_ack_correction_seq(m_ackCorrectionSeq);
@@ -507,26 +548,13 @@ void TownScreen::addMessagePushReceiver()
     if (m_townSync)
         m_townSync->start();
 
-    this->listenPush([this](PB::Town::TownPositionCorrectionPush& push) {
-        // 进入场景前收到的校正可能来自上一个城镇，直接忽略，避免把玩家拉回旧场景。
-        if (!m_enteredScene)
-            return;
-        if (push.client_seq() < m_lastCorrectionSeq)
-            return;  // 过期校正，忽略
-        m_lastCorrectionSeq = push.client_seq();
-        if (!push.has_pos())
-            return;
-        m_pendingCorrection = mugen::FixedVec3{townFromFixedPoint(push.pos().x()),
-                                                townFromFixedPoint(push.pos().y()),
-                                                townFromFixedPoint(push.pos().z())};
-        AXLOGD("TownScreen: position correction seq={} -> ({},{},{})", push.client_seq(), push.pos().x(),
-               push.pos().y(), push.pos().z());
-    });
+    this->listenPush([this](PB::Town::TownPositionCorrectionPush& push) { receivePositionCorrection(push); });
 
     this->listenPush([this](PB::Game::DuelInvitePush& push) {
-        m_duelInviterId   = push.from_player_id();
-        m_duelInviterName = push.from_name();
-        m_showDuelInvite  = true;
+        m_duelInviterId        = push.from_player_id();
+        m_duelInviterName      = push.from_name();
+        m_showDuelInvite       = true;
+        m_interactingPlayerId = push.from_player_id();
     });
 
     this->listenPush([this](PB::Game::DuelStartPush& push) {
@@ -550,20 +578,41 @@ void TownScreen::addMessagePushReceiver()
     });
 
     this->listenPush([this](PB::Game::DuelEndPush& push) {
-        m_showDuelInvite = false;
+        m_showDuelInvite      = false;
+        m_interactingPlayerId = 0;
         MessageDialog::show(push.message().empty() ? "决斗已取消" : push.message());
     });
+}
+
+void TownScreen::receivePositionCorrection(const PB::Town::TownPositionCorrectionPush& push)
+{
+    // 同时验证请求编号与进入状态，拒绝换城、重试和等待响应期间的旧校正。
+    if (!m_enteredScene || push.enter_id() != m_enterId ||
+        !m_townSync->isCurrentEnterAttempt(push.enter_id()))
+        return;
+    if (push.client_seq() < m_lastCorrectionSeq)
+        return;
+    m_lastCorrectionSeq = push.client_seq();
+    if (!push.has_pos())
+        return;
+    m_pendingCorrection = mugen::FixedVec3{townFromFixedPoint(push.pos().x()), townFromFixedPoint(push.pos().y()),
+                                         townFromFixedPoint(push.pos().z())};
+    AXLOGD("TownScreen: position correction seq={} -> ({},{},{})", push.client_seq(), push.pos().x(), push.pos().y(),
+           push.pos().z());
 }
 
 void TownScreen::initPortals()
 {
     m_portals.clear();
+    std::vector<mugen::Entity> hotspots;
     const auto* town = conf::Config::instance().find<conf::TownConfig>(m_boot.townId);
     if (!town || town->portalIds.empty())
     {
+        m_presenter->presenter->setTownHotspots(hotspots);
         AXLOGI("TownScreen: town {} has no portals", m_boot.townId);
         return;
     }
+    const bool hasDungeonTarget = hasAvailableDungeonTarget();
 
     const auto valueAt = [](const std::vector<int32_t>& values, size_t index) {
         return index < values.size() ? values[index] : 0;
@@ -596,8 +645,15 @@ void TownScreen::initPortals()
             portal.destFacing     = facing != 0 ? facing : 1;
         }
         portal.entity = mugen::sim::view::spawnTownPortal(m_world, id, {portal.posX, Fixed{}, portal.posZ});
+        const bool supportedDestination =
+            (portal.destType == kDestTypeFunction && hasDungeonTarget) ||
+            (portal.destType == kDestTypeCity && portal.destTownId > 0 &&
+             conf::Config::instance().find<conf::TownConfig>(portal.destTownId));
+        if (portal.entity.value != 0 && supportedDestination)
+            hotspots.push_back(portal.entity);
         m_portals.push_back(portal);
     }
+    m_presenter->presenter->setTownHotspots(hotspots);
 }
 
 bool TownScreen::initInput()
@@ -695,9 +751,6 @@ void TownScreen::updatePortalTriggers()
 
 void TownScreen::onPortalTriggered(const TownPortal& portal)
 {
-    constexpr int32_t kDestTypeFunction = 1;
-    constexpr int32_t kDestTypeCity     = 5;
-
     AXLOGI("TownScreen: portal triggered id={} slot={} destType={} destTown={}", portal.portalId, portal.slot,
            portal.destType, portal.destTownId);
 
@@ -741,7 +794,10 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 
     PB::Game::DuelInviteReq req;
     req.set_target_player_id(targetPlayerId);
-    this->call(req, [this](const PB::Game::DuelInviteResp* resp, std::string_view err) {
+    m_interactingPlayerId = targetPlayerId;
+    this->call(req, [this, targetPlayerId](const PB::Game::DuelInviteResp* resp, std::string_view err) {
+        if ((!resp || resp->code() != 0) && m_interactingPlayerId == targetPlayerId)
+            m_interactingPlayerId = 0;
         if (!resp)
         {
             MessageDialog::showNetErr(err);
@@ -754,9 +810,14 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 
 void TownScreen::respondDuelInvite(int32_t accept)
 {
+    const int64_t interactingPlayerId = m_interactingPlayerId;
+    if (accept == 0)
+        m_interactingPlayerId = 0;
     PB::Game::DuelRespondReq req;
     req.set_accept(accept);
-    this->call(req, [this](const PB::Game::DuelRespondResp* resp, std::string_view err) {
+    this->call(req, [this, interactingPlayerId](const PB::Game::DuelRespondResp* resp, std::string_view err) {
+        if ((!resp || resp->code() != 0) && m_interactingPlayerId == interactingPlayerId)
+            m_interactingPlayerId = 0;
         if (!resp)
         {
             MessageDialog::showNetErr(err);
@@ -818,8 +879,12 @@ void TownScreen::onImGUIRender()
         ImGui::TextDisabled("  (暂无其他玩家)");
     for (const auto& remote : remotes)
     {
-        ImGui::Text("  %s  Lv%d  职业%d", remote.name.empty() ? "???" : remote.name.c_str(), remote.level,
-                    remote.classId);
+        const std::string label = fmt::format("  {}  Lv{}  职业{}##town_player_{}",
+                                             remote.name.empty() ? "???" : remote.name, remote.level,
+                                             remote.classId, remote.playerId);
+        if (ImGui::Selectable(label.c_str(), m_selectedPlayerId == remote.playerId, ImGuiSelectableFlags_None,
+                              ImGui::CalcTextSize(label.c_str(), nullptr, true)))
+            m_selectedPlayerId = m_selectedPlayerId == remote.playerId ? 0 : remote.playerId;
         ImGui::SameLine();
         const std::string btn = fmt::format("邀请决斗##duel_{}", remote.playerId);
         ImGui::BeginDisabled(!m_enteredScene);

@@ -3,6 +3,9 @@
 #include "mugen/sim/World.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/battle/RoleDef.h"
+
+#include <algorithm>
 
 namespace mugen::sim::view
 {
@@ -45,6 +48,66 @@ bool roomHasNextRoom(const conf::RoomConfig& room)
                 return true;
     }
     return false;
+}
+
+// 怪物血条倍率按源角色类型槽位读取，其他类型没有倍率槽位。
+std::optional<size_t> roomHpBarSlot(EntityRoleType roleType)
+{
+    switch (roleType)
+    {
+    case EntityRoleType::kMonster:
+        return 0;
+    case EntityRoleType::kElite:
+        return 1;
+    case EntityRoleType::kBoss:
+        return 2;
+    case EntityRoleType::kNone:
+    case EntityRoleType::kHero:
+    case EntityRoleType::kSummon:
+    case EntityRoleType::kMachine:
+    case EntityRoleType::kCopperOre:
+    case EntityRoleType::kSilverOre:
+    case EntityRoleType::kGoldOre:
+    case EntityRoleType::kAthena:
+    case EntityRoleType::kMonsterMachine:
+    case EntityRoleType::kCrystal:
+    case EntityRoleType::kMax:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+// 分段仅用于显示；整段边界保留满顶层，避免把满血的定点余量显示成额外一层。
+void projectTargetSegments(TargetBarView& view)
+{
+    if (view.hpBarCount <= 0 || view.hpBarMultiplier <= 0 || view.maxHp <= Fixed{})
+        return;
+    const int64_t segmentCount = int64_t{view.hpBarCount} * view.hpBarMultiplier;
+    const Fixed unit = Fixed::fromRaw(view.maxHp.raw / segmentCount);
+    if (unit <= Fixed{})
+        return;
+    view.currentSegmentMax = unit;
+    const Fixed hp = std::clamp(view.hp, Fixed{}, view.maxHp);
+    if (hp == Fixed{})
+        return;
+    if (hp == view.maxHp)
+    {
+        view.currentSegmentHp = unit;
+        view.remainingLayers = segmentCount - 1;
+        return;
+    }
+    const int64_t fullLayers = hp.raw / unit.raw;
+    const Fixed remainder = Fixed::fromRaw(hp.raw % unit.raw);
+    if (remainder > Fixed{})
+    {
+        view.currentSegmentHp = remainder;
+        view.remainingLayers = fullLayers;
+    }
+    else
+    {
+        view.currentSegmentHp = unit;
+        view.remainingLayers = std::max<int64_t>(0, fullLayers - 1);
+    }
 }
 }  // namespace
 
@@ -188,6 +251,18 @@ TargetBarView readTargetBar(const World& world, Entity target)
     view.level    = identity->level;
     view.hp       = health->hp;
     view.maxHp    = health->maxHp;
+    if (const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(identity->configId))
+    {
+        view.nameId     = role->nameId;
+        view.hpBarCount = role->hpBarCount;
+    }
+    if (const auto slot = roomHpBarSlot(identity->roleType))
+    {
+        const auto& hpBarMultipliers = ecs.singleton<RoomState>().config.monsterHpBar;
+        if (*slot < hpBarMultipliers.size())
+            view.hpBarMultiplier = hpBarMultipliers[*slot];
+    }
+    projectTargetSegments(view);
     return view;
 }
 
@@ -218,8 +293,11 @@ BattleRoomView readBattleRoom(const World& world, Entity localPlayer)
     if (world.ecs().alive(localPlayer))
         if (const auto* combo = world.ecs().tryGet<ComboMeterComponent>(localPlayer))
         {
-            view.maxCombo    = combo->maxCount;
-            view.maxEvaluate = combo->maxGrade;
+            view.comboCount      = combo->count;
+            view.comboGrade      = combo->grade;
+            view.comboExperience = combo->exp;
+            view.maxCombo        = combo->maxCount;
+            view.maxEvaluate     = combo->maxGrade;
         }
     return view;
 }

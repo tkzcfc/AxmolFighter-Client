@@ -24,6 +24,8 @@ public:
     void present(uint32_t entity, ax::Node& node, const ax::Rect& bounds, float delta);
     // 清理实体的持续表现；已发出的残影继续自然淡出。
     void erase(uint32_t entity);
+    // 城镇预算撤回时连同独立父层中的已发射残影一起释放。
+    void suppress(uint32_t entity);
     // 换图或销毁时释放全部画布。
     void clear();
 
@@ -48,6 +50,7 @@ private:
     // 已捕获的残影及其剩余淡出秒数。
     struct Trail
     {
+        uint32_t entity = 0;  // 已发射残影的来源，便于按预算立即清理。
         ax::RenderTexture* canvas = nullptr;
         float remaining = 0.5f;
     };

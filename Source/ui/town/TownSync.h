@@ -4,15 +4,18 @@
 #include "mugen/sim/input/FrameInput.h"
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/core/math/FixedVec3.h"
+#include "mugen/render/battle/TownPresentation.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "net/NetAgent.h"
 #include "net/client_game.pb.h"
 #include "net/client_town.pb.h"
 #include "net/game_types.pb.h"
+#include "ui/town/TownCrowdSelection.h"
 
 #include <cstdint>
 #include <map>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace gameui
@@ -30,14 +33,25 @@ public:
     // 注册城镇推送监听（enter/leave/appearance/states）。在 Agent 生命周期内调用一次。
     void start();
 
-    // 用进入场景返回的玩家快照生成全部远端玩家。
-    void applyEnterPlayers(const PB::Game::EnterSceneResp& resp);
+    // 每次请求分配进程内递增的非零标识，并清理上次入场的同步状态。
+    uint64_t beginEnterAttempt();
+    void abortEnterAttempt(uint64_t enterId);
+    bool isCurrentEnterAttempt(uint64_t enterId) const;
+    uint64_t currentEnterId() const { return m_enterId; }
+    bool isReady() const { return m_enterPlayersReady; }
+
+    // 首次成功入场先应用全量快照，再按接收顺序重放此前的增量。
+    bool applyEnterPlayers(const PB::Game::EnterSceneResp& resp);
 
     // 每个逻辑帧调用一次：推进插值并产出木偶更新。
     void tick(float logicDt);
 
     // 取走并清空本逻辑帧累积的木偶更新。
     std::vector<mugen::sim::PuppetUpdate> takePuppetUpdates();
+
+    // 每次呈现前更新远端显示策略；选中和正在交互的玩家立即提升优先级。
+    void updatePresentation(mugen::Entity localEntity, int64_t selectedPlayerId, int64_t interactingPlayerId);
+    void setCrowdQuality(TownCrowdQuality quality) { m_crowdSelection.setQuality(quality); }
 
     // 清空全部远端玩家（含宠物）。
     void clear();
@@ -57,6 +71,19 @@ public:
     std::vector<RemotePlayerInfo> remotePlayers() const;
 
 private:
+    // 回调由主线程串行分发；入场响应前的四类增量共用一个 FIFO。
+    using PendingPush = std::variant<PB::Town::ScenePlayerEnterPush,
+                                    PB::Town::ScenePlayerLeavePush,
+                                    PB::Town::ScenePlayerAppearancePush,
+                                    PB::Town::ScenePlayerStatesPush>;
+
+    // 入场数据缺少服务端时间，不能与真实状态共用单调去重基线。
+    enum class SnapshotSource
+    {
+        Entry,
+        Server,
+    };
+
     // 单个服务端状态快照（线路定点已转成像素浮点，仅供表现层插值）。
     struct Snapshot
     {
@@ -76,17 +103,27 @@ private:
     {
         mugen::Entity entity;
         std::map<uint64_t, Snapshot> snapshots;  // 以 server_time_ms 为键
-        std::string name;
-        int32_t classId = 0;
-        int32_t level   = 0;
+        bool hasServerSnapshot = false;
+        // 完整保留服务器外观（含 pet），隐藏期间换装与重新显示共用这份事实。
+        PB::Types::TownAppearance appearance;
+        mugen::TownRemotePresentation presentation;
     };
 
     static void rememberAppearance(RemotePlayer& player, const PB::Types::TownAppearance& appearance);
 
+    void receivePush(PendingPush push);
+    void handlePush(const PB::Town::ScenePlayerEnterPush& push);
+    void handlePush(const PB::Town::ScenePlayerLeavePush& push);
+    void handlePush(const PB::Town::ScenePlayerAppearancePush& push);
+    void handlePush(const PB::Town::ScenePlayerStatesPush& push);
+
     void addRemotePlayer(const PB::Types::TownPlayerInfo& info);
     void removeRemotePlayer(int64_t playerId);
     void applyAppearance(mugen::Entity entity, const PB::Types::TownAppearance& appearance);
-    void pushSnapshot(int64_t playerId, uint64_t serverTimeMs, const PB::Types::TownMovement& movement);
+    void pushSnapshot(int64_t playerId,
+                     uint64_t serverTimeMs,
+                     const PB::Types::TownMovement& movement,
+                     SnapshotSource source);
     void updateClockOffset(uint64_t serverTimeMs);
 
     // 估计服务端当前时间（本地单调时钟 + 平滑偏移）。
@@ -106,8 +143,12 @@ private:
     double m_clockOffsetMs = 0.0;
     bool m_hasOffset       = false;
 
+    uint64_t m_enterId = 0;
+    bool m_enterPlayersReady = false;
+    std::vector<PendingPush> m_pendingPushes;
     std::map<int64_t, RemotePlayer> m_players;
     std::vector<mugen::sim::PuppetUpdate> m_pendingPuppetUpdates;
+    TownCrowdSelection m_crowdSelection;
 };
 
 }  // namespace gameui

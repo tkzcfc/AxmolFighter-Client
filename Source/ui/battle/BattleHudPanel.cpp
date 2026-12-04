@@ -1,10 +1,13 @@
 #include "ui/battle/BattleHudPanel.h"
 
 #include "LaunchOptions.h"
+#include "axmol.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/input/InputTypes.h"
 #include "mugen/sim/view/HudView.h"
+#include "rapidjson/document.h"
+#include "rapidjson/error/en.h"
 #include "ui/battle/BattleMode.h"
 #include "ui/widgets/common/MessageDialog.h"
 
@@ -21,6 +24,71 @@ namespace
 using mugen::sim::InputKey;
 using mugen::sim::InputSource;
 
+// 名称资源以角色配置标识为键；未导出的名称保持空白。
+class RoleNameCache
+{
+public:
+    // 加载并校验角色名称表。
+    RoleNameCache()
+    {
+        constexpr auto path = "/UI/role_name.json";
+        const auto text = ax::FileUtils::getInstance()->getStringFromFile(path);
+        if (text.empty())
+        {
+            AXLOGE("BattleHudPanel: cannot read {}", path);
+            m_document.SetObject();
+            return;
+        }
+        m_document.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(), text.size());
+        if (m_document.HasParseError())
+        {
+            AXLOGE("BattleHudPanel: cannot parse {} at offset {}: {}", path, m_document.GetErrorOffset(),
+                   rapidjson::GetParseError_En(m_document.GetParseError()));
+            m_document.SetObject();
+            return;
+        }
+        if (!m_document.IsObject())
+        {
+            AXLOGE("BattleHudPanel: expected an object in {}", path);
+            m_document.SetObject();
+            return;
+        }
+        for (const auto& member : m_document.GetObject())
+        {
+            int32_t roleId = 0;
+            const char* begin = member.name.GetString();
+            const char* end = begin + member.name.GetStringLength();
+            const auto [parsedEnd, error] = std::from_chars(begin, end, roleId);
+            if (error != std::errc{} || parsedEnd != end || !member.value.IsString())
+            {
+                AXLOGE("BattleHudPanel: invalid role name entry in {}", path);
+                m_document.SetObject();
+                return;
+            }
+        }
+    }
+
+    // 返回角色名称；表中没有该角色时返回空文本。
+    std::string name(int32_t roleId) const
+    {
+        const auto key = std::to_string(roleId);
+        const auto member = m_document.FindMember(key.c_str());
+        if (member == m_document.MemberEnd())
+            return {};
+        return {member->value.GetString(), member->value.GetStringLength()};
+    }
+
+private:
+    rapidjson::Document m_document;
+};
+
+// 读取按角色配置标识索引的本地化名称。
+std::string roleName(int32_t roleId)
+{
+    static const RoleNameCache cache;
+    return cache.name(roleId);
+}
+
 // Unwrap config icon variant; tables already store FairyGUI ui:// URLs (or int sentinel).
 std::string configIconString(const std::variant<int32_t, std::string>& icon)
 {
@@ -35,6 +103,17 @@ void setProgress(GProgressBar* bar, mugen::Fixed value, mugen::Fixed max)
     bar->setValue(std::max(0.0, static_cast<double>(value.toFloatForRender())));
 }
 
+// 目标血条优先显示当前分段；未配置分段时仍显示总生命比例。
+void setTargetProgress(GProgressBar* bar, const mugen::sim::view::TargetBarView& view)
+{
+    if (view.currentSegmentMax > mugen::Fixed{})
+    {
+        setProgress(bar, view.currentSegmentHp, view.currentSegmentMax);
+        return;
+    }
+    setProgress(bar, view.hp, view.maxHp);
+}
+
 }  // namespace
 
 void BattleHudPanel::onCreate()
@@ -42,6 +121,10 @@ void BattleHudPanel::onCreate()
     m_playerStatus = getChild<GComponent>("playerStatus");
     m_playerHp     = m_playerStatus->getChild("hpBar")->as<GProgressBar>();
     m_playerMp     = m_playerStatus->getChild("mpBar")->as<GProgressBar>();
+    m_playerEp     = m_playerStatus->getChild("rageBar")->as<GProgressBar>();
+    m_comboCount      = getChild<GTextField>("comboCount");
+    m_comboGrade      = getChild<GTextField>("comboGrade");
+    m_comboExperience = getChild<GTextField>("comboExperience");
 
     auto* container = getChild<GLoader>("container")->getComponent();
     m_targetBar     = container->getChild("targetBar")->as<GComponent>();
@@ -50,7 +133,6 @@ void BattleHudPanel::onCreate()
     m_targetBar->setVisible(false);
     m_bossBar->setVisible(false);
     m_buffList->removeChildrenToPool();
-    m_playerStatus->getChild("rageBar")->setVisible(false);
 
     addClickListener(getChild<GButton>("pauseButton"), AX_CALLBACK_1(BattleHudPanel::onClickPause, this));
     bindSkillButtons();
@@ -303,6 +385,7 @@ void BattleHudPanel::onClickPause(EventContext* /*context*/)
 void BattleHudPanel::onUpdate(float /*dt*/)
 {
     const auto player = m_battle.localPlayer();
+    updateCombo(player);
     if (!mugen::sim::view::readPlayerHud(m_battle.world(), player).valid)
         return;
     updatePlayer(player);
@@ -316,6 +399,7 @@ void BattleHudPanel::updatePlayer(mugen::Entity player)
     const auto hud = mugen::sim::view::readPlayerHud(m_battle.world(), player);
     setProgress(m_playerHp, hud.hp, hud.maxHp);
     setProgress(m_playerMp, hud.mp, hud.maxMp);
+    setProgress(m_playerEp, hud.ep, hud.maxEp);
     m_playerStatus->getChild("level")->setText(fmt::format("Lv.{}", hud.level));
     if (m_portraitRoleId == hud.roleId)
         return;
@@ -379,17 +463,44 @@ void BattleHudPanel::updateTarget(mugen::Entity /*player*/)
     m_targetBar->setVisible(hasTarget && !isBoss);
     m_bossBar->setVisible(isBoss);
     if (!hasTarget)
+    {
+        m_targetRoleId.reset();
+        m_namedTargetBar = nullptr;
         return;
+    }
     GComponent* bar = isBoss ? m_bossBar : m_targetBar;
-    setProgress(bar->getChild("hpBar")->as<GProgressBar>(), barView.hp, barView.maxHp);
+    setTargetProgress(bar->getChild("hpBar")->as<GProgressBar>(), barView);
     bar->getChild("level")->setText(fmt::format("Lv.{}", barView.level));
-    if (m_targetRoleId == barView.roleId)
+    // Integration note: TargetBarView owns the projected segment facts; this UI must not rebuild them from HP.
+    const int64_t totalLayers = int64_t{barView.hpBarCount} * barView.hpBarMultiplier;
+    const bool hasRemainingLayers = barView.remainingLayers > 0 && barView.hpBarCount > 0 &&
+                                    barView.hpBarMultiplier > 0 && totalLayers > 0;
+    bar->getChild("layers")->setText(hasRemainingLayers
+                                          ? fmt::format("{}/{}", barView.remainingLayers, totalLayers)
+                                          : std::string());
+    if (m_targetRoleId == barView.roleId && m_namedTargetBar == bar)
         return;
     m_targetRoleId = barView.roleId;
-    bar->getChild("name")->setText(fmt::format("#{}", barView.roleId));
+    m_namedTargetBar = bar;
+    bar->getChild("name")->setText(roleName(barView.roleId));
     if (isBoss)
         if (const auto* role = mugen::conf::Config::instance().find<mugen::conf::battle::RoleDef>(barView.roleId))
             bar->getChild("portrait")->setIcon(role->headImage);
+}
+
+// 显示战斗模拟提供的当前连击摘要。
+void BattleHudPanel::updateCombo(mugen::Entity player)
+{
+    const auto room = mugen::sim::view::readBattleRoom(m_battle.world(), player);
+    const bool active = room.comboCount > 0 || room.comboExperience > mugen::Fixed{};
+    m_comboCount->setVisible(active);
+    m_comboGrade->setVisible(active);
+    m_comboExperience->setVisible(active);
+    if (!active)
+        return;
+    m_comboCount->setText(fmt::format("{} 连击", room.comboCount));
+    m_comboGrade->setText(fmt::format("评价 {}", room.comboGrade));
+    m_comboExperience->setText(fmt::format("经验 {:.1f}", room.comboExperience.toFloatForRender()));
 }
 
 }  // namespace gameui

@@ -2,6 +2,8 @@
 
 #include "mugen/core/StdC.h"
 
+#include <string_view>
+
 NS_MG_BEGIN
 
 // 镜头：焦点居中 → viewPos，指数平滑拉近；地图根 setPosition(viewPos)
@@ -23,8 +25,11 @@ public:
 
     void snapToFocus();
 
-    /** 震屏：amplitude 像素振幅，durationMs 时长，freezeTimeMs 预留（逻辑顿帧由调用方处理） */
-    void shake(float amplitude, float durationMs, int32_t freezeTimeMs = 0);
+    /** 按配置启动震屏；逻辑顿帧由调用方处理。 */
+    bool shake(float amplitudeX, float amplitudeY, float durationMs, int32_t times, std::string_view modifier,
+               int32_t level);
+    /** 立即停止震屏并清除当前偏移。 */
+    void cancelShake();
 
     const ax::Vec2& getViewPosition() const { return m_glPosition; }
     const ax::Vec2& getFocusPosition() const { return m_focusPosition; }
@@ -42,6 +47,14 @@ public:
     MG_SYNTHESIZE_PASS_BY_REF(ax::Vec2, m_anchorPoint, AnchorPoint);
 
 private:
+    // 震屏包络曲线；输入字符串只在启动时解析一次。
+    enum class ShakeEnvelope : uint8_t
+    {
+        Increase,
+        Decrease,
+        IncreaseThenDecrease
+    };
+
     ax::Vec2 computeIdealViewPosition() const;
     void clampViewPosition(ax::Vec2& viewPos) const;
     void applyCall();
@@ -59,11 +72,20 @@ private:
     float m_cacheScale = 0.0f;
 
     // 震屏
-    bool m_shaking          = false;
-    float m_shakeAmplitude  = 0.0f;
+    bool m_shaking = false;
+    // 当前震屏优先级；只有更高等级才能替换。
+    int32_t m_shakeLevel = 0;
+    // 横纵震屏振幅。
+    float m_shakeAmplitudeX = 0.0f;
+    float m_shakeAmplitudeY = 0.0f;
+    // 震屏时长与已播放时间，单位为毫秒。
     float m_shakeDurationMs = 0.0f;
     float m_shakeElapsedMs  = 0.0f;
-    float m_shakeCycles     = 2.0f;
+    // 每次震屏周期数。
+    int32_t m_shakeTimes = 0;
+    // 按配置解析出的震屏包络。
+    ShakeEnvelope m_shakeEnvelope = ShakeEnvelope::Increase;
+    // 当前震屏偏移。
     ax::Vec2 m_shakeOffset;
 
     std::function<void(float, float, float)> m_call;

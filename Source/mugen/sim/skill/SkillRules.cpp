@@ -735,6 +735,32 @@ void logPlayerCastReject(World& world, Entity entity, InputKey key, const char* 
 
 namespace
 {
+// 仅为地面玩家英雄的按下沿保留一次真实技能拒绝反馈；不改变施法判定状态。
+void emitCastRejected(World& world, Entity entity, InputKey key, KeyEdge edge, CastSource source, int32_t skillIndex,
+                      CastAvailability availability)
+{
+    if (source != CastSource::PlayerKey || edge != KeyEdge::Pressed || skillIndex == kNoSkill ||
+        availability == CastAvailability::Ok)
+        return;
+    const auto& identity  = world.ecs().get<IdentityComponent>(entity);
+    const auto& state     = world.ecs().get<RoleStateComponent>(entity);
+    const auto& cast      = world.ecs().get<SkillCastComponent>(entity);
+    const auto& transform = world.ecs().get<TransformComponent>(entity);
+    if (identity.kind != SpawnKind::Role || identity.roleType != EntityRoleType::kHero || !identity.playerSlot ||
+        transform.position.y != Fixed{} || cast.skill != kNoSkill || cast.nextSkill != kNoSkill)
+        return;
+    if (state.state != RoleStateId::Idle && state.state != RoleStateId::Walk && state.state != RoleStateId::Run)
+        return;
+    CueEvent event;
+    event.entity = entity;
+    event.kind   = CueKind::CastRejected;
+    event.param  = static_cast<int32_t>(key);
+    world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+}
+}  // namespace
+
+namespace
+{
 // 施放查询失败原因的稳定英文名，供调试日志使用。
 const char* castAvailabilityName(CastAvailability value)
 {
@@ -1008,15 +1034,16 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
         if (sprint || state.state == RoleStateId::Run)
             slot = basicActionKey(conf::EnumBasicAction::Sprint);
     }
-    const auto prepared = prepareCast(world, entity, resolveCastSkill(world, entity, *slot), source, key);
+    const int32_t next = resolveCastSkill(world, entity, *slot);
+    const auto prepared = prepareCast(world, entity, next, source, key);
     if (!prepared)
     {
         // 只记录按下沿：按住重复每帧都会被拒绝（施法中、冷却、沉默等），记录会刷屏。
         if (source != CastSource::AiDirect && edge == KeyEdge::Pressed)
         {
-            const auto reason =
-                queryCastAvailability(world, entity, resolveCastSkill(world, entity, *slot), source);
+            const auto reason = queryCastAvailability(world, entity, next, source);
             logPlayerCastReject(world, entity, key, castAvailabilityName(reason));
+            emitCastRejected(world, entity, key, edge, source, next, reason);
         }
         return false;
     }

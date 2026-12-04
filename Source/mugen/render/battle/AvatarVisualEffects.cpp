@@ -107,7 +107,7 @@ void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rec
                 setMaterial(*canvas->getSprite(), "custom/avatar_ghost_fs");
                 canvas->getSprite()->setBlendFunc(ax::BlendFunc::ADDITIVE);
                 capture(*canvas, node, bounds.origin);
-                m_trails.push_back({canvas, 0.5f});
+                m_trails.push_back({entity, canvas, 0.5f});
             }
         }
         if (state.ghostDuration > 0.0f)
@@ -169,6 +169,21 @@ void AvatarVisualEffects::clear()
     for (const auto& trail : m_trails)
         trail.canvas->removeFromParent();
     m_trails.clear();
+}
+
+void AvatarVisualEffects::suppress(uint32_t entity)
+{
+    erase(entity);
+    for (auto it = m_trails.begin(); it != m_trails.end();)
+    {
+        if (it->entity != entity)
+        {
+            ++it;
+            continue;
+        }
+        it->canvas->removeFromParent();
+        it = m_trails.erase(it);
+    }
 }
 
 NS_MG_END

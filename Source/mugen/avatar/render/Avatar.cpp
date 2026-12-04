@@ -33,7 +33,7 @@ Avatar* Avatar::create(const AvatarDesc& desc, AvatarLoadMode mode)
     return nullptr;
 }
 
-Avatar* Avatar::create(const FashionAppearance& appearance)
+Avatar* Avatar::create(const FashionAppearance& appearance, bool decorations, bool deferredBody)
 {
     AvatarDesc desc;
     if (!FashionResolver::resolve(appearance, desc))
@@ -41,7 +41,16 @@ Avatar* Avatar::create(const FashionAppearance& appearance)
         MG_LOG_E("Avatar: resolve appearance failed role={}", appearance.roleId);
         return nullptr;
     }
-    return create(desc, AvatarLoadMode::kAsyncExclusive);
+    auto* avatar = new Avatar();
+    avatar->m_decorationsEnabled = decorations;
+    avatar->m_deferredBody = deferredBody;
+    if (avatar->initWithDesc(desc, AvatarLoadMode::kAsyncExclusive))
+    {
+        avatar->autorelease();
+        return avatar;
+    }
+    avatar->release();
+    return nullptr;
 }
 
 // 创建未绑定资源的角色渲染节点。
@@ -93,13 +102,14 @@ bool Avatar::rebuild(const AvatarDesc& desc)
     normalizeTime();
 
     // 先建全部部件再开始加载：同步/命中缓存的回调会立即触发 tryReveal
-    m_body = std::make_unique<SpineBody>(this, m_desc, m_mode);
+    m_body = std::make_unique<SpineBody>(this, m_desc, m_mode, m_deferredBody);
+    m_body->setPoseEnabled(m_presentationActive);
     for (size_t i = 0; i < m_accessories.size(); ++i)
     {
         const auto slot = static_cast<AvatarAccessorySlot>(i);
-        if (m_desc.accessory(slot) != 0)
+        if (accessoryId(slot) != 0)
             m_accessories[i] = std::make_unique<AvatarAccessory>(
-                this, slot, m_desc.accessory(slot), AvatarAccessoryRules::rule(slot, m_desc.characterClass));
+                this, slot, accessoryId(slot), AvatarAccessoryRules::rule(slot, m_desc.characterClass));
     }
 
     m_body->load([this]() { onBodyLoaded(); });
@@ -144,7 +154,7 @@ void Avatar::syncAccessories()
     for (size_t i = 0; i < m_accessories.size(); ++i)
     {
         const auto slot  = static_cast<AvatarAccessorySlot>(i);
-        const int32_t id = m_desc.accessory(slot);
+        const int32_t id = accessoryId(slot);
         auto& current    = m_accessories[i];
         if (current ? current->resSpineId() == id : id == 0)
             continue;
@@ -161,9 +171,46 @@ void Avatar::syncAccessories()
 void Avatar::createAccessory(AvatarAccessorySlot slot)
 {
     auto& accessory = m_accessories[static_cast<size_t>(slot)];
-    accessory       = std::make_unique<AvatarAccessory>(this, slot, m_desc.accessory(slot),
+    accessory       = std::make_unique<AvatarAccessory>(this, slot, accessoryId(slot),
                                                         AvatarAccessoryRules::rule(slot, m_desc.characterClass));
     accessory->load(m_mode, [this](AvatarAccessory* a) { onAccessorySettled(a); });
+}
+
+int32_t Avatar::accessoryId(AvatarAccessorySlot slot) const
+{
+    if (!m_decorationsEnabled &&
+        (slot == AvatarAccessorySlot::kHaloBack || slot == AvatarAccessorySlot::kHaloFront))
+        return 0;
+    return m_desc.accessory(slot);
+}
+
+void Avatar::setDecorationsEnabled(bool enabled)
+{
+    if (m_decorationsEnabled == enabled)
+        return;
+    m_decorationsEnabled = enabled;
+    syncAccessories();
+    tryReveal();
+    refreshVisibility();
+}
+
+void Avatar::setPresentationActive(bool active)
+{
+    if (m_presentationActive == active)
+        return;
+    m_presentationActive = active;
+    m_body->setPoseEnabled(active);
+    if (active)
+        scheduleUpdate();
+    else
+        unscheduleUpdate();
+    setVisible(active);
+    refreshVisibility();
+}
+
+bool Avatar::materializePendingBody()
+{
+    return m_body->materializePending();
 }
 
 // 在身体加载完成后同步挂件和嫁接。
@@ -226,12 +273,13 @@ void Avatar::refreshVisibility()
 {
     if (!m_body)
         return;
-    m_body->setVisible(m_revealed);
+    const bool visible = m_revealed && m_presentationActive;
+    m_body->setVisible(visible);
     const bool standing = m_motionName == AvatarAccessoryRules::kStandAnim;
     for (auto& accessory : m_accessories)
     {
         if (accessory)
-            accessory->refresh(m_revealed, standing);
+            accessory->refresh(visible, standing);
     }
 }
 
@@ -276,7 +324,7 @@ void Avatar::normalizeTime()
 // 将当前绝对时间应用到身体动作片段。
 void Avatar::applyTime()
 {
-    if (!m_motion || !m_body || !m_body->isReady())
+    if (!m_presentationActive || !m_motion || !m_body || !m_body->isReady())
         return;
     int localMs            = 0;
     size_t index           = 0;
@@ -312,6 +360,8 @@ void Avatar::advance(float dtSec)
 // 推进已加载挂件的独立循环动画。
 void Avatar::stepAccessories(float dtSec)
 {
+    if (!m_presentationActive || dtSec <= 0.0f)
+        return;
     for (auto& accessory : m_accessories)
     {
         if (accessory)
@@ -331,7 +381,7 @@ void Avatar::seek(int timeMs)
 void Avatar::update(float delta)
 {
     // UI 展示：等全部部件就绪再推进，避免就绪后动画突然跳跃
-    if (!m_autoPlay || !m_revealed)
+    if (!m_presentationActive || !m_autoPlay || !m_revealed)
         return;
     m_autoPlayCarry += delta * 1000.0f;
     const int dtMs = static_cast<int>(m_autoPlayCarry);

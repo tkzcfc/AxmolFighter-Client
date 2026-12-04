@@ -59,6 +59,7 @@ void PetFollower::setPet(int32_t petId, int32_t spineId)
         return;
     }
     m_root.addChild(m_skeleton);
+    m_skeleton->setAutoUpdate(!m_manualAnimation);
     m_skeleton->setCompleteListener([this](const MgTrackEntry& entry) { onAnimationComplete(entry); });
 
     m_petId           = petId;
@@ -94,13 +95,14 @@ void PetFollower::clear()
     m_towardX        = 1.0f;
     m_scale          = kIdleVisualScale;
     m_idleMs         = 0.0f;
+    m_poseElapsed    = 0.0f;
     m_positioned     = false;
     m_specPlaying    = false;
     m_hasLastHeroPose = false;
     m_motion         = Motion::Idle;
 }
 
-void PetFollower::present(const HeroPose& heroPose, float renderDelta)
+void PetFollower::present(const HeroPose& heroPose, float renderDelta, float poseInterval)
 {
     if (!m_skeleton)
         return;
@@ -203,6 +205,15 @@ void PetFollower::present(const HeroPose& heroPose, float renderDelta)
     m_skeleton->setLocalZOrder(-static_cast<int>(std::floor(m_z)));
     m_skeleton->setScaleX(m_scale * m_towardX);
     m_skeleton->setScaleY(m_scale);
+    if (m_manualAnimation)
+    {
+        m_poseElapsed += std::max(0.0f, renderDelta);
+        if (m_poseElapsed > 0.0f && m_poseElapsed + 0.000001f >= poseInterval)
+        {
+            m_skeleton->update(m_poseElapsed);
+            m_poseElapsed = 0.0f;
+        }
+    }
 }
 
 void PetFollower::setMotion(Motion motion)

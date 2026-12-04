@@ -74,6 +74,17 @@ struct VisualEntityView
     Fixed actionScale = Fixed::fromInt(1);
 };
 
+// 一个角色 Buff 实例的只读表现事实；不包含仿真或绘制进度。
+struct BuffPresentationView
+{
+    // Buff 实例序号。
+    uint32_t serial = 0;
+    // 当前配置标识。
+    int32_t buffId = 0;
+    // 逻辑已移除但仍在等待结算清理。
+    bool removing = false;
+};
+
 // 实体角色身份只读摘要。
 struct EntityRoleInfoView
 {
@@ -116,6 +127,8 @@ Fixed logicDtMs();
 const std::vector<PresentationEvent>& worldEvents(const World& world);
 // 收集当前可视实体，跳过待回收与休眠实体。
 void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out);
+// 收集实体的 Buff Spine 所需只读事实，包括等待移除的实例。
+void collectBuffPresentation(const World& world, Entity entity, std::vector<BuffPresentationView>& out);
 // 返回槽位对应的玩家实体；越界或不存在时返回空实体。
 Entity playerEntity(const World& world, uint32_t slot);
 // 收集当前可见角色与召唤物的世界坐标，供回滚纠偏采样。

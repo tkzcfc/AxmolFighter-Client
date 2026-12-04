@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace gameui
 {
@@ -51,39 +52,93 @@ TownSync::TownSync(mugen::sim::World& world, mugen::WorldPresenter& presenter, n
 
 void TownSync::start()
 {
-    m_agent.listenPush([this](PB::Town::ScenePlayerEnterPush& push) {
-        if (push.has_player())
-            addRemotePlayer(push.player());
-    });
-
-    m_agent.listenPush([this](PB::Town::ScenePlayerLeavePush& push) { removeRemotePlayer(push.player_id()); });
-
-    m_agent.listenPush([this](PB::Town::ScenePlayerAppearancePush& push) {
-        const auto it = m_players.find(push.player_id());
-        if (it == m_players.end())
-            return;
-        if (push.has_appearance())
-        {
-            rememberAppearance(it->second, push.appearance());
-            applyAppearance(it->second.entity, push.appearance());
-        }
-    });
-
-    m_agent.listenPush([this](PB::Town::ScenePlayerStatesPush& push) {
-        for (const auto& entry : push.players())
-        {
-            if (entry.player_id() == m_localPlayerId || !entry.has_movement())
-                continue;
-            updateClockOffset(entry.server_time_ms());
-            pushSnapshot(entry.player_id(), entry.server_time_ms(), entry.movement());
-        }
-    });
+    m_agent.listenPush([this](PB::Town::ScenePlayerEnterPush& push) { receivePush(std::move(push)); });
+    m_agent.listenPush([this](PB::Town::ScenePlayerLeavePush& push) { receivePush(std::move(push)); });
+    m_agent.listenPush([this](PB::Town::ScenePlayerAppearancePush& push) { receivePush(std::move(push)); });
+    m_agent.listenPush([this](PB::Town::ScenePlayerStatesPush& push) { receivePush(std::move(push)); });
 }
 
-void TownSync::applyEnterPlayers(const PB::Game::EnterSceneResp& resp)
+void TownSync::receivePush(PendingPush push)
 {
+    const uint64_t enterId = std::visit([](const auto& message) { return message.enter_id(); }, push);
+    if (!isCurrentEnterAttempt(enterId))
+        return;
+    if (!m_enterPlayersReady)
+    {
+        m_pendingPushes.push_back(std::move(push));
+        return;
+    }
+    std::visit([this](const auto& message) { handlePush(message); }, push);
+}
+
+void TownSync::handlePush(const PB::Town::ScenePlayerEnterPush& push)
+{
+    if (push.has_player())
+        addRemotePlayer(push.player());
+}
+
+void TownSync::handlePush(const PB::Town::ScenePlayerLeavePush& push)
+{
+    removeRemotePlayer(push.player_id());
+}
+
+void TownSync::handlePush(const PB::Town::ScenePlayerAppearancePush& push)
+{
+    const auto it = m_players.find(push.player_id());
+    if (it == m_players.end())
+        return;
+    if (push.has_appearance())
+    {
+        rememberAppearance(it->second, push.appearance());
+        applyAppearance(it->second.entity, push.appearance());
+    }
+}
+
+void TownSync::handlePush(const PB::Town::ScenePlayerStatesPush& push)
+{
+    for (const auto& entry : push.players())
+    {
+        if (entry.player_id() == m_localPlayerId || !entry.has_movement())
+            continue;
+        updateClockOffset(entry.server_time_ms());
+        pushSnapshot(entry.player_id(), entry.server_time_ms(), entry.movement(), SnapshotSource::Server);
+    }
+}
+
+uint64_t TownSync::beginEnterAttempt()
+{
+    // 网络回调与请求入口均在主线程，计数器跨城镇界面生命周期保留。
+    static uint64_t nextEnterId = 0;
+    ++nextEnterId;
+    if (nextEnterId == 0)
+        ++nextEnterId;
+    clear();
+    m_enterId = nextEnterId;
+    return m_enterId;
+}
+
+void TownSync::abortEnterAttempt(uint64_t enterId)
+{
+    if (isCurrentEnterAttempt(enterId))
+        clear();
+}
+
+bool TownSync::isCurrentEnterAttempt(uint64_t enterId) const
+{
+    return enterId != 0 && enterId == m_enterId;
+}
+
+bool TownSync::applyEnterPlayers(const PB::Game::EnterSceneResp& resp)
+{
+    if (!isCurrentEnterAttempt(resp.enter_id()) || resp.code() != 0 || m_enterPlayersReady)
+        return false;
     for (const auto& player : resp.players())
         addRemotePlayer(player);
+    for (const auto& push : m_pendingPushes)
+        std::visit([this](const auto& message) { handlePush(message); }, push);
+    m_pendingPushes.clear();
+    m_enterPlayersReady = true;
+    return true;
 }
 
 void TownSync::tick(float /*logicDt*/)
@@ -114,15 +169,70 @@ std::vector<mugen::sim::PuppetUpdate> TownSync::takePuppetUpdates()
     return result;
 }
 
+void TownSync::updatePresentation(mugen::Entity localEntity, int64_t selectedPlayerId, int64_t interactingPlayerId)
+{
+    const auto interacting = m_players.find(interactingPlayerId);
+    const auto selected    = m_players.find(selectedPlayerId);
+    mugen::Entity important;
+    if (interacting != m_players.end())
+        important = interacting->second.entity;
+    else if (selected != m_players.end())
+        important = selected->second.entity;
+    m_presenter.setTownImportantEntity(important);
+    const auto local = mugen::sim::view::readTownMovement(m_world, localEntity);
+    const auto rect  = m_presenter.visibleWorldRect();
+    const TownCrowdViewport viewport{rect.getMinX(), rect.getMinY(), rect.getMaxX(), rect.getMaxY()};
+    const TownCrowdPoint focus{local.position.x.toFloatForRender(),
+                              local.position.y.toFloatForRender() + local.position.z.toFloatForRender()};
+    std::vector<TownCrowdCandidate> candidates;
+    candidates.reserve(m_players.size());
+    for (auto& [playerId, player] : m_players)
+    {
+        const auto movement = mugen::sim::view::readTownMovement(m_world, player.entity);
+        if (!movement.valid)
+        {
+            player.presentation = {};
+            m_presenter.setTownRemotePresentation(player.entity, player.presentation);
+            continue;
+        }
+        candidates.push_back({playerId,
+                              {movement.position.x.toFloatForRender(),
+                               movement.position.y.toFloatForRender() + movement.position.z.toFloatForRender()},
+                              playerId == selectedPlayerId || playerId == interactingPlayerId, movement.moving});
+    }
+    const auto selection = m_crowdSelection.update(static_cast<uint64_t>(monotonicNowMs()), viewport, focus, candidates);
+    for (const auto& presentation : selection)
+    {
+        auto& player = m_players.at(presentation.playerId);
+        const bool wasHidden = player.presentation.detail == mugen::TownRemoteDetail::Hidden;
+        player.presentation.detail = mugen::TownRemoteDetail::Hidden;
+        if (presentation.visible)
+            player.presentation.detail = presentation.fullAnimation ? mugen::TownRemoteDetail::Full
+                                                                   : mugen::TownRemoteDetail::Reduced;
+        player.presentation.decorations = presentation.decorations;
+        m_presenter.setTownRemotePresentation(player.entity, player.presentation);
+        if (wasHidden && presentation.visible)
+            applyAppearance(player.entity, player.appearance);
+    }
+}
+
 void TownSync::clear()
 {
     for (auto& entry : m_players)
     {
         m_presenter.clearEntityPet(entry.second.entity);
         mugen::sim::view::destroyTownEntity(m_world, entry.second.entity);
+        m_presenter.clearTownRemotePresentation(entry.second.entity);
     }
     m_players.clear();
+    m_pendingPushes.clear();
+    m_enterId           = 0;
+    m_enterPlayersReady = false;
+    m_clockOffsetMs     = 0.0;
+    m_hasOffset         = false;
     m_pendingPuppetUpdates.clear();
+    m_crowdSelection.clear();
+    m_presenter.setTownImportantEntity({});
 }
 
 std::vector<TownSync::RemotePlayerInfo> TownSync::remotePlayers() const
@@ -130,15 +240,13 @@ std::vector<TownSync::RemotePlayerInfo> TownSync::remotePlayers() const
     std::vector<RemotePlayerInfo> out;
     out.reserve(m_players.size());
     for (const auto& [playerId, player] : m_players)
-        out.push_back({playerId, player.name, player.classId, player.level});
+        out.push_back({playerId, player.appearance.name(), player.appearance.class_id(), player.appearance.level()});
     return out;
 }
 
 void TownSync::rememberAppearance(RemotePlayer& player, const PB::Types::TownAppearance& appearance)
 {
-    player.name    = appearance.name();
-    player.classId = appearance.class_id();
-    player.level   = appearance.level();
+    player.appearance.CopyFrom(appearance);
 }
 
 void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
@@ -155,7 +263,7 @@ void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
             applyAppearance(existing->second.entity, info.appearance());
         }
         if (info.has_movement())
-            pushSnapshot(info.player_id(), estimatedServerNowMs(), info.movement());
+            pushSnapshot(info.player_id(), estimatedServerNowMs(), info.movement(), SnapshotSource::Entry);
         return;
     }
 
@@ -179,6 +287,8 @@ void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
     if (entity.value == 0)
         return;
 
+    // 必须先标记隐藏，再登记外观和宠物，避免全量进入时提前创建显示资源。
+    m_presenter.setTownRemotePresentation(entity, {});
     RemotePlayer player;
     player.entity = entity;
     rememberAppearance(player, appearance);
@@ -186,7 +296,7 @@ void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
 
     applyAppearance(entity, appearance);
     // 进入快照没有 server_time_ms，用「估计服务端现在」作为基准时间。
-    pushSnapshot(info.player_id(), estimatedServerNowMs(), info.movement());
+    pushSnapshot(info.player_id(), estimatedServerNowMs(), info.movement(), SnapshotSource::Entry);
 }
 
 void TownSync::removeRemotePlayer(int64_t playerId)
@@ -196,6 +306,8 @@ void TownSync::removeRemotePlayer(int64_t playerId)
         return;
     m_presenter.clearEntityPet(it->second.entity);
     mugen::sim::view::destroyTownEntity(m_world, it->second.entity);
+    m_presenter.clearTownRemotePresentation(it->second.entity);
+    m_crowdSelection.forget(playerId);
     m_players.erase(it);
 }
 
@@ -205,13 +317,23 @@ void TownSync::applyAppearance(mugen::Entity entity, const PB::Types::TownAppear
     m_presenter.setEntityPet(entity, appearance.pet_id());
 }
 
-void TownSync::pushSnapshot(int64_t playerId, uint64_t serverTimeMs, const PB::Types::TownMovement& movement)
+void TownSync::pushSnapshot(int64_t playerId,
+                           uint64_t serverTimeMs,
+                           const PB::Types::TownMovement& movement,
+                           SnapshotSource source)
 {
     const auto it = m_players.find(playerId);
     if (it == m_players.end())
         return;
 
-    auto& snapshots = it->second.snapshots;
+    auto& player    = it->second;
+    auto& snapshots = player.snapshots;
+    if (source == SnapshotSource::Entry || !player.hasServerSnapshot)
+    {
+        // 入场估计时间可能晚于先到的真实状态；首次真实状态必须替换估计样本。
+        snapshots.clear();
+        player.hasServerSnapshot = source == SnapshotSource::Server;
+    }
     if (!snapshots.empty() && serverTimeMs <= snapshots.rbegin()->first)
         return;  // 过期/重复快照忽略
 

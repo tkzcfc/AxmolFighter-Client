@@ -12,6 +12,8 @@
 #    include "mugen/render/battle/PetFollower.h"
 #    include "mugen/render/battle/PoseTrack.h"
 #    include "mugen/render/battle/AvatarVisualEffects.h"
+#    include "mugen/render/battle/BuffSpinePresenter.h"
+#    include "mugen/render/battle/TownPresentation.h"
 #    include "mugen/render/spine/MgSkeletonAnimation.h"
 
 #    include <map>
@@ -26,7 +28,7 @@ class AvatarPresenter
 {
 public:
     void present(sim::World& world, float alpha, float renderDelta);
-    // 检查上一轮呈现中所有活跃 Role 的节点与 Avatar 初始资源。
+    // 检查主角与普通 Role 的初始资源；登记的城镇远端不阻塞入场加载。
     bool presentationReady() const;
     void setFollowEntity(Entity entity) { m_followEntity = entity; }
     void setPet(int32_t petId, int32_t spineId);
@@ -36,6 +38,13 @@ public:
     // 为任意实体绑定/清除宠物（城镇远端玩家或本地玩家）。
     void setEntityPet(Entity entity, int32_t petId, int32_t spineId);
     void clearEntityPet(Entity entity);
+    // 城镇名单在第一次下发外观或宠物前登记预算。
+    void setTownRemotePresentation(Entity entity, TownRemotePresentation presentation);
+    // 实体移除时同时清理登记、外观意图和独立装饰节点。
+    void clearTownRemotePresentation(Entity entity);
+    // 仅登记真实生成的门；重要交互对象不参与遮挡淡化。
+    void setTownHotspots(const std::vector<Entity>& entities) { m_townHotspots = entities; }
+    void setTownImportantEntity(Entity entity) { m_townImportantEntity = entity; }
     void clear();
     // 地图 entity 层：角色/特效/宠物的显示节点与 tier 子层挂在此节点下。
     void setEntityLayer(ax::Node& layer);
@@ -49,6 +58,8 @@ public:
     bool setEntityIntensity(uint32_t entityValue, float intensity);
     // 消费残影和霸体外观事件。
     void consumeVisualEffect(const sim::PresentationEvent& event);
+    // 在消费完本帧事件后推进 Buff Spine 阶段动画。
+    void presentBuffSpines(float renderDelta) { m_buffSpines.present(renderDelta); }
     // 显示位置相对最新逻辑位置的偏移。调试框加上它后与插值后的角色一起移动。
     bool renderOffset(uint32_t entityValue, float alpha, VisualPos* out) const;
 
@@ -81,10 +92,23 @@ private:
         int32_t tier = 0;
         // 外观已解析；无 Spine 资源的实体两者均为空，身份不变时不再重试。
         bool resolved = false;
+        // 已解析的身体资源 id；休眠释放节点后仍可按原身份恢复。
+        int32_t resSpineId = 0;
         // 已解析外观对应的实体身份。
         LookIdentity identity;
         // 显示节点的复用池键；空串表示节点为实例私有（时装角色），销毁时不入池。
         std::string poolKey;
+        // 角色专属的地面光圈节点，位于身体层之外并忽略跳跃高度。
+        MgSkeletonAnimation* groundAura = nullptr;
+        // 地面光圈按角色源表缩放。
+        float groundAuraScale = 0.0f;
+        // 角色类型用于选择光圈动画。
+        EntityRoleType roleType = EntityRoleType::kNone;
+        // 当前地面光圈动画，避免每帧重设轨道。
+        std::string groundAuraMotion;
+        // 冷却拒绝时的渲染层横向抖动，不进入模拟坐标。
+        bool bodyShakeActive = false;
+        float bodyShakeElapsed = 0.0f;
         // 配置的 Spine 相对偏移（x 随水平朝向、y 向上、z 随纵深朝向）。
         std::vector<int32_t> spineOffset;
         // 位置插值轨迹：previous 为上一逻辑帧，current 为最新逻辑帧，并带回滚纠正偏移。
@@ -99,7 +123,22 @@ private:
         // 角色配置 id（用于重建/重算外观）。
         int32_t roleId = 0;
         // 显式下发的外观（远端玩家换装），优先于会话/默认外观。
-        std::optional<FashionAppearance> m_overrideAppearance;
+        std::optional<FashionAppearance> overrideAppearance;
+        // 隐藏和排队期间只记录最新完整外观，唤醒后再提交资源更新。
+        bool appearanceDirty = false;
+        // 是否正在呈现，以及下次求姿态是否必须直接定位到最新模拟时间。
+        bool presentationActive = false;
+        bool needsResync = true;
+        // 休眠节点缓存年龄和降低精度后的求姿态累积时间，单位秒。
+        float hiddenSeconds = 0.0f;
+        float poseElapsed = 0.0f;
+        // 传送门遮挡的迟滞状态与逐渲染帧透明度过渡。
+        bool hotspotFaded = false;
+        float hotspotClearSeconds = 0.0f;
+        float opacity = 255.0f;
+        float opacityFrom = 255.0f;
+        float opacityTarget = 255.0f;
+        float opacityElapsed = 0.0f;
         std::string motionName;
         std::string entryId;
         // 当前动作是否循环。
@@ -116,6 +155,9 @@ private:
         bool live = false;
         // 亮度材质应用到异步就绪的新骨架。
         float intensity = 1.0f;
+        // Buff Spine 的前后附着锚点，与身体节点保持同一世界变换。
+        ax::Node* buffFront = nullptr;
+        ax::Node* buffBack = nullptr;
     };
 
     // 池中等待复用的显示节点，avatar 与 skeleton 恰有其一非空。
@@ -128,9 +170,37 @@ private:
     static constexpr size_t kPoolMaxPerKey = 8;
     // 全部外观键合计最多缓存的节点数。
     static constexpr size_t kPoolMaxTotal = 64;
+    // 短暂离开预算的角色最多保留十二个身体，且最多保留 2.5 秒。
+    static constexpr size_t kHiddenCacheMax = 12;
+    static constexpr float kHiddenCacheSeconds = 2.5f;
+    // Reduced 的身体和独立挂件每秒求姿态二十次。
+    static constexpr float kReducedPoseInterval = 0.05f;
+
+    // 未登记实体保留原有完整表现。
+    TownRemotePresentation presentationFor(uint32_t entityValue) const;
+    // 停止身体及独立父层装饰；保留完整外观与宠物意图。
+    void suspendTownRemote(uint32_t entityValue, AvatarState& state);
+    // 仅释放显示资源，保留休眠身份和外观意图。
+    void releaseDormantNode(AvatarState& state);
+    // 释放真实宠物节点，不修改最新宠物意图。
+    void releasePet(uint32_t entityValue);
+    // 在所有身体位置更新后按真实绘制顺序计算遮挡并推进透明度。
+    void presentTownHotspots(float renderDelta);
+    // 将身体边界投影到地图 entity 层，直接 Spine 的边界已包含自身变换。
+    ax::Rect projectedBounds(const AvatarState& state) const;
+    // 同一 tier 内按已排序的同级节点顺序判断前后。
+    static bool drawnInFront(const AvatarState& player, const AvatarState& hotspot);
 
     // 返回实体当前的显示节点；未创建时为空。
     static ax::Node* displayNode(const AvatarState& state);
+    // 创建或释放角色节点层级中的 Buff 附着锚点。
+    void createBuffAnchors(AvatarState& state, int32_t tier);
+    static void releaseBuffAnchors(AvatarState& state);
+    // 用公开的世界视图事实恢复或核对角色 Buff Spine。
+    void reconcileBuffSpines(const sim::World& world,
+                             const sim::VisualEntityView& view,
+                             const AvatarState& state,
+                             TownRemotePresentation presentation);
     // 从复用池取出同外观键的节点并复位，池空返回 false。
     bool acquirePooled(AvatarState& state);
     // 摘下实体的显示节点：可复用的入池，否则直接销毁。
@@ -148,6 +218,10 @@ private:
     };
     // 用 previous/current 与 alpha 计算显示姿态。
     static RenderPose interpolatePose(const AvatarState& state, float alpha);
+    // 更新角色的地面光圈，其位置不使用身体高度。
+    void presentGroundAura(AvatarState& state, float x, float floorDepth, float delta, bool visible, bool controlled);
+    // 摘除独立地面光圈，避免句柄复用时遗留节点。
+    static void releaseGroundAura(AvatarState& state);
     // 消费 Avatar 当前描述和权威活动，管理该实体的独立幻影生命周期。
     void presentPhantom(AvatarState& state, sim::VisualRoleActivity activity, const RenderPose& pose,
                         float renderDelta);
@@ -162,9 +236,18 @@ private:
     ax::Node& tierLayer(int32_t tier);
 
     ax::Node* m_entityLayer = nullptr;
+    // 非英雄脚底光圈使用低于英雄光圈的独立阴影层。
+    ax::Node* m_groundAuraLayer = nullptr;
+    // 英雄阴影层位于普通角色层之后、地表实体之前。
+    ax::Node* m_heroGroundAuraLayer = nullptr;
+    // 时装幻影的移动残影使用地图基础层，不跟随角色身体 tier。
+    ax::Node* m_phantomGroundLayer = nullptr;
     std::map<uint32_t, AvatarState> m_avatars;
     // 本帧可视实体快照，避免每帧重新分配。
     std::vector<sim::VisualEntityView> m_visuals;
+    // 当前角色 Buff 的公开只读事实及其 Spine 表现映射。
+    std::vector<sim::BuffPresentationView> m_buffPresentationViews;
+    std::vector<sim::BuffSpine> m_buffSpineFacts;
     // 外观键 → 已摘下待复用的节点（池内节点由本类持有一份引用）。
     std::map<std::string, std::vector<PooledNode>> m_pool;
     size_t m_poolCount = 0;
@@ -173,11 +256,25 @@ private:
     size_t m_poolCapacity = kPoolMaxTotal;
     // 实体 → 宠物跟随器（一个实体可有自己的宠物，城镇远端玩家与本地玩家都走这里）。
     std::map<uint32_t, std::unique_ptr<PetFollower>> m_petFollowers;
+    // 宠物意图与场景节点分离，预算撤回不等于取消装备。
+    struct PetIntent
+    {
+        int32_t petId = 0;    // 当前装备宠物。
+        int32_t spineId = 0;  // 已校验的骨架资源。
+    };
+    std::map<uint32_t, PetIntent> m_petIntents;
+    // 只有显式登记的远端实体才使用城镇表现预算。
+    std::map<uint32_t, TownRemotePresentation> m_townRemotes;
+    // 真实传送门句柄与当前重要交互对象，均由城镇名单入口维护。
+    std::vector<Entity> m_townHotspots;
+    Entity m_townImportantEntity{};
     Entity m_followEntity{};
     // 配置层级 → 绘制层；层间按层级值排序，层内按纵深排序。
     std::map<int32_t, ax::Node*> m_tierLayers;
     // 脱离模拟生命周期的残影与持续描边。
     AvatarVisualEffects m_effects;
+    // 角色节点下的 Buff Spine 表现。
+    BuffSpinePresenter m_buffSpines;
 };
 
 NS_MG_END

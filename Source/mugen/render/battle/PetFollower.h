@@ -25,14 +25,15 @@ public:
         float towardZ = 1.0f;
     };
 
-    explicit PetFollower(ax::Node& root) : m_root(root) {}
+    explicit PetFollower(ax::Node& root, bool manualAnimation = false)
+        : m_root(root), m_manualAnimation(manualAnimation) {}
 
     // 绑定宠物骨架；同 id 重入直接复用。
     void setPet(int32_t petId, int32_t spineId);
     // 清理当前宠物节点。
     void clear();
     // 每帧按主角姿态推进跟随与动作状态。
-    void present(const HeroPose& heroPose, float renderDelta);
+    void present(const HeroPose& heroPose, float renderDelta, float poseInterval = 0.0f);
 
 private:
     enum class Motion : uint8_t
@@ -48,6 +49,8 @@ private:
     void onAnimationComplete(const MgTrackEntry& entry);
 
     ax::Node& m_root;
+    // 仅城镇远端改由预算驱动骨骼，其他宠物沿用场景调度。
+    bool m_manualAnimation = false;
     MgSkeletonAnimation* m_skeleton = nullptr;
     int32_t m_petId                 = 0;
     int32_t m_spineId               = 0;
@@ -58,6 +61,8 @@ private:
     float m_towardX                 = 1.0f;
     float m_scale                   = 1.0f;
     float m_idleMs                  = 0.0f;
+    // 动画求姿态可降频，跟随坐标仍逐渲染帧推进。
+    float m_poseElapsed             = 0.0f;
     bool m_positioned               = false;
     bool m_specPlaying              = false;
     bool m_hasLastHeroPose          = false;

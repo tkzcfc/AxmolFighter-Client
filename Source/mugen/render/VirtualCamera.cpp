@@ -59,16 +59,64 @@ void VirtualCamera::snapToFocus()
     applyCall();
 }
 
-void VirtualCamera::shake(float amplitude, float durationMs, int32_t /*freezeTimeMs*/)
+bool VirtualCamera::shake(float amplitudeX,
+                          float amplitudeY,
+                          float durationMs,
+                          int32_t times,
+                          std::string_view modifier,
+                          int32_t level)
 {
-    if (amplitude <= 0.0f || durationMs <= 0.0f)
-        return;
+    if (amplitudeX < 0.0f || amplitudeY < 0.0f)
+    {
+        MG_LOG_E("VirtualCamera: shake amplitudes must be non-negative");
+        return false;
+    }
+    if (durationMs <= 0.0f)
+    {
+        MG_LOG_E("VirtualCamera: shake duration must be positive");
+        return false;
+    }
+    if (times <= 0)
+    {
+        MG_LOG_E("VirtualCamera: shake times must be positive");
+        return false;
+    }
+
+    ShakeEnvelope envelope;
+    if (modifier == "i")
+        envelope = ShakeEnvelope::Increase;
+    else if (modifier == "d")
+        envelope = ShakeEnvelope::Decrease;
+    else if (modifier == "i->d")
+        envelope = ShakeEnvelope::IncreaseThenDecrease;
+    else
+    {
+        MG_LOG_E("VirtualCamera: unsupported shake modifier '{}'; expected i, d, or i->d", modifier);
+        return false;
+    }
+
+    if (m_shaking && level <= m_shakeLevel)
+        return false;
+
     m_shaking         = true;
-    m_shakeAmplitude  = amplitude;
+    m_shakeLevel      = level;
+    m_shakeAmplitudeX = amplitudeX;
+    m_shakeAmplitudeY = amplitudeY;
     m_shakeDurationMs = durationMs;
     m_shakeElapsedMs  = 0.0f;
-    m_shakeCycles     = 2.0f;
+    m_shakeTimes      = times;
+    m_shakeEnvelope   = envelope;
     m_shakeOffset     = ax::Vec2::ZERO;
+    applyCall();
+    return true;
+}
+
+void VirtualCamera::cancelShake()
+{
+    m_shaking        = false;
+    m_shakeElapsedMs = 0.0f;
+    m_shakeOffset    = ax::Vec2::ZERO;
+    applyCall();
 }
 
 void VirtualCamera::updateShake(float deltaSec)
@@ -79,20 +127,30 @@ void VirtualCamera::updateShake(float deltaSec)
         return;
     }
 
-    m_shakeElapsedMs += deltaSec * 1000.0f;
-    if (m_shakeElapsedMs >= m_shakeDurationMs)
+    if (m_shakeElapsedMs > m_shakeDurationMs)
     {
-        m_shaking     = false;
-        m_shakeOffset = ax::Vec2::ZERO;
+        cancelShake();
         return;
     }
 
     const float percent = m_shakeElapsedMs / m_shakeDurationMs;
-    const float angle   = m_shakeCycles * 2.0f * 3.14159265f * percent;
-    // 衰减：后半段减弱
-    const float factor = 1.0f - percent;
-    m_shakeOffset.x    = m_shakeAmplitude * std::cos(angle) * factor;
-    m_shakeOffset.y    = m_shakeAmplitude * std::sin(angle) * factor;
+    const float angle   = static_cast<float>(m_shakeTimes) * 2.0f * 3.14159265f * percent;
+    float factor        = 1.0f;
+    switch (m_shakeEnvelope)
+    {
+    case ShakeEnvelope::Increase:
+        factor = percent;
+        break;
+    case ShakeEnvelope::Decrease:
+        factor = 1.0f - percent;
+        break;
+    case ShakeEnvelope::IncreaseThenDecrease:
+        factor = 2.0f * std::min(percent, 1.0f - percent);
+        break;
+    }
+    m_shakeOffset.x = m_shakeAmplitudeX * std::cos(angle) * factor;
+    m_shakeOffset.y = m_shakeAmplitudeY * std::sin(angle) * factor;
+    m_shakeElapsedMs += deltaSec * 1000.0f;
 }
 
 void VirtualCamera::clampViewPosition(ax::Vec2& viewPos) const

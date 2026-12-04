@@ -18,10 +18,10 @@ Source/mugen/
              14 converter-only tables live in AxmolFighter-Tools/config_converter/source/ (MG_SOURCE_TABLES): 12 battle tables plus skill_slot_code and skill_judge_slot_code.
   avatar/    MotionPlayer and avatar/data (.motion, .box, avatar.bin). No engine headers.
   render/    Client only. The whole tree is inside #ifdef RUNTIME_IN_AXMOL. Battle presenters live in render/battle/ (one class per .h/.cpp). Roles attach under the map entity layer.
-  sim/       namespace mugen::sim. Sole ECS battle and town simulation (DESIGN.md, slices S0–S8 all completed). kWorldSnapshotVersion = 19; .mgrp replay v13.
+  sim/       namespace mugen::sim. Sole ECS battle and town simulation (DESIGN.md, slices S0–S8 all completed). kWorldSnapshotVersion = 20; .mgrp replay v13.
 ```
 
-Headless targets (`AxmolFighter-Client/TestsHeadless`): `mugen_sim_tests` (Release: 460 / Debug: 461 unit tests covering core math/reflect/ECS, config/avatar, sim systems, buffs, typed skill entries/targets, input/commands/HoldRelease, AI, rooms, combo, presentation/views/town, rollback/lockstep/net sync) and `mugen_sim_cli` (`run-summary`, `compare-summary`, `compare-scenario`, `run-ai-room`). Golden regression baselines in `TestsHeadless/data/golden_summaries/` were regenerated in phase 6 with user-accepted summary differences; phase 8b updated cast entry names, and phase 8c left all 74 summaries byte-identical without regenerating goldens. Compare them with `mugen_sim_cli compare-scenario --all` (run from `TestsHeadless`; format in DESIGN.md appendix A).
+Headless targets (`AxmolFighter-Client/TestsHeadless`): `mugen_sim_tests` (Release: 568 / Debug: 569 unit tests covering core math/reflect/ECS, config/avatar, sim systems, buffs, typed skill entries/targets, input/commands/HoldRelease, AI, rooms, combo, presentation views including BuffPresentationView/town, rollback/lockstep/net sync) and `mugen_sim_cli` (`run-summary`, `compare-summary`, `compare-scenario`, `run-ai-room`). Golden regression baselines in `TestsHeadless/data/golden_summaries/` were regenerated in phase 6 with user-accepted summary differences; phase 8b updated cast entry names, and phase 8c left all 74 summaries byte-identical without regenerating goldens. Compare them with `mugen_sim_cli compare-scenario --all` (run from `TestsHeadless`; format in DESIGN.md appendix A).
 
 `render/` and `Source/ui/` are the only places that may include the engine. `avatar/` must not include engine or spine headers.
 
@@ -138,7 +138,7 @@ pwsh TestsHeadless/run_headless_tests.ps1 [-Filter <doctest filter>] [-Config Re
 pwsh TestsHeadless/check_rules.ps1 [-Paths core,conf,avatar,sim]
 ```
 
-`run_headless_tests.ps1` configures, builds, runs `mugen_sim_tests`, and returns its exit code. `check_rules.ps1` prints `file:line: rule` and returns non-zero on a violation. `mugen_sim_cli` commands: `run-summary`, `compare-summary`, `compare-scenario`, `run-ai-room`. Unit tests live in `TestsHeadless/sim_tests/` (core math/reflect/ECS, config/avatar, sim systems, buffs, typed skill entries/targets, input/commands/HoldRelease, AI, rooms, combo, presentation/views/town, rollback/lockstep/net; Release: 460 / Debug: 461 cases).
+`run_headless_tests.ps1` configures, builds, runs `mugen_sim_tests`, and returns its exit code. `check_rules.ps1` prints `file:line: rule` and returns non-zero on a violation. `mugen_sim_cli` commands: `run-summary`, `compare-summary`, `compare-scenario`, `run-ai-room`. Unit tests live in `TestsHeadless/sim_tests/` (core math/reflect/ECS, config/avatar, sim systems, buffs, typed skill entries/targets, input/commands/HoldRelease, AI, rooms, combo, presentation/views/town, rollback/lockstep/net; Release: 568 / Debug: 569 cases).
 
 ## VFS mount topology (client)
 

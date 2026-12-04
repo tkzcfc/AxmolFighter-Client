@@ -21,6 +21,8 @@ namespace PB::Types
 class TownMovement;
 }
 
+namespace PB::Town { class TownPositionCorrectionPush; }
+
 namespace gameui
 {
 
@@ -88,6 +90,7 @@ private:
     void fillLocalMovement(PB::Types::TownMovement* movement) const;
     void reportLocalState(float delta);
     void applyLocalCorrection();
+    void receivePositionCorrection(const PB::Town::TownPositionCorrectionPush& push);
 
     void initPortals();
     void onPortalTriggered(const TownPortal& portal);
@@ -141,6 +144,8 @@ private:
     std::unique_ptr<WorldPresenterHolder> m_presenter;
 
     bool m_enteredScene = false;
+    // 当前成功进入或正在等待响应的场景请求编号。
+    uint64_t m_enterId = 0;
     float m_reportTimer = 0.0f;
 
     // 本地玩家角色半径（来自 RoleDef），用于传送门触发圆判定。
@@ -163,6 +168,8 @@ private:
     std::optional<mugen::FixedVec3> m_pendingCorrection;
 
     int64_t m_selectedPlayerId = 0;
+    // 当前发出或收到的决斗邀请对象，作为远端显示的重要对象。
+    int64_t m_interactingPlayerId = 0;
 
     bool m_showDuelInvite   = false;
     int64_t m_duelInviterId = 0;

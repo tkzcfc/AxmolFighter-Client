@@ -341,6 +341,7 @@ class TownMoveReport final :
     kClientTimeMsFieldNumber = 2,
     kClientSeqFieldNumber = 1,
     kAckCorrectionSeqFieldNumber = 4,
+    kEnterIdFieldNumber = 5,
   };
   // .PB.Types.TownMovement movement = 3;
   bool has_movement() const;
@@ -387,6 +388,15 @@ class TownMoveReport final :
   void _internal_set_ack_correction_seq(uint32_t value);
   public:
 
+  // uint64 enter_id = 5;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Town.TownMoveReport)
  private:
   class _Internal;
@@ -399,6 +409,7 @@ class TownMoveReport final :
     uint64_t client_time_ms_;
     uint32_t client_seq_;
     uint32_t ack_correction_seq_;
+    uint64_t enter_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -536,6 +547,7 @@ class ScenePlayerEnterPush final :
 
   enum : int {
     kPlayerFieldNumber = 1,
+    kEnterIdFieldNumber = 2,
   };
   // .PB.Types.TownPlayerInfo player = 1;
   bool has_player() const;
@@ -555,6 +567,15 @@ class ScenePlayerEnterPush final :
       ::PB::Types::TownPlayerInfo* player);
   ::PB::Types::TownPlayerInfo* unsafe_arena_release_player();
 
+  // uint64 enter_id = 2;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Town.ScenePlayerEnterPush)
  private:
   class _Internal;
@@ -564,6 +585,7 @@ class ScenePlayerEnterPush final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PB::Types::TownPlayerInfo* player_;
+    uint64_t enter_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -701,6 +723,7 @@ class ScenePlayerLeavePush final :
 
   enum : int {
     kPlayerIdFieldNumber = 1,
+    kEnterIdFieldNumber = 2,
   };
   // int64 player_id = 1;
   void clear_player_id();
@@ -709,6 +732,15 @@ class ScenePlayerLeavePush final :
   private:
   int64_t _internal_player_id() const;
   void _internal_set_player_id(int64_t value);
+  public:
+
+  // uint64 enter_id = 2;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
   public:
 
   // @@protoc_insertion_point(class_scope:PB.Town.ScenePlayerLeavePush)
@@ -720,6 +752,7 @@ class ScenePlayerLeavePush final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     int64_t player_id_;
+    uint64_t enter_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -858,6 +891,7 @@ class ScenePlayerAppearancePush final :
   enum : int {
     kAppearanceFieldNumber = 2,
     kPlayerIdFieldNumber = 1,
+    kEnterIdFieldNumber = 3,
   };
   // .PB.Types.TownAppearance appearance = 2;
   bool has_appearance() const;
@@ -886,6 +920,15 @@ class ScenePlayerAppearancePush final :
   void _internal_set_player_id(int64_t value);
   public:
 
+  // uint64 enter_id = 3;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Town.ScenePlayerAppearancePush)
  private:
   class _Internal;
@@ -896,6 +939,7 @@ class ScenePlayerAppearancePush final :
   struct Impl_ {
     ::PB::Types::TownAppearance* appearance_;
     int64_t player_id_;
+    uint64_t enter_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -1194,6 +1238,7 @@ class ScenePlayerStatesPush final :
 
   enum : int {
     kPlayersFieldNumber = 1,
+    kEnterIdFieldNumber = 2,
   };
   // repeated .PB.Town.TownStateEntry players = 1;
   int players_size() const;
@@ -1213,6 +1258,15 @@ class ScenePlayerStatesPush final :
   const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Town::TownStateEntry >&
       players() const;
 
+  // uint64 enter_id = 2;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Town.ScenePlayerStatesPush)
  private:
   class _Internal;
@@ -1222,6 +1276,7 @@ class ScenePlayerStatesPush final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Town::TownStateEntry > players_;
+    uint64_t enter_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -1359,6 +1414,7 @@ class TownPositionCorrectionPush final :
 
   enum : int {
     kPosFieldNumber = 2,
+    kEnterIdFieldNumber = 3,
     kClientSeqFieldNumber = 1,
   };
   // .PB.Types.TownVec3 pos = 2;
@@ -1379,6 +1435,15 @@ class TownPositionCorrectionPush final :
       ::PB::Types::TownVec3* pos);
   ::PB::Types::TownVec3* unsafe_arena_release_pos();
 
+  // uint64 enter_id = 3;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // uint32 client_seq = 1;
   void clear_client_seq();
   uint32_t client_seq() const;
@@ -1397,6 +1462,7 @@ class TownPositionCorrectionPush final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PB::Types::TownVec3* pos_;
+    uint64_t enter_id_;
     uint32_t client_seq_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
@@ -1559,6 +1625,26 @@ inline void TownMoveReport::set_ack_correction_seq(uint32_t value) {
   // @@protoc_insertion_point(field_set:PB.Town.TownMoveReport.ack_correction_seq)
 }
 
+// uint64 enter_id = 5;
+inline void TownMoveReport::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t TownMoveReport::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t TownMoveReport::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Town.TownMoveReport.enter_id)
+  return _internal_enter_id();
+}
+inline void TownMoveReport::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void TownMoveReport::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Town.TownMoveReport.enter_id)
+}
+
 // -------------------------------------------------------------------
 
 // ScenePlayerEnterPush
@@ -1648,6 +1734,26 @@ inline void ScenePlayerEnterPush::set_allocated_player(::PB::Types::TownPlayerIn
   // @@protoc_insertion_point(field_set_allocated:PB.Town.ScenePlayerEnterPush.player)
 }
 
+// uint64 enter_id = 2;
+inline void ScenePlayerEnterPush::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t ScenePlayerEnterPush::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t ScenePlayerEnterPush::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Town.ScenePlayerEnterPush.enter_id)
+  return _internal_enter_id();
+}
+inline void ScenePlayerEnterPush::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void ScenePlayerEnterPush::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Town.ScenePlayerEnterPush.enter_id)
+}
+
 // -------------------------------------------------------------------
 
 // ScenePlayerLeavePush
@@ -1670,6 +1776,26 @@ inline void ScenePlayerLeavePush::_internal_set_player_id(int64_t value) {
 inline void ScenePlayerLeavePush::set_player_id(int64_t value) {
   _internal_set_player_id(value);
   // @@protoc_insertion_point(field_set:PB.Town.ScenePlayerLeavePush.player_id)
+}
+
+// uint64 enter_id = 2;
+inline void ScenePlayerLeavePush::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t ScenePlayerLeavePush::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t ScenePlayerLeavePush::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Town.ScenePlayerLeavePush.enter_id)
+  return _internal_enter_id();
+}
+inline void ScenePlayerLeavePush::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void ScenePlayerLeavePush::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Town.ScenePlayerLeavePush.enter_id)
 }
 
 // -------------------------------------------------------------------
@@ -1779,6 +1905,26 @@ inline void ScenePlayerAppearancePush::set_allocated_appearance(::PB::Types::Tow
   }
   _impl_.appearance_ = appearance;
   // @@protoc_insertion_point(field_set_allocated:PB.Town.ScenePlayerAppearancePush.appearance)
+}
+
+// uint64 enter_id = 3;
+inline void ScenePlayerAppearancePush::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t ScenePlayerAppearancePush::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t ScenePlayerAppearancePush::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Town.ScenePlayerAppearancePush.enter_id)
+  return _internal_enter_id();
+}
+inline void ScenePlayerAppearancePush::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void ScenePlayerAppearancePush::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Town.ScenePlayerAppearancePush.enter_id)
 }
 
 // -------------------------------------------------------------------
@@ -1954,6 +2100,26 @@ ScenePlayerStatesPush::players() const {
   return _impl_.players_;
 }
 
+// uint64 enter_id = 2;
+inline void ScenePlayerStatesPush::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t ScenePlayerStatesPush::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t ScenePlayerStatesPush::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Town.ScenePlayerStatesPush.enter_id)
+  return _internal_enter_id();
+}
+inline void ScenePlayerStatesPush::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void ScenePlayerStatesPush::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Town.ScenePlayerStatesPush.enter_id)
+}
+
 // -------------------------------------------------------------------
 
 // TownPositionCorrectionPush
@@ -2061,6 +2227,26 @@ inline void TownPositionCorrectionPush::set_allocated_pos(::PB::Types::TownVec3*
   }
   _impl_.pos_ = pos;
   // @@protoc_insertion_point(field_set_allocated:PB.Town.TownPositionCorrectionPush.pos)
+}
+
+// uint64 enter_id = 3;
+inline void TownPositionCorrectionPush::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t TownPositionCorrectionPush::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t TownPositionCorrectionPush::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Town.TownPositionCorrectionPush.enter_id)
+  return _internal_enter_id();
+}
+inline void TownPositionCorrectionPush::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void TownPositionCorrectionPush::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Town.TownPositionCorrectionPush.enter_id)
 }
 
 #ifdef __GNUC__

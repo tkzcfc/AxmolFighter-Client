@@ -45,9 +45,9 @@ TEST_CASE("SkillEntryKey names distinguish sources and monster special meanings"
     CHECK(SkillEntryKey{SkillEntryKind::Command, 1} != SkillEntryKey{SkillEntryKind::Hotbar, 1});
 }
 
-TEST_CASE("SkillEntryKey snapshot v19 preserves every entry category and cast identity")
+TEST_CASE("SkillEntryKey snapshot v20 preserves every entry category and cast identity")
 {
-    CHECK(kWorldSnapshotVersion == 19);
+    CHECK(kWorldSnapshotVersion == 20);
     World world;
     const Entity entity = world.ecs().create();
     SkillBookComponent book;

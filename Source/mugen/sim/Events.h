@@ -150,6 +150,8 @@ enum class CueKind : uint8_t
     InkScreen = 9,
     // 通用变身实体切换显示。
     TransformSwap = 10,
+    // 玩家按下已映射但当前不可施放的技能。
+    CastRejected = 11,
 };
 // 房间事件种类。
 enum class RoomEventKind : uint8_t

@@ -8,6 +8,7 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/skill/SkillRules.h"
+#include "mugen/sim/skill/SkillEntryKey.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/ClipDef.h"
@@ -199,6 +200,95 @@ TEST_CASE("skill request pending hit logs a reject reason")
             pendingHit = true;
     CHECK(pendingHit);
     CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
+}
+
+TEST_CASE("cast rejection feedback is emitted once for a cooled down player press")
+{
+    World world       = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    auto& book        = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(attack != kNoSkill);
+    auto& runtime = book.skills[static_cast<size_t>(attack)];
+    runtime.releaseCount = 0;
+    runtime.cd = Fixed::fromInt(10000);
+
+    const auto position = world.ecs().get<TransformComponent>(hero).position;
+    const auto velocity = world.ecs().get<DisplacementComponent>(hero).velocity;
+    const Fixed mp = world.ecs().get<HealthComponent>(hero).mp;
+    const Fixed ep = world.ecs().get<HealthComponent>(hero).ep;
+    size_t rejectedCount = 0;
+    for (uint64_t frame = 1; frame <= 8; ++frame)
+    {
+        PlayerInput player = inputtest::dirInput(0, InputDirection::Neutral);
+        player.held = InputKey::Attack;
+        if (frame == 1)
+            player.pressed = InputKey::Attack;
+        world.tick(inputtest::frameWith(frame, player));
+
+        size_t frameRejects = 0;
+        for (const auto& event : world.ecs().singleton<PresentationEvents>().events)
+            if (const auto* rejected = std::get_if<CastRejected>(&event.payload))
+            {
+                ++frameRejects;
+                CHECK(rejected->key == InputKey::Attack);
+                CHECK(event.entity == hero);
+            }
+        rejectedCount += frameRejects;
+        CHECK(frameRejects == (frame == 1 ? 1u : 0u));
+    }
+
+    CHECK(rejectedCount == 1);
+    CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
+    CHECK(world.ecs().get<HealthComponent>(hero).mp == mp);
+    CHECK(world.ecs().get<HealthComponent>(hero).ep == ep);
+    CHECK(runtime.releaseCount == 0);
+    CHECK(runtime.cd > Fixed{});
+    CHECK(world.ecs().get<TransformComponent>(hero).position.x == position.x);
+    CHECK(world.ecs().get<TransformComponent>(hero).position.y == position.y);
+    CHECK(world.ecs().get<TransformComponent>(hero).position.z == position.z);
+    CHECK(world.ecs().get<DisplacementComponent>(hero).velocity.x == velocity.x);
+    CHECK(world.ecs().get<DisplacementComponent>(hero).velocity.y == velocity.y);
+    CHECK(world.ecs().get<DisplacementComponent>(hero).velocity.z == velocity.z);
+}
+
+TEST_CASE("cast rejection feedback excludes non-player, held, unmapped, empty, airborne, and attacking requests")
+{
+    World world       = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    auto& book        = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(attack != kNoSkill);
+    book.commands.clear();
+    for (auto& runtime : book.skills)
+    {
+        runtime.releaseCount = 0;
+        runtime.cd = Fixed::fromInt(10000);
+    }
+
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Held));
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Skill, KeyEdge::Pressed));
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed, CastSource::AiDirect));
+
+    world.ecs().get<TransformComponent>(hero).position.y = Fixed::fromInt(1);
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
+    world.ecs().get<TransformComponent>(hero).position.y = Fixed{};
+
+    world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
+
+    world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Idle;
+    world.ecs().get<SkillCastComponent>(hero).skill = attack;
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
+    world.ecs().get<SkillCastComponent>(hero).skill = kNoSkill;
+
+    REQUIRE(inputEntryKey(InputKey::Hotbar1).has_value());
+    book.entries.clear();
+    book.skills.clear();
+    CHECK_FALSE(skill::rules::resolveKeyPress(world, hero, InputKey::Hotbar1, KeyEdge::Pressed));
+
+    const auto& cues = world.ecs().singleton<EventQueue<CueEvent>>().items;
+    CHECK(std::none_of(cues.begin(), cues.end(), [](const CueEvent& event) { return event.kind == CueKind::CastRejected; }));
 }
 
 TEST_CASE("skill crazy does not spend MP or EP")

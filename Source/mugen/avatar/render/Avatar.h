@@ -25,11 +25,17 @@ public:
     // 按资源描述创建（战斗单位/特效用 kSyncShared）
     static Avatar* create(const AvatarDesc& desc, AvatarLoadMode mode);
     // 按外观创建（异步 + 实例私有数据，可 setAppearance 换装）
-    static Avatar* create(const FashionAppearance& appearance);
+    static Avatar* create(const FashionAppearance& appearance, bool decorations = true, bool deferredBody = false);
 
     // 整体更新外观（仅 kAsyncExclusive）：与当前外观对比，身体 atlas/皮肤走换装，挂件按 id 增删；
     // 骨架变化（换角色）则整体重建
     bool setAppearance(const FashionAppearance& appearance);
+    // 关闭动态装饰时释放光环，武器与翅膀仍按完整外观保留。
+    void setDecorationsEnabled(bool enabled);
+    // 休眠时禁止身体求姿态和异步就绪后的浮现。
+    void setPresentationActive(bool active);
+    // 受预算控制的身体只在显式调用时创建骨架节点；返回是否消费一次创建。
+    bool materializePendingBody();
 
     // 切换动作（entryId 为空从首段起播）
     void setMotion(const std::string& motionName, const std::string& entryId, bool loop);
@@ -91,6 +97,8 @@ private:
     // 按 m_desc 增删挂件（id 未变的保留）
     void syncAccessories();
     void createAccessory(AvatarAccessorySlot slot);
+    // 装饰策略过滤后的挂件资源，原始外观描述保持完整。
+    int32_t accessoryId(AvatarAccessorySlot slot) const;
 
     // 处理身体和挂件的加载完成通知。
     void onBodyLoaded();
@@ -110,6 +118,10 @@ private:
     AvatarLoadMode m_mode = AvatarLoadMode::kSyncShared;
     // 每次成功提交外观递增，包括重建以及幻影资源未变的换装。
     uint64_t m_appearanceRevision = 0;
+    // 城镇预算只控制显示资源，不修改完整外观描述。
+    bool m_decorationsEnabled = true;
+    bool m_presentationActive = true;
+    bool m_deferredBody = false;
 
     // 已绑定的动作图和当前动作。
     const MotionMap* m_motionMap = nullptr;

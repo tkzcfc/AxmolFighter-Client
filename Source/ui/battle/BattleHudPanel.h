@@ -62,14 +62,20 @@ private:
     void updateSkillSlot(const SkillButtonBinding& binding, mugen::Entity player);
     void updateBuffs(mugen::Entity player);
     void updateTarget(mugen::Entity player);
+    void updateCombo(mugen::Entity player);
 
     IBattleMode& m_battle;
 
     GComponent* m_playerStatus = nullptr;
     GProgressBar* m_playerHp = nullptr;
     GProgressBar* m_playerMp = nullptr;
+    GProgressBar* m_playerEp = nullptr;
     GComponent* m_targetBar = nullptr;
     GComponent* m_bossBar = nullptr;
+    GComponent* m_namedTargetBar = nullptr;
+    GTextField* m_comboCount = nullptr;
+    GTextField* m_comboGrade = nullptr;
+    GTextField* m_comboExperience = nullptr;
     GList* m_buffList = nullptr;
     GButton* m_pageFlipButton = nullptr;
 
@@ -79,7 +85,7 @@ private:
     std::vector<SkillButtonBinding> m_fixedButtons;
     std::vector<SkillButtonBinding> m_skillButtons;
     int32_t m_portraitRoleId = 0;
-    int32_t m_targetRoleId = 0;
+    std::optional<int32_t> m_targetRoleId;
 };
 
 }  // namespace gameui

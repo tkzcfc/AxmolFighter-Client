@@ -290,6 +290,7 @@ PROTOBUF_CONSTEXPR EnterSceneReq::EnterSceneReq(
   , /*decltype(_impl_.type_)*/0
   , /*decltype(_impl_.map_id_)*/0u
   , /*decltype(_impl_.owner_uid_)*/uint64_t{0u}
+  , /*decltype(_impl_.enter_id_)*/uint64_t{0u}
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct EnterSceneReqDefaultTypeInternal {
   PROTOBUF_CONSTEXPR EnterSceneReqDefaultTypeInternal()
@@ -305,6 +306,7 @@ PROTOBUF_CONSTEXPR EnterSceneResp::EnterSceneResp(
     /*decltype(_impl_.players_)*/{}
   , /*decltype(_impl_.message_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
   , /*decltype(_impl_.scene_)*/nullptr
+  , /*decltype(_impl_.enter_id_)*/uint64_t{0u}
   , /*decltype(_impl_.code_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct EnterSceneRespDefaultTypeInternal {
@@ -7537,6 +7539,7 @@ EnterSceneReq::EnterSceneReq(const EnterSceneReq& from)
     , decltype(_impl_.type_){}
     , decltype(_impl_.map_id_){}
     , decltype(_impl_.owner_uid_){}
+    , decltype(_impl_.enter_id_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
@@ -7544,8 +7547,8 @@ EnterSceneReq::EnterSceneReq(const EnterSceneReq& from)
     _this->_impl_.movement_ = new ::PB::Types::TownMovement(*from._impl_.movement_);
   }
   ::memcpy(&_impl_.type_, &from._impl_.type_,
-    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.owner_uid_) -
-    reinterpret_cast<char*>(&_impl_.type_)) + sizeof(_impl_.owner_uid_));
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.enter_id_) -
+    reinterpret_cast<char*>(&_impl_.type_)) + sizeof(_impl_.enter_id_));
   // @@protoc_insertion_point(copy_constructor:PB.Game.EnterSceneReq)
 }
 
@@ -7558,6 +7561,7 @@ inline void EnterSceneReq::SharedCtor(
     , decltype(_impl_.type_){0}
     , decltype(_impl_.map_id_){0u}
     , decltype(_impl_.owner_uid_){uint64_t{0u}}
+    , decltype(_impl_.enter_id_){uint64_t{0u}}
     , /*decltype(_impl_._cached_size_)*/{}
   };
 }
@@ -7591,8 +7595,8 @@ void EnterSceneReq::Clear() {
   }
   _impl_.movement_ = nullptr;
   ::memset(&_impl_.type_, 0, static_cast<size_t>(
-      reinterpret_cast<char*>(&_impl_.owner_uid_) -
-      reinterpret_cast<char*>(&_impl_.type_)) + sizeof(_impl_.owner_uid_));
+      reinterpret_cast<char*>(&_impl_.enter_id_) -
+      reinterpret_cast<char*>(&_impl_.type_)) + sizeof(_impl_.enter_id_));
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -7631,6 +7635,14 @@ const char* EnterSceneReq::_InternalParse(const char* ptr, ::_pbi::ParseContext*
       case 4:
         if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 34)) {
           ptr = ctx->ParseMessage(_internal_mutable_movement(), ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 enter_id = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _impl_.enter_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
           CHK_(ptr);
         } else
           goto handle_unusual;
@@ -7690,6 +7702,12 @@ uint8_t* EnterSceneReq::_InternalSerialize(
         _Internal::movement(this).GetCachedSize(), target, stream);
   }
 
+  // uint64 enter_id = 5;
+  if (this->_internal_enter_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(5, this->_internal_enter_id(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -7729,6 +7747,11 @@ size_t EnterSceneReq::ByteSizeLong() const {
     total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_owner_uid());
   }
 
+  // uint64 enter_id = 5;
+  if (this->_internal_enter_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_enter_id());
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
   }
@@ -7763,6 +7786,9 @@ void EnterSceneReq::MergeFrom(const EnterSceneReq& from) {
   if (from._internal_owner_uid() != 0) {
     _this->_internal_set_owner_uid(from._internal_owner_uid());
   }
+  if (from._internal_enter_id() != 0) {
+    _this->_internal_set_enter_id(from._internal_enter_id());
+  }
   _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
 }
 
@@ -7781,8 +7807,8 @@ void EnterSceneReq::InternalSwap(EnterSceneReq* other) {
   using std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.owner_uid_)
-      + sizeof(EnterSceneReq::_impl_.owner_uid_)
+      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.enter_id_)
+      + sizeof(EnterSceneReq::_impl_.enter_id_)
       - PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.movement_)>(
           reinterpret_cast<char*>(&_impl_.movement_),
           reinterpret_cast<char*>(&other->_impl_.movement_));
@@ -7826,6 +7852,7 @@ EnterSceneResp::EnterSceneResp(const EnterSceneResp& from)
       decltype(_impl_.players_){from._impl_.players_}
     , decltype(_impl_.message_){}
     , decltype(_impl_.scene_){nullptr}
+    , decltype(_impl_.enter_id_){}
     , decltype(_impl_.code_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
@@ -7841,7 +7868,9 @@ EnterSceneResp::EnterSceneResp(const EnterSceneResp& from)
   if (from._internal_has_scene()) {
     _this->_impl_.scene_ = new ::PB::Types::SceneInfo(*from._impl_.scene_);
   }
-  _this->_impl_.code_ = from._impl_.code_;
+  ::memcpy(&_impl_.enter_id_, &from._impl_.enter_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.code_) -
+    reinterpret_cast<char*>(&_impl_.enter_id_)) + sizeof(_impl_.code_));
   // @@protoc_insertion_point(copy_constructor:PB.Game.EnterSceneResp)
 }
 
@@ -7853,6 +7882,7 @@ inline void EnterSceneResp::SharedCtor(
       decltype(_impl_.players_){arena}
     , decltype(_impl_.message_){}
     , decltype(_impl_.scene_){nullptr}
+    , decltype(_impl_.enter_id_){uint64_t{0u}}
     , decltype(_impl_.code_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
@@ -7894,7 +7924,9 @@ void EnterSceneResp::Clear() {
     delete _impl_.scene_;
   }
   _impl_.scene_ = nullptr;
-  _impl_.code_ = 0;
+  ::memset(&_impl_.enter_id_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.code_) -
+      reinterpret_cast<char*>(&_impl_.enter_id_)) + sizeof(_impl_.code_));
   _internal_metadata_.Clear<std::string>();
 }
 
@@ -7940,6 +7972,14 @@ const char* EnterSceneResp::_InternalParse(const char* ptr, ::_pbi::ParseContext
             CHK_(ptr);
             if (!ctx->DataAvailable(ptr)) break;
           } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<34>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 enter_id = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _impl_.enter_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
         } else
           goto handle_unusual;
         continue;
@@ -8003,6 +8043,12 @@ uint8_t* EnterSceneResp::_InternalSerialize(
         InternalWriteMessage(4, repfield, repfield.GetCachedSize(), target, stream);
   }
 
+  // uint64 enter_id = 5;
+  if (this->_internal_enter_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(5, this->_internal_enter_id(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
         static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
@@ -8040,6 +8086,11 @@ size_t EnterSceneResp::ByteSizeLong() const {
         *_impl_.scene_);
   }
 
+  // uint64 enter_id = 5;
+  if (this->_internal_enter_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_enter_id());
+  }
+
   // int32 code = 1;
   if (this->_internal_code() != 0) {
     total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_code());
@@ -8073,6 +8124,9 @@ void EnterSceneResp::MergeFrom(const EnterSceneResp& from) {
   if (from._internal_has_scene()) {
     _this->_internal_mutable_scene()->::PB::Types::SceneInfo::MergeFrom(
         from._internal_scene());
+  }
+  if (from._internal_enter_id() != 0) {
+    _this->_internal_set_enter_id(from._internal_enter_id());
   }
   if (from._internal_code() != 0) {
     _this->_internal_set_code(from._internal_code());

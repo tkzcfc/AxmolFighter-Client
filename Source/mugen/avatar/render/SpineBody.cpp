@@ -13,11 +13,12 @@
 NS_MG_BEGIN
 
 // 保存身体加载所需的父节点、资源描述和数据归属方式。
-SpineBody::SpineBody(ax::Node* parent, const AvatarDesc& desc, AvatarLoadMode mode)
+SpineBody::SpineBody(ax::Node* parent, const AvatarDesc& desc, AvatarLoadMode mode, bool deferred)
     : m_parent(parent)
     , m_mode(mode)
     , m_skeleton(desc.skeleton)
     , m_scale(desc.scale > 0.0f ? desc.scale : 1.0f)
+    , m_deferred(deferred)
     , m_token(std::make_shared<char>(0))
 {
     m_requested.atlases = resolveAtlasFiles(desc.skeleton, desc.atlases);
@@ -36,6 +37,7 @@ SpineBody::~SpineBody()
 void SpineBody::load(LoadedCallback callback)
 {
     m_onLoaded = std::move(callback);
+    m_loadingLook = m_requested;
 
     if (m_mode == AvatarLoadMode::kSyncShared)
     {
@@ -45,11 +47,27 @@ void SpineBody::load(LoadedCallback callback)
     }
 
     std::weak_ptr<char> token = m_token;
-    MgSkeletonAnimation::createExclusiveAsync(m_skeleton, m_requested.atlases, m_scale,
-                                              [this, token](MgSkeletonAnimation* node) {
-        if (!token.expired())
-            onLoaded(node);
+    MgSpineLoadPipeline::start(m_skeleton, m_loadingLook.atlases, m_scale, true,
+                              [this, token](MgSkeletonDataPtr data) {
+        if (token.expired())
+            return;
+        if (!data)
+        {
+            onLoaded(nullptr);
+            return;
+        }
+        m_pendingData = std::move(data);
+        if (!m_deferred)
+            materializePending();
     });
+}
+
+bool SpineBody::materializePending()
+{
+    if (!m_pendingData || !m_poseEnabled)
+        return false;
+    onLoaded(MgSkeletonAnimation::createWithData(std::move(m_pendingData)));
+    return true;
 }
 
 // 接收身体加载结果并初始化骨架状态。
@@ -69,7 +87,7 @@ void SpineBody::onLoaded(MgSkeletonAnimation* node)
     m_parent->addChild(m_node, AvatarAccessoryRules::kBodyZOrder);
 
     // 骨架按加载时的 atlas 建立；皮肤尚未设置
-    m_applied.atlases = m_requested.atlases;
+    m_applied.atlases = m_loadingLook.atlases;
     m_applied.skin.clear();
     syncLook();
     syncGrafts();
@@ -201,7 +219,7 @@ void SpineBody::applyClip(size_t clipIndex, const MotionClip& clip, int localMs)
         // 轨道不自行结束，时间完全由 Avatar 以绝对值驱动
         m_node->keepCurrentTrackAlive(0);
     }
-    if (!m_hasTrack)
+    if (!m_poseEnabled || !m_hasTrack)
         return;
 
     const int clamped = clip.durationMs > 0 ? std::clamp(localMs, 0, clip.durationMs) : std::max(0, localMs);
@@ -212,7 +230,7 @@ void SpineBody::applyClip(size_t clipIndex, const MotionClip& clip, int localMs)
 // 按缓存轨道时间更新骨架姿势。
 void SpineBody::applyPose()
 {
-    if (!m_hasTrack)
+    if (!m_poseEnabled || !m_hasTrack)
         return;
     m_node->seekCurrentTrack(0, m_trackSec);
     m_node->update(0.0f);

@@ -4438,6 +4438,7 @@ class EnterSceneReq final :
     kTypeFieldNumber = 1,
     kMapIdFieldNumber = 2,
     kOwnerUidFieldNumber = 3,
+    kEnterIdFieldNumber = 5,
   };
   // .PB.Types.TownMovement movement = 4;
   bool has_movement() const;
@@ -4484,6 +4485,15 @@ class EnterSceneReq final :
   void _internal_set_owner_uid(uint64_t value);
   public:
 
+  // uint64 enter_id = 5;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Game.EnterSceneReq)
  private:
   class _Internal;
@@ -4496,6 +4506,7 @@ class EnterSceneReq final :
     int type_;
     uint32_t map_id_;
     uint64_t owner_uid_;
+    uint64_t enter_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -4635,6 +4646,7 @@ class EnterSceneResp final :
     kPlayersFieldNumber = 4,
     kMessageFieldNumber = 2,
     kSceneFieldNumber = 3,
+    kEnterIdFieldNumber = 5,
     kCodeFieldNumber = 1,
   };
   // repeated .PB.Types.TownPlayerInfo players = 4;
@@ -4687,6 +4699,15 @@ class EnterSceneResp final :
       ::PB::Types::SceneInfo* scene);
   ::PB::Types::SceneInfo* unsafe_arena_release_scene();
 
+  // uint64 enter_id = 5;
+  void clear_enter_id();
+  uint64_t enter_id() const;
+  void set_enter_id(uint64_t value);
+  private:
+  uint64_t _internal_enter_id() const;
+  void _internal_set_enter_id(uint64_t value);
+  public:
+
   // int32 code = 1;
   void clear_code();
   int32_t code() const;
@@ -4707,6 +4728,7 @@ class EnterSceneResp final :
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::TownPlayerInfo > players_;
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr message_;
     ::PB::Types::SceneInfo* scene_;
+    uint64_t enter_id_;
     int32_t code_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
@@ -10422,6 +10444,26 @@ inline void EnterSceneReq::set_allocated_movement(::PB::Types::TownMovement* mov
   // @@protoc_insertion_point(field_set_allocated:PB.Game.EnterSceneReq.movement)
 }
 
+// uint64 enter_id = 5;
+inline void EnterSceneReq::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t EnterSceneReq::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t EnterSceneReq::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.EnterSceneReq.enter_id)
+  return _internal_enter_id();
+}
+inline void EnterSceneReq::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void EnterSceneReq::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.EnterSceneReq.enter_id)
+}
+
 // -------------------------------------------------------------------
 
 // EnterSceneResp
@@ -10616,6 +10658,26 @@ inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::TownPlayerI
 EnterSceneResp::players() const {
   // @@protoc_insertion_point(field_list:PB.Game.EnterSceneResp.players)
   return _impl_.players_;
+}
+
+// uint64 enter_id = 5;
+inline void EnterSceneResp::clear_enter_id() {
+  _impl_.enter_id_ = uint64_t{0u};
+}
+inline uint64_t EnterSceneResp::_internal_enter_id() const {
+  return _impl_.enter_id_;
+}
+inline uint64_t EnterSceneResp::enter_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.EnterSceneResp.enter_id)
+  return _internal_enter_id();
+}
+inline void EnterSceneResp::_internal_set_enter_id(uint64_t value) {
+  
+  _impl_.enter_id_ = value;
+}
+inline void EnterSceneResp::set_enter_id(uint64_t value) {
+  _internal_set_enter_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.EnterSceneResp.enter_id)
 }
 
 // -------------------------------------------------------------------

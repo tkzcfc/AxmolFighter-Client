@@ -121,10 +121,21 @@ add_executable(mugen_sim_tests
     "${CLIENT_SOURCE_DIR}/ui/input/KeyBindingsData.cpp"
     "${CLIENT_SOURCE_DIR}/ui/widgets/skill/SkillLocalLogic.cpp"
     "${CLIENT_SOURCE_DIR}/ui/battle/LocalLoadout.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/town/TownCrowdSelection.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")
 mugen_apply_compile_settings(mugen_sim_tests)
+
+# 独立名单策略目标，不链接模拟、Axmol 或资源加载器。
+add_executable(town_crowd_selection_tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/sim_tests/main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sim_tests/TownCrowdSelectionTest.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/town/TownCrowdSelection.cpp"
+    "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
+)
+target_include_directories(town_crowd_selection_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")
+mugen_apply_compile_settings(town_crowd_selection_tests)
 
 add_executable(mugen_sim_cli
     $<TARGET_OBJECTS:mugen_base>

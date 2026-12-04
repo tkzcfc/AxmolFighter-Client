@@ -2,6 +2,8 @@
 
 #ifdef RUNTIME_IN_AXMOL
 
+#    include "mugen/render/spine/SpineSkeletonCache.h"
+
 NS_MG_BEGIN
 
 // 保存挂件加载所需的父节点、资源和表现规则。
@@ -32,9 +34,9 @@ void AvatarAccessory::load(AvatarLoadMode mode, SettledCallback onSettled)
     }
 
     std::weak_ptr<char> token = m_token;
-    MgSkeletonAnimation::createFromCacheAsync(m_resSpineId, [this, token](MgSkeletonAnimation* node) {
+    SpineSkeletonCache::getInstance()->loadAsync(m_resSpineId, [this, token](MgSkeletonDataPtr data) {
         if (!token.expired())
-            onLoaded(node);
+            onLoaded(MgSkeletonAnimation::createWithData(std::move(data)));
     });
 }
 
@@ -81,7 +83,7 @@ void AvatarAccessory::refresh(bool revealed, bool standing)
 // 推进已加载挂件的循环动画。
 void AvatarAccessory::step(float dtSec)
 {
-    if (m_node && m_shown)
+    if (m_node && m_shown && dtSec > 0.0f)
         m_node->update(dtSec);
 }
 

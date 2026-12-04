@@ -182,6 +182,9 @@ void runPresentation(World& world)
             break;
         case CueKind::InkScreen:
             break;
+        case CueKind::CastRejected:
+            emit(world, ev.entity, ordinal, CastRejected{static_cast<InputKey>(ev.param)});
+            break;
         }
     }
 

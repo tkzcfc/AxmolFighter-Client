@@ -13,6 +13,7 @@
 #include "mugen/conf/battle/RoleDef.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 
@@ -53,6 +54,22 @@ void collectVisualsWithoutMutation(const World& world, std::vector<VisualEntityV
     world.serialize(after);
     REQUIRE(after.len() == before.len());
     CHECK(std::memcmp(before.data(), after.data(), before.len()) == 0);
+}
+
+// 按配置行创建仅用于 HUD 查询的目标实体。
+Entity createHudTarget(World& world, const conf::battle::RoleDef& role, EntityRoleType roleType)
+{
+    const Entity target = world.ecs().create();
+    IdentityComponent identity;
+    identity.kind     = SpawnKind::Role;
+    identity.configId = role.id;
+    identity.roleType = roleType;
+    world.ecs().add(target, identity);
+    HealthComponent health;
+    health.hp    = Fixed::fromInt(100);
+    health.maxHp = Fixed::fromInt(100);
+    world.ecs().add(target, health);
+    return target;
 }
 }  // namespace
 
@@ -288,6 +305,12 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     CHECK(hud.valid);
     CHECK(hud.roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(hud.maxHp > Fixed{});
+    auto& playerHealth = world.ecs().get<HealthComponent>(player);
+    playerHealth.ep    = "37"_fx;
+    playerHealth.maxEp = "125"_fx;
+    const auto energyHud = readPlayerHud(world, player);
+    CHECK(energyHud.ep == playerHealth.ep);
+    CHECK(energyHud.maxEp == playerHealth.maxEp);
 
     const auto cd = readSlotCooldown(world, player, basicActionKey(conf::EnumBasicAction::Attack));
     CHECK_FALSE(cd.cooling);
@@ -303,14 +326,182 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
         }
 
     auto& combo      = world.ecs().get<ComboMeterComponent>(player);
+    combo.count    = 4;
+    combo.grade    = 2;
+    combo.exp      = "15"_fx;
     combo.maxCount = 7;
     combo.maxGrade = 3;
     const auto room  = readBattleRoom(world, player);
     CHECK_FALSE(room.enabled);
+    CHECK(room.comboCount == 4);
+    CHECK(room.comboGrade == 2);
+    CHECK(room.comboExperience == "15"_fx);
     CHECK(room.maxCombo == 7);
     CHECK(room.maxEvaluate == 3);
     CHECK(room.pendingEmpty);
     CHECK(room.state == mugen::RoomState::None);
+
+    combo.count = 0;
+    combo.grade = 0;
+    combo.exp   = Fixed{};
+    const auto noCombo = readBattleRoom(world, player);
+    CHECK(noCombo.comboCount == 0);
+    CHECK(noCombo.comboGrade == 0);
+    CHECK(noCombo.comboExperience == Fixed{});
+}
+
+TEST_CASE("HudView target bar reads authored role fields and mapped room multipliers")
+{
+    loadAssets();
+    World world;
+    WorldSetup setup;
+    setup.seed = 4;
+    setup.mode = WorldMode::Town;
+    REQUIRE(world.init(setup));
+
+    const auto& config = conf::Config::instance();
+    const auto& roles  = config.table<conf::battle::RoleDef>();
+    const std::array<EntityRoleType, 3> mappedTypes = {
+        EntityRoleType::kMonster, EntityRoleType::kElite, EntityRoleType::kBoss};
+    const std::array<int32_t, 3> roomMultipliers = {17, 29, 43};
+    auto& roomState = world.ecs().singleton<mugen::sim::RoomState>();
+    roomState.config.monsterHpBar.assign(roomMultipliers.begin(), roomMultipliers.end());
+
+    for (size_t slot = 0; slot < mappedTypes.size(); ++slot)
+    {
+        const auto role = std::find_if(roles.begin(), roles.end(), [&](const auto& candidate) {
+            return candidate.roleType == static_cast<int32_t>(mappedTypes[slot]);
+        });
+        REQUIRE(role != roles.end());
+        const Entity target = createHudTarget(world, *role, mappedTypes[slot]);
+        const auto bar = readTargetBar(world, target);
+        REQUIRE(bar.valid);
+        CHECK(bar.nameId == role->nameId);
+        CHECK(bar.hpBarCount == role->hpBarCount);
+        CHECK(bar.hpBarMultiplier == roomMultipliers[slot]);
+    }
+
+    roomState.config.monsterHpBar = {5};
+    for (size_t slot = 0; slot < mappedTypes.size(); ++slot)
+    {
+        const auto role = std::find_if(roles.begin(), roles.end(), [&](const auto& candidate) {
+            return candidate.roleType == static_cast<int32_t>(mappedTypes[slot]);
+        });
+        REQUIRE(role != roles.end());
+        const Entity target = createHudTarget(world, *role, mappedTypes[slot]);
+        const auto bar = readTargetBar(world, target);
+        REQUIRE(bar.valid);
+        CHECK(bar.hpBarMultiplier == (slot == 0 ? 5 : 1));
+    }
+
+    const auto negativeRole = std::find_if(roles.begin(), roles.end(), [](const auto& candidate) {
+        return candidate.hpBarCount == -1;
+    });
+    REQUIRE(negativeRole != roles.end());
+    CHECK(static_cast<EntityRoleType>(negativeRole->roleType) == EntityRoleType::kMachine);
+    const Entity negativeTarget = createHudTarget(
+        world, *negativeRole, static_cast<EntityRoleType>(negativeRole->roleType));
+    roomState.config.monsterHpBar = {7, 11, 13};
+    const auto negativeBar = readTargetBar(world, negativeTarget);
+    REQUIRE(negativeBar.valid);
+    CHECK(negativeBar.nameId == negativeRole->nameId);
+    CHECK(negativeBar.hpBarCount == -1);
+    CHECK(negativeBar.hpBarMultiplier == 1);
+    CHECK(negativeBar.currentSegmentHp == Fixed{});
+    CHECK(negativeBar.currentSegmentMax == Fixed{});
+    CHECK(negativeBar.remainingLayers == 0);
+
+    world.ecs().get<IdentityComponent>(negativeTarget).roleType = static_cast<EntityRoleType>(99);
+    const auto unknownTypeBar = readTargetBar(world, negativeTarget);
+    REQUIRE(unknownTypeBar.valid);
+    CHECK(unknownTypeBar.hpBarCount == -1);
+    CHECK(unknownTypeBar.hpBarMultiplier == 1);
+}
+
+TEST_CASE("HudView target segments project partial boundary zero full and multiplied HP without mutation")
+{
+    loadAssets();
+    World world;
+    WorldSetup setup;
+    setup.seed = 5;
+    setup.mode = WorldMode::Town;
+    REQUIRE(world.init(setup));
+
+    const auto& roles = conf::Config::instance().table<conf::battle::RoleDef>();
+    const auto role = std::find_if(roles.begin(), roles.end(), [](const auto& candidate) {
+        return candidate.hpBarCount == 5;
+    });
+    REQUIRE(role != roles.end());
+    const Entity target = createHudTarget(world, *role, EntityRoleType::kBoss);
+    auto& health = world.ecs().get<HealthComponent>(target);
+    auto& roomState = world.ecs().singleton<mugen::sim::RoomState>();
+    roomState.config.monsterHpBar = {1, 1, 1};
+
+    struct SegmentCase
+    {
+        Fixed hp;
+        Fixed maxHp;
+        int32_t multiplier;
+        bool valid;
+        Fixed currentHp;
+        Fixed currentMax;
+        int64_t lowerLayers;
+    };
+    const SegmentCase cases[] = {
+        {"53.5"_fx, "100"_fx, 1, true, "13.5"_fx, "20"_fx, 2},
+        {"40"_fx, "100"_fx, 1, true, "20"_fx, "20"_fx, 1},
+        {{}, "100"_fx, 1, false, {}, {}, 0},
+        {"100"_fx, "100"_fx, 1, true, "20"_fx, "20"_fx, 4},
+        {"53.5"_fx, "100"_fx, 2, true, "3.5"_fx, "10"_fx, 5},
+        {"120"_fx, "100"_fx, 1, true, "20"_fx, "20"_fx, 4},
+        {"-1"_fx, "100"_fx, 1, false, {}, {}, 0},
+        {"50"_fx, "100"_fx, 0, true, {}, {}, 0},
+        {"50"_fx, "100"_fx, -1, true, {}, {}, 0},
+        {"1"_fx, {}, 1, true, {}, {}, 0},
+        {"1"_fx, "-1"_fx, 1, true, {}, {}, 0},
+        {"101"_fx, "101"_fx, 1, true, Fixed::fromRaw("101"_fx.raw / 5),
+         Fixed::fromRaw("101"_fx.raw / 5), 4},
+    };
+    for (const auto& example : cases)
+    {
+        CAPTURE(example.hp.raw);
+        CAPTURE(example.maxHp.raw);
+        CAPTURE(example.multiplier);
+        health.hp = example.hp;
+        health.maxHp = example.maxHp;
+        roomState.config.monsterHpBar[2] = example.multiplier;
+
+        ByteBuffer before;
+        world.serialize(before);
+        const uint64_t hashBefore = world.hash();
+        const auto bar = readTargetBar(world, target);
+        CHECK(bar.valid == example.valid);
+        CHECK(bar.currentSegmentHp == example.currentHp);
+        CHECK(bar.currentSegmentMax == example.currentMax);
+        CHECK(bar.remainingLayers == example.lowerLayers);
+        if (bar.valid)
+        {
+            CHECK(bar.hp == example.hp);
+            CHECK(bar.maxHp == example.maxHp);
+            CHECK(bar.hpBarCount == role->hpBarCount);
+            CHECK(bar.hpBarMultiplier == example.multiplier);
+        }
+        CHECK(world.hash() == hashBefore);
+        ByteBuffer after;
+        world.serialize(after);
+        REQUIRE(after.len() == before.len());
+        CHECK(std::memcmp(before.data(), after.data(), before.len()) == 0);
+    }
+
+    world.ecs().get<IdentityComponent>(target).configId = 0;
+    health.hp = "50"_fx;
+    health.maxHp = "100"_fx;
+    const auto absentRole = readTargetBar(world, target);
+    REQUIRE(absentRole.valid);
+    CHECK(absentRole.hpBarCount == 0);
+    CHECK(absentRole.currentSegmentHp == Fixed{});
+    CHECK(absentRole.currentSegmentMax == Fixed{});
+    CHECK(absentRole.remainingLayers == 0);
 }
 
 TEST_CASE("DebugView colliders role debug and role effect spines")

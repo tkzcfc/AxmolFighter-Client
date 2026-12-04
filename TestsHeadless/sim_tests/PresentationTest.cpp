@@ -218,13 +218,18 @@ TEST_CASE("presentation buff spine and visual cues")
 
 TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current snapshot version")
 {
-    CHECK(kWorldSnapshotVersion == 19);
+    CHECK(kWorldSnapshotVersion == 20);
     Harness h;
     CueEvent white;
     white.entity = h.self;
     white.kind   = CueKind::WhiteFrame;
     white.param  = 1;
     h.world.ecs().singleton<EventQueue<CueEvent>>().push(white);
+    CueEvent rejected;
+    rejected.entity = h.self;
+    rejected.kind   = CueKind::CastRejected;
+    rejected.param  = static_cast<int32_t>(InputKey::Hotbar3);
+    h.world.ecs().singleton<EventQueue<CueEvent>>().push(rejected);
     h.tickWorld();
     const auto& src = h.world.ecs().singleton<PresentationEvents>();
     REQUIRE_FALSE(src.events.empty());
@@ -246,4 +251,7 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
         CHECK(dst.events[i].payload.index() == src.events[i].payload.index());
     }
     CHECK(hasPayload<WhiteFrame>(dst));
+    const auto* castRejected = findPayload<CastRejected>(dst);
+    REQUIRE(castRejected != nullptr);
+    CHECK(castRejected->key == InputKey::Hotbar3);
 }

@@ -2,7 +2,8 @@
 
 #ifdef RUNTIME_IN_AXMOL
 
-#    include <algorithm>
+#    include "mugen/conf/ReflectedConfig.h"
+#    include "mugen/conf/tables/ActionTables.h"
 
 NS_MG_BEGIN
 
@@ -16,8 +17,17 @@ float renderValue(Fixed value)
 
 void CameraDirector::follow(sim::World& world, Entity entity)
 {
+    if (!m_map.camera())
+        return;
+    if (!m_hasFollowEntity || entity != m_followEntity)
+    {
+        m_map.camera()->cancelShake();
+        m_followEntity    = entity;
+        m_hasFollowEntity = true;
+    }
+
     FixedVec3 pos;
-    if (!sim::view::readEntityPosition(world, entity, pos) || !m_map.camera())
+    if (!sim::view::readEntityPosition(world, entity, pos))
         return;
     m_map.camera()->setFocusPosition({renderValue(pos.x), renderValue(pos.z)});
 }
@@ -25,15 +35,21 @@ void CameraDirector::follow(sim::World& world, Entity entity)
 void CameraDirector::consume(const sim::PresentationEvent& event)
 {
     if (const auto* shake = std::get_if<sim::CameraShake>(&event.payload); shake && m_map.camera())
-        m_map.camera()->shake(renderValue(shake->strength), renderValue(shake->durationMs));
-    if (std::holds_alternative<sim::DisplaySpine>(event.payload))
-        m_displaySlowScale = 0.35f;
+    {
+        const auto* config = conf::Config::instance().findById<conf::CameraConfig>(shake->cameraId);
+        if (!config)
+        {
+            MG_LOG_E("CameraDirector: camera config {} not found", shake->cameraId);
+            return;
+        }
+        m_map.camera()->shake(static_cast<float>(config->amplitudeX), static_cast<float>(config->amplitudeY),
+                              static_cast<float>(config->duration), config->times, config->modifier, config->level);
+    }
 }
 
 void CameraDirector::update(float delta)
 {
-    m_displaySlowScale = std::min(1.0f, m_displaySlowScale + delta * 2.0f);
-    m_map.update(delta * m_displaySlowScale);
+    m_map.update(delta);
 }
 
 NS_MG_END

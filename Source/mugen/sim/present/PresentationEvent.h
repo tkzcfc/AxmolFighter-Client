@@ -2,6 +2,7 @@
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/FixedVec2.h"
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/sim/input/InputTypes.h"
 #include <cstdint>
 #include <map>
 #include <string>
@@ -238,6 +239,14 @@ struct SuperArmorBorder
     MG_REFLECT(SuperArmorBorder, enabled)
 };
 
+// 玩家按下已映射但当前不可施放的技能后的表现事实。
+struct CastRejected
+{
+    // 触发拒绝反馈的逻辑输入键。
+    InputKey key = InputKey::None;
+    MG_REFLECT(CastRejected, key)
+};
+
 // 可序列化的表现事件载荷。
 using PresentationPayload = std::variant<Sound,
                                          CameraShake,
@@ -252,14 +261,15 @@ using PresentationPayload = std::variant<Sound,
                                          RoleDeath,
                                          RoleIntensity,
                                          WhiteFrame,
-                                          BuffSpine,
+                                         BuffSpine,
                                          RoomWarning,
                                          PvpRoundEnd,
                                          EntitySpawned,
                                          EntityDespawned,
                                          TransformSwap,
                                          StealthView,
-                                         SuperArmorBorder>;
+                                         SuperArmorBorder,
+                                         CastRejected>;
 
 // 由逻辑帧产生、仅供表现层消费的事件。
 struct PresentationEvent

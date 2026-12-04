@@ -32,7 +32,7 @@ public:
     using LoadedCallback = std::function<void()>;
 
     // 创建附着到父节点的身体骨架控制对象。
-    SpineBody(ax::Node* parent, const AvatarDesc& desc, AvatarLoadMode mode);
+    SpineBody(ax::Node* parent, const AvatarDesc& desc, AvatarLoadMode mode, bool deferred = false);
     // 释放身体骨架及其异步回调令牌。
     ~SpineBody();
 
@@ -41,6 +41,10 @@ public:
 
     // 开始加载；完成（成功或失败）时回调。同步模式在返回前回调
     void load(LoadedCallback callback);
+    // 将已加载数据变成场景骨架节点，供远端角色按帧预算收尾。
+    bool materializePending();
+    // 禁止休眠身体在换装、嫁接或异步通知中重新求姿态。
+    void setPoseEnabled(bool enabled) { m_poseEnabled = enabled; }
 
     // 返回身体是否就绪、是否使用私有数据及其节点。
     bool isReady() const { return m_node != nullptr; }
@@ -103,6 +107,12 @@ private:
 
     // 已创建的身体 Spine 节点。
     MgSkeletonAnimation* m_node = nullptr;
+    // 远端异步加载只暂存数据，节点创建由表现层的帧预算触发。
+    MgSkeletonDataPtr m_pendingData;
+    bool m_deferred = false;
+    bool m_poseEnabled = true;
+    // 首次加载实际使用的外观，不能被加载期间的新请求覆盖。
+    Look m_loadingLook;
 
     // 期望的外观
     Look m_requested;

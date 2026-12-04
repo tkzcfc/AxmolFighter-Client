@@ -10,6 +10,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/rollback/RollbackSession.h"
 #include "mugen/sim/view/WorldView.h"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <cstdint>
@@ -407,6 +408,38 @@ TEST_CASE("Rollback presentation events have no duplicate identical events")
         ++eventCount;
     }
     CHECK(eventCount > 0);
+}
+
+TEST_CASE("Rollback presents a rejected player cast once after resimulation")
+{
+    World world = buildDuelWorld(kDuelRoom, kTestSeed, 2);
+    const Entity hero = world.ecs().singleton<PlayerSlots>().entities.at(0);
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const SkillEntryKey attackKey = basicActionKey(conf::EnumBasicAction::Attack);
+    const auto attack = std::find_if(book.skills.begin(), book.skills.end(), [&](const SkillRuntime& runtime) {
+        return book.entries[static_cast<size_t>(runtime.slot)] == attackKey && runtime.step == 1 && runtime.link == 1;
+    });
+    REQUIRE(attack != book.skills.end());
+    attack->releaseCount = 0;
+    attack->cd = Fixed::fromInt(10000);
+
+    RollbackSession session(0, 2);
+    session.setWorld(std::move(world));
+    PlayerInput localPress = inputtest::dirInput(0, InputDirection::Neutral);
+    localPress.held = InputKey::Attack;
+    localPress.pressed = InputKey::Attack;
+    session.addLocalInput(1, localPress);
+    REQUIRE(session.advanceTo(3));
+    session.addConfirmedInput(1, 1, inputtest::dirInput(1, InputDirection::Left));
+    session.flushPendingRollback();
+
+    CHECK(session.stats().rollbacks > 0);
+    const auto rejectedCount = std::count_if(session.eventsToPresent().begin(), session.eventsToPresent().end(),
+                                             [](const PresentationEvent& event) {
+                                                 const auto* rejected = std::get_if<CastRejected>(&event.payload);
+                                                 return rejected && rejected->key == InputKey::Attack;
+                                             });
+    CHECK(rejectedCount == 1);
 }
 
 TEST_CASE("Rollback attributes mispredictions to local and remote slots")

@@ -3,6 +3,7 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "mugen/avatar/render/Avatar.h"
+#    include "mugen/render/spine/SpineSkeletonCache.h"
 
 #    include <algorithm>
 #    include <cmath>
@@ -15,9 +16,9 @@ AvatarPhantom::AvatarPhantom(const AvatarPhantomDesc& desc)
     , m_followComplete(std::make_shared<bool>(false))
 {
     const std::weak_ptr<char> token = m_loadToken;
-    MgSkeletonAnimation::createFromCacheAsync(m_desc.resourceId, [this, token](MgSkeletonAnimation* node) {
+    SpineSkeletonCache::getInstance()->loadAsync(m_desc.resourceId, [this, token](MgSkeletonDataPtr data) {
         if (!token.expired())
-            onLoaded(node);
+            onLoaded(MgSkeletonAnimation::createWithData(std::move(data)));
     });
 }
 

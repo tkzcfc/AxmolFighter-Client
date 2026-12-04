@@ -114,6 +114,12 @@ struct TargetBarView
     bool valid = false;
     // 角色配置标识。
     int32_t roleId = 0;
+    // 角色名称文本配置标识。
+    int32_t nameId = 0;
+    // 角色配置的血条段数，保留原始值。
+    int32_t hpBarCount = 0;
+    // 房间血条倍率；无角色类型映射时为 1。
+    int32_t hpBarMultiplier = 1;
     // 角色类型。
     EntityRoleType roleType = EntityRoleType::kNone;
     // 角色等级。
@@ -122,6 +128,12 @@ struct TargetBarView
     Fixed hp;
     // 生命上限。
     Fixed maxHp;
+    // 当前段生命，仅显示投影限制在 [0, maxHp]；未启用分段时为 0。
+    Fixed currentSegmentHp;
+    // 单段生命上限；段数、倍率或生命上限非正时为 0。
+    Fixed currentSegmentMax;
+    // 当前段下方显示的完整层数；整段边界不显示下层。
+    int64_t remainingLayers = 0;
 };
 
 // 读取目标血条。
@@ -148,6 +160,12 @@ struct BattleRoomView
     int32_t maxCombo = 0;
     // 本局最高评价。
     int32_t maxEvaluate = 0;
+    // 当前连击数。
+    int32_t comboCount = 0;
+    // 当前评价等级；0 表示无评价。
+    int32_t comboGrade = 0;
+    // 当前评价经验。
+    Fixed comboExperience;
     // 是否请求返回城镇。
     bool returnToTown = false;
     // 当前房间状态。

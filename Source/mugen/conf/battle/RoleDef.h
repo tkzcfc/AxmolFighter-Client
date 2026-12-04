@@ -20,6 +20,10 @@ struct RoleDef
     std::vector<Fixed> attributeRate;
     // 出生 Buff（buffIds）。
     std::vector<int32_t> buffIds;
+    // 角色持有的 Buff Spine 附着偏移（表现），保留源数组的坐标与空值。
+    std::vector<int32_t> buffPos;
+    // 角色持有的 Buff Spine 附着缩放（表现），保留配置原值。
+    Fixed buffScale;
     // 暴气期间每毫秒的能量衰减量，运行时再乘消耗倍率（CpCostScale）。
     Fixed crazyEpDecayPerMs;
     // 死亡位移与死亡特效。
@@ -45,6 +49,8 @@ struct RoleDef
     int32_t depth = 0;
     // 出生相对位置。
     std::vector<int32_t> relativePosition;
+    // 技能对话气泡位置。
+    std::vector<std::vector<int32_t>> dialogPos;
     // Spine 资源与扩展资源（动作文件/spine）。
     int32_t resSpineId = 0;
     int32_t resSpineIdExt = 0;
@@ -54,6 +60,12 @@ struct RoleDef
     int32_t roleType = 0;
     // 种族与体型标记（roleTypeSign 降级而来）。
     RoleTag roleTags = kNoRoleTag;
+    // 血条数量（hpBarCount）。
+    int32_t hpBarCount = 0;
+    // 角色名称文本 id（nameId）。
+    int32_t nameId = 0;
+    // 阴影缩放（shadow，表现）。
+    Fixed shadow;
     // 音效与受击音效类型。
     std::vector<int32_t> soundId;
     int32_t soundType = 0;
@@ -82,6 +94,8 @@ struct RoleDef
                attributeProfileId,
                attributeRate,
                buffIds,
+               buffPos,
+               buffScale,
                crazyEpDecayPerMs,
                deathDisplacementId,
                deathEffectId,
@@ -95,11 +109,15 @@ struct RoleDef
                radius,
                depth,
                relativePosition,
+               dialogPos,
                resSpineId,
                resSpineIdExt,
                rigidity,
                roleType,
                roleTags,
+               hpBarCount,
+               nameId,
+               shadow,
                soundId,
                soundType,
                timeRage,
