@@ -572,6 +572,37 @@ TEST_CASE("room: portal transfer requests a room change after victory")
     CHECK(restored.hash() == world.hash());
 }
 
+TEST_CASE("room: transfer resolves suffixed and unsuffixed map keys")
+{
+    loadAssets();
+    auto& config = conf::Config::instance();
+    const auto* roomConfig = config.find<conf::RoomConfig>(2010101);
+    REQUIRE(roomConfig != nullptr);
+    test::ScopedConfigOverride roomOverride(*roomConfig);
+
+    for (const std::string mapKey : {"stage0_camp1", "/mugen/map/stage0_camp1.layer"})
+    {
+        roomOverride.value().mapKey = mapKey;
+        World world = makeWorld(roomConfig->id);
+        const auto initialMoveRanges = world.ecs().singleton<MapRegion>().moveRanges;
+        REQUIRE_FALSE(initialMoveRanges.empty());
+
+        world.ecs().singleton<Room>().transferRoom = roomConfig->id;
+        runRoomTransfer(world);
+
+        CHECK(world.ecs().singleton<MapRegion>().mapKey == mapKey);
+        const auto& transferredMoveRanges = world.ecs().singleton<MapRegion>().moveRanges;
+        REQUIRE(transferredMoveRanges.size() == initialMoveRanges.size());
+        for (size_t i = 0; i < initialMoveRanges.size(); ++i)
+        {
+            CHECK(transferredMoveRanges[i].x == initialMoveRanges[i].x);
+            CHECK(transferredMoveRanges[i].y == initialMoveRanges[i].y);
+            CHECK(transferredMoveRanges[i].width == initialMoveRanges[i].width);
+            CHECK(transferredMoveRanges[i].height == initialMoveRanges[i].height);
+        }
+    }
+}
+
 TEST_CASE("room: defense waves advance after clearing")
 {
     World world = makeWorld(2071601);

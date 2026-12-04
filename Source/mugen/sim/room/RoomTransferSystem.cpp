@@ -69,7 +69,8 @@ void runRoomTransfer(World& world)
             world.ecs().singleton<MapRegion>()   = {};
             world.ecs().singleton<MapRegion>().mapKey = config->mapKey;
             if (!config->mapKey.empty())
-                world.ecs().singleton<MapRegion>().load("/mugen/map/" + config->mapKey + ".layer");
+                world.ecs().singleton<MapRegion>().load(
+                    config->mapKey.ends_with(".layer") ? config->mapKey : "/mugen/map/" + config->mapKey + ".layer");
 
             auto& spawnEvents            = world.ecs().singleton<EventQueue<SpawnEvent>>();
             const size_t beforeSpawn     = spawnEvents.items.size();
