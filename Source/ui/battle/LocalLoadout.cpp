@@ -49,12 +49,16 @@ void applyHotbarLeaves(mugen::sim::PlayerSetup& setup, const std::unordered_map<
 }
 
 std::optional<mugen::sim::PlayerSetup> makeSessionPlayerSetup(int32_t classId, int32_t professionId,
-                                                              const std::unordered_map<int32_t, int32_t>& slotToLeaf)
+                                                              const std::unordered_map<int32_t, int32_t>& slotToLeaf,
+                                                              int32_t level)
 {
+    if (level <= 0)
+        return std::nullopt;
     auto setup = makeProfessionPlayerSetup(classId, professionId);
     if (!setup)
         return std::nullopt;
     applyHotbarLeaves(*setup, slotToLeaf);
+    setup->level = level;
     return setup;
 }
 
@@ -65,7 +69,7 @@ std::optional<mugen::sim::PlayerSetup> makeClassPlayerSetup(int32_t classId, int
     if (sessionClassId == classId && sessionProfessionId > 0)
     {
         if (sessionSlots)
-            return makeSessionPlayerSetup(classId, sessionProfessionId, *sessionSlots);
+            return makeSessionPlayerSetup(classId, sessionProfessionId, *sessionSlots, 1);
         return makeProfessionPlayerSetup(classId, sessionProfessionId);
     }
 

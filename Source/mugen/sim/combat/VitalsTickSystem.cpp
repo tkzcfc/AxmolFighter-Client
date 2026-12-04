@@ -87,19 +87,16 @@ void runVitalsTick(World& world)
             }
             hit.hitProtectExecuted = true;
         });
-    world.ecs().each<SummonComponent, HealthComponent>([&](Entity entity, SummonComponent& summon, HealthComponent& health) {
+    world.ecs().each<SummonComponent, HealthComponent>([&](Entity entity, SummonComponent& summon, HealthComponent&) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;
         if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         if (summon.remainingMs < Fixed{})
             return;
-        summon.remainingMs -= dtMs;
-        if (summon.remainingMs <= Fixed{})
-        {
-            summon.remainingMs = "-1"_fx;
-            health::rules::applyDelta(world, entity, -health.hp, HpCause::Cost, entity);
-        }
+        summon.remainingMs = std::max(Fixed{}, summon.remainingMs - dtMs);
+        if (summon.remainingMs == Fixed{})
+            health::rules::expireSummon(world, entity);
     });
     world.ecs().each<TimeRageComponent>([&](Entity entity, TimeRageComponent& rage) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity) || rage.triggered)

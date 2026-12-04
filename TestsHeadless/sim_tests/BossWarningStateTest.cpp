@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "../support/AdmittedTransfer.h"
 #include "../support/ContentVfs.h"
 #include "../support/ScopedConfigOverride.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -399,7 +400,8 @@ TEST_CASE("boss warning state: P12 room transfer clears active and expired occur
     });
     REQUIRE(destination != rooms.end());
     const Entity hero = view::playerEntity(world, 0);
-    world.ecs().singleton<Room>().transferRoom = destination->id;
+    // 胜利位与活跃警告独立；此处只为 P12 准入播种 Transfer 门。
+    test::admitTransferRequest(world, destination->id);
     tick(world, facts);
     CHECK(world.ecs().singleton<Room>().roomId == destination->id);
     CHECK(view::readBossWarning(world).roomId == destination->id);
@@ -424,7 +426,8 @@ TEST_CASE("boss warning state: P12 self transfer and world reset clear the full 
     {
         const auto previousEntry = view::readMapPresentation(world);
         const Entity hero = view::playerEntity(world, 0);
-        world.ecs().singleton<Room>().transferRoom = fixture.room().id;
+        // 自身换房同样只播种准入门，不消耗警告时钟额外帧。
+        test::admitTransferRequest(world, fixture.room().id);
         tick(world, facts);
         const auto currentEntry = view::readMapPresentation(world);
         CHECK(currentEntry.roomId == previousEntry.roomId);
@@ -506,7 +509,7 @@ TEST_CASE("boss warning state: entry and preexpiry clone snapshot restores repla
     CHECK(view::readBossWarning(world) == savedView);
 }
 
-TEST_CASE("boss warning state: snapshot v23 rejects v22 without replacing the warning")
+TEST_CASE("boss warning state: snapshot v24 rejects v23 without replacing the warning")
 {
     WarningFixture fixture(false, true, 4);
     World world = fixture.makeWorld();
@@ -520,10 +523,10 @@ TEST_CASE("boss warning state: snapshot v23 rejects v22 without replacing the wa
     BinaryReader header(snapshot);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kWorldSnapshotVersion == 23);
-    CHECK(version == 23);
+    CHECK(kWorldSnapshotVersion == 24);
+    CHECK(version == 24);
     snapshot.resetPosition();
-    snapshot.writeUint32(22);
+    snapshot.writeUint32(23);
     snapshot.resetPosition();
     CHECK_FALSE(world.deserialize(snapshot));
     CHECK(world.hash() == beforeHash);
@@ -563,7 +566,7 @@ TEST_CASE("boss warning state: public queries preserve hash and snapshot bytes i
     checkSameBytes(after, before);
 }
 
-TEST_CASE("boss warning state: replay v16 needs no completion command and rejects v15")
+TEST_CASE("boss warning state: replay v17 needs no completion command and rejects v16")
 {
     WarningFixture fixture(true, true, 4);
     World world = fixture.makeWorld();
@@ -595,8 +598,8 @@ TEST_CASE("boss warning state: replay v16 needs no completion command and reject
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kReplayVersion == 16);
-    CHECK(version == 16);
+    CHECK(kReplayVersion == 17);
+    CHECK(version == 17);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -616,7 +619,7 @@ TEST_CASE("boss warning state: replay v16 needs no completion command and reject
     ByteBuffer accepted;
     restored.serialize(accepted);
     bytes.resetPosition(4);
-    bytes.writeUint32(15);
+    bytes.writeUint32(16);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

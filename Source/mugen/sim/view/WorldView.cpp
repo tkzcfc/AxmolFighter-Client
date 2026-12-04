@@ -647,7 +647,7 @@ Entity spawnTownPortal(World& world, int32_t portalId, const FixedVec3& position
         return {};
     TransformComponent transform;
     transform.position = position;
-    const Entity entity = room::rules::spawnPortal(world, portalId, transform, 0, 1, 0, {});
+    const Entity entity = room::rules::spawnPortal(world, portalId, transform, 0, 1, PortalLimitType::None, 0, {});
     if (entity.value == 0)
         return {};
     world.ecs().get<PortalStateComponent>(entity).phase = PortalPhase::Active;

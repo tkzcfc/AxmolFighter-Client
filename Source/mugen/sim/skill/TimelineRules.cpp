@@ -131,7 +131,7 @@ SourceContext sourceFromCast(World& world, Entity entity)
     }
     return source;
 }
-// 特效片段召唤：主人阵营/等级，位置取特效。
+// 特效片段召唤：继承主人阵营/等级/AI 难度，位置取特效。
 void fireSummon(World& world, Entity entity, const conf::battle::ClipCue& cue, ActionTimelineComponent& timeline)
 {
     if (timeline.summoned || cue.summonId <= 0)
@@ -156,6 +156,8 @@ void fireSummon(World& world, Entity entity, const conf::battle::ClipCue& cue, A
     request.level       = ownerId.level;
     request.camp        = static_cast<int32_t>(ownerId.camp);
     request.isAi        = true;
+    // 召唤物原样继承主人的持久 AI 难度，包括 0 和玩家角色；不在此处回退或改写。
+    request.aiDifficulty = ownerId.aiDifficulty;
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
 }
 // 角色片段变身：未死且本片段未触发过。

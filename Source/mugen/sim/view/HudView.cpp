@@ -1,6 +1,7 @@
 #include "mugen/sim/view/HudView.h"
 
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomRules.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/RoleDef.h"
@@ -271,12 +272,14 @@ BattleRoomView readBattleRoom(const World& world, Entity localPlayer)
 {
     BattleRoomView view;
     const auto& room = world.ecs().singleton<RoomState>();
+    const auto& run = world.ecs().singleton<CopyRunState>();
+    const auto* stage = room::rules::selectedStage(world);
     view.enabled      = room.enabled;
     view.paused       = room.paused;
-    view.copyId       = room.copyId;
+    view.copyId       = world.setup().copyId;
     view.roomId       = room.roomId;
-    view.stageId      = room.stageId;
-    view.gameSeconds  = room.gameSeconds;
+    view.stageId      = stage ? stage->id : 0;
+    view.gameSeconds  = room.pvp ? room.gameSeconds : run.elapsedSeconds;
     view.hasNextRoom  = roomHasNextRoom(room.config);
     view.returnToTown = room.returnToTown;
     view.state        = room.state;
@@ -285,8 +288,8 @@ BattleRoomView readBattleRoom(const World& world, Entity localPlayer)
     view.totalWaves   = room.config.battleRuleType == static_cast<int32_t>(mugen::EnumBattleRule::Defense)
                             ? static_cast<int32_t>(room.config.battleRuleParam.size())
                             : (room.config.monsterIds.empty() ? 0 : 1);
-    view.usedRevives  = room.usedRevives;
-    view.maxRevives   = room.maxRevives;
+    view.usedRevives  = run.usedRevives;
+    view.maxRevives   = room::rules::maxRevives(world);
     view.reviving     = room.reviving;
     view.victory      = room.victory;
     view.failure      = room.failure;

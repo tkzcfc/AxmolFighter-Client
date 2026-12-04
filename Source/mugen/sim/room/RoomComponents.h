@@ -3,6 +3,7 @@
 #include "mugen/core/math/Fixed.h"
 #include "mugen/core/math/FixedVec3.h"
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/GameDef.h"
 #include <vector>
 
 namespace mugen::sim
@@ -64,14 +65,16 @@ struct PortalStateComponent
 {
     // 门配置标识。
     int32_t configId = 0;
-    // 目标房间、目标朝向与限制类型。
+    // 目标房间与目标朝向。
     int32_t roomId = 0;
     int32_t toward = 1;
-    int32_t limit = 0;
+    // 配置限制类型及对应数组位置的实际限制值。
+    PortalLimitType limit = PortalLimitType::None;
+    int32_t limitValue = 0;
     // 到达位置与当前阶段。
     FixedVec3 destination;
     PortalPhase phase = PortalPhase::Close;
-    MG_REFLECT(PortalStateComponent, configId, roomId, toward, limit, destination, phase)
+    MG_REFLECT(PortalStateComponent, configId, roomId, toward, limit, limitValue, destination, phase)
 };
 
 // 死亡掉落配置：怪物与障碍死亡时结算。
@@ -83,5 +86,47 @@ struct DropTableComponent
     Fixed hpRate;
     Fixed epRate;
     MG_REFLECT(DropTableComponent, goods, hpRate, epRate)
+};
+
+// 房间配置数组中的放置种类；运行时掉落没有该组件。
+enum class RoomPlacementKind : uint8_t
+{
+    // 障碍配置数组中的一项。
+    Obstacle,
+    // 物品配置数组中的一项。
+    Goods,
+    // 怪物配置数组中的机械单位。
+    Machine
+};
+
+// 房间配置数组中的一项放置身份（房间、种类、零基下标）。
+struct RoomPlacement
+{
+    // 所属房间配置标识。
+    int32_t roomId = 0;
+    // 放置种类。
+    RoomPlacementKind kind = RoomPlacementKind::Obstacle;
+    // 对应配置数组的零基下标，含空位。
+    uint32_t configIndex = 0;
+    bool operator==(const RoomPlacement&) const = default;
+    MG_REFLECT(RoomPlacement, roomId, kind, configIndex)
+};
+
+// 配置放置实体的房间身份；运行时实体缺少该组件。
+struct RoomPlacementComponent
+{
+    // 该实体在房间配置数组中的放置。
+    RoomPlacement placement;
+    MG_REFLECT(RoomPlacementComponent, placement)
+};
+
+// 房间怪物药品掉率；与放置身份独立。
+struct RoomMonsterDropRates
+{
+    // 生命药品掉落百分比。
+    Fixed hpRate;
+    // 能量药品掉落百分比。
+    Fixed epRate;
+    MG_REFLECT(RoomMonsterDropRates, hpRate, epRate)
 };
 }  // namespace mugen::sim

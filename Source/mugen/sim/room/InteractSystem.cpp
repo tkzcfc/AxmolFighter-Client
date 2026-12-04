@@ -1,6 +1,6 @@
 // [8.3] InteractSystem
 // 读：`GoodsStateComponent`、`PortalStateComponent`、`HitboxesComponent`、`TransformComponent`、`HealthComponent`、`RoomState`
-// 写：`GoodsStateComponent`、`MotionStateComponent`、`PortalStateComponent`、`BuffListComponent`、`AbilityListComponent`
+// 写：`GoodsStateComponent`、`MotionStateComponent`、`PortalStateComponent`、房间规则拥有的放置释放与钥匙事实、`BuffListComponent`、`AbilityListComponent`
 // 消费：—
 // 产生：`SpawnRequest`(召唤)、`DespawnRequest`(收集完成)、`CueEvent`
 #include "mugen/sim/Systems.h"
@@ -65,11 +65,9 @@ bool boxIntersects(const WorldBox& first, const WorldBox& second)
 // 先锁定收集阶段与拾取者，再执行一次性奖励及表现，避免重叠盒重复准入。
 void collectGoods(World& world, Entity goods, GoodsStateComponent& state, Entity hero)
 {
-    if (state.phase != GoodsPhase::Idle)
-        return;
     const auto& row = conf::Config::instance().get<conf::GoodsConfig>(state.configId);
-    state.phase     = GoodsPhase::Collect;
-    state.collector = hero;
+    if (!room::rules::acceptGoodsCollect(world, goods, hero, row))
+        return;
     playGoodsMotion(world.ecs().get<MotionStateComponent>(goods), "death", false);
     if (row.soundPick > 0)
     {
@@ -143,15 +141,12 @@ void runInteract(World& world)
 
     // 传送门触发：传送门与角色阵营掩码互不敌对，ContactEvent 不覆盖这一对，
     // 改由本系统按半径盒与玩家受击盒求交（对齐旧实现 CollisionSystem 的 interaction 分支）。
-    auto& room = world.ecs().singleton<RoomState>();
-    if (!room.victory)
-        return;
     world.ecs().each<PortalStateComponent, TransformComponent, HitboxesComponent>(
         [&](Entity portal, PortalStateComponent& state, const TransformComponent& portalTransform,
             const HitboxesComponent& portalHitboxes) {
             if (world.ecs().has<DespawningComponent>(portal) || world.ecs().has<InactiveComponent>(portal))
                 return;
-            if (state.phase != PortalPhase::Active)
+            if (!room::rules::queryPortalTransferCost(world, state, PortalPhase::Active))
                 return;
             // 传送门体积：半径铺横向和纵深，高度取直径。不读命中深度字段。
             const Fixed radius = portalHitboxes.radius;
@@ -160,14 +155,16 @@ void runInteract(World& world)
                                       portalTransform.position.y},
                                      {span, span, span}};
             // 仅英雄或受控玩家接触传送门，且需存活。
-            world.ecs().each<IdentityComponent, RoleStateComponent, TransformComponent, HitboxesComponent>(
+            world.ecs().each<IdentityComponent, RoleStateComponent, HealthComponent, TransformComponent, HitboxesComponent>(
                 [&](Entity role, const IdentityComponent& identity, const RoleStateComponent& roleState,
-                    const TransformComponent&, const HitboxesComponent& roleHitboxes) {
+                    const HealthComponent& health, const TransformComponent&, const HitboxesComponent& roleHitboxes) {
                     if (world.ecs().has<DespawningComponent>(role) || world.ecs().has<InactiveComponent>(role))
                         return;
                     if (identity.roleType != EntityRoleType::kHero && !identity.playerSlot.has_value())
                         return;
-                    if (roleState.state == RoleStateId::Death)
+                    if (roleState.state == RoleStateId::Death || roleState.deathRequested || health.dead || health.isDead())
+                        return;
+                    if (state.phase != PortalPhase::Active)
                         return;
                     for (const WorldBox& body : roleHitboxes.damage)
                         if (boxIntersects(portalBox, body))

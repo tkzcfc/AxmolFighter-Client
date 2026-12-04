@@ -294,6 +294,36 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     ecs.add(entity, ContactMemoryComponent{});
     return entity;
 }
+
+// 把请求携带的掉落率与放置身份接到已装配实体上；缺省字段不加新组件。
+void attachRoomSpawnMetadata(World& world, Entity entity, const SpawnRequest& request)
+{
+    if (entity.value == 0)
+        return;
+    auto& ecs = world.ecs();
+    if (request.dropRates)
+    {
+        // 构造阶段若已写入 DropTable（当前只有障碍 spawnObstacle 会加空表），只覆盖掉率并保留已有 goods。
+        if (auto* existingTable = ecs.tryGet<DropTableComponent>(entity))
+        {
+            existingTable->hpRate = request.dropRates->hpRate;
+            existingTable->epRate = request.dropRates->epRate;
+        }
+        else
+        {
+            DropTableComponent table;
+            table.hpRate = request.dropRates->hpRate;
+            table.epRate = request.dropRates->epRate;
+            ecs.add(entity, table);
+        }
+    }
+    if (request.placement)
+    {
+        RoomPlacementComponent component;
+        component.placement = *request.placement;
+        ecs.add(entity, component);
+    }
+}
 }  // namespace
 
 namespace life::rules
@@ -326,16 +356,21 @@ void inheritBuffs(World& world, Entity from, Entity to, int32_t flag)
         buff::rules::admit(world, to, id, ctx);
 }
 
-// 按请求装配一个实体。
+// 按请求装配一个实体，再挂上请求携带的掉落率与放置身份。
 Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage)
 {
+    Entity entity;
     if (request.kind == SpawnKind::Role)
-        return materializeRole(world, request, stage);
-    if (request.kind == SpawnKind::Effect)
-        return materializeEffect(world, request, stage);
-    if (request.kind == SpawnKind::Obstacle || request.kind == SpawnKind::Goods || request.kind == SpawnKind::Portal)
-        return room::rules::materialize(world, request, stage);
-    return {};
+        entity = materializeRole(world, request, stage);
+    else if (request.kind == SpawnKind::Effect)
+        entity = materializeEffect(world, request, stage);
+    else if (request.kind == SpawnKind::Obstacle || request.kind == SpawnKind::Goods ||
+             request.kind == SpawnKind::Portal)
+        entity = room::rules::materialize(world, request, stage);
+    else
+        return {};
+    attachRoomSpawnMetadata(world, entity, request);
+    return entity;
 }
 
 // 排空 SpawnRequest 队列并按出生阶段实体化。

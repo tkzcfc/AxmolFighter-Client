@@ -48,11 +48,17 @@ std::optional<mugen::sim::PlayerSetup> resolveSessionPlayerSetup()
         AXLOGE("resolveSessionPlayerSetup: no selected character");
         return std::nullopt;
     }
+    const int32_t level = session->selectedCharacter.level;
+    if (level <= 0)
+    {
+        AXLOGE("resolveSessionPlayerSetup: selected character level {} is not positive", level);
+        return std::nullopt;
+    }
     auto& skills = SkillLocalState::instance();
     if (skills.professionId() <= 0)
         skills.ensureUnlockedForProfession(session->selectedCharacter.professionId);
     auto setup = makeSessionPlayerSetup(session->selectedCharacter.classID, session->selectedCharacter.professionId,
-                                        skills.slotToLeaf());
+                                        skills.slotToLeaf(), level);
     if (!setup)
         AXLOGE("resolveSessionPlayerSetup: invalid class {} or profession {}", session->selectedCharacter.classID,
                session->selectedCharacter.professionId);

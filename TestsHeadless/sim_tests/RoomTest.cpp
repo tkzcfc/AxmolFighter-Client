@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "../support/AdmittedTransfer.h"
 #include "../support/ContentVfs.h"
 #include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/skill/LoadoutRules.h"
@@ -41,7 +42,7 @@ void loadAssets()
 }
 
 // 构造指定房间的战斗世界（职业 1 / 角色 101，等级 1000，关 AI）。
-World makeWorld(int32_t roomId)
+World makeWorld(int32_t roomId, int32_t copyId = 0)
 {
     loadAssets();
     World world;
@@ -49,6 +50,7 @@ World makeWorld(int32_t roomId)
     setup.seed    = 31;
     setup.mode    = WorldMode::Battle;
     setup.roomId  = roomId;
+    setup.copyId  = copyId;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     REQUIRE(room != nullptr);
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
@@ -144,10 +146,9 @@ TEST_CASE("world setup carries selected copy and derives its stage")
     player.camp = 2;
     setup.players.push_back(player);
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
-    const auto& state = world.ecs().singleton<Room>();
-    CHECK(state.copyId == alternative->id);
-    CHECK(state.stageId == selectedStage->id);
-    CHECK(state.maxRevives == alternative->maxRevive);
+    CHECK(room::rules::selectedCopy(world)->id == alternative->id);
+    CHECK(room::rules::selectedStage(world)->id == selectedStage->id);
+    CHECK(room::rules::maxRevives(world) == alternative->maxRevive);
     WorldSetup transported;
     REQUIRE(net::decodeWorldSetup(net::encodeWorldSetup(setup), transported));
     CHECK(transported.copyId == alternative->id);
@@ -158,9 +159,9 @@ TEST_CASE("world setup carries selected copy and derives its stage")
     WorldSetup directSetup = setup;
     directSetup.copyId = 0;
     REQUIRE_FALSE(bootstrapBattle(direct, directSetup).empty());
-    CHECK(direct.ecs().singleton<Room>().stageId == 0);
-    CHECK(direct.ecs().singleton<Room>().copyId == 0);
-    CHECK(direct.ecs().singleton<Room>().maxRevives == 0);
+    CHECK(room::rules::selectedStage(direct) == nullptr);
+    CHECK(room::rules::selectedCopy(direct) == nullptr);
+    CHECK(room::rules::maxRevives(direct) == 0);
 
     WorldSetup wrongRoom = setup;
     for (const auto& candidate : config.table<conf::RoomConfig>())
@@ -200,7 +201,7 @@ TEST_CASE("world setup rejects unknown room, town, and selected copy references"
     CHECK_FALSE(validateWorldSetup(setup, error));
 }
 
-TEST_CASE("room entry rejects an unknown selected copy")
+TEST_CASE("world admission rejects an unknown selected copy before room entry")
 {
     loadAssets();
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(2010101);
@@ -210,7 +211,11 @@ TEST_CASE("room entry rejects an unknown selected copy")
     setup.roomId = room->id;
     REQUIRE(world.init(setup));
     REQUIRE(world.initialized());
-    CHECK_FALSE(room::rules::enter(world, *room, std::numeric_limits<int32_t>::max()));
+    const auto before = world.hash();
+    WorldSetup rejected = setup;
+    rejected.copyId = std::numeric_limits<int32_t>::max();
+    CHECK_FALSE(world.init(rejected));
+    CHECK(world.hash() == before);
     CHECK_FALSE(world.ecs().singleton<Room>().enabled);
 
     World invalidWorld;
@@ -353,9 +358,12 @@ TEST_CASE("room: hero death with no revives triggers failure")
 
 TEST_CASE("room: hero death with revive budget waits then revives")
 {
-    World world = makeWorld(2010101);
+    loadAssets();
+    test::ScopedConfigOverride copyOverride(conf::Config::instance().get<conf::CopyConfig>(101));
+    copyOverride.value().maxRevive = 1;
+    World world = makeWorld(2010101, 101);
     auto& room  = world.ecs().singleton<Room>();
-    room.maxRevives = 1;
+    REQUIRE(room::rules::maxRevives(world) == 1);
     const Entity hero = roleByConfig(world, 101);
     REQUIRE(hero.value != 0);
     const Fixed hp = world.ecs().get<HealthComponent>(hero).hp;
@@ -369,7 +377,7 @@ TEST_CASE("room: hero death with revive budget waits then revives")
     input.systemCommands.push_back(ReviveCommand{0});
     world.tick(input);
     CHECK_FALSE(room.reviving);
-    CHECK(room.usedRevives == 1);
+    CHECK(world.ecs().singleton<CopyRunState>().usedRevives == 1);
     CHECK(world.ecs().get<RoleStateComponent>(hero).reviveRequested);
     tickN(world, 1);
     const auto& health = world.ecs().get<HealthComponent>(hero);
@@ -763,8 +771,8 @@ TEST_CASE("room: transfer resolves suffixed and unsuffixed map keys")
         const auto initialMoveRanges = world.ecs().singleton<MapRegion>().moveRanges;
         REQUIRE_FALSE(initialMoveRanges.empty());
 
-        world.ecs().singleton<Room>().transferRoom = roomConfig->id;
-        runRoomTransfer(world);
+        test::admitTransferRequest(world, roomConfig->id);
+        tickN(world, 1);
 
         CHECK(world.ecs().singleton<MapRegion>().mapKey == mapKey);
         const auto& transferredMoveRanges = world.ecs().singleton<MapRegion>().moveRanges;
@@ -785,17 +793,22 @@ TEST_CASE("room: defense waves advance after clearing")
     auto& room  = world.ecs().singleton<Room>();
     REQUIRE(room.battleRuleType == EnumBattleRule::Defense);
     REQUIRE(room.config.battleRuleParam.size() == 3);
-    // 击杀首波全部怪物。
+    // 初始放置是守护目标；先等首波敌人生成，再清场推进下一波。
+    tickN(world, 80);
+    REQUIRE(room.wave == 1);
+    const auto hostileMask = world.ecs().get<IdentityComponent>(world.ecs().singleton<PlayerSlots>().entities.at(0)).hostileMask;
     std::vector<Entity> monsters;
     world.ecs().each<IdentityComponent, HealthComponent>(
         [&](Entity entity, const IdentityComponent& identity, HealthComponent& health) {
-            if (!identity.playerSlot && identity.kind == SpawnKind::Role && health.hp > Fixed{})
+            if (!identity.playerSlot && identity.kind == SpawnKind::Role && health.hp > Fixed{} &&
+                hasAny(hostileMask, identity.camp))
             {
                 monsters.push_back(entity);
                 health::rules::applyDelta(world, entity, -health.hp, HpCause::Hit, entity, {});
             }
         });
     REQUIRE_FALSE(monsters.empty());
-    tickN(world, 80);
-    CHECK(room.wave >= 1);
+    for (int32_t frame = 0; frame < 600 && room.wave < 2; ++frame)
+        tickN(world, 1);
+    CHECK(room.wave >= 2);
 }

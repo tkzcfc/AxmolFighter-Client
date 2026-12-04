@@ -229,7 +229,7 @@ void enterWarning(sim::World& world, WarningAssets& assets)
     room.goodIds.clear();
     room.portalIds.clear();
     room.isWarning = {0, assets.bossId()};
-    REQUIRE(sim::room::rules::enter(world, room, 0));
+    sim::room::rules::enter(world, room);
     for (int attempt = 0; attempt < 16 && !sim::view::readBossWarning(world).present; ++attempt)
         world.tick(sim::FrameInput{world.frame() + 1});
     REQUIRE(sim::view::readBossWarning(world).present);

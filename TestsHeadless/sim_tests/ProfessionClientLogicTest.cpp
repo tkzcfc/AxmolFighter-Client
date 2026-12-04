@@ -5,8 +5,14 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ProfessionRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/SkillTables.h"
+#include "mugen/sim/BattleBootstrap.h"
+#include "mugen/sim/World.h"
+#include "mugen/sim/role/RoleSpawn.h"
+#include "mugen/sim/view/HudView.h"
+#include "mugen/sim/view/WorldView.h"
 #include "ui/battle/LocalLoadout.h"
 #include "ui/widgets/skill/SkillLocalLogic.h"
 
@@ -16,6 +22,7 @@
 #include <vector>
 
 using namespace mugen;
+using namespace mugen::sim;
 using gameui::skill_local::Inventory;
 
 namespace
@@ -43,6 +50,24 @@ int32_t firstActiveLeaf(const Inventory& inv)
     const auto leaves = gameui::skill_local::listLeaves(inv);
     REQUIRE(!leaves.empty());
     return leaves.front().leafId;
+}
+
+Entity bootWithPlayer(World& world, const PlayerSetup& player)
+{
+    loadConfig();
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+    WorldSetup setup;
+    setup.seed      = 31;
+    setup.mode      = WorldMode::Battle;
+    setup.roomId    = 2071501;
+    setup.aiEnabled = false;
+    setup.players.push_back(player);
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    const Entity hero = view::playerEntity(world, 0);
+    REQUIRE(hero.value != 0);
+    return hero;
 }
 }  // namespace
 
@@ -270,10 +295,11 @@ TEST_CASE("session dungeon loadout uses current profession and overlay slots")
     REQUIRE(!slots.empty());
     REQUIRE(gameui::skill_local::assignSlot(inv, slots.front().id, leafId));
 
-    auto setup = gameui::makeSessionPlayerSetup(swordmanClass(), 11, inv.slotToLeaf);
+    auto setup = gameui::makeSessionPlayerSetup(swordmanClass(), 11, inv.slotToLeaf, 42);
     REQUIRE(setup);
     CHECK(setup->professionId == conf::ProfessionId{11});
     CHECK(setup->hotbarLeafIds.front() == static_cast<conf::SkillLeafId>(leafId));
+    CHECK(setup->level == 42);
 }
 
 TEST_CASE("explicit offline start keeps the base default loadout")
@@ -284,6 +310,7 @@ TEST_CASE("explicit offline start keeps the base default loadout")
     auto setup = gameui::makeExplicitOfflinePlayerSetup(*roleId);
     REQUIRE(setup);
     CHECK(setup->professionId == conf::ProfessionId{1});
+    CHECK(setup->level == 1);
     CHECK(setup->hotbarLeafIds ==
           conf::Config::instance().getById<conf::DefaultLoadoutConfig>(conf::ProfessionId{1}).hotbarLeafIds);
 }
@@ -299,14 +326,64 @@ TEST_CASE("class prewarm overlays session profession only for the local class")
     auto local = gameui::makeClassPlayerSetup(swordmanClass(), swordmanClass(), 11, &sessionSlots);
     REQUIRE(local);
     CHECK(local->professionId == conf::ProfessionId{11});
+    CHECK(local->level == 1);
 
     auto other = gameui::makeClassPlayerSetup(rangerClass(), swordmanClass(), 11, &sessionSlots);
     REQUIRE(other);
     CHECK(other->professionId == profession::baseProfession(CharacterClass::kRanger).id);
+    CHECK(other->level == 1);
     CHECK(other->hotbarLeafIds ==
           conf::Config::instance()
               .getById<conf::DefaultLoadoutConfig>(profession::baseProfession(CharacterClass::kRanger).id)
               .hotbarLeafIds);
+}
+
+TEST_CASE("session player setup rejects nonpositive saved levels")
+{
+    loadConfig();
+    Inventory inv;
+    std::string error;
+    REQUIRE(gameui::skill_local::seedProfession(inv, 11, error));
+    CHECK_FALSE(gameui::makeSessionPlayerSetup(swordmanClass(), 11, inv.slotToLeaf, 0));
+    CHECK_FALSE(gameui::makeSessionPlayerSetup(swordmanClass(), 11, inv.slotToLeaf, -1));
+    auto setup = gameui::makeSessionPlayerSetup(swordmanClass(), 11, inv.slotToLeaf, 42);
+    REQUIRE(setup);
+    CHECK(setup->professionId == conf::ProfessionId{11});
+    CHECK(setup->level == 42);
+}
+
+TEST_CASE("saved session level survives world bootstrap into identity and HUD")
+{
+    loadConfig();
+    Inventory inv;
+    std::string error;
+    REQUIRE(gameui::skill_local::seedProfession(inv, 11, error));
+    const int32_t leafId = firstActiveLeaf(inv);
+    const auto& slots    = conf::Config::instance().table<conf::HotbarSlotConfig>();
+    REQUIRE(!slots.empty());
+    REQUIRE(gameui::skill_local::assignSlot(inv, slots.front().id, leafId));
+
+    auto player = gameui::makeSessionPlayerSetup(swordmanClass(), 11, inv.slotToLeaf, 42);
+    REQUIRE(player);
+    CHECK(player->professionId == conf::ProfessionId{11});
+    CHECK(player->hotbarLeafIds.front() == static_cast<conf::SkillLeafId>(leafId));
+    CHECK(player->level == 42);
+
+    const auto* roleDef = conf::Config::instance().find<conf::battle::RoleDef>(player->roleId);
+    REQUIRE(roleDef);
+    REQUIRE(role::rules::heroLevelSupported(*roleDef, 42));
+
+    World world;
+    const Entity hero = bootWithPlayer(world, *player);
+    CHECK(world.ecs().get<IdentityComponent>(hero).level == 42);
+    const auto hud = view::readPlayerHud(world, hero);
+    REQUIRE(hud.valid);
+    CHECK(hud.level == 42);
+    CHECK(hud.maxHp > Fixed::fromInt(0));
+    CHECK(hud.roleId == player->roleId);
+    const auto rows = view::hotbarRows(world, hero);
+    REQUIRE(!rows.empty());
+    CHECK(rows.front().leafId == static_cast<conf::SkillLeafId>(leafId));
 }
 
 TEST_CASE("SkillLocalLogic allLeaves includes learned fixed actions and passive leaves at saved levels")

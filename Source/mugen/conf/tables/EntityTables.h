@@ -120,6 +120,8 @@ struct GoodsConfig
     int32_t id          = 0;
     int32_t nameId      = 0;
     int32_t nameShow    = 0;
+    // 拾取授予的传送门钥匙数量。
+    int32_t portalKey   = 0;
     int32_t qualityShow = 0;
     int32_t radius      = 0;
     std::vector<int32_t> relativePosition;
@@ -142,6 +144,7 @@ struct GoodsConfig
                id,
                nameId,
                nameShow,
+               portalKey,
                qualityShow,
                radius,
                relativePosition,

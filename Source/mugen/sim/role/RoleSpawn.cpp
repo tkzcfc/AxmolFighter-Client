@@ -195,6 +195,8 @@ void spawnRole(World& world, const RoleSpawnParams& params)
     request.owner        = params.owner;
     request.position     = params.position;
     request.towardX      = params.toward;
+    request.dropRates    = params.dropRates;
+    request.placement    = params.placement;
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
 }
 }  // namespace role::rules

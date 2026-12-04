@@ -14,6 +14,7 @@
 #    include "mugen/sim/BattleBootstrap.h"
 #    include "mugen/sim/skill/LoadoutRules.h"
 #    include "ui/battle/LocalPresentationBatch.h"
+#    include "../TestsHeadless/support/AdmittedTransfer.h"
 
 #    include <algorithm>
 #    include <chrono>
@@ -242,14 +243,11 @@ void tick(World& world)
     world.tick(input);
 }
 
-// 仅设置生产换房请求，拒绝通过修改 MapRegion 伪造入口。
+// 夹具播种已准入 Transfer 门与匹配请求；入口帧仍由完整 P12 写入。
 MapPresentationView transfer(World& world, int32_t roomId)
 {
     const auto before = view::readMapPresentation(world);
-    auto& room = world.ecs().singleton<mugen::sim::RoomState>();
-    room.transferRoom = roomId;
-    room.transferPosition = {Fixed::fromInt(1200), {}, Fixed::fromInt(300)};
-    room.transferToward = 1;
+    test::admitTransferRequest(world, roomId, {Fixed::fromInt(1200), {}, Fixed::fromInt(300)}, 1);
     tick(world);
     const auto entered = view::readMapPresentation(world);
     REQUIRE_EQ(entered.roomId, roomId);

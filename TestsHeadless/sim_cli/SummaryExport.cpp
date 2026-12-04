@@ -84,7 +84,7 @@ public:
         // 记录房间流程与房间实体的初始基线，避免把装配期实体当成掉落/开启。
         const auto& room  = m_world.ecs().singleton<sim::RoomState>();
         m_wave            = room.wave;
-        m_usedRevives     = room.usedRevives;
+        m_usedRevives     = m_world.ecs().singleton<CopyRunState>().usedRevives;
         m_ko              = room.ko;
         m_roomEntities    = scanRoomEntities();
     }
@@ -281,9 +281,10 @@ private:
         for (int32_t wave = m_wave + 1; wave <= room.wave; ++wave)
             emit(frame, "wave", {std::to_string(wave)});
         m_wave = room.wave;
-        if (room.usedRevives > m_usedRevives)
+        const int32_t usedRevives = m_world.ecs().singleton<CopyRunState>().usedRevives;
+        if (usedRevives > m_usedRevives)
             emit(frame, "revive", {heroKey()});
-        m_usedRevives = room.usedRevives;
+        m_usedRevives = usedRevives;
         if (room.ko && !m_ko)
             emit(frame, "ko", {std::to_string(room.roomId)});
         m_ko = room.ko;

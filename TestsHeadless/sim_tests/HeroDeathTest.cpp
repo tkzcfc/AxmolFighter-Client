@@ -1,9 +1,11 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/combat/HealthRules.h"
+#include "mugen/sim/room/RoomRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/CharacterClassRules.h"
@@ -30,7 +32,7 @@ void loadAssets()
 }
 
 // 构造指定房间的战斗世界（职业 1 / 角色 101，等级 1000，关 AI）。
-World makeWorld(int32_t roomId)
+World makeWorld(int32_t roomId, int32_t copyId = 0)
 {
     loadAssets();
     World world;
@@ -38,6 +40,7 @@ World makeWorld(int32_t roomId)
     setup.seed   = 31;
     setup.mode   = WorldMode::Battle;
     setup.roomId = roomId;
+    setup.copyId = copyId;
     const auto* room = conf::Config::instance().find<conf::RoomConfig>(roomId);
     REQUIRE(room != nullptr);
     PlayerSetup player = mugen::loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
@@ -70,9 +73,12 @@ void tickN(World& world, uint64_t frames)
 // 房间保持在等待复活状态。
 TEST_CASE("hero death: survives death body, room waits in FightRevive")
 {
-    World world = makeWorld(2010101);
+    loadAssets();
+    test::ScopedConfigOverride copyOverride(conf::Config::instance().get<conf::CopyConfig>(101));
+    copyOverride.value().maxRevive = 1;
+    World world = makeWorld(2010101, 101);
     auto& room  = world.ecs().singleton<Room>();
-    room.maxRevives = 1;
+    REQUIRE(room::rules::maxRevives(world) == 1);
     const Entity h = hero(world);
     REQUIRE(h.value != 0);
     const Fixed hp = world.ecs().get<HealthComponent>(h).hp;
@@ -89,9 +95,12 @@ TEST_CASE("hero death: survives death body, room waits in FightRevive")
 // 有复活次数时，英雄死亡经 ReviveCommand 复活回到 Idle，全程不崩。
 TEST_CASE("hero death: revive command returns hero to Idle after death body")
 {
-    World world = makeWorld(2010101);
+    loadAssets();
+    test::ScopedConfigOverride copyOverride(conf::Config::instance().get<conf::CopyConfig>(101));
+    copyOverride.value().maxRevive = 1;
+    World world = makeWorld(2010101, 101);
     auto& room  = world.ecs().singleton<Room>();
-    room.maxRevives = 1;
+    REQUIRE(room::rules::maxRevives(world) == 1);
     const Entity h = hero(world);
     REQUIRE(h.value != 0);
     const Fixed hp = world.ecs().get<HealthComponent>(h).hp;
@@ -105,7 +114,7 @@ TEST_CASE("hero death: revive command returns hero to Idle after death body")
     input.systemCommands.push_back(ReviveCommand{0});
     world.tick(input);
     CHECK_FALSE(room.reviving);
-    CHECK(room.usedRevives == 1);
+    CHECK(world.ecs().singleton<CopyRunState>().usedRevives == 1);
     CHECK(world.ecs().get<RoleStateComponent>(h).reviveRequested);
     tickN(world, 1);
     const auto& health = world.ecs().get<HealthComponent>(h);

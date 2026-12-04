@@ -1,12 +1,11 @@
 // [10.1] RoomDirectorSystem
-// 读：`DeathEvent`、`RoomRequest`、`RoomState`、`IdentityComponent`、`HealthComponent`、`RoleStateComponent`
-// 写：`RoomState`、`SlowMotion`(KO 慢放)、复活、怪物清场
+// 读：`DeathEvent`、`RoomRequest`、`RoomState`、`CopyRunState`、角色身份与生死状态
+// 写：`RoomState`、房间规则拥有的副本事实、`SlowMotion`(KO 慢放)、复活、怪物清场
 // 消费：`RoomRequest`
 // 产生：`RoomEvent`、`SpawnRequest`(波次)、`CueEvent`、`RoomEvent`(PvpEnded)
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleState.h"
-#include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -52,6 +51,28 @@ bool enemiesAlive(World& world)
             alive = true;
     });
     return alive;
+}
+// 守护目标按己方阵营组和当前生死事实判定，不要求房间曾经存在目标。
+bool alliedAthenaAlive(World& world)
+{
+    if (hero(world).value == 0)
+        return false;
+    bool alive = false;
+    world.ecs().each<IdentityComponent, RoleStateComponent, HealthComponent>(
+        [&](Entity entity, const IdentityComponent& identity, const RoleStateComponent& state,
+            const HealthComponent& health) {
+            if (identity.roleType == EntityRoleType::kAthena &&
+                hasAny(identity.camp, EntityCamp::Our | EntityCamp::OurFriend) &&
+                !world.ecs().has<DespawningComponent>(entity) && !world.ecs().has<InactiveComponent>(entity) &&
+                state.state != RoleStateId::Death && !state.deathRequested && !health.dead)
+                alive = true;
+        });
+    return alive;
+}
+// 状态在排队时即被记录，胜负准入不能等待状态入口才生效。
+bool recorded(const RoomState& room, mugen::RoomState state)
+{
+    return std::find(room.recorded.begin(), room.recorded.end(), state) != room.recorded.end();
 }
 // 去重地排队进入状态，每次切换等待 30 毫秒（移植旧实现 setExpectRoomState）。
 void expectState(RoomState& room, mugen::RoomState state)
@@ -159,6 +180,10 @@ void enterState(World& world, RoomState& room, mugen::RoomState state)
         }
         expectState(room, mugen::RoomState::Process);
         break;
+    case mugen::RoomState::Process:
+        if (!room.pvp)
+            room::rules::markRoomVisited(world, room.roomId);
+        break;
     case mugen::RoomState::FightFailure:
         room.failure = true;
         {
@@ -189,12 +214,7 @@ void enterState(World& world, RoomState& room, mugen::RoomState state)
         break;
     case mugen::RoomState::FightEnd:
         if (room.victory)
-        {
-            if (std::find(room.clearedRooms.begin(), room.clearedRooms.end(), room.roomId) ==
-                room.clearedRooms.end())
-                room.clearedRooms.push_back(room.roomId);
             room::rules::openPortals(world);
-        }
         expectState(room, mugen::RoomState::End);
         break;
     default:
@@ -353,7 +373,12 @@ void runRoomDirector(World& world)
 
     // 2. 累积本帧死亡事实到持久列表（旧实现由死亡流程写 roleDeaths，供 Process 阶段消费）。
     for (const DeathEvent& event : world.ecs().singleton<EventQueue<DeathEvent>>().items)
+    {
         room.roleDeaths.push_back(event.entity);
+        const auto* placement = world.ecs().tryGet<RoomPlacementComponent>(event.entity);
+        if (placement && placement->placement.kind == RoomPlacementKind::Machine)
+            room::rules::recordPlacementReleased(world, event.entity);
+    }
 
     // 3. 复活 / 回城请求：胜利/失败后仍需处理回城。
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>().items;
@@ -365,125 +390,127 @@ void runRoomDirector(World& world)
         }
         else if (request.kind == RoomRequestKind::Revive && room.state == mugen::RoomState::Process &&
                  room.reviving && !room.failure && !room.victory && !room.pvp &&
-                 room.usedRevives < room.maxRevives)
+                 room::rules::canRevive(world))
         {
-            ++room.usedRevives;
+            room::rules::consumeRevive(world);
             room.reviving = false;
             room::rules::revivePlayers(world);
         }
     }
 
-    // 4. 仅 Process 状态推进战斗结算。
-    if (room.state != mugen::RoomState::Process || room.failure || room.victory)
-        return;
-
     if (room.returnToTown)
         return;
     if (room.pvp)
     {
-        updatePvp(world, room);
+        if (room.state == mugen::RoomState::Process && !room.failure && !room.victory)
+            updatePvp(world, room);
         return;
     }
 
-    // 5. Boss 清空触发 KO 慢放（保留「导演先于碰撞」的一帧延迟）。
-    if (room.pendingKo)
-    {
-        room.pendingKo = false;
-        triggerKo(world, room);
-        return;
-    }
-    const auto battleRule = room.battleRuleType;
-    if (!room.ko && room.haveBoss && room.roomType != mugen::EnumRoomType::Normal &&
-        (battleRule == EnumBattleRule::None || battleRule == EnumBattleRule::Clear))
-    {
-        bool bossAlive = false;
-        world.ecs().each<IdentityComponent, HealthComponent>(
-            [&](Entity entity, const IdentityComponent& identity, const HealthComponent& health) {
-                if (world.ecs().has<DespawningComponent>(entity))
-                    return;
-                if (identity.roleType == EntityRoleType::kBoss && health.hp > Fixed{})
-                    bossAlive = true;
-            });
-        if (!bossAlive)
-            room.pendingKo = true;
-    }
+    // 4. 守护失败逐条响应本帧死亡事实，不受房间状态或复活等待门控。
+    if (room.battleRuleType == EnumBattleRule::Defense)
+        for (const DeathEvent& event : world.ecs().singleton<EventQueue<DeathEvent>>().items)
+        {
+            static_cast<void>(event);
+            if (!alliedAthenaAlive(world))
+                expectState(room, mugen::RoomState::FightFailure);
+        }
 
-    // 6. 英雄死亡 → 复活等待或失败。
-    const Entity own = hero(world);
-    const bool heroDied =
-        own.value != 0 && std::find(room.roleDeaths.begin(), room.roleDeaths.end(), own) != room.roleDeaths.end();
-    room.roleDeaths.clear();
-    if (heroDied && !room.reviving)
+    // 5. 清怪限时属于整个副本；普通房间胜利后的停留仍可排入失败。
+    const auto& run = world.ecs().singleton<CopyRunState>();
+    if (room.battleRuleType == EnumBattleRule::Clear && room.limitSeconds > Fixed{} &&
+        !recorded(room, mugen::RoomState::FightFailure) && run.elapsedSeconds > room.limitSeconds)
+        expectState(room, mugen::RoomState::FightFailure);
+
+    // 6. 复活等待冻结 KO、英雄死亡消费、刷怪与通关判定。
+    if (room.state == mugen::RoomState::Process && !room.reviving)
     {
-        if (room.usedRevives >= room.maxRevives)
-            expectState(room, mugen::RoomState::FightFailure);
+        // Boss 清空触发 KO 慢放；触发帧仍执行末尾的副本计时。
+        if (room.pendingKo)
+        {
+            room.pendingKo = false;
+            triggerKo(world, room);
+        }
         else
         {
-            room.reviving = true;
-            RoomEvent event;
-            event.kind    = RoomEventKind::StateChanged;
-            event.payload = static_cast<int32_t>(mugen::RoomState::FightRevive);
-            world.ecs().singleton<EventQueue<RoomEvent>>().push(event);
-        }
-    }
-
-    // 7. 波次推进（战斗规则 2：清场后 2000ms 生成下一波）。
-    bool waveSpawned = false;
-    if (room.waveReady)
-    {
-        room.waveReady = false;
-        room.waveTimerMs = {};
-        waveSpawned        = true;
-        const int32_t id = room.config.battleRuleParam.at(static_cast<size_t>(room.wave++));
-        if (const auto* wave = conf::Config::instance().find<conf::RoomConfig>(id))
-        {
-            for (size_t i = 0; i < wave->monsterIds.size(); ++i)
+            const auto battleRule = room.battleRuleType;
+            if (!room.ko && room.haveBoss && room.roomType != mugen::EnumRoomType::Normal &&
+                (battleRule == EnumBattleRule::None || battleRule == EnumBattleRule::Clear))
             {
-                const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(wave->monsterIds[i]);
-                if (!row || wave->monsterIds[i] <= 0)
-                    continue;
-                RoleSpawnParams params;
-                params.roleId       = row->id;
-                params.isAi         = true;
-                params.aiDifficulty = wave->monsterAiDifficulty;
-                const auto type = static_cast<EntityRoleType>(row->roleType);
-                params.level        = room::rules::monsterBaseLevel(*wave, type) + room.levelBonus;
-                params.position     = {Fixed::fromInt(i < wave->monsterPosX.size() ? wave->monsterPosX[i] : 0), {},
-                                         Fixed::fromInt(i < wave->monsterPosZ.size() ? wave->monsterPosZ[i] : 0)};
-                params.toward       = i < wave->monsterVectorX.size() ? wave->monsterVectorX[i] : 1;
-                role::rules::spawnRole(world, params);
-                room.haveBoss |= type == EntityRoleType::kBoss;
+                bool bossAlive = false;
+                world.ecs().each<IdentityComponent, HealthComponent>(
+                    [&](Entity entity, const IdentityComponent& identity, const HealthComponent& health) {
+                        if (world.ecs().has<DespawningComponent>(entity))
+                            return;
+                        if (identity.roleType == EntityRoleType::kBoss && health.hp > Fixed{})
+                            bossAlive = true;
+                    });
+                if (!bossAlive)
+                    room.pendingKo = true;
+            }
+
+            // 英雄死亡仅消费 Process 内积累的事实。
+            const Entity own = hero(world);
+            const bool heroDied = own.value != 0 &&
+                                  std::find(room.roleDeaths.begin(), room.roleDeaths.end(), own) != room.roleDeaths.end();
+            room.roleDeaths.clear();
+            if (heroDied)
+            {
+                if (!room::rules::canRevive(world))
+                    expectState(room, mugen::RoomState::FightFailure);
+                else
+                {
+                    room.reviving = true;
+                    RoomEvent event;
+                    event.kind    = RoomEventKind::StateChanged;
+                    event.payload = static_cast<int32_t>(mugen::RoomState::FightRevive);
+                    world.ecs().singleton<EventQueue<RoomEvent>>().push(event);
+                }
+            }
+
+            // 刚生成的波次要到下一同步点才实体化，本帧不能据此判定清场。
+            bool waveSpawned = false;
+            if (!room.reviving && room.waveReady)
+            {
+                room.waveReady = false;
+                room.waveTimerMs = {};
+                waveSpawned = true;
+                const int32_t id = room.config.battleRuleParam.at(static_cast<size_t>(room.wave++));
+                if (const auto* wave = conf::Config::instance().find<conf::RoomConfig>(id))
+                {
+                    for (size_t i = 0; i < wave->monsterIds.size(); ++i)
+                        room::rules::spawnRoomMonster(world, room.config, *wave, i);
+                }
+                else
+                {
+                    MG_LOG_E("Wave room not found: {}", id);
+                    expectState(room, mugen::RoomState::FightFailure);
+                }
+            }
+
+            // 已记录的胜负优先于通关准入，包括本帧先行记录的限时失败。
+            if (!room.reviving && !waveSpawned && !recorded(room, mugen::RoomState::FightVictory) &&
+                !recorded(room, mugen::RoomState::FightFailure) && !world.ecs().singleton<SlowMotion>().ko.active)
+            {
+                bool pass = !enemiesAlive(world);
+                const auto rule = room.battleRuleType;
+                if (rule == mugen::EnumBattleRule::Defense && pass &&
+                    room.wave < static_cast<int32_t>(room.config.battleRuleParam.size()))
+                {
+                    pass = false;
+                    if (room.waveTimerMs == Fixed{})
+                        room.waveTimerMs = Fixed::fromInt(2000);
+                }
+                if (rule == mugen::EnumBattleRule::Survive)
+                    pass = pass || run.elapsedSeconds >= room.limitSeconds;
+                if (pass)
+                    expectState(room, mugen::RoomState::FightVictory);
             }
         }
-        else
-        {
-            MG_LOG_E("Wave room not found: {}", id);
-            expectState(room, mugen::RoomState::FightFailure);
-        }
     }
 
-    // 8. 清场 / 限时判定。刚生成波次时本帧跳过（新怪物下一同步点才实体化）。
-    if (!waveSpawned && !world.ecs().singleton<SlowMotion>().ko.active)
-    {
-        bool pass          = !enemiesAlive(world);
-        const auto rule = room.battleRuleType;
-        if (rule == mugen::EnumBattleRule::Defense && pass &&
-            room.wave < static_cast<int32_t>(room.config.battleRuleParam.size()))
-        {
-            pass = false;
-            if (room.waveTimerMs == Fixed{})
-                room.waveTimerMs = Fixed::fromInt(2000);
-        }
-        if (rule == mugen::EnumBattleRule::Survive)
-            pass = pass || room.gameSeconds >= room.limitSeconds;
-        if (rule == mugen::EnumBattleRule::Clear && room.limitSeconds > Fixed{} && room.gameSeconds > room.limitSeconds)
-            expectState(room, mugen::RoomState::FightFailure);
-        else if (pass)
-            expectState(room, mugen::RoomState::FightVictory);
-    }
-
-    // 9. 波次倒计时。
-    if (room.waveTimerMs > Fixed{})
+    // 7. 波次倒计时独立于 Process，但复活等待时暂停。
+    if (!room.reviving && room.waveTimerMs > Fixed{})
     {
         room.waveTimerMs -= world.ecs().singleton<WorldClock>().dtMs;
         if (room.waveTimerMs <= Fixed{})
@@ -493,6 +520,6 @@ void runRoomDirector(World& world)
         }
     }
 
-    room.gameSeconds += world.ecs().singleton<WorldClock>().dtSec;
+    room::rules::advanceRunClock(world);
 }
 }  // namespace mugen::sim

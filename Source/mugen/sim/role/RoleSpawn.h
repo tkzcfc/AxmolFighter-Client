@@ -1,5 +1,6 @@
 #pragma once
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomComponents.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include <array>
 #include <optional>
@@ -27,6 +28,10 @@ struct RoleSpawnParams
     bool isAi = false;
     // 召唤归属。
     Entity owner;
+    // 可选的怪物药品掉率；有值即挂 DropTable，零掉率仍挂表。
+    std::optional<RoomMonsterDropRates> dropRates;
+    // 可选的房间放置身份；缺省表示运行时实体，不加放置组件。
+    std::optional<RoomPlacement> placement;
 };
 namespace role::rules
 {

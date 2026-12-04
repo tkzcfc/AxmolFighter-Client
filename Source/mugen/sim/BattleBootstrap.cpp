@@ -86,11 +86,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         }
     }
 
-    if (!room::rules::enter(world, *room, setup.copyId))
-    {
-        MG_LOG_E("Battle bootstrap failed to enter room {}", setup.roomId);
-        return {};
-    }
+    room::rules::enter(world, *room);
     life::rules::spawnFlush(world, SpawnStage::Room);
 
     // 按出生顺序收集玩家实体。

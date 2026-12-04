@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "../support/AdmittedTransfer.h"
 #include "../support/ContentVfs.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
@@ -11,7 +12,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <limits>
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -72,14 +72,14 @@ void tick(World& world)
     world.tick(input);
 }
 
-// 只提交换房请求，真正的换房由下一次完整帧的 P12 执行。
+// 夹具播种已准入 Transfer 门与匹配请求；完整帧 P12 才执行换房，不是自然击杀接触证明。
 MapPresentationView transferOnTick(World& world, const conf::RoomConfig& destination)
 {
     const auto before = view::readMapPresentation(world);
-    auto& room = world.ecs().singleton<Room>();
-    room.transferRoom = destination.id;
+    test::admitTransferRequest(world, destination.id);
     CHECK(view::readMapPresentation(world) == before);
     tick(world);
+    auto& room = world.ecs().singleton<Room>();
     const auto entered = view::readMapPresentation(world);
     REQUIRE(world.frame() > 0);
     REQUIRE(room.enabled);
@@ -182,9 +182,14 @@ TEST_CASE("MapPresentationView rejected transfer leaves the entry stamp unchange
 {
     World world = makeBattleWorld();
     const auto entered = transferOnTick(world, initialRoom());
-    world.ecs().singleton<Room>().transferRoom = std::numeric_limits<int32_t>::max();
+    const auto roomId = world.ecs().singleton<Room>().roomId;
+    test::seedRejectedMissingDestination(world);
+    CHECK(view::readMapPresentation(world) == entered);
     tick(world);
     CHECK(view::readMapPresentation(world) == entered);
+    CHECK(world.ecs().singleton<Room>().roomId == roomId);
+    CHECK(world.ecs().singleton<Room>().enabled);
+    CHECK(world.ecs().singleton<Room>().transferRoom == 0);
 }
 
 TEST_CASE("MapPresentationView map range reload preserves the entry identity")
@@ -241,9 +246,9 @@ TEST_CASE("MapPresentationView query preserves snapshot bytes and hash")
     CHECK(differentEntry.hash() != hashBefore);
 }
 
-TEST_CASE("MapPresentationView snapshot v23 roundtrips and rejects v22 headers")
+TEST_CASE("MapPresentationView snapshot v24 roundtrips and rejects v23 headers")
 {
-    CHECK(kWorldSnapshotVersion == 23);
+    CHECK(kWorldSnapshotVersion == 24);
     World world = makeBattleWorld();
     const auto entered = transferOnTick(world, anotherRoom(true));
     ByteBuffer snapshot;
@@ -251,7 +256,7 @@ TEST_CASE("MapPresentationView snapshot v23 roundtrips and rejects v22 headers")
     BinaryReader header(snapshot);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 23);
+    CHECK(version == 24);
     snapshot.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(snapshot));
@@ -260,7 +265,7 @@ TEST_CASE("MapPresentationView snapshot v23 roundtrips and rejects v22 headers")
 
     const auto restoredHash = restored.hash();
     snapshot.resetPosition();
-    snapshot.writeUint32(22);
+    snapshot.writeUint32(23);
     snapshot.resetPosition();
     CHECK_FALSE(restored.deserialize(snapshot));
     CHECK(restored.hash() == restoredHash);
@@ -275,9 +280,9 @@ TEST_CASE("MapPresentationView snapshot v23 roundtrips and rejects v22 headers")
     CHECK(restored.hash() == restoredHash);
 }
 
-TEST_CASE("MapPresentationView replay v16 roundtrips and rejects v15 headers")
+TEST_CASE("MapPresentationView replay v17 roundtrips and rejects v16 headers")
 {
-    CHECK(kReplayVersion == 16);
+    CHECK(kReplayVersion == 17);
     World world = makeBattleWorld();
     Replay replay;
     replay.configSchemaHash = conf::configSchemaHash();
@@ -298,7 +303,7 @@ TEST_CASE("MapPresentationView replay v16 roundtrips and rejects v15 headers")
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 16);
+    CHECK(version == 17);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -314,7 +319,7 @@ TEST_CASE("MapPresentationView replay v16 roundtrips and rejects v15 headers")
     CHECK(view::readMapPresentation(replayed) == view::readMapPresentation(world));
 
     bytes.resetPosition(4);
-    bytes.writeUint32(15);
+    bytes.writeUint32(16);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

@@ -8,6 +8,7 @@
 #include "mugen/conf/GameDef.h"
 #include "mugen/avatar/AvatarPaths.h"
 #include <array>
+#include <limits>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -160,6 +161,151 @@ Entity base(World& world, SpawnKind kind, int32_t configId, const TransformCompo
 
 namespace room::rules
 {
+// 副本和关卡关系已由世界入口验证；运行时只沿该关系读取。
+const conf::CopyConfig* selectedCopy(const World& world)
+{
+    return world.setup().copyId == 0 ? nullptr : &conf::Config::instance().get<conf::CopyConfig>(world.setup().copyId);
+}
+// 关卡仅由所选副本决定，换房不改变该关系。
+const conf::StageConfig* selectedStage(const World& world)
+{
+    const auto* copy = selectedCopy(world);
+    return copy ? &conf::Config::instance().get<conf::StageConfig>(copy->stageId) : nullptr;
+}
+// PvP 与直接入口没有副本复活预算。
+int32_t maxRevives(const World& world)
+{
+    if (world.setup().pvp)
+        return 0;
+    const auto* copy = selectedCopy(world);
+    return copy ? copy->maxRevive : 0;
+}
+// 查询预算不初始化或改写跨房间事实。
+bool canRevive(const World& world)
+{
+    return world.ecs().singleton<CopyRunState>().usedRevives < maxRevives(world);
+}
+// 怪物等级加成始终读取入口所选副本。
+int32_t monsterLevelBonus(const World& world)
+{
+    const auto* copy = selectedCopy(world);
+    return copy ? copy->addLevel : 0;
+}
+// 已探索含义是到达过 Process，而非等待胜利动画结束。
+bool isRoomVisited(const World& world, int32_t roomId)
+{
+    const auto& visited = world.ecs().singleton<CopyRunState>().visitedRooms;
+    return std::find(visited.begin(), visited.end(), roomId) != visited.end();
+}
+// 放置身份使用原始配置数组位置，重复配置标识不会合并。
+bool isPlacementReleased(const World& world, const RoomPlacement& placement)
+{
+    const auto& released = world.ecs().singleton<CopyRunState>().releasedPlacements;
+    return std::find(released.begin(), released.end(), placement) != released.end();
+}
+// 只有配置放置实体参与跨房间释放记录，死亡清理与传送拆除不共享入口。
+void recordPlacementReleased(World& world, Entity entity)
+{
+    const auto* component = world.ecs().tryGet<RoomPlacementComponent>(entity);
+    if (component && !isPlacementReleased(world, component->placement))
+        world.ecs().singleton<CopyRunState>().releasedPlacements.push_back(component->placement);
+}
+// 收集锁与奖励共用一次准入，重叠身体框或另一名英雄不能重复发放。
+bool acceptGoodsCollect(World& world, Entity goods, Entity collector, const conf::GoodsConfig& config)
+{
+    auto& state = world.ecs().get<GoodsStateComponent>(goods);
+    if (state.phase != GoodsPhase::Idle)
+        return false;
+    auto& run = world.ecs().singleton<CopyRunState>();
+    const int64_t balance = static_cast<int64_t>(run.portalKeys) + config.portalKey;
+    if (config.portalKey < 0 || run.portalKeys < 0 || balance > std::numeric_limits<int32_t>::max())
+    {
+        MG_LOG_E("Cannot collect goods {}: portal key balance {} plus grant {} is not representable", config.id,
+                 run.portalKeys, config.portalKey);
+        return false;
+    }
+    state.phase = GoodsPhase::Collect;
+    state.collector = collector;
+    recordPlacementReleased(world, goods);
+    run.portalKeys = static_cast<int32_t>(balance);
+    return true;
+}
+// 限制值只在 Key 分支产生成本；到达过 Process 的目标始终免费。
+std::optional<int32_t> queryPortalTransferCost(const World& world, const PortalStateComponent& portal,
+                                              PortalPhase requiredPhase)
+{
+    const auto& room = world.ecs().singleton<RoomState>();
+    if (!room.enabled || !room.victory || room.failure || room.returnToTown ||
+        (requiredPhase != PortalPhase::Active && requiredPhase != PortalPhase::Transfer) ||
+        portal.phase != requiredPhase || portal.roomId <= 0 ||
+        !conf::Config::instance().find<conf::RoomConfig>(portal.roomId))
+        return std::nullopt;
+    std::optional<int32_t> cost;
+    switch (portal.limit)
+    {
+    case PortalLimitType::None:
+    case PortalLimitType::Idle:
+    case PortalLimitType::Active:
+    case PortalLimitType::Level:
+    case PortalLimitType::Job:
+    case PortalLimitType::Close:
+    case PortalLimitType::Difficulty:
+    case PortalLimitType::Task:
+        cost = 0;
+        break;
+    case PortalLimitType::Key:
+        if (portal.limitValue < 0)
+            return std::nullopt;
+        cost = isRoomVisited(world, portal.roomId) ? 0 : portal.limitValue;
+        break;
+    }
+    if (!cost || world.ecs().singleton<CopyRunState>().portalKeys < *cost)
+        return std::nullopt;
+    return cost;
+}
+// 同一次接触可能命中多扇门；失败请求不能留下可被再次捕获的传送阶段。
+void cancelPortalTransfers(World& world)
+{
+    world.ecs().each<PortalStateComponent>([&](Entity entity, PortalStateComponent& state) {
+        if (state.phase != PortalPhase::Transfer)
+            return;
+        state.phase = PortalPhase::Active;
+        const auto* row = conf::Config::instance().find<conf::PortalConfig>(state.configId);
+        if (!row)
+            return;
+        if (auto* motion = world.ecs().tryGet<MotionStateComponent>(entity))
+            bumpPortalMotion(*motion, portalMotion(*row, PortalPhase::Active),
+                             portalLoop(*row, PortalPhase::Active, true));
+    });
+}
+// 换房已完成后才提交已捕获的成本，房间重置不会抹掉此局余额。
+void spendTransferKeys(World& world, int32_t cost)
+{
+    auto& run = world.ecs().singleton<CopyRunState>();
+    MG_ASSERT(cost >= 0 && run.portalKeys >= cost && "Transfer requires a validated key cost");
+    run.portalKeys -= cost;
+}
+// 保留首次到达顺序，重访不追加重复记录。
+void markRoomVisited(World& world, int32_t roomId)
+{
+    if (!isRoomVisited(world, roomId))
+        world.ecs().singleton<CopyRunState>().visitedRooms.push_back(roomId);
+}
+// 导演完成请求门控后才能消耗预算。
+void consumeRevive(World& world)
+{
+    MG_ASSERT(canRevive(world) && "Revive requires an available copy budget");
+    ++world.ecs().singleton<CopyRunState>().usedRevives;
+}
+// 普通房间结算后仍计时；Check 过渡与复活等待均停表。
+void advanceRunClock(World& world)
+{
+    const auto& room = world.ecs().singleton<RoomState>();
+    const bool counting = room.roomType == mugen::EnumRoomType::Normal ? room.state >= mugen::RoomState::Process
+                                                                     : room.state == mugen::RoomState::Process;
+    if (!room.reviving && counting)
+        world.ecs().singleton<CopyRunState>().elapsedSeconds += world.ecs().singleton<WorldClock>().dtSec;
+}
 // 房间怪物的基础等级（未含 levelBonus）。
 int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type)
 {
@@ -185,43 +331,47 @@ int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type)
     }
     return 0;
 }
+// 波次模板只提供放置事实，战斗规则始终属于当前房间。
+void spawnRoomMonster(World& world, const conf::RoomConfig& ruleRoom, const conf::RoomConfig& placementRoom,
+                      size_t configIndex, std::optional<RoomPlacement> placement)
+{
+    const int32_t id = placementRoom.monsterIds.at(configIndex);
+    const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(id);
+    if (id <= 0 || !row)
+        return;
+    const auto type = static_cast<EntityRoleType>(row->roleType);
+    RoomMonsterDropRates rates;
+    if (const auto dropIndex = monsterDropRateIndex(type))
+    {
+        // 掉率列表末尾缺省的档位表示该档不掉落。
+        if (!ruleRoom.monsterDropGoods.empty())
+            rates.hpRate = Fixed::fromInt(at(ruleRoom.monsterDropGoods[0], *dropIndex, 0));
+        if (ruleRoom.monsterDropGoods.size() > 1)
+            rates.epRate = Fixed::fromInt(at(ruleRoom.monsterDropGoods[1], *dropIndex, 0));
+    }
+    RoleSpawnParams params;
+    params.roleId       = row->id;
+    params.isAi         = true;
+    params.aiDifficulty = ruleRoom.monsterAiDifficulty;
+    params.level        = monsterBaseLevel(ruleRoom, type) + monsterLevelBonus(world);
+    params.position     = {Fixed::fromInt(at(placementRoom.monsterPosX, configIndex, 0)), {},
+                           Fixed::fromInt(at(placementRoom.monsterPosZ, configIndex, 0))};
+    params.toward       = at(placementRoom.monsterVectorX, configIndex, 1);
+    params.dropRates    = rates;
+    params.placement    = placement;
+    role::rules::spawnRole(world, params);
+    world.ecs().singleton<RoomState>().haveBoss |= type == EntityRoleType::kBoss;
+}
 // 进入战斗房间：定位玩家、生成怪物与房间实体并初始化房间状态机。
-bool enter(World& world, const conf::RoomConfig& config, int32_t copyId)
+void enter(World& world, const conf::RoomConfig& config)
 {
     auto& room = world.ecs().singleton<RoomState>();
-    if (room.enabled)
-        return false;
-    const conf::CopyConfig* copy = nullptr;
-    const conf::StageConfig* stage = nullptr;
-    if (copyId < 0)
-    {
-        MG_LOG_E("Invalid copy id: {}", copyId);
-        return false;
-    }
-    if (copyId > 0)
-    {
-        copy = conf::Config::instance().find<conf::CopyConfig>(copyId);
-        if (!copy)
-        {
-            MG_LOG_E("Copy config not found: {}", copyId);
-            return false;
-        }
-        stage = conf::Config::instance().find<conf::StageConfig>(copy->stageId);
-        if (!stage || stage->roomId <= 0 ||
-            !conf::Config::instance().find<conf::RoomConfig>(stage->roomId) ||
-            stage->roomId != world.setup().roomId)
-        {
-            MG_LOG_E("Copy {} has an invalid stage or starting room", copyId);
-            return false;
-        }
-    }
-    room.warning    = {};
-    room.enabled    = true;
-    room.roomId     = config.id;
-    room.config     = config;
-    room.stageId    = stage ? stage->id : 0;
-    room.copyId     = copyId;
-    room.levelBonus = 0;
+    MG_ASSERT(!room.enabled && "Room entry requires an inactive room");
+    const auto* stage = selectedStage(world);
+    room.warning        = {};
+    room.enabled        = true;
+    room.roomId         = config.id;
+    room.config         = config;
     room.roomType       = config.roomType;
     room.battleRuleType = static_cast<EnumBattleRule>(config.battleRuleType);
     room.ko             = false;
@@ -234,22 +384,16 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t copyId)
     room.wave           = 0;
     room.waveReady      = false;
     room.waveTimerMs    = {};
-    room.gameSeconds    = {};
     room.limitSeconds   = {};
-    room.maxRevives     = 0;
-    room.usedRevives    = 0;
     room.pvp            = world.setup().pvp;
+    if (room.pvp)
+        room.gameSeconds = {};
     room.pvpTimeLimit   = world.setup().pvpTimeLimit;
     room.winnerCamp     = 0;
-    room.transferRoom   = 0;
-    room.transferToward = 1;
-    if (copy)
-    {
-        room.maxRevives = copy->maxRevive;
-        room.levelBonus = copy->addLevel;
-    }
-    if (room.pvp)
-        room.maxRevives = 0;
+    room.transferRoom     = 0;
+    room.transferToward   = 1;
+    room.transferPosition = {};
+    room.transferKeyCost  = 0;
     if (stage && static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Clear)
         room.limitSeconds = Fixed::fromInt(stage->openTime);
     if (static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Survive)
@@ -284,54 +428,33 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t copyId)
         ++index;
     }
 
-    // 已清理房间不重复生成敌人（移植旧实现 enter 的清房判断）。
-    const bool cleared =
-        std::find(room.clearedRooms.begin(), room.clearedRooms.end(), config.id) != room.clearedRooms.end();
-    if (!cleared)
+    // 到达过 Process 的房间只重建尚未释放的配置机关。
+    const bool visited = isRoomVisited(world, config.id);
+    for (size_t i = 0; i < config.monsterIds.size(); ++i)
     {
-        for (size_t i = 0; i < config.monsterIds.size(); ++i)
+        const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(config.monsterIds[i]);
+        if (!row || config.monsterIds[i] <= 0)
+            continue;
+        std::optional<RoomPlacement> placement;
+        if (static_cast<EntityRoleType>(row->roleType) == EntityRoleType::kMachine)
         {
-            const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(config.monsterIds[i]);
-            if (!row || config.monsterIds[i] <= 0)
+            placement = RoomPlacement{config.id, RoomPlacementKind::Machine, static_cast<uint32_t>(i)};
+            if (isPlacementReleased(world, *placement))
                 continue;
-            RoleSpawnParams params;
-            params.roleId       = row->id;
-            params.isAi         = true;
-            params.aiDifficulty = config.monsterAiDifficulty;
-            const auto type = static_cast<EntityRoleType>(row->roleType);
-            params.level        = monsterBaseLevel(config, type) + room.levelBonus;
-            params.position     = {Fixed::fromInt(at(config.monsterPosX, i, 0)), {},
-                                     Fixed::fromInt(at(config.monsterPosZ, i, 0))};
-            params.toward       = at(config.monsterVectorX, i, 1);
-            role::rules::spawnRole(world, params);
-            room.haveBoss |= type == EntityRoleType::kBoss;
         }
+        else if (visited)
+            continue;
+        spawnRoomMonster(world, config, config, i, placement);
     }
 
     load(world, config);
-    // 立即实体化怪物，随后按角色类型挂上死亡掉落表。
+    // 元数据随每个请求装配，保留的跨房间角色不参与重新装配。
     life::rules::spawnFlush(world, SpawnStage::Room);
-    world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
-        if (identity.kind != SpawnKind::Role || identity.playerSlot)
-            return;
-        const auto dropIndex = monsterDropRateIndex(identity.roleType);
-        DropTableComponent drops;
-        if (dropIndex)
-        {
-            // 掉率列表末尾缺省的档位表示该档不掉落。
-            if (!config.monsterDropGoods.empty())
-                drops.hpRate = Fixed::fromInt(at(config.monsterDropGoods[0], *dropIndex, 0));
-            if (config.monsterDropGoods.size() > 1)
-                drops.epRate = Fixed::fromInt(at(config.monsterDropGoods[1], *dropIndex, 0));
-        }
-        world.ecs().add(entity, drops);
-    });
     // 初始化状态机：下一帧开始按 30ms 间隔依次推进 Init → Ready → Enter → ReadySpine → Tip → Process。
     room.state = mugen::RoomState::Check;
     room.pending.assign({mugen::RoomState::Init});
     room.recorded.assign({mugen::RoomState::Init});
     room.waitMs = Fixed::fromInt(30);
-    return true;
 }
 
 // 按房间配置生成障碍、物品与传送门。
@@ -342,34 +465,63 @@ void load(World& world, const conf::RoomConfig& room)
         const auto* row = conf::Config::instance().find<conf::ObstacleConfig>(room.obstacleIds[i]);
         if (!row || row->id <= 0)
             continue;
+        const RoomPlacement placement{room.id, RoomPlacementKind::Obstacle, static_cast<uint32_t>(i)};
+        if (isPlacementReleased(world, placement))
+            continue;
         TransformComponent transform;
         if (i < room.obstaclePos.size())
             transform.position = {Fixed::fromInt(at(room.obstaclePos[i], 0)), {},
                                     Fixed::fromInt(at(room.obstaclePos[i], 1))};
         transform.towardX = at(room.obstacleVectorX, i, 1);
         transform.vectorX = Fixed::fromInt(transform.towardX);
-        spawnObstacle(world, row->id, transform, obstacleLevel(room, *row));
+        SpawnRequest request;
+        request.kind      = SpawnKind::Obstacle;
+        request.configId  = row->id;
+        request.position  = transform.position;
+        request.towardX   = transform.towardX;
+        request.level     = obstacleLevel(room, *row);
+        request.placement = placement;
+        life::rules::materialize(world, request, SpawnStage::Room);
     }
     for (size_t i = 0; i < room.goodIds.size(); ++i)
     {
         if (room.goodIds[i] <= 0)
+            continue;
+        const RoomPlacement placement{room.id, RoomPlacementKind::Goods, static_cast<uint32_t>(i)};
+        if (isPlacementReleased(world, placement))
             continue;
         TransformComponent transform;
         if (i < room.goodPos.size())
             transform.position = {Fixed::fromInt(at(room.goodPos[i], 0)), {}, Fixed::fromInt(at(room.goodPos[i], 1))};
         transform.towardX = at(room.goodVectorX, i, 1);
         transform.vectorX = Fixed::fromInt(transform.towardX);
-        spawnGoods(world, room.goodIds[i], transform, false);
+        SpawnRequest request;
+        request.kind      = SpawnKind::Goods;
+        request.configId  = room.goodIds[i];
+        request.position  = transform.position;
+        request.towardX   = transform.towardX;
+        request.placement = placement;
+        life::rules::materialize(world, request, SpawnStage::Room);
     }
     for (size_t i = 0; i < room.portalIds.size(); ++i)
     {
         const auto* row = conf::Config::instance().find<conf::PortalConfig>(room.portalIds[i]);
         if (!row || row->id <= 0 || at(room.portalDestType, i, PortalTransferType::None) != PortalTransferType::Room)
             continue;
+        const int32_t code = at(room.portalLimitType, i);
+        const auto limit = portalLimitTypeFromCode(code);
+        const bool valid = limit && (*limit != PortalLimitType::Key ||
+                                    (i < room.portalLimitValue.size() && room.portalLimitValue[i] >= 0));
+        if (!valid)
+        {
+            MG_LOG_E("Room {} portal index {} has invalid limit code {} or missing/negative Key value", room.id, i, code);
+            MG_ASSERT(valid && "Portal limits must be validated before room entry");
+            continue;
+        }
         TransformComponent transform;
         transform.position = {Fixed::fromInt(at(room.portalPosX, i)), {}, Fixed::fromInt(at(room.portalPosZ, i))};
         spawnPortal(world, row->id, transform, first(room.portalDestRoomIds, i), first(room.portalDestVectorX, i, 1),
-                    at(room.portalLimitType, i),
+                    *limit, at(room.portalLimitValue, i),
                     {Fixed::fromInt(first(room.portalDestPosX, i)), {}, Fixed::fromInt(first(room.portalDestPosZ, i))});
     }
 }
@@ -426,7 +578,7 @@ Entity spawnGoods(World& world, int32_t id, const TransformComponent& transform,
 
 // 生成单个传送门。
 Entity spawnPortal(World& world, int32_t id, const TransformComponent& transform, int32_t destRoom, int32_t toward,
-                   int32_t limit, const FixedVec3& destination)
+                   PortalLimitType limit, int32_t limitValue, const FixedVec3& destination)
 {
     const auto* row = conf::Config::instance().find<conf::PortalConfig>(id);
     if (!row || id <= 0)
@@ -443,6 +595,7 @@ Entity spawnPortal(World& world, int32_t id, const TransformComponent& transform
     state.roomId      = destRoom;
     state.toward      = toward < 0 ? -1 : 1;
     state.limit       = limit;
+    state.limitValue  = limitValue;
     state.destination = destination;
     world.ecs().add(entity, state);
     writeRadiusDamage(world, entity);
@@ -580,7 +733,8 @@ Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage)
     if (request.kind == SpawnKind::Obstacle)
         return spawnObstacle(world, request.configId, transform, request.level);
     if (request.kind == SpawnKind::Goods)
-        return spawnGoods(world, request.configId, transform, true);
+        // 配置物品直接落地，只有运行时掉落才消耗抛射速度的随机流。
+        return spawnGoods(world, request.configId, transform, !request.placement.has_value());
     static_cast<void>(stage);
     return {};
 }

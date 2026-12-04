@@ -4,6 +4,7 @@
 #include "WorldSetup.h"
 #include "mugen/sim/motion/MapRegion.h"
 #include "mugen/sim/room/KoSlowMotion.h"
+#include "mugen/sim/room/RoomComponents.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/core/ecs/EventQueue.h"
 #include "mugen/core/math/Random.h"
@@ -62,8 +63,6 @@ struct RoomState
     bool enabled = false;
     // 是否暂停推进世界。
     bool paused = false;
-    // 副本等级增幅（怪物等级加成）。
-    int32_t levelBonus = 0;
     // 是否已触发 KO（首波怪物清空后进入慢放结算）。
     bool ko = false;
     // 是否已检测到 Boss 清空、等待下一帧真正启动 KO 慢放（对齐旧实现「房间导演先于碰撞」的一帧延迟）。
@@ -82,43 +81,54 @@ struct RoomState
     mugen::RoomState state = mugen::RoomState::None;
     std::vector<mugen::RoomState> pending;
     std::vector<mugen::RoomState> recorded;
-    // 状态等待毫秒、战斗经过秒数与限时。
+    // 状态等待毫秒。
     Fixed waitMs;
+    // PvP 回合经过秒数。
     Fixed gameSeconds;
+    // 当前房间规则的限时。
     Fixed limitSeconds;
     // 当前波次下标、波次倒计时毫秒与到期标记。
     int32_t wave = 0;
     Fixed waveTimerMs;
     bool waveReady = false;
-    // 复活预算。
-    int32_t maxRevives = 0;
-    int32_t usedRevives = 0;
     // 等待复活标记。
     bool reviving = false;
     // 最终结果与返回城镇请求。
     bool victory = false;
     bool failure = false;
     bool returnToTown = false;
-    // 已清理房间不重复生成敌人。
-    std::vector<int32_t> clearedRooms;
     // 供场景逻辑消费的角色死亡事件，保留发生顺序。
     std::vector<Entity> roleDeaths;
     // 房间切换请求延迟到帧末，避免使遍历句柄失效。
     int32_t transferRoom = 0;
     int32_t transferToward = 1;
     FixedVec3 transferPosition;
-    // 进入房间时使用的关卡与副本标识。
-    int32_t stageId = 0;
-    int32_t copyId = 0;
+    // 已准入换房请求的钥匙消耗。
+    int32_t transferKeyCost = 0;
     // 是否为 PVP 决斗（进入房间时由 WorldSetup 写入；本切片仅保留字段）。
     bool pvp = false;
     Fixed pvpTimeLimit;
     int32_t winnerCamp = 0;
-    MG_REFLECT(RoomState, roomId, enabled, paused, levelBonus, ko, pendingKo, haveBoss, roomType,
+    MG_REFLECT(RoomState, roomId, enabled, paused, ko, pendingKo, haveBoss, roomType,
                battleRuleType, config, warning, state, pending, recorded, waitMs, gameSeconds, limitSeconds,
-               wave, waveTimerMs, waveReady, maxRevives, usedRevives, reviving, victory, failure,
-               returnToTown, clearedRooms, roleDeaths, transferRoom, transferToward, transferPosition,
-               stageId, copyId, pvp, pvpTimeLimit, winnerCamp)
+               wave, waveTimerMs, waveReady, reviving, victory, failure,
+               returnToTown, roleDeaths, transferRoom, transferToward, transferPosition,
+               transferKeyCost, pvp, pvpTimeLimit, winnerCamp)
+};
+// 一次 PvE 世界的跨房间事实；仅房间规则库写入，重新初始化世界时恢复默认值。
+struct CopyRunState
+{
+    // 按房间状态与复活等待门控累计的副本秒数。
+    Fixed elapsedSeconds;
+    // 本次副本已经使用的复活次数。
+    int32_t usedRevives = 0;
+    // 到达 Process 的房间，按首次进入顺序保存。
+    std::vector<int32_t> visitedRooms;
+    // 本次副本可用的传送门钥匙数量。
+    int32_t portalKeys = 0;
+    // 已收集或销毁的配置放置，运行时掉落不登记。
+    std::vector<RoomPlacement> releasedPlacements;
+    MG_REFLECT(CopyRunState, elapsedSeconds, usedRevives, visitedRooms, portalKeys, releasedPlacements)
 };
 // 生成登记表：各配置的 ordinal 计数（语义键 role:<configId>#<n>）。
 struct SpawnRegistry
@@ -206,7 +216,8 @@ struct ScheduledActions
     X(EventQueue<RoomEvent>)         \
     X(EventQueue<DespawnEvent>)      \
     X(EventQueue<DisplacementEvent>) \
-    X(EventQueue<HitStopEvent>)
+    X(EventQueue<HitStopEvent>)       \
+    X(CopyRunState)
 // clang-format on
 
 namespace mugen::sim

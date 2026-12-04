@@ -1,6 +1,6 @@
 // [8.2] ObstacleSystem
 // 读：`ContactEvent`(特效→障碍、角色↔障碍)、命中配置、动作与位移完成状态
-// 写：`ObstacleStateComponent`、`HitTrackerComponent`、`MotionStateComponent`、`TransformComponent`(推回)
+// 写：`ObstacleStateComponent`、`HitTrackerComponent`、`MotionStateComponent`、`TransformComponent`(推回)、房间规则拥有的放置释放事实
 // 消费：`ContactEvent`
 // 产生：`DespawnRequest`、`SpawnRequest`(死亡特效、掉落)
 #include "mugen/sim/Systems.h"
@@ -108,6 +108,7 @@ void beginDeath(World& world, Entity obstacle, ObstacleStateComponent& state, Mo
 // 动作与已有位移结束后才结算死亡特效和掉落，回收标签保证只结算一次。
 void finishDeath(World& world, Entity obstacle)
 {
+    room::rules::recordPlacementReleased(world, obstacle);
     auto& state     = world.ecs().get<ObstacleStateComponent>(obstacle);
     const auto* row = conf::Config::instance().find<conf::ObstacleConfig>(state.configId);
     if (row && row->deathEffectId != -1)

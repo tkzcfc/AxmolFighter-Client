@@ -387,7 +387,7 @@ TEST_CASE("presentation buff spine and visual cues")
 
 TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current snapshot version")
 {
-    CHECK(kWorldSnapshotVersion == 23);
+    CHECK(kWorldSnapshotVersion == 24);
     Harness h;
     HitEvent hit;
     hit.attacker = h.other;
@@ -417,7 +417,7 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
     BinaryReader header(buffer);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 23);
+    CHECK(version == 24);
     buffer.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(buffer));
@@ -459,7 +459,7 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
 
     const uint64_t restoredHash = restored.hash();
     buffer.resetPosition();
-    buffer.writeUint32(22);
+    buffer.writeUint32(23);
     buffer.resetPosition();
     CHECK_FALSE(restored.deserialize(buffer));
     CHECK(restored.hash() == restoredHash);

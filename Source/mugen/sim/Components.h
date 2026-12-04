@@ -116,7 +116,8 @@ struct DespawningComponent
     X(GoodsStateComponent)     \
     X(PortalStateComponent)    \
     X(DropTableComponent)      \
-    X(AiBrainComponent)
+    X(AiBrainComponent)        \
+    X(RoomPlacementComponent)
 // clang-format on
 
 namespace mugen::sim

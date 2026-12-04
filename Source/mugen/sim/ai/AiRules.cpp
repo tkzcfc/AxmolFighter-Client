@@ -355,11 +355,32 @@ bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::ba
     }
     return false;
 }
-// 计算巡逻/追击/游走目标点。
-FixedVec3 calcMoveGoal(World& world, Entity self, Entity targetEntity, AiAction action, const conf::battle::AiDef& row)
+// 当前条目只预约一次续段；连段不重新选择槽位或重置优先级间隔。
+bool continueCast(World& world, Entity self, const AiBrainComponent& brain)
+{
+    const auto& cast = world.ecs().get<SkillCastComponent>(self);
+    if (cast.skill == kNoSkill || cast.nextSkill != kNoSkill || cast.switched || brain.target == self ||
+        !hittable(world, brain.target) || !world.ecs().has<TransformComponent>(brain.target))
+        return false;
+    const auto& book = world.ecs().get<SkillBookComponent>(self);
+    const auto& current = book.skills[static_cast<size_t>(cast.skill)];
+    const auto entry = book.entries[static_cast<size_t>(current.slot)];
+    const int32_t next = skill::rules::resolveCastSkill(world, self, entry);
+    if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
+        return false;
+    const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
+    if (!prepared)
+        return false;
+    auto& intent = world.ecs().get<IntentComponent>(self);
+    intent.aiCastCandidates[0] = prepared->skillIndex;
+    intent.aiCastCandidateCount = 1;
+    intent.castSource = CastSource::AiDirect;
+    return true;
+}
+// 使用已通过半径门槛的偏移计算目标点；追击传入确定性的范围端点。
+FixedVec3 calcMoveGoal(World& world, Entity self, Entity targetEntity, AiAction action, Fixed x, Fixed z)
 {
     const bool patrol = action == AiAction::Patrol;
-    const bool chase  = action == AiAction::Chase;
     const FixedVec3 selfPos = world.ecs().get<TransformComponent>(self).position;
     FixedVec3 center        = selfPos;
     if (!patrol)
@@ -369,10 +390,6 @@ FixedVec3 calcMoveGoal(World& world, Entity self, Entity targetEntity, AiAction 
             return selfPos;
         center = target->position;
     }
-    const auto& xs = patrol ? row.patrolScopeX : row.chaseScopeX;
-    const auto& zs = patrol ? row.patrolScopeZ : row.chaseScopeZ;
-    const Fixed x  = chase ? bound(xs, 1) : rng::drawF(world, rng::DrawKind::AiWander, bound(xs, 0), bound(xs, 1));
-    const Fixed z  = chase ? bound(zs, 1) : rng::drawF(world, rng::DrawKind::AiWander, bound(zs, 0), bound(zs, 1));
     center.x += !patrol && center.x > selfPos.x ? -x : x;
     center.z += !patrol && center.z > selfPos.z ? -z : z;
     return calcPos(world, self, center);
@@ -448,7 +465,7 @@ bool stepMoveOrStay(World& world, Entity self, AiBrainComponent& brain, const co
     brain.moveWaitMs += dt;
     return brain.moveWaitMs <= brain.moveDelayMs;
 }
-// 巡逻和游走先抽 X 再抽 Z；追击不消耗随机流。
+// 巡逻和游走先抽 X 再抽 Z，过门槛后才抽延迟；追击只抽延迟。
 bool move(World& world, Entity self, AiBrainComponent& brain, AiAction action, const conf::battle::AiDef& row)
 {
     if (action == AiAction::Wander && brain.movingRule >= 0)
@@ -457,7 +474,6 @@ bool move(World& world, Entity self, AiBrainComponent& brain, AiAction action, c
         return false;
     const bool patrol = action == AiAction::Patrol;
     const bool chase  = action == AiAction::Chase;
-    const FixedVec3 selfPos = world.ecs().get<TransformComponent>(self).position;
     const auto& xs = patrol ? row.patrolScopeX : row.chaseScopeX;
     const auto& zs = patrol ? row.patrolScopeZ : row.chaseScopeZ;
     const Fixed x  = chase ? bound(xs, 1) : rng::drawF(world, rng::DrawKind::AiWander, bound(xs, 0), bound(xs, 1));
@@ -469,7 +485,7 @@ bool move(World& world, Entity self, AiBrainComponent& brain, AiAction action, c
     brain.moveDelayMs  = drawMoveDelay(world, action, row);
     brain.moveWaitMs   = {};
     brain.moveComplete = false;
-    brain.moveGoal     = calcMoveGoal(world, self, brain.target, action, row);
+    brain.moveGoal     = calcMoveGoal(world, self, brain.target, action, x, z);
     if (!inMapMoveRange(world, brain.moveGoal))
         brain.moveComplete = true;
     return stepMoveOrStay(world, self, brain, row);
@@ -481,7 +497,8 @@ bool continueMove(World& world, Entity self, AiBrainComponent& brain, const conf
         return false;
     if (brain.movingRule == 5 && !brain.moveComplete)
     {
-        brain.moveGoal = calcMoveGoal(world, self, brain.target, AiAction::Chase, row);
+        brain.moveGoal = calcMoveGoal(world, self, brain.target, AiAction::Chase, bound(row.chaseScopeX, 1),
+                                     bound(row.chaseScopeZ, 1));
         if (!inMapMoveRange(world, brain.moveGoal))
             brain.moveComplete = true;
     }
@@ -730,7 +747,10 @@ void updateAgent(World& world, Entity entity)
         size_t limit  = facts.movingRule >= 0 ? static_cast<size_t>(facts.movingRule) : kMonsterRules.size();
         bool handled  = false;
         if (facts.inAttack)
+        {
             limit = 0;
+            handled = continueCast(world, entity, *brain);
+        }
         for (size_t idx = 0; idx < limit; ++idx)
         {
             if (idx < brain->ruleCooldownMs.size() && brain->ruleCooldownMs[idx] > Fixed{})

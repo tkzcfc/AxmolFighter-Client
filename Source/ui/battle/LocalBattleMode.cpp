@@ -101,8 +101,7 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
             return false;
         }
     }
-    playerSetup->slot  = 0;
-    playerSetup->level = 1;
+    playerSetup->slot = 0;
     setup.players.push_back(*playerSetup);
     const auto players     = mugen::sim::bootstrapBattle(m_world, setup);
     if (players.empty())

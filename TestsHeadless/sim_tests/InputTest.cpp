@@ -481,9 +481,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 16")
+TEST_CASE("Replay version is 17")
 {
-    CHECK(kReplayVersion == 16);
+    CHECK(kReplayVersion == 17);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")

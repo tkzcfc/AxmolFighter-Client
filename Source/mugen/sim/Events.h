@@ -1,10 +1,12 @@
 #pragma once
 #include "mugen/sim/skill/SkillEntryKey.h"
+#include "mugen/sim/room/RoomComponents.h"
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
 #include "mugen/core/math/FixedVec3.h"
 #include "mugen/core/reflect/Reflect.h"
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // 本文件登记全部请求事件（XxxRequest）与事实事件（XxxEvent）。
@@ -220,6 +222,10 @@ struct SpawnRequest
     int32_t aiDifficulty = 1;
     // 受击特效要记住的目标。只有没有后继的特效才写入身份。
     Entity hitEntity;
+    // 可选的怪物药品掉率；有值即在实体化时挂或覆盖 DropTable 掉率。
+    std::optional<RoomMonsterDropRates> dropRates;
+    // 可选的房间放置身份；缺省表示非配置放置。
+    std::optional<RoomPlacement> placement;
     MG_REFLECT(SpawnRequest,
                kind,
                configId,
@@ -237,7 +243,9 @@ struct SpawnRequest
                hasPlayerSlot,
                isAi,
                aiDifficulty,
-               hitEntity)
+               hitEntity,
+               dropRates,
+               placement)
 };
 // 请求销毁实体（同时已立即打上 DespawningComponent）。
 struct DespawnRequest

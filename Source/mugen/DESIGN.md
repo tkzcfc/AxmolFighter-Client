@@ -1,7 +1,7 @@
 # mugen 战斗模拟 ECS 重写设计（sim v2）
 
 > 状态：S0–S8 全部完成（2026-11-18）。`mugen::sim` 是唯一战斗与城镇模拟实现；`sim_legacy/`、`core/bt/`、`core/ecs/System.h` 与 `MG_NEW_SIM` 已删除。
-> 第 8 阶段旧结构清理已实施（2026-12-02）：类型化技能条目键、Buff 技能目标与叶子标记已落地。当前快照 23、`.mgrp` v16：`PresentationPayload` 末尾追加 `HitImpact{bool critical}`，表现队列参与快照/hash，回放采用新的 `finalWorldHash` 契约；历史版本与升级原因保留在 §8.1。`WorldSetup` 与 protobuf 字段未改，setup bytes 封套仍为版本 1，本轮配置 schemaHash 不变；客户端与战斗服必须一起重编。旧快照或回放按实际版本校验拒绝读取，不做兼容转换。本轮快照23/回放16已通过 headless Debug、74 份 golden 摘要逐字节比对、双端构建、`battle_tests`、规则检查与选定引擎套件验证；计数、离线 smoke 的网络超时记录及复运行命令见[根 README](../../../README.md)和[客户端指南](../../AGENTS.md)。真实游戏观感与舒适度仍待验收，顿帧受控测量见 §3.4。迁移切片中的旧版本记录仅说明当时状态；当前输入契约见 §3.5、§8.5，施法与 AI 见 §6.1、§7，编码边界见 §5.6.1。HUD 翻页逻辑由 `HudPagingTest` 覆盖，翻页截图尚未视觉验收。
+> 第 8 阶段旧结构清理已实施（2026-12-02）：类型化技能条目键、Buff 技能目标与叶子标记已落地。当前快照 24、`.mgrp` v17：追加 `CopyRunState`、放置/掉落可选元数据与传送门类型化 limit/value；v23/v16 的 `HitImpact` 表现队列升级保留在 §8.1。`WorldSetup` 与 protobuf 字段未改，setup bytes 封套仍为版本 1；配置 schemaHash 现为 `897940254764509627`。客户端与战斗服必须一起重编。旧快照或回放按实际版本校验拒绝读取，不做兼容转换。P1 快照23/回放16已通过 headless Debug、74 份 golden 摘要逐字节比对、双端构建、`battle_tests`、规则检查与选定引擎套件验证。P2 转换器 selftest/pack/verify 与规则通过，重建 CLI 74 份逐字节一致。计数、P2 阶段验收状态、Gate2 与离线 smoke 记录见[根 README](../../../README.md)。真实游戏观感与舒适度仍待验收，顿帧受控测量见 §3.4。迁移切片中的旧版本记录仅说明当时状态；当前输入契约见 §3.5、§8.5，施法与 AI 见 §6.1、§7，编码边界见 §5.6.1。HUD 翻页逻辑由 `HudPagingTest` 覆盖，翻页截图尚未视觉验收。
 > 适用范围：`Source/mugen/sim`、`core/ecs`、`conf/battle` 运行时表、`AxmolFighter-Tools/config_converter` 降级流水线。
 > 阅读顺序：§1 → §3（帧调度）→ §4（数据）→ 其余按需。§11 是需要用户拍板的问题清单。
 > 约定：本文位于 `Source/**` 下，按仓库规则不写参照产品名，统一称“参照工程”；参照语义见仓库根 `Reference/` 下的“结构 / 战斗逻辑 / 战斗配置 / AI 与行为树”四篇文档。代码注释不得引用本文路径。
@@ -70,7 +70,7 @@
 | P-5 | 特效不再使用行为树，特效动作与技能动作共用一套时间轴（`TimelineSystem`） | 特效树本质是“动作片段 × n → 销毁”的顺序执行，正好是时间轴 | §6.2、§6.8 |
 | P-6 | 特殊能力（`special_ability`，854 行）并入同一套“触发点 + 条件 + op”解释器 | 它与 Buff 的触发模型相同（事件、条件、概率、CD、生成特效/挂 Buff） | §5.10 |
 | P-7 | 表现层（`render/`、`ui/`）只依赖 `sim/view/*`、`sim/present/PresentationEvent.h`、`sim/World.h` 外观与网络/回滚外观，不 include 组件头 | 组件布局可自由演进；UI 现在直接 include `sim/skill/Skill.h`、`sim/buff/BuffPool.h` | §8.4 |
-| P-8 | S0–S8 时保留玩家输入；第 6 阶段改为状态/边沿，第 7 阶段在 `PlayerInput` 增加有序 `lateSteps`；`PlayerSetup` 创角职业仍由 `roleId` 推出 | protobuf 继续用 bytes；当前快照 23 / `.mgrp` v16，脚本使用 dir/press/release/tap | §3.5、§8.5 |
+| P-8 | S0–S8 时保留玩家输入；第 6 阶段改为状态/边沿，第 7 阶段在 `PlayerInput` 增加有序 `lateSteps`；`PlayerSetup` 创角职业仍由 `roleId` 推出 | protobuf 继续用 bytes；当前快照 24 / `.mgrp` v17，脚本使用 dir/press/release/tap | §3.5、§8.5 |
 | P-9 | 配置：仍是单一 `config.bin`、单一登记表；新运行时表放 `conf/battle/`；删除旧实现时，参照形状的战斗表结构迁入转换器作为“源表结构”，不再进入运行时 | 少一个加载器与文件；终态运行时只含新格式 | §9 |
 
 ---
@@ -109,12 +109,12 @@ Source/mugen/
     │                          ValueExpr、Predicate
     ├── life/                  SummonComponent、TransformLinkComponent、LifetimeComponent、InactiveComponent/DespawningComponent 标签；
     │                          DeathSystem / TransformSystem / DespawnSystem、SpawnFlushSystem；EntityFactory（原型装配）
-    ├── room/                  RoomState、障碍/物品/传送门组件；RoomDirector / Obstacle / Interact 系统；PVP 规则
+    ├── room/                  RoomState、CopyRunState、障碍/物品/传送门组件；RoomDirector / Obstacle / Interact 系统；PVP 规则
     ├── present/               PresentationEvent（载荷沿用旧版并少量新增）；PresentationSystem
     ├── view/                  只读查询：WorldView（可视实体）、HudView（HUD 数据）
     ├── net/                   LockstepAuthority、NetCodec、NetBattleSync（切片 6 迁入）
     ├── rollback/              RollbackSession（切片 6 迁入）
-    ├── replay/                .mgrp v16（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
+    ├── replay/                .mgrp v17（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
     └── debug/                 EffectSummaryWriter（附录 A）、TraceRecorder（不入快照）
 ```
 
@@ -184,7 +184,7 @@ P0 FrameBegin → P1 Input → P2 Tick → P3 Intent → P4 Action → P5 Moveme
 | 1.1 | P1 Input | InputSystem | `FrameInput`、`PlayerSlots`、`TransformComponent.towardX`、`input_rule` | `PlayerInputStateComponent`（方向/held/连发相位/历史）、`PlayerControlComponent.requests`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` | — | `RoomRequest` |
 | 2.1 | P2 Tick | CooldownSystem | `SkillBookComponent`、`StatsComponent`(CD 缩放) | `SkillBookComponent`（CD、次数、SkillAi 计时） | — | `CastEvent`(ColdEnd)；同步触发 SkillColdEnd |
 | 2.2 | P2 | BuffTickSystem | `BuffListComponent`、`AbilityListComponent`、`BuffDef` | 两个列表的计时；经 op 写 `StatsComponent`/`HealthComponent`/`StatusFlagsComponent`/`SkillBookComponent` | — | `BuffEvent`、`HpEvent`、`DeathRequest`、`SpawnRequest`、`CueEvent` |
-| 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillCastComponent`(狂暴)、`IdentityComponent`(→`RoleDef`)、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、狂暴 EP 消耗（每毫秒 `RoleDef::crazyEpDecayPerMs` × `CpCostScale`，归零即退出狂暴）、狂暴计时、受击保护计时、连击超时与衰减、召唤寿命、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、同步触发 AfterCrazy |
+| 2.3 | P2 | VitalsTickSystem | `HealthComponent`、`StatsComponent`、`SkillCastComponent`(狂暴)、`IdentityComponent`(→`RoleDef`)、`SummonComponent`、`HitStateComponent`、`ComboMeterComponent` | MP 回复、狂暴 EP 消耗（每毫秒 `RoleDef::crazyEpDecayPerMs` × `CpCostScale`，归零即退出狂暴）、狂暴计时、受击保护计时、连击超时与衰减、召唤正寿命递减（零到期写入负哨兵并走 `health::rules::expireSummon`）、`MoveClock`、生命/能量采样 | — | `DeathRequest`(召唤到期)、同步触发 AfterCrazy |
 | 2.4 | P2 | PauseTickSystem | `PauseComponent` | `PauseComponent`（顿帧/定身递减并计算 `paused`） | — | — |
 | 3.1 | P3 Intent | AiSystem | `AiBrain`、`TransformComponent`、`HealthComponent`、`RoleStateComponent`、`SkillBookComponent`、`TauntTableComponent`、`HitStateComponent`(受击记录) | `IntentComponent`、`AiBrain`、`SkillBookComponent`（AI 尝试）；准备 Buff 的同步副作用；RNG | — | — |
 | 3.2 | P3 | PlayerIntentSystem | `PlayerControlComponent`、`PlayerInputStateComponent.direction`、`StatusFlagsComponent`(canControl)、`PauseComponent`、`RoleStateComponent` | `IntentComponent`；逐帧排空 `PlayerControlComponent.requests`，暂停时覆盖单槽 `pending` 及松开/方向状态；非 Attack 时按方向电平生成移动，Attack 中保留象限供 FreeMove，无法控制时仍转交松开边沿 | — | — |
@@ -209,11 +209,11 @@ P0 FrameBegin → P1 Input → P2 Tick → P3 Intent → P4 Action → P5 Moveme
 | 9.2 | P9 | TransformSystem | `TransformRequest`、`IdentityComponent`、`TransformComponent`、`HealthComponent`、`PlayerSlots` | 新形态实体、旧形态加 `InactiveComponent`、`TransformLinkComponent`（互链） | `TransformRequest` | `SpawnEvent`、`CueEvent`(TransformSwap) |
 | 9.3 | P9 | DespawnSystem | `DespawningComponent`、`LifetimeComponent`、`EffectInfoComponent`、`TransformLinkComponent`、`DespawnRequest` | 主人消失时的随主特效、Buff 清理、`ScheduledActions` 取消、变身组任一形态回收时其余一并回收 | `DespawnRequest` | `SpawnRequest`(后继特效；`next` 且非撞墙 EndClip)、`DespawnEvent` |
 | 9.s | P9 | SpawnFlushSystem | | 新实体（出生阶段 Lifecycle） | `SpawnRequest` | `SpawnEvent` |
-| 10.1 | P10 Room | RoomDirectorSystem（含 PVP 规则） | `DeathEvent`、`RoomRequest`、`RoomState`、`IdentityComponent`、`HealthComponent` | `RoomState`、`SlowMotion`(KO 慢放)、复活 | `RoomRequest` | `RoomEvent`、`SpawnRequest`(波次) |
+| 10.1 | P10 Room | RoomDirectorSystem（含 PVP 规则） | `DeathEvent`、`RoomRequest`、`RoomState`、`CopyRunState`、`IdentityComponent`、`HealthComponent` | `RoomState`；经 `room::rules` 写 `CopyRunState`；`SlowMotion`(KO 慢放)、复活 | `RoomRequest` | `RoomEvent`、`SpawnRequest`(波次) |
 | 10.s | P10 | SpawnFlushSystem | | 新实体（出生阶段 Room） | `SpawnRequest` | `SpawnEvent` |
 | 11.1 | P11 Present | PresentationSystem | 全部事实队列 | `PresentationEvents` | 事实（只读） | `PresentationEvent` |
 | 11.2 | P11 | DebugSinkSystem（可选，挂外部输出，不入快照） | 全部事实队列 | 外部 `TraceSink` / 效果摘要 | — | — |
-| 12.1 | P12 FrameEnd | RoomTransferSystem | `RoomState` 换房请求 | 整个世界（保留玩家与跨房角色） | — | — |
+| 12.1 | P12 FrameEnd | RoomTransferSystem | `RoomState` 换房请求、`PortalStateComponent`、`CopyRunState` | 整个世界（保留玩家与跨房角色）；校验后 `enter`，再一次性扣钥匙 | — | — |
 | 12.2 | P12 | FlushSystem | — | `flushDestroyed()`；清空全部请求/事实队列（Debug 断言请求队列已排空） | — | — |
 
 “同步触发”指在该系统内直接调用 `buff::rules::fire(...)`（P-1）。
@@ -285,7 +285,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 `InputSystem` 更新 `PlayerInputStateComponent`：direction、held、attackHeldFrames、容量 32 的历史环形缓冲及 head/count/nextHistorySerial。历史只记方向变化和按键按下，带逻辑帧、绝对方向或 key、当帧 facing。状态、历史与单调序号全部进入快照/hash。请求带 `KeyEdge`（Pressed/Held/Released）与按下历史序号，冻结后仍定位原来的结尾边沿。普攻按住每 `input_rule.attackRepeatFrames`（6）帧发一次请求，其余动作/装配栏键每帧发；Skill 只在 Pressed 查指令，本身无动作，Awaken 预留。`PlayerIntentSystem` 可控制且非 Attack 时每帧按当前方向生成移动（Neutral Stop，其余 Run），硬直结束后仍按方向会继续移动；Attack 中方向变化仍改写方向意图，否则只清移动模式。不能控制时丢弃其他请求但仍转交 Released，使蓄力可结束。
 
-`InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照/hash，步骤归档在 NetCodec 与当前 replay v16。
+`InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照/hash，步骤归档在 NetCodec 与当前 replay v17。
 
 指令配置为 `skill_leaf.command`（空串禁用）与 `commandPriority`。转换器调用共享 `conf::command::build`，编译为 `battle_command` / `CommandDef{id=leafId, skillId, steps, priority}`；sim 只读 token，不解析字符串。语法只含 `↑↓←→↖↗↙↘` 与 `<Attack>`/`<Jump>`/`<Skill>`，无空白、最多 8 步、必须以按键结尾；横向相对朝向。Pack 拒绝语法错误、被动/basicAction 叶子带指令、同一基础职业谱系（包括兄弟转职）相同步骤（无论优先级）。`input_rule` 恰有 id=1 一行，两个帧数均须为正；`commandStepFrames=9` 是相邻步骤的最大间隔。
 
@@ -314,7 +314,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 | # | 组件 | 字段要点 | 写入方（所有者） | 主要读取方 |
 |---|---|---|---|---|
-| 1 | `IdentityComponent` | `kind`(Role/Effect/Obstacle/Goods/Portal)、`configId`、`camp`、`hostileMask`、`roleType`、`roleTags`(种族/体型标记，取自 `RoleDef`)、`level`、`aiDifficulty`(AI 难度，1-based，玩家/无 AI 为 1)、`playerSlot`(可选)、`owner`、`rootOwner`、`born{frame, stage}`、`ordinal`（同配置第几个，用于语义键） | EntityFactory（只在生成时写） | 全部 |
+| 1 | `IdentityComponent` | `kind`(Role/Effect/Obstacle/Goods/Portal)、`configId`、`camp`、`hostileMask`、`roleType`、`roleTags`(种族/体型标记，取自 `RoleDef`)、`level`、`aiDifficulty`(玩家/无 AI 默认 1；召唤物原样继承主人含 0)、`playerSlot`(可选)、`owner`、`rootOwner`、`born{frame, stage}`、`ordinal`（同配置第几个，用于语义键） | EntityFactory（只在生成时写） | 全部 |
 | 2 | `InactiveComponent` | 标签：变身后休眠、跨房缓冲、房间挂起 | TransformSystem / Room 系统 | 全部（跳过） |
 | 3 | `DespawningComponent` | 标签：本帧待回收（R4） | `life::rules::despawn` | 全部（跳过） |
 | 4 | `Puppet` | `playerId` | InputSystem | Locomotion、view |
@@ -335,7 +335,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | 18 | `HitStateComponent` | 浮空值/重量/疲劳/受击计数、硬直 ms、待处理受击请求 `{hitDefId, towardX, kind}`、受击保护、最近攻击者与伤害记录（供 AI 仇恨）、接触点、`hitType`(0 击退/1 击倒/2 击飞/−1 无受击)、`enterPending`(顿帧推迟 enter) | Combat（请求与记录）、HitReaction（计时）、FSM（消费请求） | FSM、AI、条件 |
 | 19 | `ComboMeterComponent` | `{count, maxCount, grade, maxGrade, exp, timerMs, killedTargets}`。`VitalsTickSystem` 负责连击超时清零与评价经验衰减；`CombatSystem` 在命中时按 `EffectDef.comboExp` 与 `BuffStat::ComboExpScale` 累加连击数/评价经验并维护本局最高 `maxCount` / `maxGrade` | Combat（命中）、Death（击杀目标）、Vitals（超时衰减） | Buff 条件、view |
 | 20 | `TauntTableComponent` | `{applicator, weight}[]`（首次出现顺序） | `buff::rules` | AI |
-| 22 | `SummonComponent` | `owner`（直接主人）、`root`（最终主人，主人也是召唤时取其根）、`remainingMs` | EntityFactory、Vitals | 伤害（标准伤害取根）、Death |
+| 22 | `SummonComponent` | `owner`（直接主人）、`root`（最终主人，主人也是召唤时取其根）、`remainingMs`（正值寿命；零到期后为负哨兵，普通死亡不改写） | EntityFactory、Vitals、`health::rules::expireSummon` | 伤害（标准伤害取根）、Death、FSM |
 | 23 | `TransformLinkComponent` | `members[]`（全部形态实体）、`index` | TransformSystem | Death、Despawn |
 | 24 | `RoleStateComponent` | `state`(RoleStateId)、`prev`、`stateMs`、`data`（小型 variant）、`deathRequested`、`reviveRequested` | RoleFsm（唯一转移者）；Death/Room 只写请求位 | 多数 |
 | 25 | `SkillBookComponent` | 技能运行数据（含来源 `leafId`）、`entries: vector<SkillEntryKey>`、`hotbar`（栏位到条目下标）、全局修正登记（含类型化目标）、预排 `commands[]{leafId, slot}`、`commandHistoryFloor` | SkillRequest、Cooldown、`skill::rules`；`buff::rules`（技能修正） | Skill、AI、view |
@@ -348,9 +348,10 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | 32 | `AbilityListComponent` | 能力实例[]（CD、周期、结束倒计时、上下文） | `buff::rules`、BuffTick | — |
 | 33 | `ObstacleStateComponent`（S4 已实现） | 剩余受击次数、动作计时 | ObstacleSystem | view |
 | 34 | `GoodsStateComponent`（S4 已实现） | 拾取状态、抛射 | InteractSystem | view |
-| 35 | `PortalStateComponent`（S4 已实现） | Close/Active/Transfer 三阶段 | Room、Interact | view |
-| 36 | `DropTableComponent`（S4 已实现） | 死亡掉落配置 | EntityFactory | Death |
+| 35 | `PortalStateComponent`（S4 已实现） | Close/Active/Transfer 三阶段；类型化 `limit`/`limitValue`，与 PortalPhase/传送目标类型分列 | Room、Interact | view |
+| 36 | `DropTableComponent`（S4 已实现） | 死亡掉落配置；可选药品掉率由通用装配在构造后挂上，缺省保持旧装配 | EntityFactory | Death |
 | 37 | `MoveClock` | 连续移动/站立秒数（条件 171/172 使用） | Vitals | 条件 |
+| 38 | `RoomPlacementComponent` | 配置放置身份 `{roomId, kind, configIndex}`；运行时掉落无此组件 | EntityFactory | RoomRules |
 
 ### 4.3 单例
 
@@ -361,7 +362,8 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | `SlowMotion` | 外部定长慢放 + KO 曲线 | Clock、Room |
 | `PlayerSlots` | 槽位 → 实体 | Spawn、Room |
 | `MapRegion` | 地图可行走区域 | Room（换房时重载） |
-| `RoomState` | 房间流程（沿用旧版字段） | Room |
+| `RoomState` | 房间流程与瞬时换房请求（含 `transferKeyCost`）；不含副本全局计数 | Room |
+| `CopyRunState` | 副本全局 `elapsedSeconds`、`usedRevives`、`visitedRooms`、`portalKeys`、`releasedPlacements`；仅 `room::rules` 写入 | RoomRules |
 | `ScheduledActions` | 有序列表 `{dueMs, seq, owner, action}`；`action` 为 variant（延迟顿帧、波次到时等）；取代旧 `LogicTimers` | 各系统登记，ScheduledActionSystem 执行 |
 | `SpawnRegistry` | 下一个生成序号、各配置的 ordinal 计数（语义键） | SpawnFlushSystem |
 | 事件队列（§4.4） | 每种事件一个 `EventQueue<T>` | 见 §4.4 |
@@ -1054,7 +1056,7 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 
 ### 6.9 召唤与攻击变身
 
-**召唤**：特效片段的 `Summon` cue → `SpawnRequest(kind = Role)`，新角色带 `SummonComponent{owner, root, remainingMs}`，阵营/等级与主人相同，出生前按 `attribute_rate` 继承主人属性、继承 `inherit` 含 1 的 Buff，开启 AI。寿命到期由 VitalsTick 置 hp=0 并提请死亡。标准伤害递归取最终主人（`root`）。
+**召唤**：特效片段的 `Summon` cue → `SpawnRequest(kind = Role)`，新角色带 `SummonComponent{owner, root, remainingMs}`，阵营/等级与主人相同，`aiDifficulty` 原样继承主人（含 0），出生前按 `attribute_rate` 继承主人属性、继承 `inherit` 含 1 的 Buff，开启 AI。正寿命到期由 VitalsTick 调用 `health::rules::expireSummon`：写入负 `remainingMs` 哨兵、绕过减伤/锁血/BeforeDeath 并提请死亡；普通 Cost/死亡、Boss 门控与顿帧语义保持。标准伤害递归取最终主人（`root`）。
 
 **攻击变身**（旧实现未实现，按参照工程实现；数据 44 行，41 行 type 0；列为最小实现）：
 
@@ -1080,9 +1082,9 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 | 组件 | `AiBrain`：警戒、上次动作、规则冷却[8]、各槽施放间隔（初值 `skill_priority_level_cd`）、仇恨计时、目标、正在执行的移动规则。伤害记录（按首次命中排序）放在 Combat 拥有的 `HitStateComponent`，AI 只读 |
 | 选目标 | 嘲讽优先（`TauntTableComponent` 最高权重，同权取最早）；未警戒取索敌范围内目标；警戒后目标失效从候选中随机重选（RNG） |
 | 事实 | `gather()` 生成只读 `AiFacts`（警戒、被激怒、有目标、目标在视野、目标在追击范围外、技能就绪、上次动作、生命百分比、移动中规则、是否攻击中） |
-| 规则 | `kMonsterRules`（8 行）不变；`pickRule` 返回第一条命中且不在冷却的行；攻击中不决策；移动中只允许更高优先级抢占；`ChancePercent` 必须是一行的最后一项 |
-| 动作 → IntentComponent | `CastWakeSkill` / `CastIdleSkill` 按 `EnumMonsterSpecialSkill::Wake` / `Idle` 各写一个候选；`CastBestSkill` 将间隔已到的 Monster 条目按 `skill_priority_level` 降序、原配置索引升序排列，经 `resolveCastSkill` / 纯 `queryCastAvailability` 筛选后依次 `prepareCast`，首个成功下标写 `aiCastCandidates[0]` / count 1，全部失败 count 0 并继续后续移动规则，`castSource=AiDirect`。`Chase` / `Patrol` / `Wander` 写移动意图（巡逻、游走偏移与停留时长按 X、Z 坐标轴顺序抽样）；`Idle` → `Stop` |
-| 施法尝试 | AI 选择阶段按候选顺序调用 `prepareCast`，失败继续下一项，首个成功者经 `completeCastSelection` 重置同优先级条目间隔。`SkillRequestSystem` 仅 `commitCast`，不得二次准备。待处理受击阻止提交时仍保留该帧已消耗的 RNG、检查冷却与次数；请求同帧消费，不能延到下一帧。Wake/Idle 无 SkillAi 配置时闸门直接通过。已有技能时按同条目续接连段 |
+| 规则 | `kMonsterRules`（8 行）不变；`pickRule` 返回第一条命中且不在冷却的行；攻击中不新选规则或目标，同条目续接仍允许；移动中只允许更高优先级抢占；`ChancePercent` 必须是一行的最后一项 |
+| 动作 → IntentComponent | `CastWakeSkill` / `CastIdleSkill` 按 `EnumMonsterSpecialSkill::Wake` / `Idle` 各写一个候选；`CastBestSkill` 将间隔已到的 Monster 条目按 `skill_priority_level` 降序、原配置索引升序排列，经 `resolveCastSkill` / 纯 `queryCastAvailability` 筛选后依次 `prepareCast`，首个成功下标写 `aiCastCandidates[0]` / count 1，全部失败 count 0 并继续后续移动规则，`castSource=AiDirect`。`Chase` / `Patrol` / `Wander` 写移动意图（巡逻/游走先抽同一对 X、Z 再抽延迟，该对同时用于半径判定与目标；追击只抽延迟）；`Idle` → `Stop` |
+| 施法尝试 | AI 选择阶段按候选顺序调用 `prepareCast`，失败继续下一项，首个成功者经 `completeCastSelection` 重置同优先级条目间隔。`SkillRequestSystem` 仅 `commitCast`，不得二次准备。待处理受击阻止提交时仍保留该帧已消耗的 RNG、检查冷却与次数；请求同帧消费，不能延到下一帧。Wake/Idle 无 SkillAi 配置时闸门直接通过。已有技能时按同条目续接连段：走既有 query/prepare，不调用 `completeCastSelection` |
 | 开关 | `WorldSetup.aiEnabled = false` 时跳过 AiSystem |
 | 验收 | 不比较决策；要求开 AI 跑完关卡无断言、无“卡住超过 N 秒”、各槽技能都有施放、怪物会追击与巡逻 |
 
@@ -1100,7 +1102,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 ### 8.1 快照与哈希
 
-`WorldSetup` 的场景身份只保留初始 `roomId` 与所选 `copyId`；`mapKey` 在 `World::init` 根据 RoomConfig/TownConfig 解析。`room::rules::enter` 接收 copyId，并沿 Copy → Stage 派生运行时 `RoomState.stageId`。`copyId=0` 表示直接房间，不从 roomId 反查副本。真实副本选择通过 `DungeonSelectScreen` → `LocalBattleParams` → `LocalBattleMode` 保留 copyId；room/PVP 网络建房保持 copyId=0。`validateWorldSetup` 统一校验选择的 Copy/Stage/初始 Room 引用，由世界初始化、NetCodec、Replay 与快照恢复调用；非法引用直接失败。此处记录 WorldSetup 移除 `mapKey`/`stageId` 时的历史版本：快照升至 19、`.mgrp` 升至 v13。当前快照为 23、回放为 v16，版本沿革见下表；NetCodec 的 setup bytes 使用魔数 + 版本 1 + WorldSetup 的封套，protobuf 字段不变。
+`WorldSetup` 的场景身份只保留初始 `roomId` 与所选 `copyId`；`mapKey` 在 `World::init` 根据 RoomConfig/TownConfig 解析。`room::rules::enter(World&, const conf::RoomConfig&)` 不接收 copyId，也不写入 `RoomState.stageId`；关卡由纯查询 `room::rules::selectedStage(world)` 从不可变 `WorldSetup.copyId` 正向读取，HUD `BattleRoomView.stageId` 是只读别名。`copyId=0` 表示直接房间，不从 roomId 反查副本。真实副本选择通过 `DungeonSelectScreen` → `LocalBattleParams` → `LocalBattleMode` 保留 copyId；room/PVP 网络建房保持 copyId=0。本地选中角色 PvE 经 `makeSessionPlayerSetup` 使用存档正等级；显式角色、职业预热与纯网络默认仍为 1，非正等级拒绝。`validateWorldSetup` 统一校验选择的 Copy/Stage/初始 Room 引用，由世界初始化、NetCodec、Replay 与快照恢复调用；非法引用直接失败。此处记录 WorldSetup 移除 `mapKey`/`stageId` 时的历史版本：快照升至 19、`.mgrp` 升至 v13。当前快照为 24、回放为 v17，版本沿革见下表；NetCodec 的 setup bytes 使用魔数 + 版本 1 + WorldSetup 的封套，protobuf 字段不变。
 
 | 项 | 规则 |
 |---|---|
@@ -1109,7 +1111,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | 队列 | 进入快照/hash；请求/事实队列在帧边界为空（§4.5），`PresentationEvents` 保留刚完成帧的事件及 `nextSeq`，直到下一帧 P0 |
 | 哈希 | xxh64（快照字节），客户端与战斗服每 30 帧对账（沿用） |
 | 克隆 | `World` 可拷贝；`RollbackSession` 环形保存每帧快照（沿用旧接口） |
-| 版本 | 当前 `kWorldSnapshotVersion` 为 **23**：v20 在 PresentationPayload 末尾追加 `CastRejected`，避免旧新 variant 索引载荷错读；v21 把 `MapRegion.enteredFrame` 纳入快照/hash；v22 在 `RoomState` 中加入反射 `BossWarningState`，并从 `FrameInput::SystemCommand` 删除旧 `RoomWarningDone` 项；v23 在 `PresentationPayload` 末尾追加 `HitImpact{bool critical}`。更早记录为 v19 移除 WorldSetup 的 `mapKey`/`stageId`、v18 加入单槽暂停预输入及松开/方向状态、第 8c 阶段 v17。事件队列在帧边界仍带前帧 PresentationEvents，且进入快照/hash；variant 按索引编码，因此改变替代项也升快照版本，不能据“仅用于表现”声称 world hash 不变。此前历史为 2 → 3（召唤/变身、技能链/模式）→ 4（AI/房间实体等）→ 第 5 阶段 13（professionId/hotbarLeafIds/hotbar）→ 第 6 阶段 14（输入状态/历史/序号、指令候选/历史下界、HoldRelease 发起键）→ 第 7a 阶段 15（castSource / AI 有序候选）→ 第 8b 阶段 16（SkillEntryKey）。当前 `.mgrp` 为 **v16**：v14 随 v21 的进入帧哈希变化记录新的 `finalWorldHash` 契约；v15 随 v22 的确定性警告状态与系统命令 variant 移除而升级；v16 随 v23 的 HitImpact 表现队列变化采用新的完整 world hash 契约，不新增回放事件流。WorldSetup 字段未改变，setup bytes 封套仍为版本 1，protobuf 消息仍承载原 bytes 字段，配置 schemaHash 本轮不变；客户端与战斗服必须一起重编。快照和回放读取均要求版本精确匹配并拒绝旧版本；不做兼容转换。更早回放历史为 v13（WorldSetup 移除 mapKey/stageId）、v12（单槽预输入）、第 8c 阶段 v11、第 5 阶段 v7、第 6 阶段 v8、第 7b 阶段 v9（lateSteps）、第 8b 阶段 v10；lateSteps 不直接进入世界快照 |
+| 版本 | 当前 `kWorldSnapshotVersion` 为 **24**：v24 追加 `CopyRunState`、放置/掉落可选元数据与传送门 `limit`/`limitValue`。v20 在 PresentationPayload 末尾追加 `CastRejected`，避免旧新 variant 索引载荷错读；v21 把 `MapRegion.enteredFrame` 纳入快照/hash；v22 在 `RoomState` 中加入反射 `BossWarningState`，并从 `FrameInput::SystemCommand` 删除旧 `RoomWarningDone` 项；v23 在 `PresentationPayload` 末尾追加 `HitImpact{bool critical}`。更早记录为 v19 移除 WorldSetup 的 `mapKey`/`stageId`、v18 加入单槽暂停预输入及松开/方向状态、第 8c 阶段 v17。事件队列在帧边界仍带前帧 PresentationEvents，且进入快照/hash；variant 按索引编码，因此改变替代项也升快照版本，不能据“仅用于表现”声称 world hash 不变。此前历史为 2 → 3（召唤/变身、技能链/模式）→ 4（AI/房间实体等）→ 第 5 阶段 13（professionId/hotbarLeafIds/hotbar）→ 第 6 阶段 14（输入状态/历史/序号、指令候选/历史下界、HoldRelease 发起键）→ 第 7a 阶段 15（castSource / AI 有序候选）→ 第 8b 阶段 16（SkillEntryKey）。当前 `.mgrp` 为 **v17**：v17 随 v24 的副本全局/放置/传送门布局采用新的完整 world hash 契约，不新增回放事件流；v14 随 v21 的进入帧哈希变化记录新的 `finalWorldHash` 契约；v15 随 v22 的确定性警告状态与系统命令 variant 移除而升级；v16 随 v23 的 HitImpact 表现队列变化采用当时的完整 world hash 契约。WorldSetup 字段未改变，setup bytes 封套仍为版本 1，protobuf 消息仍承载原 bytes 字段，配置 schemaHash 现为 `897940254764509627`；客户端与战斗服必须一起重编。快照和回放读取均要求版本精确匹配并拒绝旧版本；不做兼容转换。更早回放历史为 v13（WorldSetup 移除 mapKey/stageId）、v12（单槽预输入）、第 8c 阶段 v11、第 5 阶段 v7、第 6 阶段 v8、第 7b 阶段 v9（lateSteps）、第 8b 阶段 v10；lateSteps 不直接进入世界快照 |
 
 ### 8.2 确定性检查表（在 `mugen/AGENTS.md` 禁令之上）
 
@@ -1135,7 +1137,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 | `view::WorldView` | 遍历可视实体：`{entity, kind, configId, position, towardX, scale, motion{file, name, entry, timeMs, rate, loop}, flags(隐身/休眠/白框), appearanceKey, ghostActive, ghostSamplingPaused}`；Ghost 字段为纯查询，不是新增反射快照字段 | `WorldPresenter` |
 | `view::readProtectionOutline` | 纯查询 `ProtectionOutlineView{kind, serial, buffId, openingZoom, sourceSerials}`；只认合闩、未移除、已降级且含 Active persistent Visual 的来源；不是反射快照字段 | `AvatarPresenter` |
 | `view::HudView` | 玩家 HUD：生命/MP/EP/护盾、技能槽（CD、次数、禁用、可施放）、Buff 图标（id、层数、剩余时间）、连击与评价、怒气 | `BattleHudPanel`、`SkillLocalState` |
-| `view::BattleResultView` / `RoomOutcomeView` | 副本/房间结算只读摘要：`copyId, roomId, elapsedSec, hasNextRoom, victory, failure, maxCombo, maxEvaluate`。由 `HudView` 或 `WorldView` 提供，供 `LocalBattleMode` / `BattleResultPanel` 在胜利（无下一房）或失败时锁存；不直读 `RoomState` 或 `ComboMeterComponent` | `LocalBattleMode`、`BattleResultPanel` |
+| `view::BattleResultView` / `RoomOutcomeView` | 副本/房间结算只读摘要：`copyId, roomId, elapsedSec, hasNextRoom, victory, failure, maxCombo, maxEvaluate`。PvE `elapsedSec`/已用复活读 `CopyRunState`，PvP 秒数仍读房间时钟。由 `HudView` 或 `WorldView` 提供，供 `LocalBattleMode` / `BattleResultPanel` 在胜利（无下一房）或失败时锁存；不直读 `RoomState` 或 `ComboMeterComponent` | `LocalBattleMode`、`BattleResultPanel` |
 | `view::DebugView` | 碰撞框、地图范围、状态名 | `BattleDebugPanel` |
 
 规则：表现层只读，不写模拟状态；回滚后的位置平滑（`PoseTrack`）仍在 `render/`，不进 sim。P-7 边界闭合：结算面板只读 view 摘要。
@@ -1144,15 +1146,15 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 离线 `LocalBattleMode` 在引导后及每次 tick 后立即复制 `worldEvents`，保留原帧号、实体、ordinal、seq 和载荷，按 tick 顺序组成客户端交付批次；当次渲染统一调用 `WorldPresenter::presentEvents`，随后清空客户端批次。后续零 tick 渲染传空列表，不重播已交付事件；多 tick 渲染保留中间 tick 的事件，并继续遵守呈现层的换房边界过滤。联机仍由 `RollbackSession` 按（帧、实体、ordinal、载荷）去重后交付同一入口。此处只改变客户端交付，不改变 `PresentationEvents` 保留到下一帧 P0 的 sim 生命周期或其 snapshot/hash 归属。
 
-Ghost 的公开事实：`ghostActive = 当前类型匹配的 ClipDef/EffectClipDef 含 Ghost OR 真正取得狂暴的 BuffInstance.latched`；后者仅认未移除、已降级且含 active EnterCrazy 的实例，不从施法 crazy 标志猜测所有权，不在查询中重算规则。`ghostSamplingPaused = PauseComponent.paused`；冻结/定身暂停新采样及 0.12s 相位，开关切换保留剩余相位，已发射画布仍用 0.5s 淡出。Boss 警告或 `actionScale=0` 本身不等于该暂停。空事件批次、快照与回滚后，`AvatarPresenter` 都按当前事实恢复 Ghost；这些查询复用已有实例门闩和时间轴，其自身不新增反射布局，当前快照23/回放16由 `HitImpact` 升级。
+Ghost 的公开事实：`ghostActive = 当前类型匹配的 ClipDef/EffectClipDef 含 Ghost OR 真正取得狂暴的 BuffInstance.latched`；后者仅认未移除、已降级且含 active EnterCrazy 的实例，不从施法 crazy 标志猜测所有权，不在查询中重算规则。`ghostSamplingPaused = PauseComponent.paused`；冻结/定身暂停新采样及 0.12s 相位，开关切换保留剩余相位，已发射画布仍用 0.5s 淡出。Boss 警告或 `actionScale=0` 本身不等于该暂停。空事件批次、快照与回滚后，`AvatarPresenter` 都按当前事实恢复 Ghost；这些查询复用已有实例门闩和时间轴，其自身不新增反射布局；v23/v16 由 `HitImpact` 升级，当前快照24/回放17来自 CopyRun/放置/传送门。
 
-保护描边的公开事实来自纯查询 `view::readProtectionOutline(const World&, Entity)`：只认合闩、未移除、已降级且含 Active persistent Visual 的来源，捕获只含主身体及已嫁接槽，不含独立翅膀、武器、光环。旧 `SuperArmorBorder`/`WhiteFrame` 事件仅作诊断。WhiteFrame 消费端已接入；Buff 159 仅在 fightType 7/25/8/32/35 准入，默认 0 被拒绝，不宣称普通副本一定出现。每次 present 都按准入顺序重算最先存活来源，连续游玩与冷恢复都如此。连续游玩中，更早准入但延迟激活的另一样式来源可以改样式并重开绘制时钟；同样式重叠交接保留时钟与开场。冷恢复因没有反射首次展示/纪元而重开绘制时钟。暂停中新发生且仍占用已分配隐藏画布时，可能暂时沿用旧画面直到解除暂停（源实现也如此）。不再声称保护描边无法从当前事实恢复；不新增反射状态或版本。
+保护描边的公开事实来自纯查询 `view::readProtectionOutline(const World&, Entity)`：只认合闩、未移除、已降级且含 Active persistent Visual 的来源，捕获只含主身体及已嫁接槽，不含独立翅膀、武器、光环。旧 `SuperArmorBorder`/`WhiteFrame` 事件仅作诊断。WhiteFrame 消费端已接入；Buff 159 仅在 fightType 7/25/8/32/35 准入，默认 0 被拒绝，不宣称普通副本一定出现。每次 present 都按准入顺序重算最先存活来源，连续游玩与冷恢复都如此。连续游玩中，更早准入但延迟激活的另一样式来源可以改样式并重开绘制时钟；同样式重叠交接保留时钟与开场。冷恢复因没有反射首次展示/纪元而重开绘制时钟。暂停中新发生且仍占用已分配隐藏画布时，可能暂时沿用旧画面直到解除暂停（源实现也如此）。不再声称保护描边无法从当前事实恢复；保护描边仍不新增反射状态。P1 当时保持快照23/回放16/setup1；当前快照24/回放17/setup1 来自 CopyRun/放置/传送门。
 
 Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件；画布尺寸来自源身体包围盒，脚底原点为 `(width/2,0)`，放置使用插值 forecast `{x,y+z}` 与 z 深度，不叠加身体抖动/偏移，朝向只镜像一次。shader 输出 `(C*A,A)`，`SRC_ALPHA + ONE` 得到 `C*A²`，每个画布独占颜色 uniform。`WorldPresenter::setEntityGhostColor` 是按实体外观身份守卫的显式外部 RGB 覆盖入口，未新增伙伴玩法或伙伴状态。
 
 ### 8.5 网络、回滚与战斗服
 
-- `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留；现有系统命令为复活和回城，Boss 警告无确认命令。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v16 = MGRP + 版本 16 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ `finalWorldHash`。`finalWorldHash` 必须由同版本重放后的完整 world hash 产生，包含当前快照契约中的 `MapRegion.enteredFrame`、`RoomState.warning` 和含 `HitImpact` 的表现队列及序号。
+- `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留；现有系统命令为复活和回城，Boss 警告无确认命令。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v17 = MGRP + 版本 17 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ `finalWorldHash`。`finalWorldHash` 必须由同版本重放后的完整 world hash 产生，包含当前快照契约中的 `CopyRunState`、`MapRegion.enteredFrame`、`RoomState.warning` 和含 `HitImpact` 的表现队列及序号。
 - `LockstepAuthority::submitInput` 按槽位要求来源帧严格递增，拒绝重复/非单调提交、客户端非空 lateSteps、相对上一份已接受 held 非法的边沿或超前 >90 帧的输入。返回 true 表示接受（包括只保留电平），false 表示拒收。`needsInput` 在解码前过滤冗余与非递增帧；超出 64 帧统计窗口的递增来源帧仍接续提交 frame/held 并保留最新电平，但不参与输入质量统计。缺失输入使用 prior direction/held、清零边沿/步骤。
 - 迟到 <`kMaxLateCarryFrames`(12) 帧的输入按来源帧升序写入下一 tick 的 lateSteps，再处理本帧主体；消费时从上次真正应用的 held 逐步校验，无法执行的步骤只保留最终电平，边沿计入 droppedInputs，不阻断客户端后续提交。方向不变且无边沿的步骤省略，不 OR 或修补边沿。迟到 ≥12 帧只保留最新 direction/held、丢弃边沿。InputSystem 的补发步骤只生成方向与按放边沿，按住重复和普攻连发相位每世界帧仅在主体推进一次。`releaseSlot` 清除待处理输入并把提交帧基线重置到当前已推进帧，下一帧注入 Neutral、held=0、released=上次 held。
 - `RollbackSession` 在远端缺失确认、或本地未提交的帧，从当前 World 的 `PlayerInputStateComponent` 预测 unchanged direction/held、无边沿/步骤；不能复制旧边沿，也不能把缺失当成松开。`samePlayerInput` 包括有序 lateSteps，确认不同时回滚重推。`NetBattleSync` 的输入门控/延迟调度使用可选 PlayerInput，未采样时保留采样器边沿；`canAdvance` 应在 `InputSampler::sample` 前检查。
@@ -1212,7 +1214,7 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 
 参照形状的战斗表结构位于 `AxmolFighter-Tools/config_converter/source/`：`MG_SOURCE_TABLES` 当前为 12 张战斗源表 + `skill_slot_code` / `skill_judge_slot_code` 两张编码表 + `boss_warning` / `ghost_color`，共 16 张，只用于读取与降级/资源编译，不进 `config.bin`。运行时登记为 38 张共享表（含 `input_rule`）+ 12 张 `conf::battle` 派生表（含 `BossWarningDef`）。策划维护 Lua，转换器负责降级/编译。`skill_leaf` 的 command/commandPriority/pvpForbidden/baseSkill/castWhileHit 等手写字段及两张编码表不由 Import 生成；skill / skill_leaf 的 skillType 已删除。
 
-`ghost_color.lua` 明确声明 `rgb`、`classIds`、`roleIds`，职业经 `create_role.roleId` 绑定，其他角色逐项列出，包括白色；当前 3 个启用职业 + 199 个非职业角色，共 202 项，Swordman 为 RGB(0,47,127)。禁止按编号后缀、取模或主人继承颜色。`GhostColorLower` 沿实际 AI/职业技能后继链检查片段及 clip buffs，再沿 active 类型化 Kids/Apply（含有效 Choice 分支）确定 Crazy 接收者，当前为 3 个；不支持的非 self 接收路由报错，覆盖范围不包含所有 Buff 准入根。显式 RGB 降为可选 `RoleDef.ghostColor`，当前配置 schemaHash 为 `13061230570816910464`，本轮未改；这套配色自身不新增世界布局，当前快照23/回放16由 `HitImpact` 升级。
+`ghost_color.lua` 明确声明 `rgb`、`classIds`、`roleIds`，职业经 `create_role.roleId` 绑定，其他角色逐项列出，包括白色；当前 3 个启用职业 + 199 个非职业角色，共 202 项，Swordman 为 RGB(0,47,127)。禁止按编号后缀、取模或主人继承颜色。`GhostColorLower` 沿实际 AI/职业技能后继链检查片段及 clip buffs，再沿 active 类型化 Kids/Apply（含有效 Choice 分支）确定 Crazy 接收者，当前为 3 个；不支持的非 self 接收路由报错，覆盖范围不包含所有 Buff 准入根。显式 RGB 降为可选 `RoleDef.ghostColor`。Ghost 配色打包当时 schemaHash 为 `13061230570816910464`；当前打包为 `897940254764509627`（本次 schema 变化仅新增 `GoodsConfig.portalKey`）。这套配色自身不新增世界布局；v23/v16 由 `HitImpact` 升级，当前快照24/回放17来自 CopyRun/放置/传送门。
 
 ---
 

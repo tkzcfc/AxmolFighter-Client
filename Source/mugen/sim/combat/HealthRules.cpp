@@ -38,7 +38,7 @@ const conf::battle::RoleDef* roleDef(World& world, Entity entity)
     return conf::Config::instance().find<conf::battle::RoleDef>(identity->configId);
 }
 
-// 统一处理所有会减少 HP 的战斗来源。召唤物寿命到期的 Cost 对应直接置零，不受受击保护限制。
+// 统一处理所有会减少 HP 的战斗来源；普通 Cost 只绕过受击许可。
 bool permitsReduction(World& world, Entity entity, Fixed delta, HpCause cause, Entity source, Entity effect)
 {
     if (delta >= Fixed{} || cause == HpCause::Cost)
@@ -135,6 +135,30 @@ void applyDelta(World& world, Entity entity, Fixed delta, HpCause cause, Entity 
         ctx.target = entity;
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::HpChange, ctx);
     }
+}
+
+// 到期停表与直接判死共用入口；已有死亡请求由正常生命周期继续消费。
+void expireSummon(World& world, Entity entity)
+{
+    auto& summon = world.ecs().get<SummonComponent>(entity);
+    if (summon.remainingMs != Fixed{})
+        return;
+    summon.remainingMs = "-1"_fx;
+    auto& health = world.ecs().get<HealthComponent>(entity);
+    health.hp = {};
+    if (health.dead)
+        return;
+    health.dead = true;
+    DeathRequest request;
+    request.entity = entity;
+    world.ecs().singleton<EventQueue<DeathRequest>>().push(request);
+}
+
+// 负值哨兵保留到死亡体回收，供 FSM 与生命周期区分普通战斗死亡。
+bool isExpiredTimedSummon(const World& world, Entity entity)
+{
+    const auto* summon = world.ecs().tryGet<SummonComponent>(entity);
+    return summon && summon->remainingMs < Fixed{};
 }
 
 // 已打上死亡标记，或生命耗尽且具备有效上限。

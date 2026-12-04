@@ -1,5 +1,5 @@
 // [4.2] RoleFsmSystem
-// 读：`RoleStateComponent`（含木偶请求）、`SkillCastComponent`、`IntentComponent.move`、`HitStateComponent`、`HealthComponent`、`DisplacementComponent` 事件位、`MotionStateComponent` 完成位
+// 读：`RoleStateComponent`（含木偶请求）、`SkillCastComponent`、`IntentComponent.move`、`HitStateComponent`、`HealthComponent`、`SummonComponent`、`DisplacementComponent` 事件位、`MotionStateComponent` 完成位
 // 写：`RoleStateComponent`（工厂初始化之外的唯一写入者）；进入/退出动作写 `MotionStateComponent`、`DisplacementComponent`、`SkillCastComponent`、`ActionTimelineComponent`（经 skill::rules）；复活写 `HealthComponent`（回血、解除死亡）
 // 消费：—
 // 产生：`StateEvent`、`CastEvent`
@@ -8,6 +8,7 @@
 #include "mugen/sim/role/RoleFsmRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/motion/DisplacementRules.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/BattleConst.h"
@@ -548,6 +549,25 @@ void runRoleFsm(World& world)
                     return pause->paused;
                 return false;
             }();
+
+            // 寿命到期覆盖待处理受击与旧 enter；顿帧只推迟死亡动作，不推迟状态转移。
+            if (health::rules::isExpiredTimedSummon(world, entity))
+            {
+                hit.pendingHitDefId = 0;
+                if (state.state != RoleStateId::Death)
+                {
+                    transition(world, entity, state, RoleStateId::Death);
+                    hit.enterPending = true;
+                }
+                if (paused)
+                    return;
+                if (hit.enterPending)
+                {
+                    hit.enterPending = false;
+                    enterDeath(world, entity, state, hit, motion, disp, identity, -1);
+                    return;
+                }
+            }
 
             // 顿帧期间：状态转移仍进行（进入受击/死亡），但 enter 动作（动画/位移）与一切推进冻结。
             // 原版 dealWithBeHitBegan 先 setFreezeTime 再同帧 dealWithStatus(Hit)，转移不被顿帧阻塞。

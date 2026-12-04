@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 
 namespace mugen
@@ -204,6 +205,40 @@ enum class PortalTransferType : int32_t
     Province  = 6, // 大区。
     Safehouse = 7, // 安全屋。
 };
+
+// 传送门配置限制编码；与传送目标类型、运行阶段分别建模。
+enum class PortalLimitType : int32_t
+{
+    None       = 0, // 没有配置限制。
+    Idle       = 1, // 等待房间开放。
+    Active     = 2, // 配置为开放状态。
+    Level      = 3, // 角色等级条件。
+    Job        = 4, // 角色职业条件。
+    Close      = 5, // 配置为关闭状态。
+    Difficulty = 6, // 副本难度条件。
+    Key        = 7, // 未探索目标需要消耗钥匙。
+    Task       = 8, // 任务完成条件。
+};
+
+// 只在配置边界把已知源编码转换成限制类型，未知编码没有默认含义。
+constexpr std::optional<PortalLimitType> portalLimitTypeFromCode(int32_t code)
+{
+    const auto type = static_cast<PortalLimitType>(code);
+    switch (type)
+    {
+    case PortalLimitType::None:
+    case PortalLimitType::Idle:
+    case PortalLimitType::Active:
+    case PortalLimitType::Level:
+    case PortalLimitType::Job:
+    case PortalLimitType::Close:
+    case PortalLimitType::Difficulty:
+    case PortalLimitType::Key:
+    case PortalLimitType::Task:
+        return type;
+    }
+    return std::nullopt;
+}
 
 // 运行时角色类型值。
 enum class EntityRoleType : int32_t

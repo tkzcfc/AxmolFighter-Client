@@ -1,11 +1,12 @@
 // [9.1] DeathSystem
-// 读：`DeathRequest`、`HealthComponent`、`IdentityComponent`、`RoleStateComponent`、`HitStateComponent`、`TransformComponent`、`StatusFlagsComponent`、`TransformLinkComponent`
+// 读：`DeathRequest`、`HealthComponent`、`IdentityComponent`、`RoleStateComponent`、`HitStateComponent`、`SummonComponent`、`TransformComponent`、`StatusFlagsComponent`、`TransformLinkComponent`
 // 写：`RoleStateComponent`(死亡请求位)、`DespawningComponent`
 // 消费：`DeathRequest`
 // 产生：`DeathEvent`、`SpawnRequest`(ko/死亡特效)、`DespawnRequest`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/conf/BattleConst.h"
@@ -76,8 +77,9 @@ void runDeath(World& world)
         const bool superArmor = world.ecs().has<StatusFlagsComponent>(request.entity) &&
                                 world.ecs().get<StatusFlagsComponent>(request.entity).active(mugen::ExtraState::SuperArmor);
         const bool grounded = world.ecs().get<TransformComponent>(request.entity).position.y == Fixed{};
-        // 霸体且未落地：暂缓进入死亡，先记住击杀者，落地或脱离霸体后由下方 HealthComponent::dead 扫描接管。
-        if (superArmor && !grounded && !role::isHitState(state.state))
+        // 普通死亡在空中霸体时暂缓，落地或脱离霸体后由 dead 扫描接管；寿命到期已强制进入死亡。
+        if (superArmor && !grounded && !role::isHitState(state.state) &&
+            !health::rules::isExpiredTimedSummon(world, request.entity))
         {
             state.deathKiller = request.killer;
             if (world.ecs().has<HealthComponent>(request.entity))
@@ -96,7 +98,8 @@ void runDeath(World& world)
             const bool superArmor = world.ecs().has<StatusFlagsComponent>(entity) &&
                                     world.ecs().get<StatusFlagsComponent>(entity).active(mugen::ExtraState::SuperArmor);
             const bool grounded = world.ecs().get<TransformComponent>(entity).position.y == Fixed{};
-            if (superArmor && !grounded && !role::isHitState(state.state))
+            if (superArmor && !grounded && !role::isHitState(state.state) &&
+                !health::rules::isExpiredTimedSummon(world, entity))
                 return;
             acceptDeathRequest(world, entity, state.deathKiller);
         });
