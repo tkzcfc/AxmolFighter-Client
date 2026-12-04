@@ -839,6 +839,7 @@ void AvatarPresenter::setTownRemotePresentation(Entity entity, TownRemotePresent
 
 void AvatarPresenter::clearTownRemotePresentation(Entity entity)
 {
+    m_buffSpines.remove(entity.value);
     m_townRemotes.erase(entity.value);
     m_effects.suppress(entity.value);
     clearEntityPet(entity);
@@ -852,6 +853,7 @@ void AvatarPresenter::clearTownRemotePresentation(Entity entity)
 
 void AvatarPresenter::suspendTownRemote(uint32_t entityValue, AvatarState& state)
 {
+    m_buffSpines.remove(entityValue);
     state.presentationActive = false;
     state.needsResync = true;
     state.poseElapsed = 0.0f;
