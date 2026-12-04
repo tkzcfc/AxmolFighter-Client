@@ -521,6 +521,51 @@ void collectBuffPresentation(const World& world, Entity entity, std::vector<Buff
         out.push_back({instance.serial, instance.id, instance.removing});
 }
 
+ProtectionOutlineView readProtectionOutline(const World& world, Entity entity)
+{
+    ProtectionOutlineView result;
+    const auto& ecs = world.ecs();
+    if (!ecs.alive(entity) || hidden(ecs, entity))
+        return result;
+    const auto* identity = ecs.tryGet<IdentityComponent>(entity);
+    const auto* list = ecs.tryGet<BuffListComponent>(entity);
+    if (!identity || identity->kind != SpawnKind::Role || !list)
+        return result;
+    for (const auto& instance : list->instances)
+    {
+        if (instance.removing || !instance.latched)
+            continue;
+        const auto* def = conf::Config::instance().find<conf::battle::BuffDef>(instance.id);
+        if (!def || def->status != conf::battle::LowerStatus::Lowered)
+            continue;
+        for (const auto& op : def->persistent)
+        {
+            if (op.effect != conf::battle::OpEffect::Active || op.kind != conf::battle::BuffOpKind::Visual)
+                continue;
+            ProtectionOutlineKind kind = ProtectionOutlineKind::None;
+            if (op.visual == conf::battle::VisualKind::SuperArmorOutline)
+                kind = ProtectionOutlineKind::SuperArmor;
+            else if (op.visual == conf::battle::VisualKind::WhiteFrame)
+                kind = ProtectionOutlineKind::WhiteFrame;
+            if (kind == ProtectionOutlineKind::None)
+                continue;
+            result.sourceSerials.push_back(instance.serial);
+            // 共享画布已显示时，后来的来源不会覆盖最先存活来源的样式。
+            if (result.kind == ProtectionOutlineKind::None)
+            {
+                result.kind = kind;
+                result.serial = instance.serial;
+                result.buffId = instance.id;
+                result.openingZoom = kind == ProtectionOutlineKind::SuperArmor &&
+                                     def->presentation.spineStep.size() >= 4 &&
+                                     def->presentation.spineStep[3] == 1;
+            }
+            break;
+        }
+    }
+    return result;
+}
+
 // 返回槽位对应的玩家实体；越界或不存在时返回空实体。
 Entity playerEntity(const World& world, uint32_t slot)
 {

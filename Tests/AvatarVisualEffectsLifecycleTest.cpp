@@ -117,7 +117,7 @@ void checkArmorTeardown(Teardown teardown)
 
     constexpr uint32_t entity = 1;
     const ax::Rect bounds(0, 0, 16, 16);
-    effects.setSuperArmor(entity, true);
+    effects.setProtectionOutline(entity, {mugen::sim::ProtectionOutlineKind::SuperArmor, 1, 1, false, {1}});
     effects.present(entity, *source, bounds, {}, false, 1.0f / 60.0f);
     auto* canvas = findCanvas(parent);
     REQUIRE(canvas);

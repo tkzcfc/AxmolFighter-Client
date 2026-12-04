@@ -50,7 +50,7 @@ public:
     void clear();
     // 先由调用方清理共享层上的 NPC，再释放地图节点；保留身份校验的外观、宠物与城镇策略意图。
     void releaseMapNodes(bool preserveContinuousIntent = false);
-    // 回退时丢弃旧画布、事件轮廓和命中提亮；残影在下次 present 从公开视图恢复。
+    // 回退时丢弃旧画布和命中提亮；持续效果在下次 present 从公开视图恢复。
     void invalidateContinuousEffects();
     // 地图 entity 层：角色/特效/宠物的显示节点与 tier 子层挂在此节点下。
     void setEntityLayer(ax::Node& layer);
@@ -68,7 +68,7 @@ public:
     void prewarmEffects(const std::vector<int32_t>& effectIds);
     // 应用受击亮度到实体显示节点；返回是否命中已有实体。
     bool setEntityIntensity(uint32_t entityValue, float intensity);
-    // 消费霸体及其它外观事件；Ghost 事实不改变持续开关。
+    // 消费瞬态外观事件；持续残影和描边只由当前公开事实决定。
     void consumeVisualEffect(const sim::PresentationEvent& event);
     // 在消费完本帧事件后推进 Buff Spine 阶段动画。
     void presentBuffSpines(float renderDelta) { m_buffSpines.present(renderDelta); }

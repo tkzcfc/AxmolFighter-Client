@@ -129,6 +129,26 @@ struct BuffPresentationView
     bool removing = false;
 };
 
+// 身体共享描边画布的当前样式，不参与快照布局。
+enum class ProtectionOutlineKind : uint8_t
+{
+    None,        // 没有有效描边来源。
+    SuperArmor,  // 红色填充与红金双色描边。
+    WhiteFrame,  // 白色填充与白色描边。
+};
+
+// 已取得描边所有权的只读事实；经过时间仍由渲染时钟管理。
+struct ProtectionOutlineView
+{
+    ProtectionOutlineKind kind = ProtectionOutlineKind::None;  // 最先存活来源的样式。
+    uint32_t serial = 0;                                       // 该来源的实例序号。
+    int32_t buffId = 0;                                        // 该来源的配置标识。
+    bool openingZoom = false;                                 // 是否播放开场缩放。
+    std::vector<uint32_t> sourceSerials;                       // 全部有效来源，判断重叠交接。
+
+    bool operator==(const ProtectionOutlineView&) const = default;
+};
+
 // 实体角色身份只读摘要。
 struct EntityRoleInfoView
 {
@@ -177,6 +197,8 @@ const std::vector<PresentationEvent>& worldEvents(const World& world);
 void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out);
 // 收集实体的 Buff Spine 所需只读事实，包括等待移除的实例。
 void collectBuffPresentation(const World& world, Entity entity, std::vector<BuffPresentationView>& out);
+// 只读取真正合闩的当前描边来源，不执行条件或依赖历史表现事件。
+ProtectionOutlineView readProtectionOutline(const World& world, Entity entity);
 // 返回槽位对应的玩家实体；越界或不存在时返回空实体。
 Entity playerEntity(const World& world, uint32_t slot);
 // 收集当前可见角色与召唤物的世界坐标，供回滚纠偏采样。

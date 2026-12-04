@@ -300,7 +300,7 @@ PresentationEvent numberEvent(Entity entity, uint64_t frame, uint64_t seq, int64
     return event;
 }
 
-// Ghost 由真实片段绑定恢复，只有霸体仍由事件开启。
+// 持续效果由真实片段及已合闩 Buff 实例恢复，诊断事件不再拥有画布。
 void bindGhost(World& world, Entity entity)
 {
     const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
@@ -316,6 +316,17 @@ void bindGhost(World& world, Entity entity)
 std::vector<PresentationEvent> continuousEvents(World& world, Entity entity, uint64_t frame)
 {
     bindGhost(world, entity);
+    const auto& rows = conf::Config::instance().table<conf::battle::BuffDef>();
+    const auto found = std::find_if(rows.begin(), rows.end(), [](const auto& def) {
+        return std::any_of(def.persistent.begin(), def.persistent.end(), [](const auto& op) {
+            return op.kind == conf::battle::BuffOpKind::Visual &&
+                   op.visual == conf::battle::VisualKind::SuperArmorOutline;
+        });
+    });
+    REQUIRE(found != rows.end());
+    auto& buffs = world.ecs().get<BuffListComponent>(entity);
+    buffs.instances.push_back(BuffInstance{.serial = buffs.nextSerial++, .id = found->id,
+                                          .active = true, .latched = true});
     PresentationEvent ghost;
     ghost.entity = entity;
     ghost.frame = frame;
@@ -598,7 +609,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         scene.empty(world, 0.121f);
         std::vector<ax::RenderTexture*> restoredCanvases;
         collectCanvases(scene.root(), restoredCanvases);
-        // Ghost 从新入口的绑定恢复，描边仍携带已观察到的连续意图。
+        // Ghost 与描边均从新入口的当前权威事实恢复。
         CHECK_GE(restoredCanvases.size(), 2U);
         CHECK_EQ(countNamed(scene.root(), "tier_2"), 1U);
         CHECK_EQ(countNamed(scene.root(), "ground_shadow_1"), 1U);

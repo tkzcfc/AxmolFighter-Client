@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/core/StdC.h"
+#include "mugen/sim/view/WorldView.h"
 
 #ifdef RUNTIME_IN_AXMOL
 #    include <map>
@@ -24,13 +25,13 @@ public:
     void setGhostActive(uint32_t entity, bool active);
     // 设置后续残影的 0–255 RGB；未提供时使用白色，已发射画布保持生成时颜色。
     void setGhostColor(uint32_t entity, const ax::Color3B& color);
-    // 开启或关闭霸体描边。
-    void setSuperArmor(uint32_t entity, bool enabled);
+    // 当前 Buff 事实拥有共享描边画布；重叠交接不重播同样式的开场。
+    void setProtectionOutline(uint32_t entity, const sim::ProtectionOutlineView& outline);
     // 推进现有残影淡出。
     void update(float delta);
     // 未启用表现的实体无需查询骨架包围盒。
     bool active(uint32_t entity) const;
-    // 捕获当前姿态；Avatar 残影只采样身体，bounds 为显示节点的本地骨架包围盒。
+    // 捕获当前姿态；Avatar 描边与残影只采样身体及嫁接内容。
     void present(uint32_t entity, ax::Node& node, const ax::Rect& bounds,
                  const GhostPlacement& ghostPlacement, bool ghostSamplingPaused, float delta);
     // 清理实体的持续表现；已发出的残影继续自然淡出。
@@ -39,7 +40,7 @@ public:
     void suppress(uint32_t entity);
     // 换图或销毁时释放全部画布。
     void clear();
-    // 释放旧父层画布；只可在已知连续前进时保留持续意图，回退恢复无法从历史事件重建。
+    // 释放旧父层画布；连续换图保留渲染时钟，回退后从当前事实重新建立时钟。
     void releaseMapNodes(bool preserveContinuousIntent);
 
 private:
@@ -52,10 +53,14 @@ private:
         float ghostInterval = 0.0f;
         // 下一次采样使用的颜色，只在新画布创建时复制到独占材质。
         ax::Color3B ghostColor = ax::Color3B::WHITE;
-        // 是否显示霸体效果。
-        bool armor = false;
-        // 霸体已播放秒数，决定起始缩放和双色闪烁。
-        float armorTime = 0.0f;
+        // 当前有效描边来源及共享画布样式。
+        sim::ProtectionOutlineView outline;
+        // 当前连续描边经过的渲染秒数，不受动作冻结影响。
+        float outlineTime = 0.0f;
+        // 双色闪烁的计时与交替方向；首个阈值仍显示背景色。
+        float blinkTime = 0.0f;
+        bool blinkAlternation = false;
+        bool borderGold = false;
         // 霸体复用的离屏画布，由显示树持有。
         ax::RenderTexture* canvas = nullptr;
         // 已分配的画布尺寸，只在姿态超出尺寸时扩容。
@@ -70,8 +75,8 @@ private:
         float remaining = 0.5f;
     };
 
-    // 残影 origin 为画布内身体脚底，霸体 origin 为包围盒原点；持有拥有者至帧尾。
-    static void capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin, bool bodyOnly);
+    // origin 为画布内身体脚底；两个效果都持有源拥有者至帧尾。
+    static void capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin);
     // 同步画布的父层、位置、镜像和层内深度。
     static void place(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin, float scale);
     // 仅为启用效果的实体保留状态。

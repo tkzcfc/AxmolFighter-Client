@@ -9,7 +9,7 @@ HitFlashMaterial::~HitFlashMaterial()
     reset();
 }
 
-void HitFlashMaterial::apply(MgSkeletonAnimation& body, float intensity)
+void HitFlashMaterial::apply(MgSkeletonAnimation& body, float intensity, float stateIntensity)
 {
     restore();
     auto& inner = *body.getChildren().front();
@@ -19,21 +19,21 @@ void HitFlashMaterial::apply(MgSkeletonAnimation& body, float intensity)
 
     if (!m_flash)
     {
-        auto* program = ax::ProgramManager::getInstance()->loadProgram(
+        auto* stateProgram = ax::ProgramManager::getInstance()->loadProgram(
             ax::positionTextureColor_vert, "custom/avatar_intensity_fs", ax::backend::VertexLayoutType::Sprite);
-        ax::backend::ProgramState* flash = nullptr;
-        if (original->getProgram() == program)
-            flash = original->clone();
-        else if (original->getProgram()->getProgramType() == ax::backend::ProgramType::POSITION_TEXTURE_COLOR)
-            flash = new ax::backend::ProgramState(program);
-        else
+        if (original->getProgram() != stateProgram &&
+            original->getProgram()->getProgramType() != ax::backend::ProgramType::POSITION_TEXTURE_COLOR)
             return;
+        auto* program = ax::ProgramManager::getInstance()->loadProgram(
+            ax::positionTextureColor_vert, "custom/avatar_hit_flash_fs", ax::backend::VertexLayoutType::Sprite);
+        auto* flash = new ax::backend::ProgramState(program);
         m_body = &body;
         m_original = original;
         m_flash = flash;
         flash->release();
     }
     m_flash->setUniform(m_flash->getUniformLocation("u_intensity"), &intensity, sizeof(intensity));
+    m_flash->setUniform(m_flash->getUniformLocation("u_stateIntensity"), &stateIntensity, sizeof(stateIntensity));
     m_flash->updateBatchId();
     inner.setProgramState(m_flash.get());
 }

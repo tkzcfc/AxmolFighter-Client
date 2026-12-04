@@ -28,13 +28,29 @@ void AvatarVisualEffects::setGhostColor(uint32_t entity, const ax::Color3B& colo
     m_states[entity].ghostColor = color;
 }
 
-void AvatarVisualEffects::setSuperArmor(uint32_t entity, bool enabled)
+void AvatarVisualEffects::setProtectionOutline(uint32_t entity, const sim::ProtectionOutlineView& outline)
 {
     auto& state = m_states[entity];
-    if (enabled && !state.armor)
-        state.armorTime = 0.0f;
-    state.armor = enabled;
-    if (!enabled && state.canvas)
+    const bool overlapping = std::any_of(outline.sourceSerials.begin(), outline.sourceSerials.end(),
+        [&](uint32_t serial) {
+            return std::find(state.outline.sourceSerials.begin(), state.outline.sourceSerials.end(), serial) !=
+                   state.outline.sourceSerials.end();
+        });
+    const bool replaced = outline.serial == state.outline.serial && outline.buffId != state.outline.buffId;
+    if (outline.kind != state.outline.kind || !overlapping || replaced)
+    {
+        state.outlineTime = 0.0f;
+        state.blinkTime = 0.0f;
+        state.blinkAlternation = false;
+        state.borderGold = false;
+    }
+    // 同一连续画布不会因移除第一个重叠来源重新放大。
+    const bool continuing = overlapping && outline.kind == state.outline.kind && !replaced;
+    const bool openingZoom = state.outline.openingZoom;
+    state.outline = outline;
+    if (continuing)
+        state.outline.openingZoom = openingZoom;
+    if (outline.kind == sim::ProtectionOutlineKind::None && state.canvas)
         state.canvas->setVisible(false);
 }
 
@@ -59,10 +75,11 @@ void AvatarVisualEffects::update(float delta)
 bool AvatarVisualEffects::active(uint32_t entity) const
 {
     const auto it = m_states.find(entity);
-    return it != m_states.end() && (it->second.armor || it->second.ghostActive);
+    return it != m_states.end() &&
+           (it->second.outline.kind != sim::ProtectionOutlineKind::None || it->second.ghostActive);
 }
 
-void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin, bool bodyOnly)
+void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin)
 {
     // 离屏回调和绘制命令借用画布与源子树，帧池在渲染结束后释放临时引用。
     canvas.retain();
@@ -70,15 +87,15 @@ void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, con
     node.retain();
     node.autorelease();
     ax::Mat4 offset;
-    ax::Mat4::createTranslation(bodyOnly ? origin.x : -origin.x, bodyOnly ? origin.y : -origin.y, 0.0f, &offset);
+    ax::Mat4::createTranslation(origin.x, origin.y, 0.0f, &offset);
     const ax::Mat4 transform = node.getNodeToParentTransform();
     canvas.beginWithClear(0.0f, 0.0f, 0.0f, 0.0f);
     auto* renderer = ax::Director::getInstance()->getRenderer();
-    if (auto* avatar = bodyOnly ? dynamic_cast<Avatar*>(&node) : nullptr)
+    if (auto* avatar = dynamic_cast<Avatar*>(&node))
         avatar->visitBodyForCapture(*renderer, offset);
     else
     {
-        // 直接 Spine 的资源缩放已写入骨架数据，外层镜像仅在残影 sprite 应用。
+        // 直接 Spine 的资源缩放已写入骨架数据，外层镜像仅在显示画布应用。
         const ax::Mat4 local = offset * transform.getInversed();
         node.visit(renderer, local, ax::Node::FLAGS_TRANSFORM_DIRTY);
     }
@@ -89,13 +106,14 @@ void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, con
 
 void AvatarVisualEffects::place(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin, float scale)
 {
-    canvas.setPosition(node.getPosition());
-    canvas.setScaleX(node.getScaleX() * scale);
-    canvas.setScaleY(node.getScaleY() * scale);
+    canvas.setPosition(node.getPosition() - ax::Vec2(0.0f, origin.y * node.getScaleY()));
+    canvas.setScaleX(node.getScaleX());
+    canvas.setScaleY(node.getScaleY());
     canvas.setLocalZOrder(node.getLocalZOrder() - 1);
     auto* sprite = canvas.getSprite();
-    sprite->setAnchorPoint(ax::Vec2::ZERO);
-    sprite->setPosition(origin);
+    sprite->setAnchorPoint(ax::Vec2(0.5f, 0.0f));
+    sprite->setPosition(ax::Vec2::ZERO);
+    sprite->setScale(scale);
 }
 
 void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rect& bounds,
@@ -129,16 +147,29 @@ void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rec
                 material->setUniform(material->getUniformLocation("u_ghostColor"), &color, sizeof(color));
                 material->updateBatchId();
                 canvas->getSprite()->setBlendFunc(ax::BlendFunc::ADDITIVE);
-                capture(*canvas, node, ax::Vec2(bounds.size.width * 0.5f, 0.0f), true);
+                capture(*canvas, node, ax::Vec2(bounds.size.width * 0.5f, 0.0f));
                 m_trails.push_back({entity, canvas, 0.5f});
             }
         }
     }
-    if (!state.armor)
+    if (state.outline.kind == sim::ProtectionOutlineKind::None)
         return;
-    state.armorTime += delta;
-    const ax::Size size(std::ceil(bounds.size.width * 1.5f) + 4.0f,
-                        std::ceil(bounds.size.height * 1.2f) + 4.0f);
+    const float openingDuration = state.outline.openingZoom ? 0.09f : 0.0f;
+    const float previousTime = state.outlineTime;
+    state.outlineTime += std::max(0.0f, delta);
+    // 开场缩放由独立动作时钟推进；冻结只停止 draw 所属的闪烁与身体重采样。
+    if (!ghostSamplingPaused)
+        state.blinkTime += std::max(0.0f, state.outlineTime - openingDuration) -
+                           std::max(0.0f, previousTime - openingDuration);
+    if (state.blinkTime > 0.3f)
+    {
+        // 保留首个阈值仍为红色及负超调余量；交替相位不从动作时间推导。
+        state.blinkTime = 0.3f - state.blinkTime;
+        state.blinkAlternation = !state.blinkAlternation;
+        state.borderGold = !state.blinkAlternation;
+    }
+    const ax::Size size(std::ceil(bounds.size.width * 1.5f), std::ceil(bounds.size.height * 1.2f));
+    bool created = false;
     if (!state.canvas || size.width > state.canvasSize.width || size.height > state.canvasSize.height)
     {
         if (state.canvas)
@@ -151,24 +182,29 @@ void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rec
             return;
         node.getParent()->addChild(state.canvas);
         setMaterial(*state.canvas->getSprite(), "custom/avatar_armor_fs");
+        created = true;
     }
     auto& canvas = *state.canvas;
     canvas.setVisible(true);
-    const ax::Vec2 origin(bounds.getMidX() - state.canvasSize.width * 0.5f,
-                          bounds.getMidY() - state.canvasSize.height * 0.5f);
-    const float scale = 1.2f - 0.2f * std::min(state.armorTime / 0.09f, 1.0f);
+    const ax::Vec2 origin(state.canvasSize.width * 0.5f, state.canvasSize.height * 0.1f);
+    const float scale = state.outline.openingZoom
+                            ? 1.2f - 0.2f * std::min(state.outlineTime / 0.09f, 1.0f) : 1.0f;
     place(canvas, node, origin, scale);
     auto* material = canvas.getSprite()->getProgramState();
     const ax::Vec2 texel(1.0f / canvas.getSprite()->getTexture()->getPixelsWide(),
                          1.0f / canvas.getSprite()->getTexture()->getPixelsHigh());
-    const bool gold = state.armorTime >= 0.09f &&
-                      static_cast<int>((state.armorTime - 0.09f) / 0.3f) % 2 == 0;
-    const ax::Vec3 color = gold ? ax::Vec3(248.0f / 255.0f, 248.0f / 255.0f, 48.0f / 255.0f)
-                                : ax::Vec3(216.0f / 255.0f, 56.0f / 255.0f, 64.0f / 255.0f);
+    const bool white = state.outline.kind == sim::ProtectionOutlineKind::WhiteFrame;
+    const ax::Vec3 fill = white ? ax::Vec3(1.0f, 1.0f, 1.0f)
+                               : ax::Vec3(216.0f / 255.0f, 56.0f / 255.0f, 64.0f / 255.0f);
+    const ax::Vec3 color = !white && state.borderGold
+                              ? ax::Vec3(248.0f / 255.0f, 248.0f / 255.0f, 48.0f / 255.0f) : fill;
     material->setUniform(material->getUniformLocation("u_texel"), &texel, sizeof(texel));
     material->setUniform(material->getUniformLocation("u_border"), &color, sizeof(color));
+    material->setUniform(material->getUniformLocation("u_fill"), &fill, sizeof(fill));
     material->updateBatchId();
-    capture(canvas, node, origin, false);
+    // 重建时仍采样一次以恢复当前轮廓；之后冻结保留最后一张身体画布。
+    if (created || !ghostSamplingPaused)
+        capture(canvas, node, origin);
 }
 
 void AvatarVisualEffects::erase(uint32_t entity)
@@ -200,7 +236,6 @@ void AvatarVisualEffects::releaseMapNodes(bool preserveContinuousIntent)
             // 地图只释放画布；未采样期间的相位与颜色仍属于同一实体身份。
             state.canvas = nullptr;
             state.canvasSize = {};
-            state.armorTime = 0.0f;
             ++it;
         }
     }

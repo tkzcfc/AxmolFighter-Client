@@ -337,17 +337,28 @@ public:
     void clearEffects()
     {
         ghost(false);
+        armor(false);
         m_presenter.invalidateContinuousEffects();
     }
 
-    // 同一生产入口单独开启霸体，用于核对其完整子树捕获契约。
+    // 通过已合闩实例提供当前描边事实，不再依赖历史事件开关。
     void armor(bool enabled)
     {
-        sim::PresentationEvent event;
-        event.entity = m_entity;
-        event.frame = m_world.frame();
-        event.payload = sim::SuperArmorBorder{enabled};
-        m_presenter.consumeVisualEffect(event);
+        auto& instances = m_world.ecs().get<sim::BuffListComponent>(m_entity).instances;
+        if (!enabled)
+        {
+            instances.clear();
+            return;
+        }
+        const auto& rows = conf::Config::instance().table<conf::battle::BuffDef>();
+        const auto found = std::find_if(rows.begin(), rows.end(), [](const auto& def) {
+            return std::any_of(def.persistent.begin(), def.persistent.end(), [](const auto& op) {
+                return op.kind == conf::battle::BuffOpKind::Visual &&
+                       op.visual == conf::battle::VisualKind::SuperArmorOutline;
+            });
+        });
+        REQUIRE(found != rows.end());
+        instances = {sim::BuffInstance{.serial = 1, .id = found->id, .active = true, .latched = true}};
     }
 
     Avatar& avatar()
@@ -584,7 +595,7 @@ TEST_SUITE("SkillGhostRender")
         checkActorCapture("10808");
     }
 
-    TEST_CASE("ghost excludes independent colored children while armor captures the full Avatar")
+    TEST_CASE("ghost and armor exclude independent colored children")
     {
         REQUIRE(ensureResources());
         ax::AutoreleasePool pool;
@@ -636,7 +647,7 @@ TEST_SUITE("SkillGhostRender")
             emitted = canvases(parent);
             REQUIRE_EQ(emitted.size(), 1U);
             const auto armor = capturedPixels(*emitted.front());
-            CHECK_GT(magentaPixels(armor), magentaPixels(baseline) + 64U);
+            CHECK_EQ(magentaPixels(armor), 0U);
             CHECK(decoration->isVisible());
             CHECK(marker->isVisible());
             fixture.clearEffects();

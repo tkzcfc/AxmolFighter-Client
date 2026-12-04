@@ -1133,17 +1133,20 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 |---|---|---|
 | `PresentationEvent` 队列 | 载荷沿用旧版（Sound、CameraShake、DisplaySpine、HurtNumber、Ghost、Bubble、Tips、RoomStateChanged、Victory、Failure、RoleDeath、RoleIntensity、WhiteFrame、BuffSpine、RoomWarning、PvpRoundEnd），新增 EntitySpawned、EntityDespawned、TransformSwap、StealthView、SuperArmorBorder、CastRejected、HitImpact | `WorldPresenter`、`RollbackSession` 去重 |
 | `view::WorldView` | 遍历可视实体：`{entity, kind, configId, position, towardX, scale, motion{file, name, entry, timeMs, rate, loop}, flags(隐身/休眠/白框), appearanceKey, ghostActive, ghostSamplingPaused}`；Ghost 字段为纯查询，不是新增反射快照字段 | `WorldPresenter` |
+| `view::readProtectionOutline` | 纯查询 `ProtectionOutlineView{kind, serial, buffId, openingZoom, sourceSerials}`；只认合闩、未移除、已降级且含 Active persistent Visual 的来源；不是反射快照字段 | `AvatarPresenter` |
 | `view::HudView` | 玩家 HUD：生命/MP/EP/护盾、技能槽（CD、次数、禁用、可施放）、Buff 图标（id、层数、剩余时间）、连击与评价、怒气 | `BattleHudPanel`、`SkillLocalState` |
 | `view::BattleResultView` / `RoomOutcomeView` | 副本/房间结算只读摘要：`copyId, roomId, elapsedSec, hasNextRoom, victory, failure, maxCombo, maxEvaluate`。由 `HudView` 或 `WorldView` 提供，供 `LocalBattleMode` / `BattleResultPanel` 在胜利（无下一房）或失败时锁存；不直读 `RoomState` 或 `ComboMeterComponent` | `LocalBattleMode`、`BattleResultPanel` |
 | `view::DebugView` | 碰撞框、地图范围、状态名 | `BattleDebugPanel` |
 
 规则：表现层只读，不写模拟状态；回滚后的位置平滑（`PoseTrack`）仍在 `render/`，不进 sim。P-7 边界闭合：结算面板只读 view 摘要。
 
-逐击事实为 `sim::HitImpact{bool critical}`，`PresentationEvent.entity` 是受击目标。P11 仅从内部 `HitEvent.result == HitResult::Hit` 直接翻译，每次命中一条，零伤害仍产生；Miss/Evade/NoDamage 与 DOT/Heal 不触发。不从 HP 变化、状态切换或 `HurtNumber` 反推命中。Avatar 按普通/暴击两档短闪，render 层计时包络与既有 `RoleIntensity` 状态亮度叠合；包络不进入 sim。短闪参数是全局初值，实机观感与舒适度仍待验收；自动测试和 300 帧离线 smoke 不替代该验收。
+逐击事实为 `sim::HitImpact{bool critical}`，`PresentationEvent.entity` 是受击目标。P11 仅从内部 `HitEvent.result == HitResult::Hit` 直接翻译，每次命中一条，零伤害仍产生；Miss/Evade/NoDamage 与 DOT/Heal 不触发。不从 HP 变化、状态切换或 `HurtNumber` 反推命中。Avatar 按普通/暴击两档短闪，render 层计时包络与既有 `RoleIntensity` 状态亮度叠合；包络不进入 sim。专用 `avatar_hit_flash` shader 只提高 RGB；状态亮度的原 alpha 语义保持不变，命中结束后精确恢复原材质对象，共享 `avatar_intensity` 未改。短闪参数是全局初值，实机观感与舒适度仍待验收；自动测试和 300 帧离线 smoke 不替代该验收。
 
 离线 `LocalBattleMode` 在引导后及每次 tick 后立即复制 `worldEvents`，保留原帧号、实体、ordinal、seq 和载荷，按 tick 顺序组成客户端交付批次；当次渲染统一调用 `WorldPresenter::presentEvents`，随后清空客户端批次。后续零 tick 渲染传空列表，不重播已交付事件；多 tick 渲染保留中间 tick 的事件，并继续遵守呈现层的换房边界过滤。联机仍由 `RollbackSession` 按（帧、实体、ordinal、载荷）去重后交付同一入口。此处只改变客户端交付，不改变 `PresentationEvents` 保留到下一帧 P0 的 sim 生命周期或其 snapshot/hash 归属。
 
-Ghost 的公开事实：`ghostActive = 当前类型匹配的 ClipDef/EffectClipDef 含 Ghost OR 真正取得狂暴的 BuffInstance.latched`；后者仅认未移除、已降级且含 active EnterCrazy 的实例，不从施法 crazy 标志猜测所有权，不在查询中重算规则。`ghostSamplingPaused = PauseComponent.paused`；冻结/定身暂停新采样及 0.12s 相位，开关切换保留剩余相位，已发射画布仍用 0.5s 淡出。Boss 警告或 `actionScale=0` 本身不等于该暂停。空事件批次、快照与回滚后，`AvatarPresenter` 都按当前事实恢复 Ghost；这些查询复用已有实例门闩和时间轴，其自身不新增反射布局，当前快照23/回放16由 `HitImpact` 升级。霸体描边仍由事件持有，回退清理后缺少权威恢复视图的限制保留。
+Ghost 的公开事实：`ghostActive = 当前类型匹配的 ClipDef/EffectClipDef 含 Ghost OR 真正取得狂暴的 BuffInstance.latched`；后者仅认未移除、已降级且含 active EnterCrazy 的实例，不从施法 crazy 标志猜测所有权，不在查询中重算规则。`ghostSamplingPaused = PauseComponent.paused`；冻结/定身暂停新采样及 0.12s 相位，开关切换保留剩余相位，已发射画布仍用 0.5s 淡出。Boss 警告或 `actionScale=0` 本身不等于该暂停。空事件批次、快照与回滚后，`AvatarPresenter` 都按当前事实恢复 Ghost；这些查询复用已有实例门闩和时间轴，其自身不新增反射布局，当前快照23/回放16由 `HitImpact` 升级。
+
+保护描边的公开事实来自纯查询 `view::readProtectionOutline(const World&, Entity)`：只认合闩、未移除、已降级且含 Active persistent Visual 的来源，捕获只含主身体及已嫁接槽，不含独立翅膀、武器、光环。旧 `SuperArmorBorder`/`WhiteFrame` 事件仅作诊断。WhiteFrame 消费端已接入；Buff 159 仅在 fightType 7/25/8/32/35 准入，默认 0 被拒绝，不宣称普通副本一定出现。每次 present 都按准入顺序重算最先存活来源，连续游玩与冷恢复都如此。连续游玩中，更早准入但延迟激活的另一样式来源可以改样式并重开绘制时钟；同样式重叠交接保留时钟与开场。冷恢复因没有反射首次展示/纪元而重开绘制时钟。暂停中新发生且仍占用已分配隐藏画布时，可能暂时沿用旧画面直到解除暂停（源实现也如此）。不再声称保护描边无法从当前事实恢复；不新增反射状态或版本。
 
 Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件；画布尺寸来自源身体包围盒，脚底原点为 `(width/2,0)`，放置使用插值 forecast `{x,y+z}` 与 z 深度，不叠加身体抖动/偏移，朝向只镜像一次。shader 输出 `(C*A,A)`，`SRC_ALPHA + ONE` 得到 `C*A²`，每个画布独占颜色 uniform。`WorldPresenter::setEntityGhostColor` 是按实体外观身份守卫的显式外部 RGB 覆盖入口，未新增伙伴玩法或伙伴状态。
 

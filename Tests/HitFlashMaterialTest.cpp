@@ -40,12 +40,11 @@ MgSkeletonAnimation* makeBody()
 }
 
 // 从正式 ProgramState 缓冲读取实际 uniform，而非观察 helper 私有缓存。
-float shownIntensity(const MgSkeletonAnimation& body)
+float shownUniform(const MgSkeletonAnimation& body, const char* name)
 {
     auto* material = body.getChildren().front()->getProgramState();
-    const auto uniform = material->getUniformLocation("u_intensity");
-    if (!uniform)
-        return 1.0f;
+    const auto uniform = material->getUniformLocation(name);
+    REQUIRE(uniform);
     size_t size = 0;
 #    ifdef AX_USE_METAL
     const auto location = uniform.fragStage;
@@ -63,6 +62,13 @@ float shownIntensity(const MgSkeletonAnimation& body)
     float intensity = 0.0f;
     std::memcpy(&intensity, bytes + offset, sizeof(intensity));
     return intensity;
+}
+
+// 默认身体没有亮度 uniform，代表状态亮度为 1。
+float shownIntensity(const MgSkeletonAnimation& body)
+{
+    const auto uniform = body.getChildren().front()->getProgramState()->getUniformLocation("u_intensity");
+    return uniform ? shownUniform(body, "u_intensity") : 1.0f;
 }
 }  // namespace
 
@@ -84,8 +90,9 @@ TEST_SUITE("HitFlashMaterial")
         auto* original = body->getChildren().front()->getProgramState();
         auto* decorationMaterial = decoration->getChildren().front()->getProgramState();
         HitFlashMaterial flash;
-        flash.apply(*body, 1.4f);
+        flash.apply(*body, 1.4f, 1.0f);
         CHECK_EQ(shownIntensity(*body), doctest::Approx(1.4f));
+        CHECK_EQ(shownUniform(*body, "u_stateIntensity"), doctest::Approx(1.0f));
         CHECK(body->getColor() == ax::Color3B(80, 120, 160));
         CHECK_EQ(body->getOpacity(), 170);
         CHECK(body->getPosition() == ax::Vec2(20.0f, 40.0f));
@@ -107,13 +114,16 @@ TEST_SUITE("HitFlashMaterial")
         body->setIntensity(1.2f);
         auto* original = body->getChildren().front()->getProgramState();
         HitFlashMaterial flash;
-        flash.apply(*body, 1.7f);
+        flash.apply(*body, 1.7f, 1.2f);
         CHECK_EQ(shownIntensity(*body), doctest::Approx(1.7f));
+        CHECK_EQ(shownUniform(*body, "u_stateIntensity"), doctest::Approx(1.2f));
         flash.restore();
         CHECK(body->getChildren().front()->getProgramState() == original);
+        CHECK_EQ(shownIntensity(*body), doctest::Approx(1.2f));
         body->setIntensity(1.55f);
-        flash.apply(*body, 1.6f);
+        flash.apply(*body, 1.6f, 1.55f);
         CHECK_EQ(shownIntensity(*body), doctest::Approx(1.6f));
+        CHECK_EQ(shownUniform(*body, "u_stateIntensity"), doctest::Approx(1.55f));
         flash.reset();
         CHECK(body->getChildren().front()->getProgramState() == original);
         CHECK_EQ(shownIntensity(*body), doctest::Approx(1.55f));
@@ -131,20 +141,25 @@ TEST_SUITE("HitFlashMaterial")
         auto* second = makeBody();
         REQUIRE(first);
         REQUIRE(second);
+        second->setIntensity(0.85f);
         auto* firstOriginal = first->getChildren().front()->getProgramState();
         auto* secondOriginal = second->getChildren().front()->getProgramState();
         HitFlashMaterial flash;
         HitFlashMaterial otherFlash;
-        flash.apply(*first, 1.4f);
-        otherFlash.apply(*second, 1.7f);
+        flash.apply(*first, 1.4f, 1.0f);
+        otherFlash.apply(*second, 1.7f, 0.85f);
         CHECK(first->getChildren().front()->getProgramState() != second->getChildren().front()->getProgramState());
         CHECK_EQ(shownIntensity(*first), doctest::Approx(1.4f));
+        CHECK_EQ(shownUniform(*first, "u_stateIntensity"), doctest::Approx(1.0f));
+        CHECK_EQ(shownUniform(*second, "u_stateIntensity"), doctest::Approx(0.85f));
         otherFlash.reset();
-        flash.apply(*second, 1.5f);
+        flash.apply(*second, 1.5f, 0.85f);
         CHECK(first->getChildren().front()->getProgramState() == firstOriginal);
         CHECK_EQ(shownIntensity(*second), doctest::Approx(1.5f));
+        CHECK_EQ(shownUniform(*second, "u_stateIntensity"), doctest::Approx(0.85f));
         flash.reset();
         CHECK(second->getChildren().front()->getProgramState() == secondOriginal);
+        CHECK_EQ(shownIntensity(*second), doctest::Approx(0.85f));
     }
 
     TEST_CASE("unrelated custom materials and material changes by another owner are preserved")
@@ -155,12 +170,12 @@ TEST_SUITE("HitFlashMaterial")
         REQUIRE(body);
         auto& inner = *body->getChildren().front();
         HitFlashMaterial flash;
-        flash.apply(*body, 1.4f);
+        flash.apply(*body, 1.4f, 1.0f);
         inner.setProgramState(ax::backend::ProgramType::POSITION_COLOR);
         auto* custom = inner.getProgramState();
         flash.reset();
         CHECK(inner.getProgramState() == custom);
-        flash.apply(*body, 1.7f);
+        flash.apply(*body, 1.7f, 1.0f);
         CHECK(inner.getProgramState() == custom);
         flash.reset();
         CHECK(inner.getProgramState() == custom);
@@ -175,7 +190,7 @@ TEST_SUITE("HitFlashMaterial")
         REQUIRE(body);
         parent.addChild(body);
         HitFlashMaterial flash;
-        flash.apply(*body, 1.7f);
+        flash.apply(*body, 1.7f, 1.0f);
         pool.clear();
         CHECK_EQ(body->getReferenceCount(), 2U);
         body->removeFromParent();

@@ -16,8 +16,8 @@ public:
     HitFlashMaterial(const HitFlashMaterial&) = delete;
     HitFlashMaterial& operator=(const HitFlashMaterial&) = delete;
 
-    // 覆盖已有默认/亮度材质；其它自定义材质由原有表现拥有，不替换其着色程序。
-    void apply(MgSkeletonAnimation& body, float intensity);
+    // RGB 使用合成亮度，alpha 只沿用状态亮度；其它自定义材质保持原有所有权。
+    void apply(MgSkeletonAnimation& body, float intensity, float stateIntensity);
     // 临时归还原材质，允许 RoleIntensity 更新后重新合成。
     void restore();
     // 结束覆盖并清理所有缓存；重复调用无副作用。

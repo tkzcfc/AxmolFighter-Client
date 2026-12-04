@@ -259,6 +259,9 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             }
         }
         reconcileGhost(v, state, presentation);
+        const bool outlineAllowed = presentation.decorations && presentation.detail != TownRemoteDetail::Hidden;
+        m_effects.setProtectionOutline(v.entity.value, outlineAllowed
+            ? sim::view::readProtectionOutline(world, v.entity) : sim::ProtectionOutlineView{});
 
         // 降低骨骼频率或休眠都不影响每帧的位置采样和插值。
         state.track.setProfile(v.entity == m_followEntity ? CorrectionProfile::Local : CorrectionProfile::Remote);
@@ -981,7 +984,7 @@ void AvatarPresenter::applyStateIntensity(AvatarState& state)
     }
     if (!state.hitFlashMaterial)
         state.hitFlashMaterial = std::make_unique<HitFlashMaterial>();
-    state.hitFlashMaterial->apply(*body, intensity);
+    state.hitFlashMaterial->apply(*body, intensity, state.intensity);
 }
 
 void AvatarPresenter::resetHitFlash(AvatarState& state)
@@ -1424,13 +1427,7 @@ void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
                              canPresent ? avatar->second.buffBack : nullptr);
         return;
     }
-    if (avatar == m_avatars.end())
-        return;
-    const auto presentation = presentationFor(event.entity.value);
-    if (presentation.detail == TownRemoteDetail::Hidden || !presentation.decorations)
-        return;
-    if (const auto* armor = std::get_if<sim::SuperArmorBorder>(&event.payload))
-        m_effects.setSuperArmor(event.entity.value, armor->enabled);
+    // 反射事件仍是诊断事实；持续描边在捕获前从当前 Buff 所有权核对。
 }
 
 NS_MG_END

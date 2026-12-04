@@ -368,15 +368,20 @@ void updateGetUp(World& world, Entity entity, RoleStateComponent& state, HitStat
     transition(world, entity, state, RoleStateId::Wake);
     enterWake(world, entity, state, hit, motion, identity);
 }
-// 醒来推进：立即回到待机（已死则套死亡位移）。
+// 醒来推进：无施法则回待机；本帧已提交的施法切到 Attack 并保留片段动作（SkillRequest 在 RoleFSM 之前，时间轴只在 Attack 推进）。
 void updateWake(World& world, Entity entity, RoleStateComponent& state, HitStateComponent& hit, MotionStateComponent& motion,
-                DisplacementComponent& disp, const IdentityComponent& identity, Fixed dtMs)
+                DisplacementComponent& disp, const IdentityComponent& identity, const SkillCastComponent& cast, Fixed dtMs)
 {
     if (state.deathRequested)
     {
         const auto* role = roleDef(identity);
         transition(world, entity, state, RoleStateId::Death);
         enterDeath(world, entity, state, hit, motion, disp, identity, role ? role->deathDisplacementId : -1);
+        return;
+    }
+    if (cast.skill != kNoSkill)
+    {
+        transition(world, entity, state, RoleStateId::Attack);
         return;
     }
     transition(world, entity, state, RoleStateId::Idle);
@@ -700,7 +705,7 @@ void runRoleFsm(World& world)
                     updateGetUp(world, entity, state, hit, motion, disp, identity, dtMs);
                     return;
                 case RoleStateId::Wake:
-                    updateWake(world, entity, state, hit, motion, disp, identity, dtMs);
+                    updateWake(world, entity, state, hit, motion, disp, identity, cast, dtMs);
                     return;
                 default:
                     return;
