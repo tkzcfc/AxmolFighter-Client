@@ -107,7 +107,7 @@ bool requireFields(const rapidjson::Value& object, std::initializer_list<std::st
     for (const auto field : fields)
     {
         size_t count = 0;
-        for (const auto& member : object.GetObject())
+        for (const auto& member : object.GetObj())
             count += stringView(member.name) == field;
         if (count != 1)
         {
@@ -150,7 +150,7 @@ bool parseTextTable(const rapidjson::Value& table, const char* name, std::map<in
         error = std::string("npc_text.") + name + " must be an object";
         return false;
     }
-    for (const auto& member : table.GetObject())
+    for (const auto& member : table.GetObj())
     {
         int32_t id = 0;
         if (!positiveKey(stringView(member.name), id))
@@ -180,7 +180,7 @@ bool parseFunctions(const rapidjson::Value& table, std::map<int32_t, NpcFunction
         error = "npc_functions.functions must be an object";
         return false;
     }
-    for (const auto& member : table.GetObject())
+    for (const auto& member : table.GetObj())
     {
         int32_t sourceCode = 0;
         if (!positiveKey(stringView(member.name), sourceCode))

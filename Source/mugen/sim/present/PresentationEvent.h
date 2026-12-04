@@ -247,6 +247,14 @@ struct CastRejected
     MG_REFLECT(CastRejected, key)
 };
 
+// 每次直接命中确认后的表现通知，事件所属实体为受击者。
+struct HitImpact
+{
+    // 本次命中是否暴击。
+    bool critical = false;
+    MG_REFLECT(HitImpact, critical)
+};
+
 // 可序列化的表现事件载荷。
 using PresentationPayload = std::variant<Sound,
                                          CameraShake,
@@ -269,7 +277,8 @@ using PresentationPayload = std::variant<Sound,
                                          TransformSwap,
                                          StealthView,
                                          SuperArmorBorder,
-                                         CastRejected>;
+                                         CastRejected,
+                                         HitImpact>;
 
 // 由逻辑帧产生、仅供表现层消费的事件。
 struct PresentationEvent

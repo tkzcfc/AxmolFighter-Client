@@ -54,6 +54,18 @@ LocalBattleMode::~LocalBattleMode() = default;
 
 bool LocalBattleMode::init(ax::Node& screenRoot)
 {
+    if (m_initialized)
+        onExit();
+    m_presentationBatch.clear();
+    m_accumulator     = 0.0f;
+    m_debugPaused     = false;
+    m_debugSingleStep = false;
+    m_systemCommands.clear();
+    m_roomMessage.clear();
+    m_result.reset();
+    m_lastHurtTarget = {};
+    m_localPlayer    = {};
+
     auto& config     = mugen::conf::Config::instance();
     const auto* room = config.find<mugen::conf::RoomConfig>(m_roomId);
     if (!room)
@@ -95,6 +107,8 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     const auto players     = mugen::sim::bootstrapBattle(m_world, setup);
     if (players.empty())
         return false;
+    // 引导帧零也属于首个呈现批次，不能等下一 tick 清队列后再读取。
+    m_presentationBatch.collect(m_world);
     const mugen::Entity player = players.front();
     auto* root = ax::Node::create();
     screenRoot.addChild(root, 10);
@@ -135,6 +149,7 @@ void LocalBattleMode::onUpdate(float delta)
         if (m_sampler.hasChange())
             input.players.push_back(m_sampler.sample(0));
         m_world.tick(input);
+        m_presentationBatch.collect(m_world);
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
         for (const auto& event : mugen::sim::view::worldEvents(m_world))
         {
@@ -173,7 +188,8 @@ void LocalBattleMode::onUpdate(float delta)
         ++catchUp;
         m_debugSingleStep = false;
     }
-    m_presenter->presenter->present(m_world, m_accumulator * 30.0f, delta);
+    m_presenter->presenter->presentEvents(m_presentationBatch.events(), m_world, m_accumulator * 30.0f, delta);
+    m_presentationBatch.clear();
     if (m_autotestFrames > 0 && mugen::sim::view::worldFrame(m_world) >= static_cast<uint64_t>(m_autotestFrames))
     {
         const uint64_t hash = m_world.hash();
@@ -196,6 +212,8 @@ void LocalBattleMode::onExit()
     if (auto* ed = AppContext::get().eventDispatcher())
         ed->unsubscribeAll(this);
     m_presenter.reset();
+    m_presentationBatch.clear();
+    m_accumulator = 0.0f;
     m_initialized = false;
 }
 

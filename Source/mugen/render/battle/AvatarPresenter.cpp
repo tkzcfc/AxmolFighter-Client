@@ -3,6 +3,7 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "mugen/avatar/AvatarPaths.h"
+#    include "mugen/avatar/AvatarAccessoryRules.h"
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/conf/CharacterClassRules.h"
 #    include "mugen/conf/battle/BuffDef.h"
@@ -201,11 +202,18 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
 {
     m_effects.update(renderDelta);
     const uint64_t frame = sim::view::worldFrame(world);
+    if (m_hitFlashFrame && frame < *m_hitFlashFrame)
+        for (auto& [_, state] : m_avatars)
+            resetHitFlash(state);
+    m_hitFlashFrame = frame;
     const Fixed worldDtMs = sim::view::worldDtMs(world);
     const Fixed logicDt = sim::view::logicDtMs();
     const auto warning = sim::view::readBossWarning(world);
     for (auto& [_, state] : m_avatars)
+    {
         state.live = false;
+        state.hitFlash.advance(renderDelta);
+    }
     // 请求与真正的骨架节点创建分别限流，异步批量完成也不能突破每帧一个身体。
     bool remoteRequestStarted = false;
     bool remoteBodyCreated = false;
@@ -346,8 +354,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         }
         else
             state.skeleton->setAutoUpdate(!remote && v.kind != sim::VisualEntityKind::Role);
-        if (state.intensity != 1.0f)
-            applyIntensity(*node, state.intensity);
+        applyStateIntensity(state);
 
         state.poseElapsed += std::max(0.0f, renderDelta);
         const bool poseDue = presentation.detail == TownRemoteDetail::Full || state.needsResync ||
@@ -902,6 +909,7 @@ void AvatarPresenter::clearTownRemotePresentation(Entity entity)
 
 void AvatarPresenter::suspendTownRemote(uint32_t entityValue, AvatarState& state)
 {
+    resetHitFlash(state);
     m_buffSpines.remove(entityValue);
     state.presentationActive = false;
     state.needsResync = true;
@@ -944,6 +952,50 @@ ax::Node* AvatarPresenter::displayNode(const AvatarState& state)
     if (state.avatar)
         return state.avatar;
     return state.skeleton;
+}
+
+void AvatarPresenter::applyStateIntensity(AvatarState& state)
+{
+    if (state.hitFlashMaterial)
+        state.hitFlashMaterial->restore();
+    if (auto* node = displayNode(state))
+        applyIntensity(*node, state.intensity);
+
+    const float intensity = state.hitFlash.intensity(state.intensity);
+    MgSkeletonAnimation* body = state.skeleton;
+    if (state.avatar)
+    {
+        // SpineBody 使用固定身体层；光环、待机挂件与其它子节点不参与命中闪光。
+        for (auto* child : state.avatar->getChildren())
+            if (child->getLocalZOrder() == AvatarAccessoryRules::kBodyZOrder)
+                if (auto* skeleton = dynamic_cast<MgSkeletonAnimation*>(child))
+                {
+                    body = skeleton;
+                    break;
+                }
+    }
+    if (!body || intensity == state.intensity)
+    {
+        state.hitFlashMaterial.reset();
+        return;
+    }
+    if (!state.hitFlashMaterial)
+        state.hitFlashMaterial = std::make_unique<HitFlashMaterial>();
+    state.hitFlashMaterial->apply(*body, intensity);
+}
+
+void AvatarPresenter::resetHitFlash(AvatarState& state)
+{
+    state.hitFlash.reset();
+    state.hitFlashMaterial.reset();
+}
+
+void AvatarPresenter::invalidateContinuousEffects()
+{
+    m_effects.clear();
+    for (auto& [_, state] : m_avatars)
+        resetHitFlash(state);
+    m_hitFlashFrame.reset();
 }
 
 void AvatarPresenter::createBuffAnchors(AvatarState& state, int32_t tier)
@@ -1067,6 +1119,7 @@ bool AvatarPresenter::acquirePooled(AvatarState& state)
 
 void AvatarPresenter::releaseNode(AvatarState& state)
 {
+    resetHitFlash(state);
     state.phantom.reset();
     releaseGroundAura(state);
     releaseBuffAnchors(state);
@@ -1215,6 +1268,7 @@ void AvatarPresenter::releaseMapNodes(bool preserveContinuousIntent)
     m_buffSpines.clear();
     for (auto& [_, state] : m_avatars)
     {
+        resetHitFlash(state);
         state.phantom.reset();
         releaseGroundAura(state);
         releaseBuffAnchors(state);
@@ -1249,6 +1303,7 @@ void AvatarPresenter::releaseMapNodes(bool preserveContinuousIntent)
     m_phantomGroundLayer = nullptr;
     m_entityLayer = nullptr;
     m_visuals.clear();
+    m_hitFlashFrame.reset();
     m_buffPresentationViews.clear();
     m_buffSpineFacts.clear();
 }
@@ -1285,6 +1340,7 @@ bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionApp
     state.motionName.clear();
     state.entryId.clear();
     state.simMoving = false;
+    applyStateIntensity(state);
     return true;
 }
 
@@ -1293,11 +1349,8 @@ bool AvatarPresenter::setEntityIntensity(uint32_t entityValue, float intensity)
     auto it = m_avatars.find(entityValue);
     if (it == m_avatars.end())
         return false;
-    ax::Node* node = displayNode(it->second);
-    if (!node)
-        return false;
     it->second.intensity = intensity;
-    applyIntensity(*node, intensity);
+    applyStateIntensity(it->second);
     return true;
 }
 
@@ -1317,12 +1370,22 @@ bool AvatarPresenter::setEntityGhostColor(uint32_t entityValue, std::optional<ax
 
 void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
 {
+    if (std::holds_alternative<sim::EntitySpawned>(event.payload))
+    {
+        const auto it = m_avatars.find(event.entity.value);
+        if (it != m_avatars.end())
+            resetHitFlash(it->second);
+        return;
+    }
     if (std::holds_alternative<sim::EntityDespawned>(event.payload))
     {
         m_buffSpines.remove(event.entity.value);
         const auto it = m_avatars.find(event.entity.value);
         if (it != m_avatars.end())
+        {
             it->second.overrideGhostColor.reset();
+            resetHitFlash(it->second);
+        }
         return;
     }
     if (const auto* rejected = std::get_if<sim::CastRejected>(&event.payload))
@@ -1339,6 +1402,18 @@ void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
         return;
     }
     const auto avatar = m_avatars.find(event.entity.value);
+    if (const auto* hit = std::get_if<sim::HitImpact>(&event.payload))
+    {
+        if (avatar != m_avatars.end() && avatar->second.resolved && avatar->second.live &&
+            presentationFor(event.entity.value).detail != TownRemoteDetail::Hidden)
+        {
+            auto& state = avatar->second;
+            state.hitFlash.trigger(hit->critical);
+            // present 已经消耗本帧 delta；新命中必须先显示峰值，下帧才开始衰减。
+            applyStateIntensity(state);
+        }
+        return;
+    }
     if (const auto* buff = std::get_if<sim::BuffSpine>(&event.payload))
     {
         const bool canPresent = avatar != m_avatars.end() &&

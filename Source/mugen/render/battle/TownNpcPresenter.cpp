@@ -112,7 +112,7 @@ bool readTextMap(const rapidjson::Value& object, std::map<int32_t, std::string>&
 {
     if (!object.IsObject())
         return false;
-    for (const auto& member : object.GetObject())
+    for (const auto& member : object.GetObj())
     {
         int32_t id = 0;
         const char* first = member.name.GetString();

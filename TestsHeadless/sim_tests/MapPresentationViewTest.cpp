@@ -241,9 +241,9 @@ TEST_CASE("MapPresentationView query preserves snapshot bytes and hash")
     CHECK(differentEntry.hash() != hashBefore);
 }
 
-TEST_CASE("MapPresentationView snapshot v22 roundtrips and rejects v21 headers")
+TEST_CASE("MapPresentationView snapshot v23 roundtrips and rejects v22 headers")
 {
-    CHECK(kWorldSnapshotVersion == 22);
+    CHECK(kWorldSnapshotVersion == 23);
     World world = makeBattleWorld();
     const auto entered = transferOnTick(world, anotherRoom(true));
     ByteBuffer snapshot;
@@ -251,7 +251,7 @@ TEST_CASE("MapPresentationView snapshot v22 roundtrips and rejects v21 headers")
     BinaryReader header(snapshot);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 22);
+    CHECK(version == 23);
     snapshot.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(snapshot));
@@ -260,7 +260,7 @@ TEST_CASE("MapPresentationView snapshot v22 roundtrips and rejects v21 headers")
 
     const auto restoredHash = restored.hash();
     snapshot.resetPosition();
-    snapshot.writeUint32(21);
+    snapshot.writeUint32(22);
     snapshot.resetPosition();
     CHECK_FALSE(restored.deserialize(snapshot));
     CHECK(restored.hash() == restoredHash);
@@ -275,9 +275,9 @@ TEST_CASE("MapPresentationView snapshot v22 roundtrips and rejects v21 headers")
     CHECK(restored.hash() == restoredHash);
 }
 
-TEST_CASE("MapPresentationView replay v15 roundtrips and rejects v14 headers")
+TEST_CASE("MapPresentationView replay v16 roundtrips and rejects v15 headers")
 {
-    CHECK(kReplayVersion == 15);
+    CHECK(kReplayVersion == 16);
     World world = makeBattleWorld();
     Replay replay;
     replay.configSchemaHash = conf::configSchemaHash();
@@ -298,7 +298,7 @@ TEST_CASE("MapPresentationView replay v15 roundtrips and rejects v14 headers")
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 15);
+    CHECK(version == 16);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -314,7 +314,7 @@ TEST_CASE("MapPresentationView replay v15 roundtrips and rejects v14 headers")
     CHECK(view::readMapPresentation(replayed) == view::readMapPresentation(world));
 
     bytes.resetPosition(4);
-    bytes.writeUint32(14);
+    bytes.writeUint32(15);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

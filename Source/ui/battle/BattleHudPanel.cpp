@@ -53,7 +53,7 @@ public:
             m_document.SetObject();
             return;
         }
-        for (const auto& member : m_document.GetObject())
+        for (const auto& member : m_document.GetObj())
         {
             int32_t roleId = 0;
             const char* begin = member.name.GetString();

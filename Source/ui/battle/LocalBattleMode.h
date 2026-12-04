@@ -12,6 +12,7 @@
 #include "mugen/sim/view/HudView.h"
 #include "ui/battle/BattleDebugPanel.h"
 #include "ui/battle/BattleTouchInput.h"
+#include "ui/battle/LocalPresentationBatch.h"
 
 #include <cstdint>
 #include <optional>
@@ -74,6 +75,8 @@ private:
     BattleTouchInput m_touchInput{m_sampler};
     mugen::sim::Replay m_replay;
     std::string m_replayPath;
+    // 当前渲染帧内所有 tick 的完整表现事件。
+    LocalPresentationBatch m_presentationBatch;
     float m_accumulator    = 0.0f;
     bool m_initialized     = false;
     bool m_debugPaused     = false;

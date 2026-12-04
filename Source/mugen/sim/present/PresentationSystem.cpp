@@ -116,9 +116,14 @@ void runPresentation(World& world)
             emit(world, ev.target, ordinal, Tips{"MISS"});
         else if (ev.result == HitResult::Evade)
             emit(world, ev.target, ordinal, Tips{"DODGE"});
-        else if (ev.result == HitResult::Hit && ev.damage > Fixed{})
-            emit(world, ev.target, ordinal,
-                 HurtNumber{ev.damage.toInt(), ev.critical, true, hurtContact(world, ev)});
+        else if (ev.result == HitResult::Hit)
+        {
+            // 命中确认独立于扣血结果，零伤害仍保留逐击反馈。
+            emit(world, ev.target, ordinal, HitImpact{ev.critical});
+            if (ev.damage > Fixed{})
+                emit(world, ev.target, ordinal,
+                     HurtNumber{ev.damage.toInt(), ev.critical, true, hurtContact(world, ev)});
+        }
     }
 
     for (const HpEvent& ev : ecs.singleton<EventQueue<HpEvent>>().items)

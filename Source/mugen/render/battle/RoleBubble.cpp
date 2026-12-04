@@ -62,7 +62,7 @@ std::string RoleBubble::loadText(int32_t dialogId)
             document.SetObject();
             return {};
         }
-        for (const auto& member : document.GetObject())
+        for (const auto& member : document.GetObj())
         {
             if (!member.value.IsString())
             {

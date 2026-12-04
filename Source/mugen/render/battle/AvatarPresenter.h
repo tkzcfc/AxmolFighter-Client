@@ -13,6 +13,8 @@
 #    include "mugen/render/battle/PoseTrack.h"
 #    include "mugen/render/battle/AvatarVisualEffects.h"
 #    include "mugen/render/battle/BuffSpinePresenter.h"
+#    include "mugen/render/battle/HitFlashEnvelope.h"
+#    include "mugen/render/battle/HitFlashMaterial.h"
 #    include "mugen/render/battle/TownPresentation.h"
 #    include "mugen/render/spine/MgSkeletonAnimation.h"
 
@@ -48,8 +50,8 @@ public:
     void clear();
     // 先由调用方清理共享层上的 NPC，再释放地图节点；保留身份校验的外观、宠物与城镇策略意图。
     void releaseMapNodes(bool preserveContinuousIntent = false);
-    // 回退时丢弃旧画布与事件轮廓；残影在下次 present 从公开视图恢复。
-    void invalidateContinuousEffects() { m_effects.clear(); }
+    // 回退时丢弃旧画布、事件轮廓和命中提亮；残影在下次 present 从公开视图恢复。
+    void invalidateContinuousEffects();
     // 地图 entity 层：角色/特效/宠物的显示节点与 tier 子层挂在此节点下。
     void setEntityLayer(ax::Node& layer);
     // 城镇人口与角色共用同一 tier，保证同层按真实纵深交错。
@@ -179,8 +181,12 @@ private:
         float skeletonDurationSeconds = 0.0f;
         // 本次遍历是否仍存在，避免每帧创建树形存活集合。
         bool live = false;
-        // 亮度材质应用到异步就绪的新骨架。
+        // RoleIntensity 的持久状态亮度，与短暂命中提亮分别保存。
         float intensity = 1.0f;
+        // 仅由渲染帧推进的命中亮度包络，独立于动作和模拟顿帧。
+        HitFlashEnvelope hitFlash;
+        // 只覆盖身体骨架；结束或换装时归还原材质。
+        std::unique_ptr<HitFlashMaterial> hitFlashMaterial;
         // Buff Spine 的前后附着锚点，与身体节点保持同一世界变换。
         ax::Node* buffFront = nullptr;
         ax::Node* buffBack = nullptr;
@@ -219,6 +225,10 @@ private:
 
     // 返回实体当前的显示节点；未创建时为空。
     static ax::Node* displayNode(const AvatarState& state);
+    // 状态亮度沿用现有部件策略，命中包络仅合成到身体及其嫁接内容。
+    static void applyStateIntensity(AvatarState& state);
+    // 立即归还原材质并清理瞬态，隐藏、销毁及恢复时共用。
+    static void resetHitFlash(AvatarState& state);
     // 创建或释放角色节点层级中的 Buff 附着锚点。
     void createBuffAnchors(AvatarState& state, int32_t tier);
     static void releaseBuffAnchors(AvatarState& state);
@@ -275,6 +285,8 @@ private:
     std::map<uint32_t, AvatarState> m_avatars;
     // 本帧可视实体快照，避免每帧重新分配。
     std::vector<sim::VisualEntityView> m_visuals;
+    // 帧号回退时丢弃旧命中瞬态；同帧空事件仍按渲染 delta 衰减。
+    std::optional<uint64_t> m_hitFlashFrame;
     // 当前角色 Buff 的公开只读事实及其 Spine 表现映射。
     std::vector<sim::BuffPresentationView> m_buffPresentationViews;
     std::vector<sim::BuffSpine> m_buffSpineFacts;

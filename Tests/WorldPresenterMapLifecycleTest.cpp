@@ -13,6 +13,7 @@
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/sim/BattleBootstrap.h"
 #    include "mugen/sim/skill/LoadoutRules.h"
+#    include "ui/battle/LocalPresentationBatch.h"
 
 #    include <algorithm>
 #    include <chrono>
@@ -732,6 +733,63 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         CHECK(debug->enabled());
         CHECK(drawing->getParent() == overlay);
         CHECK(drawing->isVisible());
+    }
+
+    TEST_CASE("local catch up batches deliver every tick number once through presentEvents")
+    {
+        int tickCount = 1;
+        SUBCASE("one tick") { tickCount = 1; }
+        SUBCASE("two ticks") { tickCount = 2; }
+        SUBCASE("four ticks") { tickCount = 4; }
+
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        REQUIRE(view::readEntityRoleInfo(world, player).valid);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        scene.settle(world, player);
+        REQUIRE_EQ(world.frame(), 0U);
+
+        gameui::LocalPresentationBatch batch;
+        batch.collect(world);
+        // 各 tick 用不同数值，使最后一 tick 无法掩盖早 tick 的事件丢失。
+        constexpr int64_t damageByTick[] = {9101, 9202, 9303, 9404};
+        for (int i = 0; i < tickCount; ++i)
+        {
+            HitEvent hit;
+            hit.target = player;
+            hit.result = HitResult::Hit;
+            hit.damage = Fixed::fromInt(damageByTick[i]);
+            hit.contact = {Fixed::fromInt(700), Fixed::fromInt(190), Fixed::fromInt(210)};
+            world.ecs().singleton<EventQueue<HitEvent>>().push(hit);
+            tick(world);
+            const auto& current = view::worldEvents(world);
+            REQUIRE(std::any_of(current.begin(), current.end(), [&](const auto& event) {
+                const auto* number = std::get_if<mugen::sim::HurtNumber>(&event.payload);
+                return event.frame == world.frame() && event.entity == player && number &&
+                       number->value == damageByTick[i];
+            }));
+            batch.collect(world);
+            CHECK_EQ(countNumber(scene.overlay(), damageByTick[i]), 0U);
+        }
+
+        scene.presenter().presentEvents(batch.events(), world, 1.0f, 0.0f);
+        for (int i = 0; i < tickCount; ++i)
+            CHECK_EQ(countNumber(scene.overlay(), damageByTick[i]), 1U);
+        batch.clear();
+        REQUIRE(batch.events().empty());
+
+        // 零 delta 保持已显示实例存活；零 tick 的空批次不得重复增加实例。
+        for (int render = 0; render < 3; ++render)
+        {
+            scene.presenter().presentEvents(batch.events(), world, 1.0f, 0.0f);
+            CHECK_EQ(world.frame(), static_cast<uint64_t>(tickCount));
+            for (int i = 0; i < tickCount; ++i)
+                CHECK_EQ(countNumber(scene.overlay(), damageByTick[i]), 1U);
+        }
     }
 
     TEST_CASE("mixed batches obey entry frame windows while only the local path owns a sequence cursor")

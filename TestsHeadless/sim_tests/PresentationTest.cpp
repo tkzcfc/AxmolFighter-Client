@@ -5,10 +5,14 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/present/PresentationEvent.h"
+#include "mugen/sim/rollback/RollbackSession.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/core/serialize/Hash.h"
+#include <algorithm>
+#include <cstring>
 #include <variant>
 
 using namespace buff_test;
@@ -76,6 +80,15 @@ const T* findPayload(const PresentationEvents& queue)
             return payload;
     return nullptr;
 }
+
+// 同目标的多击也必须逐条保留，不能按实体或载荷内容合并。
+template <typename T>
+size_t countPayloads(const std::vector<PresentationEvent>& events)
+{
+    return static_cast<size_t>(std::count_if(events.begin(), events.end(), [](const PresentationEvent& event) {
+        return std::holds_alternative<T>(event.payload);
+    }));
+}
 }  // namespace
 
 TEST_CASE("presentation ordinal resets each frame and seq is monotonic")
@@ -139,7 +152,7 @@ TEST_CASE("presentation room startup emits RoomStateChanged and Tips")
         CHECK(sawTips);
 }
 
-TEST_CASE("presentation hit emits HurtNumber and RoleIntensity")
+TEST_CASE("presentation hit emits HitImpact, HurtNumber and RoleIntensity")
 {
     Harness h;
     HitEvent hit;
@@ -157,6 +170,9 @@ TEST_CASE("presentation hit emits HurtNumber and RoleIntensity")
     h.tickWorld();
 
     const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    const auto* impact = findPayload<HitImpact>(queue);
+    REQUIRE(impact != nullptr);
+    CHECK(impact->critical);
     const auto* hurt  = findPayload<HurtNumber>(queue);
     REQUIRE(hurt != nullptr);
     CHECK(hurt->value == 12);
@@ -167,6 +183,159 @@ TEST_CASE("presentation hit emits HurtNumber and RoleIntensity")
     const auto* intensity = findPayload<RoleIntensity>(queue);
     REQUIRE(intensity != nullptr);
     CHECK(intensity->value == "1.3"_fx);
+}
+
+TEST_CASE("presentation only confirmed direct hits emit HitImpact including zero damage")
+{
+    Harness h;
+    HitEvent hit;
+    hit.attacker = h.other;
+    hit.target = h.self;
+    hit.result = HitResult::Hit;
+    hit.damage = "12"_fx;
+    bool expectedImpact = true;
+    size_t expectedHurtNumbers = 1;
+    std::string expectedTip;
+    SUBCASE("normal hit") {}
+    SUBCASE("critical hit") { hit.critical = true; }
+    SUBCASE("zero damage hit")
+    {
+        hit.damage = {};
+        expectedHurtNumbers = 0;
+    }
+    SUBCASE("zero damage critical hit")
+    {
+        hit.damage = {};
+        hit.critical = true;
+        expectedHurtNumbers = 0;
+    }
+    SUBCASE("miss")
+    {
+        hit.result = HitResult::Miss;
+        expectedImpact = false;
+        expectedHurtNumbers = 0;
+        expectedTip = "MISS";
+    }
+    SUBCASE("evade")
+    {
+        hit.result = HitResult::Evade;
+        expectedImpact = false;
+        expectedHurtNumbers = 0;
+        expectedTip = "DODGE";
+    }
+    SUBCASE("invincibility rejection")
+    {
+        hit.result = HitResult::NoDamage;
+        expectedImpact = false;
+        expectedHurtNumbers = 0;
+    }
+    h.world.ecs().singleton<EventQueue<HitEvent>>().push(hit);
+    h.tickWorld();
+
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    CHECK(countPayloads<HitImpact>(queue.events) == (expectedImpact ? 1 : 0));
+    CHECK(countPayloads<HurtNumber>(queue.events) == expectedHurtNumbers);
+    CHECK_FALSE(hasPayload<RoleIntensity>(queue));
+    for (const auto& event : queue.events)
+    {
+        if (const auto* impact = std::get_if<HitImpact>(&event.payload))
+        {
+            CHECK(event.entity == h.self);
+            CHECK(impact->critical == hit.critical);
+        }
+        if (const auto* hurt = std::get_if<HurtNumber>(&event.payload))
+        {
+            CHECK(event.entity == h.self);
+            CHECK(hurt->value == 12);
+            CHECK(hurt->critical == hit.critical);
+            CHECK(hurt->hasContact);
+        }
+    }
+    CHECK(countPayloads<Tips>(queue.events) == (expectedTip.empty() ? 0 : 1));
+    if (!expectedTip.empty())
+    {
+        const auto* tip = findPayload<Tips>(queue);
+        REQUIRE(tip != nullptr);
+        CHECK(tip->text == expectedTip);
+    }
+}
+
+TEST_CASE("presentation DOT and healing retain HurtNumber without HitImpact")
+{
+    Harness h;
+    health::rules::applyDelta(h.world, h.self, "-7"_fx, HpCause::Dot, h.other);
+    health::rules::applyDelta(h.world, h.self, "3"_fx, HpCause::Heal, h.self);
+    h.tickWorld();
+
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    CHECK_FALSE(hasPayload<HitImpact>(queue));
+    REQUIRE(countPayloads<HurtNumber>(queue.events) == 2);
+    size_t index = 0;
+    for (const auto& event : queue.events)
+    {
+        const auto* hurt = std::get_if<HurtNumber>(&event.payload);
+        if (!hurt)
+            continue;
+        CHECK(event.entity == h.self);
+        CHECK(hurt->value == (index == 0 ? 7 : -3));
+        CHECK_FALSE(hurt->critical);
+        CHECK_FALSE(hurt->hasContact);
+        ++index;
+    }
+}
+
+TEST_CASE("presentation retains every hit during hitstop with stable frame order")
+{
+    Harness h;
+    h.world.ecs().get<PauseComponent>(h.self).freezeMs = "1000"_fx;
+    HitEvent hit;
+    hit.attacker = h.other;
+    hit.target = h.self;
+    hit.damage = "12"_fx;
+    auto& hits = h.world.ecs().singleton<EventQueue<HitEvent>>();
+    hits.push(hit);
+    hits.push(hit);
+    hit.critical = true;
+    hits.push(hit);
+    h.tickWorld();
+
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    REQUIRE(queue.events.size() == 6);
+    CHECK(h.world.ecs().get<PauseComponent>(h.self).paused);
+    CHECK_FALSE(hasPayload<RoleIntensity>(queue));
+    for (size_t i = 0; i < queue.events.size(); ++i)
+    {
+        const auto& event = queue.events[i];
+        CHECK(event.frame == 1);
+        CHECK(event.entity == h.self);
+        CHECK(event.ordinal == i);
+        CHECK(event.seq == i);
+        if (i % 2 == 0)
+        {
+            const auto* impact = std::get_if<HitImpact>(&event.payload);
+            REQUIRE(impact != nullptr);
+            CHECK(impact->critical == (i == 4));
+        }
+        else
+            CHECK(std::holds_alternative<HurtNumber>(event.payload));
+    }
+    const uint64_t nextSeq = queue.nextSeq;
+    hit.damage = {};
+    hits.push(hit);
+    h.tickWorld();
+    REQUIRE(queue.events.size() == 1);
+    const auto& event = queue.events.front();
+    CHECK(event.frame == 2);
+    CHECK(event.entity == h.self);
+    CHECK(event.ordinal == 0);
+    CHECK(event.seq == nextSeq);
+    const auto* impact = std::get_if<HitImpact>(&event.payload);
+    REQUIRE(impact != nullptr);
+    CHECK(impact->critical);
+    CHECK(h.world.ecs().get<PauseComponent>(h.self).paused);
+    h.tickWorld();
+    CHECK(queue.events.empty());
+    CHECK(queue.nextSeq == nextSeq + 1);
 }
 
 TEST_CASE("presentation buff spine and visual cues")
@@ -218,8 +387,16 @@ TEST_CASE("presentation buff spine and visual cues")
 
 TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current snapshot version")
 {
-    CHECK(kWorldSnapshotVersion == 22);
+    CHECK(kWorldSnapshotVersion == 23);
     Harness h;
+    HitEvent hit;
+    hit.attacker = h.other;
+    hit.target = h.self;
+    hit.damage = "12"_fx;
+    h.world.ecs().singleton<EventQueue<HitEvent>>().push(hit);
+    hit.critical = true;
+    hit.damage = {};
+    h.world.ecs().singleton<EventQueue<HitEvent>>().push(hit);
     CueEvent white;
     white.entity = h.self;
     white.kind   = CueKind::WhiteFrame;
@@ -233,12 +410,22 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
     h.tickWorld();
     const auto& src = h.world.ecs().singleton<PresentationEvents>();
     REQUIRE_FALSE(src.events.empty());
+    REQUIRE(countPayloads<HitImpact>(src.events) == 2);
 
     ByteBuffer buffer;
     h.world.serialize(buffer);
+    BinaryReader header(buffer);
+    uint32_t version = 0;
+    REQUIRE(header.read(version));
+    CHECK(version == 23);
     buffer.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(buffer));
+    CHECK(restored.hash() == h.world.hash());
+    ByteBuffer reserialized;
+    restored.serialize(reserialized);
+    REQUIRE(reserialized.len() == buffer.len());
+    CHECK(std::memcmp(reserialized.data(), buffer.data(), buffer.len()) == 0);
     const auto& dst = restored.ecs().singleton<PresentationEvents>();
     REQUIRE(dst.events.size() == src.events.size());
     CHECK(dst.nextSeq == src.nextSeq);
@@ -249,9 +436,90 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
         CHECK(dst.events[i].ordinal == src.events[i].ordinal);
         CHECK(dst.events[i].seq == src.events[i].seq);
         CHECK(dst.events[i].payload.index() == src.events[i].payload.index());
+        if (const auto* impact = std::get_if<HitImpact>(&src.events[i].payload))
+        {
+            const auto* restoredImpact = std::get_if<HitImpact>(&dst.events[i].payload);
+            REQUIRE(restoredImpact != nullptr);
+            CHECK(restoredImpact->critical == impact->critical);
+        }
     }
     CHECK(hasPayload<WhiteFrame>(dst));
     const auto* castRejected = findPayload<CastRejected>(dst);
     REQUIRE(castRejected != nullptr);
     CHECK(castRejected->key == InputKey::Hotbar3);
+
+    World changed = restored.clone();
+    for (auto& event : changed.ecs().singleton<PresentationEvents>().events)
+        if (auto* impact = std::get_if<HitImpact>(&event.payload))
+        {
+            impact->critical = !impact->critical;
+            break;
+        }
+    CHECK(changed.hash() != restored.hash());
+
+    const uint64_t restoredHash = restored.hash();
+    buffer.resetPosition();
+    buffer.writeUint32(22);
+    buffer.resetPosition();
+    CHECK_FALSE(restored.deserialize(buffer));
+    CHECK(restored.hash() == restoredHash);
+
+    // 恢复后的下一帧继续使用快照中的序号，旧帧事件由时钟清空。
+    const uint64_t nextSeq = dst.nextSeq;
+    restored.ecs().singleton<EventQueue<HitEvent>>().push(hit);
+    tickOnce(restored);
+    REQUIRE(dst.events.size() == 1);
+    CHECK(dst.events.front().frame == h.world.frame() + 1);
+    CHECK(dst.events.front().ordinal == 0);
+    CHECK(dst.events.front().seq == nextSeq);
+    CHECK(dst.events.front().entity == h.self);
+    const auto* nextImpact = std::get_if<HitImpact>(&dst.events.front().payload);
+    REQUIRE(nextImpact != nullptr);
+    CHECK(nextImpact->critical);
+}
+
+TEST_CASE("presentation rollback retains identical hits and deduplicates their resimulation")
+{
+    bool delivered = false;
+    SUBCASE("pending hits are replaced by the resimulated branch") {}
+    SUBCASE("delivered hits are not delivered again") { delivered = true; }
+    Harness h;
+    HitEvent hit;
+    hit.attacker = h.other;
+    hit.target = h.self;
+    hit.damage = "12"_fx;
+    auto& hits = h.world.ecs().singleton<EventQueue<HitEvent>>();
+    hits.push(hit);
+    hits.push(hit);
+    hit.critical = true;
+    hits.push(hit);
+
+    // 帧零快照携带命中事实；无玩家绑定的输入修正确保重推时命中内容保持一致。
+    rollback::RollbackSession session(0, 2, 8);
+    session.setWorld(h.world.clone());
+    REQUIRE(session.advanceTo(3));
+    const auto originalEvents = session.eventsToPresent();
+    REQUIRE(countPayloads<HitImpact>(originalEvents) == 3);
+    const uint64_t originalHash = session.hash();
+    if (delivered)
+        session.clearEventsToPresent();
+    PlayerInput correction;
+    correction.slot = 1;
+    correction.direction = InputDirection::Left;
+    session.addConfirmedInput(1, 1, correction);
+    session.flushPendingRollback();
+
+    CHECK(session.stats().rollbacks == 1);
+    CHECK(session.stats().resimFrames == 3);
+    CHECK(session.hash() == originalHash);
+    if (delivered)
+        CHECK(session.eventsToPresent().empty());
+    else
+    {
+        const auto& resimulatedEvents = session.eventsToPresent();
+        REQUIRE(resimulatedEvents.size() == originalEvents.size());
+        CHECK(countPayloads<HitImpact>(resimulatedEvents) == 3);
+        for (size_t i = 0; i < originalEvents.size(); ++i)
+            CHECK(hashCanonical(resimulatedEvents[i]) == hashCanonical(originalEvents[i]));
+    }
 }

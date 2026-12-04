@@ -87,7 +87,7 @@ GTextField* makeText(GComponent& parent, const char* name, float size, const ax:
 }
 
 GGraph* makeRect(GComponent& parent, const char* name, const ax::Color4F& fill,
-                 const ax::Color4F& border = ax::Color4F::TRANSPARENT)
+                 const ax::Color4F& border = ax::Color4F(0, 0, 0, 0))
 {
     auto* graph = GGraph::create();
     graph->name = name;
