@@ -1,0 +1,850 @@
+#include "doctest/doctest.h"
+
+#include "mugen/render/battle/WorldPresenter.h"
+
+#ifdef RUNTIME_IN_AXMOL
+
+#    include "mugen/avatar/AvatarAccessoryRules.h"
+#    include "mugen/avatar/AvatarPaths.h"
+#    include "mugen/avatar/data/AvatarAssetCache.h"
+#    include "mugen/conf/LayerLoader.h"
+#    include "mugen/conf/ReflectedConfig.h"
+#    include "mugen/render/LayerRuntimeLoader.h"
+#    include "mugen/render/spine/SpineSkeletonCache.h"
+#    include "mugen/sim/BattleBootstrap.h"
+#    include "mugen/sim/skill/LoadoutRules.h"
+
+#    include <algorithm>
+#    include <chrono>
+#    include <memory>
+#    include <string>
+#    include <thread>
+#    include <utility>
+#    include <vector>
+
+namespace
+{
+using namespace mugen;
+using namespace mugen::sim;
+
+// 控制台测试同样使用真实图形设备、配置与动作资源。
+bool ensureResources()
+{
+    auto* director = ax::Director::getInstance();
+    if (!director->getRenderView())
+    {
+        auto* view = ax::RenderViewImpl::createWithRect("WorldPresenterMapLifecycle", ax::Rect(0, 0, 1136, 640));
+        if (!view)
+            return false;
+        director->setRenderView(view);
+        view->setDesignResolutionSize(1136, 640, ResolutionPolicy::SHOW_ALL);
+    }
+    auto& config = conf::Config::instance();
+    auto* assets = AvatarAssetCache::getInstance();
+    return (config.loaded() || config.load("/mugen/config/config.bin")) &&
+           (assets->isLoaded() || assets->load("/mugen/config/avatar.bin"));
+}
+
+// 只遍历公开显示树，不读取 Presenter 的私有缓存。
+ax::Node* findNode(ax::Node& root, const std::string& name)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (child->getName() == name)
+            return child;
+        if (auto* found = findNode(*child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// 地图根名来自资源；按世界直属视差节点及公开实体层识别唯一地图。
+ax::ParallaxNode* mapNode(ax::Node& root)
+{
+    auto* world = root.getChildByName("world");
+    REQUIRE(world);
+    ax::ParallaxNode* map = nullptr;
+    for (auto* child : world->getChildren())
+    {
+        auto* candidate = dynamic_cast<ax::ParallaxNode*>(child);
+        if (candidate && LayerRuntimeLoader::findLayer(*candidate, "entity"))
+        {
+            REQUIRE(map == nullptr);
+            map = candidate;
+        }
+    }
+    REQUIRE(map);
+    return map;
+}
+
+// 按真实节点计数，重复入口不能累积同名人口或公共层。
+size_t countNamed(ax::Node& root, const std::string& name)
+{
+    size_t count = 0;
+    for (auto* child : root.getChildren())
+        count += (child->getName() == name ? 1U : 0U) + countNamed(*child, name);
+    return count;
+}
+
+// 身体查找与权威坐标读取分开，递归过程不重复查询世界。
+Avatar* playerAvatarInTree(ax::Node& root, const ax::Vec2& position)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (auto* avatar = dynamic_cast<Avatar*>(child); avatar && avatar->getPosition().distance(position) < 0.01f)
+            return avatar;
+        if (auto* found = playerAvatarInTree(*child, position))
+            return found;
+    }
+    return nullptr;
+}
+
+// 从权威坐标和配置偏移识别玩家，不给生产节点添加测试身份。
+Avatar* playerAvatar(ax::Node& root, const World& world, Entity entity)
+{
+    FixedVec3 position;
+    REQUIRE(view::readEntityPosition(world, entity, position));
+    const auto info = view::readEntityRoleInfo(world, entity);
+    REQUIRE(info.valid);
+    const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(info.roleId);
+    const auto& transform = world.ecs().get<TransformComponent>(entity);
+    const auto offset = [&](size_t index) {
+        return index < role.spineRelativePosition.size() ? static_cast<float>(role.spineRelativePosition[index]) : 0.0f;
+    };
+    const ax::Vec2 expected(position.x.toFloatForRender() + transform.towardX * offset(0),
+                            position.y.toFloatForRender() + position.z.toFloatForRender() + offset(1) +
+                                (transform.vectorZ < Fixed{} ? -1.0f : 1.0f) * offset(2));
+    return playerAvatarInTree(root, expected);
+}
+
+// 宠物使用真实共享骨架，避免根据未命名节点的插入顺序推断身份。
+MgSkeletonAnimation* findSkeleton(ax::Node& root, const MgSkeletonData* data)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (auto* skeleton = dynamic_cast<MgSkeletonAnimation*>(child); skeleton && skeleton->skeletonData() == data)
+            return skeleton;
+        if (auto* found = findSkeleton(*child, data))
+            return found;
+    }
+    return nullptr;
+}
+
+// 真实捕获画布由 AvatarVisualEffects 创建，而非测试替身。
+void collectCanvases(ax::Node& root, std::vector<ax::RenderTexture*>& out)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (auto* canvas = dynamic_cast<ax::RenderTexture*>(child))
+            out.push_back(canvas);
+        else
+            collectCanvases(*child, out);
+    }
+}
+
+// 飘字提供无私有访问的事件消费观测点。
+size_t countNumber(ax::Node& overlay, int64_t value)
+{
+    size_t count = 0;
+    for (auto* child : overlay.getChildren())
+        if (auto* label = dynamic_cast<ax::Label*>(child); label && label->isVisible() &&
+            label->getString() == std::to_string(value))
+            ++count;
+    return count;
+}
+
+// 析构记录不持有节点，必须在帧池排空后才断言真实释放顺序。
+class ReleaseObserver final : public ax::Object
+{
+public:
+    ReleaseObserver(std::vector<std::string>& releases, std::string name)
+        : m_releases(releases), m_name(std::move(name))
+    {}
+    ~ReleaseObserver() override { m_releases.push_back(m_name); }
+
+private:
+    std::vector<std::string>& m_releases;  // 用例作用域覆盖所有被观察节点。
+    std::string m_name;                   // 可独立核对的生命周期标签。
+};
+
+// userObject 只记录析构，不增加被观察节点的引用。
+void observeRelease(ax::Node& node, std::vector<std::string>& releases, const std::string& name)
+{
+    auto* observer = new ReleaseObserver(releases, name);
+    node.setUserObject(observer);
+    observer->release();
+}
+
+// 缺少任一析构都不能误判为满足顺序。
+void checkReleasedBefore(const std::vector<std::string>& releases, const char* first, const char* second)
+{
+    const auto left = std::find(releases.begin(), releases.end(), first);
+    const auto right = std::find(releases.begin(), releases.end(), second);
+    REQUIRE(left != releases.end());
+    REQUIRE(right != releases.end());
+    CHECK_LT(left - releases.begin(), right - releases.begin());
+}
+
+// 在真实 Avatar 子树里提交回调，证明捕获确实延迟到 Renderer 执行。
+class CaptureProbe final : public ax::Node
+{
+public:
+    explicit CaptureProbe(int& executed) : m_executed(executed) {}
+    void draw(ax::Renderer* renderer, const ax::Mat4&, uint32_t) override
+    {
+        renderer->addCallbackCommand([this] { ++m_executed; });
+    }
+
+private:
+    int& m_executed;  // 用例在帧池排空后仍保留计数。
+};
+
+// 正式装配只选择真实房间，关闭 AI 以隔离表现生命周期。
+WorldSetup battleSetup(int32_t roleId = 101)
+{
+    WorldSetup setup;
+    setup.roomId = 2010101;
+    setup.aiEnabled = false;
+    auto player = loadout::defaultSetup(roleId);
+    player.camp = static_cast<int32_t>(EntityCamp::Our);
+    setup.players.push_back(player);
+    return setup;
+}
+
+// 不改共享配置；关系只从 mapKey 的显式相等性选择。
+const conf::RoomConfig& destinationRoom(bool sameKey)
+{
+    const auto& config = conf::Config::instance();
+    const auto& initial = config.get<conf::RoomConfig>(battleSetup().roomId);
+    const auto& rooms = config.table<conf::RoomConfig>();
+    const auto found = std::find_if(rooms.begin(), rooms.end(), [&](const auto& row) {
+        return row.id != initial.id && !row.mapKey.empty() && (row.mapKey == initial.mapKey) == sameKey;
+    });
+    REQUIRE(found != rooms.end());
+    return *found;
+}
+
+// 使用生产出生入口与公开玩家槽位，不手工伪造可视组件。
+World battleWorld(int32_t roleId = 101)
+{
+    World world;
+    REQUIRE_FALSE(bootstrapBattle(world, battleSetup(roleId)).empty());
+    view::setTownEntityPosition(world, view::playerEntity(world, 0), {Fixed::fromInt(700), {}, Fixed::fromInt(210)});
+    return world;
+}
+
+// 真正推进完整调度；换房入口身份只能由 P12 写入。
+void tick(World& world)
+{
+    FrameInput input;
+    input.frame = world.frame() + 1;
+    world.tick(input);
+}
+
+// 仅设置生产换房请求，拒绝通过修改 MapRegion 伪造入口。
+MapPresentationView transfer(World& world, int32_t roomId)
+{
+    const auto before = view::readMapPresentation(world);
+    auto& room = world.ecs().singleton<mugen::sim::RoomState>();
+    room.transferRoom = roomId;
+    room.transferPosition = {Fixed::fromInt(1200), {}, Fixed::fromInt(300)};
+    room.transferToward = 1;
+    tick(world);
+    const auto entered = view::readMapPresentation(world);
+    REQUIRE_EQ(entered.roomId, roomId);
+    REQUIRE_EQ(entered.enteredFrame, world.frame());
+    REQUIRE(entered != before);
+    return entered;
+}
+
+// 选择已导入的宠物，不依赖主键数字隐含资源关系。
+const conf::PetConfig& petConfig()
+{
+    const auto& pets = conf::Config::instance().table<conf::PetConfig>();
+    const auto found = std::find_if(pets.begin(), pets.end(), [](const auto& pet) {
+        return pet.spineId > 0 && AvatarPaths::resolveSpine(pet.spineId).valid;
+    });
+    REQUIRE(found != pets.end());
+    return *found;
+}
+
+// 跟随角色显式使用对应职业基础外观，不依赖测试进程不存在的会话。
+FashionAppearance baseFashionAppearance(int32_t roleId = 101)
+{
+    FashionAppearance look;
+    look.roleId = roleId;
+    return look;
+}
+
+// 幻影描述是公开、明确可观察的外观意图，不读取材质或私有时装缓存。
+FashionAppearance appearance()
+{
+    auto look = baseFashionAppearance();
+    look.equipFashion[FashionPosition::kPhantom] = 7300;
+    return look;
+}
+
+// 手工事件只隔离表现路由；地图身份和帧号仍来自真实世界。
+PresentationEvent numberEvent(Entity entity, uint64_t frame, uint64_t seq, int64_t value)
+{
+    PresentationEvent event;
+    event.entity = entity;
+    event.frame = frame;
+    event.seq = seq;
+    mugen::sim::HurtNumber number;
+    number.value = value;
+    number.hasContact = true;
+    number.contact = {Fixed::fromInt(700), Fixed::fromInt(400)};
+    event.payload = number;
+    return event;
+}
+
+// Ghost 由真实片段绑定恢复，只有霸体仍由事件开启。
+void bindGhost(World& world, Entity entity)
+{
+    const auto& clips = conf::Config::instance().table<conf::battle::ClipDef>();
+    const auto found = std::find_if(clips.begin(), clips.end(), [](const auto& clip) {
+        return std::any_of(clip.cues.begin(), clip.cues.end(), [](const auto& cue) {
+            return cue.kind == conf::battle::ClipCueKind::Ghost;
+        });
+    });
+    REQUIRE(found != clips.end());
+    world.ecs().get<ActionTimelineComponent>(entity).clipId = found->id;
+}
+
+std::vector<PresentationEvent> continuousEvents(World& world, Entity entity, uint64_t frame)
+{
+    bindGhost(world, entity);
+    PresentationEvent ghost;
+    ghost.entity = entity;
+    ghost.frame = frame;
+    ghost.payload = Ghost{Fixed::fromInt(-1)};
+    auto armor = ghost;
+    armor.payload = SuperArmorBorder{true};
+    return {ghost, armor};
+}
+
+// 显示树必须活过 Presenter；析构前执行尚未提交完成的真实捕获命令。
+class SceneFixture
+{
+public:
+    SceneFixture() : m_presenter(std::make_unique<WorldPresenter>(m_root)) {}
+    ~SceneFixture() { ax::Director::getInstance()->getRenderer()->render(); }
+    ax::Node& root() { return m_root; }
+    WorldPresenter& presenter() { return *m_presenter; }
+    ax::Node& overlay()
+    {
+        auto* node = findNode(m_root, "overlay");
+        REQUIRE(node);
+        return *node;
+    }
+    void empty(World& world, float delta = 0.0f) { m_presenter->presentEvents({}, world, 1.0f, delta); }
+    // 显式销毁拥有者时仍让根树和待执行的捕获命令存活。
+    void destroyPresenter() { m_presenter.reset(); }
+    // 让真实异步资源到达主线程，既不推进模拟也不重放旧事件。
+    Avatar* settle(World& world, Entity player)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        Avatar* body = nullptr;
+        do
+        {
+            ax::Director::getInstance()->getScheduler()->update(1.0f / 60.0f);
+            empty(world);
+            body = playerAvatar(m_root, world, player);
+            if (body && body->isReady())
+                return body;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < deadline);
+        REQUIRE(body);
+        REQUIRE(body->isReady());
+        return body;
+    }
+
+private:
+    ax::Node m_root;                               // 独立显示树，不接管共享 Director 的场景。
+    std::unique_ptr<WorldPresenter> m_presenter;    // 可在帧池排空前显式销毁节点拥有者。
+};
+
+// 用同一正式相机的新实例作参照，仅检验入口是否立即重置，而不复制相机数学。
+void checkSnappedCamera(SceneFixture& scene, const World& world, Entity player)
+{
+    const auto entry = view::readMapPresentation(world);
+    const auto path = entry.mapKey.ends_with(".layer") ? entry.mapKey : "/mugen/map/" + entry.mapKey + ".layer";
+    const auto size = LayerLoader::load(path).size;
+    FixedVec3 position;
+    REQUIRE(view::readEntityPosition(world, player, position));
+    auto camera = VirtualCamera::create();
+    camera->setViewPortSize(ax::Director::getInstance()->getVisibleSize());
+    camera->setRegion({static_cast<float>(size.x), static_cast<float>(size.y)});
+    camera->setFocusPosition({position.x.toFloatForRender(), position.z.toFloatForRender()});
+    camera->snapToFocus();
+    auto* plane = findNode(scene.root(), "world");
+    REQUIRE(plane);
+    CHECK_EQ(plane->getPositionX(), doctest::Approx(camera->getViewPosition().x));
+    CHECK_EQ(plane->getPositionY(), doctest::Approx(camera->getViewPosition().y));
+    CHECK_EQ(plane->getScale(), doctest::Approx(1.0f));
+}
+}  // namespace
+
+TEST_SUITE("WorldPresenter.MapLifecycle")
+{
+    TEST_CASE("initial matching preload adopts prewarm pet appearance and live town NPCs")
+    {
+        REQUIRE(ensureResources());
+        std::vector<std::string> releases;
+        ax::AutoreleasePool pool;
+        World world;
+        WorldSetup setup;
+        setup.mode = WorldMode::Town;
+        setup.roomId = 41;
+        REQUIRE(world.init(setup));
+        const auto player = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);
+        REQUIRE_EQ(view::readMapPresentation(world).enteredFrame, 0U);
+        SceneFixture scene;
+        const auto& town = conf::Config::instance().get<conf::TownConfig>(41);
+        scene.presenter().loadMap(town.mapKey);
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, appearance()));
+        REQUIRE(scene.presenter().setupTownNpcs(town.id));
+        auto* npc = findNode(scene.root(), fmt::format("town_npc_{}", town.npcSlots.front()));
+        REQUIRE(npc);
+        observeRelease(*npc, releases, "npc");
+        auto* map = mapNode(scene.root());
+        REQUIRE(map);
+        const auto& pet = petConfig();
+        auto petData = SpineSkeletonCache::getInstance()->getOrCreate(pet.spineId);
+        REQUIRE(petData);
+        scene.presenter().setPet(pet.id);
+        auto* petNode = findSkeleton(scene.root(), petData.get());
+        REQUIRE(petNode);
+        observeRelease(*petNode, releases, "pet");
+
+        const auto effects = view::collectBattleEffectIds(battleSetup());
+        const auto effect = std::find_if(effects.begin(), effects.end(), [](int32_t id) {
+            return conf::Config::instance().get<conf::battle::EffectDef>(id).preloadCount > 0;
+        });
+        REQUIRE(effect != effects.end());
+        const auto& effectDef = conf::Config::instance().get<conf::battle::EffectDef>(*effect);
+        auto effectData = SpineSkeletonCache::getInstance()->getOrCreate(effectDef.resSpineId);
+        REQUIRE(effectData);
+        const auto beforePrewarm = effectData.use_count();
+        scene.presenter().prewarmEffects(battleSetup());
+        pool.clear();
+        const auto prewarmed = effectData.use_count();
+        REQUIRE_GT(prewarmed, beforePrewarm);
+        const auto hash = world.hash();
+        SUBCASE("local entry") { scene.presenter().present(world, 1.0f, 0.0f); }
+        SUBCASE("empty network entry") { scene.empty(world); }
+        auto* body = scene.settle(world, player);
+        REQUIRE(body->phantomDesc().has_value());
+        CHECK_EQ(body->phantomDesc()->resourceId, 17101);
+        pool.clear();
+        CHECK(mapNode(scene.root()) == map);
+        CHECK(findNode(scene.root(), fmt::format("town_npc_{}", town.npcSlots.front())) == npc);
+        CHECK(findSkeleton(scene.root(), petData.get()) == petNode);
+        CHECK(releases.empty());
+        CHECK_GE(effectData.use_count(), prewarmed);
+        CHECK(scene.presenter().presentationReady());
+        CHECK_EQ(world.hash(), hash);
+    }
+
+    TEST_CASE("first late same-key snapshot discards room-owned preload on either presentation entry")
+    {
+        REQUIRE(ensureResources());
+        World authority = battleWorld();
+        transfer(authority, authority.setup().roomId);
+        ByteBuffer snapshot;
+        authority.serialize(snapshot);
+        World world;
+        snapshot.resetPosition();
+        REQUIRE(world.deserialize(snapshot));
+        REQUIRE_GT(view::readMapPresentation(world).enteredFrame, 0U);
+        std::vector<std::string> releases;
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().loadMap(view::readMapPresentation(world).mapKey);
+        const auto player = view::playerEntity(world, 0);
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        REQUIRE(scene.presenter().setupTownNpcs(41));
+        const auto& town = conf::Config::instance().get<conf::TownConfig>(41);
+        auto* npc = findNode(scene.root(), fmt::format("town_npc_{}", town.npcSlots.front()));
+        REQUIRE(npc);
+        observeRelease(*npc, releases, "npc");
+        auto* tier = npc->getParent();
+        observeRelease(*tier, releases, "tier");
+        auto* map = mapNode(scene.root());
+        pool.clear();
+        SUBCASE("local entry") { scene.presenter().present(world, 1.0f, 0.0f); }
+        SUBCASE("empty network entry") { scene.empty(world); }
+        checkReleasedBefore(releases, "npc", "tier");
+        CHECK(mapNode(scene.root()) == map);
+        CHECK(findNode(scene.root(), fmt::format("town_npc_{}", town.npcSlots.front())) == nullptr);
+        scene.settle(world, player);
+        CHECK_EQ(countNamed(scene.root(), "ground_shadow_1"), 1U);
+        CHECK_EQ(countNamed(scene.root(), "phantom_ground"), 1U);
+    }
+
+    TEST_CASE("P12 entries release buffs pets and tiers while pending captures finish on the old subtree")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        int32_t destination = world.setup().roomId;
+        SUBCASE("self entry") {}
+        SUBCASE("same-key other room") { destination = destinationRoom(true).id; }
+        SUBCASE("different-key room") { destination = destinationRoom(false).id; }
+        const auto player = view::playerEntity(world, 0);
+        world.ecs().get<BuffListComponent>(player).instances = {BuffInstance{.serial = 11, .id = 58, .active = true}};
+        std::vector<std::string> releases;
+        int capturesExecuted = 0;
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        auto* body = scene.settle(world, player);
+        MgSkeletonAnimation* skeleton = nullptr;
+        for (auto* child : body->getChildren())
+            if (auto* candidate = dynamic_cast<MgSkeletonAnimation*>(child);
+                candidate && child->getLocalZOrder() == AvatarAccessoryRules::kBodyZOrder)
+            {
+                REQUIRE(skeleton == nullptr);
+                skeleton = candidate;
+            }
+        REQUIRE(skeleton);
+        auto* probe = new CaptureProbe(capturesExecuted);
+        REQUIRE(probe->init());
+        skeleton->addChild(probe);
+        probe->release();
+        auto* front = findNode(*body->getParent(), "buff_front");
+        auto* back = findNode(*body->getParent(), "buff_back");
+        REQUIRE(front);
+        REQUIRE(back);
+        REQUIRE_EQ(front->getChildrenCount(), 1U);
+        auto* buff = front->getChildren().at(0);
+        auto* oldTier = body->getParent();
+        auto* oldMap = mapNode(scene.root());
+        REQUIRE(oldMap);
+        observeRelease(*buff, releases, "buff");
+        observeRelease(*front, releases, "front");
+        observeRelease(*back, releases, "back");
+        observeRelease(*body, releases, "body");
+        observeRelease(*oldTier, releases, "bodyTier");
+        observeRelease(*oldMap, releases, "map");
+        const auto& pet = petConfig();
+        auto petData = SpineSkeletonCache::getInstance()->getOrCreate(pet.spineId);
+        scene.presenter().setPet(pet.id);
+        auto* oldPet = findSkeleton(scene.root(), petData.get());
+        REQUIRE(oldPet);
+        observeRelease(*oldPet, releases, "pet");
+        const char* petTierName = oldPet->getParent() == oldTier ? "bodyTier" : "petTier";
+        if (oldPet->getParent() != oldTier)
+            observeRelease(*oldPet->getParent(), releases, petTierName);
+        scene.presenter().presentEvents(continuousEvents(world, player, world.frame()), world, 1.0f, 0.0f);
+        scene.empty(world);
+        auto* renderer = ax::Director::getInstance()->getRenderer();
+        renderer->render();
+        pool.clear();
+        REQUIRE_GE(capturesExecuted, 2);
+        REQUIRE_EQ(body->getReferenceCount(), 1U);
+        capturesExecuted = 0;
+        scene.empty(world);
+        std::vector<ax::RenderTexture*> canvases;
+        collectCanvases(scene.root(), canvases);
+        const auto pending = std::find_if(canvases.begin(), canvases.end(), [&](auto* canvas) { return pool.contains(canvas); });
+        REQUIRE(pending != canvases.end());
+        auto* pendingCanvas = *pending;
+        observeRelease(*pendingCanvas, releases, "capture");
+        REQUIRE(pool.contains(body));
+        REQUIRE_EQ(capturesExecuted, 0);
+        const auto oldEntry = view::readMapPresentation(world);
+        const auto entered = transfer(world, destination);
+        bindGhost(world, player);
+        const auto hash = world.hash();
+        scene.empty(world);
+        checkReleasedBefore(releases, "buff", "front");
+        checkReleasedBefore(releases, "front", "bodyTier");
+        checkReleasedBefore(releases, "back", "bodyTier");
+        checkReleasedBefore(releases, "pet", petTierName);
+        if (entered.mapKey != oldEntry.mapKey)
+        {
+            checkReleasedBefore(releases, "bodyTier", "map");
+            checkReleasedBefore(releases, petTierName, "map");
+        }
+        else
+        {
+            CHECK(mapNode(scene.root()) == oldMap);
+            CHECK(std::find(releases.begin(), releases.end(), "map") == releases.end());
+        }
+        const bool captureAlive = std::find(releases.begin(), releases.end(), "capture") == releases.end();
+        const bool bodyAlive = std::find(releases.begin(), releases.end(), "body") == releases.end();
+        CHECK(captureAlive);
+        CHECK(bodyAlive);
+        if (captureAlive && bodyAlive)
+        {
+            CHECK(body->getParent() == nullptr);
+            CHECK(pendingCanvas->getParent() == nullptr);
+            renderer->render();
+            CHECK_GT(capturesExecuted, 0);
+        }
+        else
+            renderer->clean();
+        pool.clear();
+        CHECK_EQ(std::count(releases.begin(), releases.end(), "capture"), 1);
+        CHECK_EQ(std::count(releases.begin(), releases.end(), "body"), 1);
+        auto* restored = scene.settle(world, player);
+        REQUIRE(restored->isReady());
+        // 同一实体跨前进入口保留采样相位，等待下一次正式采样而不人为重启计时器。
+        scene.empty(world, 0.121f);
+        std::vector<ax::RenderTexture*> restoredCanvases;
+        collectCanvases(scene.root(), restoredCanvases);
+        // Ghost 从新入口的绑定恢复，描边仍携带已观察到的连续意图。
+        CHECK_GE(restoredCanvases.size(), 2U);
+        CHECK_EQ(countNamed(scene.root(), "tier_2"), 1U);
+        CHECK_EQ(countNamed(scene.root(), "ground_shadow_1"), 1U);
+        scene.presenter().setPet(0);
+        CHECK(findSkeleton(scene.root(), petData.get()) == nullptr);
+        scene.presenter().setPet(pet.id);
+        scene.empty(world);
+        renderer->render();
+        pool.clear();
+        auto* finalPet = findSkeleton(scene.root(), petData.get());
+        REQUIRE(finalPet);
+        CHECK_EQ(world.hash(), hash);
+        auto* finalTier = finalPet->getParent();
+        observeRelease(*finalPet, releases, "finalPet");
+        observeRelease(*finalTier, releases, "finalTier");
+        // 再次释放整个 Presenter，不能让跟随器析构访问上一入口已释放的 tier。
+        scene.empty(world);
+        scene.destroyPresenter();
+        checkReleasedBefore(releases, "finalPet", "finalTier");
+        renderer->render();
+        pool.clear();
+    }
+
+    TEST_CASE("room reset keeps hidden policy appearance and pet intent but rejects a reused look identity")
+    {
+        REQUIRE(ensureResources());
+        // 两个真实玩家槽位分离跟随角色与身份复用目标，均由正式出生入口创建。
+        const auto identityWorld = [](int32_t roleId) {
+            auto setup = battleSetup();
+            auto remote = loadout::defaultSetup(roleId);
+            remote.slot = 1;
+            remote.camp = setup.players.front().camp;
+            setup.players.push_back(remote);
+            World world;
+            REQUIRE_EQ(bootstrapBattle(world, setup).size(), 2U);
+            view::setTownEntityPosition(world, view::playerEntity(world, 0),
+                                        {Fixed::fromInt(700), {}, Fixed::fromInt(210)});
+            view::setTownEntityPosition(world, view::playerEntity(world, 1),
+                                        {Fixed::fromInt(900), {}, Fixed::fromInt(210)});
+            return world;
+        };
+        World world = identityWorld(101);
+        const auto followed = view::playerEntity(world, 0);
+        const auto player = view::playerEntity(world, 1);
+        REQUIRE(followed != player);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(followed);
+        REQUIRE(scene.presenter().setEntityAppearance(followed, baseFashionAppearance()));
+        scene.presenter().setTownRemotePresentation(player, {TownRemoteDetail::Full, true});
+        REQUIRE(scene.presenter().setEntityAppearance(player, appearance()));
+        const auto& pet = petConfig();
+        auto petData = SpineSkeletonCache::getInstance()->getOrCreate(pet.spineId);
+        scene.presenter().setEntityPet(player, pet.id);
+        auto* original = scene.settle(world, player);
+        REQUIRE(original->phantomDesc().has_value());
+        scene.presenter().setTownRemotePresentation(player, {TownRemoteDetail::Hidden, false});
+        pool.clear();
+        transfer(world, world.setup().roomId);
+        // P12 会把玩家放在同一入口；公开定位让远端身体查找保持唯一。
+        view::setTownEntityPosition(world, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
+        scene.empty(world);
+        CHECK(playerAvatar(scene.root(), world, player) == nullptr);
+        CHECK(findSkeleton(scene.root(), petData.get()) == nullptr);
+        scene.presenter().setTownRemotePresentation(player, {TownRemoteDetail::Full, true});
+        auto* restored = scene.settle(world, player);
+        REQUIRE(restored->phantomDesc().has_value());
+        CHECK_EQ(restored->phantomDesc()->resourceId, 17101);
+        CHECK(findSkeleton(scene.root(), petData.get()) != nullptr);
+
+        // 新快照从真实的另一职业出生和换房产生，句柄相同但配置身份不同。
+        World replacement = identityWorld(102);
+        REQUIRE(view::playerEntity(replacement, 0) == followed);
+        REQUIRE(view::playerEntity(replacement, 1) == player);
+        transfer(replacement, replacement.setup().roomId);
+        transfer(replacement, replacement.setup().roomId);
+        view::setTownEntityPosition(replacement, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
+        ByteBuffer snapshot;
+        replacement.serialize(snapshot);
+        snapshot.resetPosition();
+        REQUIRE(world.deserialize(snapshot));
+        restored = scene.settle(world, player);
+        CHECK_FALSE(restored->phantomDesc().has_value());
+        CHECK(findSkeleton(scene.root(), petData.get()) == nullptr);
+        CHECK_EQ(view::readEntityRoleInfo(world, player).roleId, 102);
+    }
+
+    TEST_CASE("same-key entry snaps camera cancels old shake and preserves the overlay debug owner")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        scene.settle(world, player);
+        auto* overlay = &scene.overlay();
+        auto* debug = &scene.presenter().debugDraw();
+        scene.presenter().debugDraw().setEnabled(true);
+        ax::DrawNode* drawing = nullptr;
+        for (auto* child : overlay->getChildren())
+            if (auto* node = dynamic_cast<ax::DrawNode*>(child))
+                drawing = node;
+        REQUIRE(drawing);
+        auto* plane = findNode(scene.root(), "world");
+        REQUIRE(plane);
+        const ax::Vec2 beforeShake = plane->getPosition();
+        const auto& cameras = conf::Config::instance().table<conf::CameraConfig>();
+        const auto camera = std::find_if(cameras.begin(), cameras.end(), [](const auto& row) {
+            return row.amplitudeX > 0 && row.duration > 0 && row.times > 0 && row.modifier == "i";
+        });
+        REQUIRE(camera != cameras.end());
+        PresentationEvent shake;
+        shake.frame = world.frame();
+        shake.payload = CameraShake{{}, {}, camera->id};
+        // 增长曲线从零开始；先推进到首个周期的八分之一，再采样非零位移。
+        const float shakeStep = static_cast<float>(camera->duration) / (8.0f * camera->times * 1000.0f);
+        scene.presenter().presentEvents({shake}, world, 1.0f, shakeStep);
+        scene.empty(world);
+        const ax::Vec2 shaken = plane->getPosition();
+        CHECK(shaken != beforeShake);
+        transfer(world, world.setup().roomId);
+        scene.empty(world, 1.0f / 60.0f);
+        checkSnappedCamera(scene, world, player);
+        CHECK(plane->getPosition() != shaken);
+        const ax::Vec2 snapped = plane->getPosition();
+        scene.empty(world, 1.0f / 60.0f);
+        CHECK(plane->getPosition() == snapped);
+        CHECK(&scene.overlay() == overlay);
+        CHECK(&scene.presenter().debugDraw() == debug);
+        CHECK(debug->enabled());
+        CHECK(drawing->getParent() == overlay);
+        CHECK(drawing->isVisible());
+    }
+
+    TEST_CASE("mixed batches obey entry frame windows while only the local path owns a sequence cursor")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        auto& events = world.ecs().singleton<PresentationEvents>().events;
+        events = {numberEvent(player, 0, 0, 8100), numberEvent(player, 1, 1, 8101)};
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8100), 1U);
+        CHECK_EQ(countNumber(scene.overlay(), 8101), 0U);
+        tick(world);
+        events = {numberEvent(player, 1, 1, 8102), numberEvent(player, 1, 2, 8103)};
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8102), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8103), 1U);
+        const auto entry = transfer(world, world.setup().roomId);
+        tick(world);
+        tick(world);
+        const auto now = world.frame();
+        events = {numberEvent(player, entry.enteredFrame - 1, 10, 8200),
+                  numberEvent(player, entry.enteredFrame, 11, 8201),
+                  numberEvent(player, entry.enteredFrame + 1, 12, 8202),
+                  numberEvent(player, now, 13, 8203), numberEvent(player, now + 1, 14, 8204)};
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8100), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8200), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8201), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8202), 1U);
+        CHECK_EQ(countNumber(scene.overlay(), 8203), 1U);
+        CHECK_EQ(countNumber(scene.overlay(), 8204), 0U);
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8202), 1U);
+        tick(world);
+        events = {numberEvent(player, world.frame(), 14, 8205), numberEvent(player, world.frame(), 15, 8206)};
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8205), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8206), 1U);
+
+        // 会话负责联机稳定键去重；Presenter 不得再次以 seq 排除合法回滚批次。
+        scene.presenter().presentEvents({numberEvent(player, entry.enteredFrame, 90, 8300),
+                                         numberEvent(player, world.frame() + 1, 91, 8301),
+                                         numberEvent(player, entry.enteredFrame + 1, 0, 8302),
+                                         numberEvent(player, world.frame(), 0, 8303),
+                                         numberEvent(player, world.frame(), 0, 8304)}, world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8300), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8301), 0U);
+        CHECK_EQ(countNumber(scene.overlay(), 8302), 1U);
+        CHECK_EQ(countNumber(scene.overlay(), 8303), 1U);
+        CHECK_EQ(countNumber(scene.overlay(), 8304), 1U);
+        scene.settle(world, player);
+    }
+
+    TEST_CASE("backwards identity and clock snapshots reset room layers and invalidate continuous intent")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        transfer(world, world.setup().roomId);
+        tick(world);
+        const auto earlyEntry = view::readMapPresentation(world);
+        ByteBuffer earlier;
+        world.serialize(earlier);
+        bool changedIdentity = false;
+        SUBCASE("earlier entry identity") { changedIdentity = true; }
+        SUBCASE("earlier clock in the same entry") {}
+        if (changedIdentity)
+            transfer(world, world.setup().roomId);
+        else
+            tick(world);
+        tick(world);
+        std::vector<std::string> releases;
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        auto* body = scene.settle(world, player);
+        observeRelease(*body->getParent(), releases, "tier");
+        scene.presenter().presentEvents(continuousEvents(world, player, world.frame()), world, 1.0f, 0.0f);
+        scene.empty(world);
+        std::vector<ax::RenderTexture*> canvases;
+        collectCanvases(scene.root(), canvases);
+        REQUIRE_GE(canvases.size(), 2U);
+        for (auto* canvas : canvases)
+            observeRelease(*canvas, releases, "canvas");
+        ax::Director::getInstance()->getRenderer()->render();
+        pool.clear();
+        world.ecs().singleton<PresentationEvents>().events = {numberEvent(player, world.frame(), 100, 8400)};
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8400), 1U);
+        earlier.resetPosition();
+        REQUIRE(world.deserialize(earlier));
+        REQUIRE(view::readMapPresentation(world) == earlyEntry);
+        world.ecs().singleton<PresentationEvents>().events = {numberEvent(player, world.frame(), 1, 8401)};
+        scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK_EQ(countNumber(scene.overlay(), 8401), 1U);
+        std::vector<ax::RenderTexture*> after;
+        collectCanvases(scene.root(), after);
+        CHECK(after.empty());
+        ax::Director::getInstance()->getRenderer()->render();
+        pool.clear();
+        CHECK_EQ(std::count(releases.begin(), releases.end(), "canvas"), static_cast<int>(canvases.size()));
+        CHECK_EQ(std::count(releases.begin(), releases.end(), "tier"), 1);
+        CHECK_EQ(countNumber(scene.overlay(), 8400), 0U);
+        checkSnappedCamera(scene, world, player);
+        // 较早快照没有 Ghost 绑定，也没有描边事件；新身份不得继承旧画布。
+        scene.settle(world, player);
+    }
+}
+
+#endif

@@ -5,6 +5,7 @@
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/RoleDef.h"
 
@@ -18,6 +19,8 @@ void runHitReaction(World& world)
         [&](Entity entity, const RoleStateComponent& state, const HitStateComponent& hit, DisplacementComponent& disp,
             const IdentityComponent& identity) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             const bool airborneHit = state.state == RoleStateId::HitUp || state.state == RoleStateId::HitDown ||
                                      state.state == RoleStateId::HitFloor;

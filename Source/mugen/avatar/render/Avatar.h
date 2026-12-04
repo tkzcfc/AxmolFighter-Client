@@ -65,6 +65,8 @@ public:
 
     // 骨骼包围盒（Avatar 本地，脚底原点）；未就绪时为空
     ax::Rect localSkeletonBounds() const;
+    // 仅访问当前身体（含嫁接）；矩阵从 Avatar 本地到画布，调用方持有 Avatar 至渲染结束。
+    void visitBodyForCapture(ax::Renderer& renderer, const ax::Mat4& avatarToCapture);
 
     // 当前动作时长
     int durationMs() const { return m_motion ? m_motion->durationMs() : 0; }

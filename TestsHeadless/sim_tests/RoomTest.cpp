@@ -439,39 +439,208 @@ TEST_CASE("room: boss KO starts slow motion when bosses are cleared")
     CHECK(world.ecs().singleton<SlowMotion>().ko.active);
 }
 
-TEST_CASE("room: obstacle breaks after its hit count is exhausted")
+TEST_CASE("room: obstacle collision depletes hits and completes death exactly once")
 {
-    World world = makeWorld(2010101);
-    TransformComponent transform;
-    transform.position = {Fixed::fromInt(400), {}, Fixed::fromInt(130)};
-    transform.towardX  = 1;
-    const Entity obstacle = room::rules::spawnObstacle(world, 16, transform, 1);
-    REQUIRE(obstacle.value != 0);
-    CHECK(world.ecs().get<ObstacleStateComponent>(obstacle).hits == 2);
-    // 构造一个特效实体，逐次命中障碍。
-    const Entity effect = world.ecs().create();
-    IdentityComponent id;
-    id.kind       = SpawnKind::Effect;
-    id.camp       = EntityCamp::Neutral;
-    id.hostileMask = kHostileToNeutral;
-    world.ecs().add(effect, id);
-    world.ecs().add(effect, EffectInfoComponent{});
-    world.ecs().add(effect, HitboxesComponent{});
-    world.ecs().add(effect, TransformComponent{});
+    loadAssets();
+    auto& config = conf::Config::instance();
+    auto& assets = *AvatarAssetCache::getInstance();
+    WorldSetup setup;
+    setup.roomId = 2010101;
+    setup.seed = 31;
+    setup.aiEnabled = false;
+    auto player = loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman));
+    player.level = 1;
+    player.camp = static_cast<int32_t>(EntityCamp::Our);
+    player.slot = 0;
+    setup.players.push_back(player);
+    World world;
+    REQUIRE(world.init(setup));
+    RoleSpawnParams params;
+    params.roleId = player.roleId;
+    params.level = player.level;
+    params.camp = player.camp;
+    params.playerSlot = player.slot;
+    params.position = {"100"_fx, {}, "130"_fx};
+    role::rules::spawnRole(world, params);
+    life::rules::spawnFlush(world, SpawnStage::Room);
+    tickN(world, 1);
+    const Entity owner = world.ecs().singleton<PlayerSlots>().entities.at(0);
+    REQUIRE(world.ecs().alive(owner));
 
-    world.ecs().singleton<EventQueue<ContactEvent>>().push({effect, obstacle, ContactPhase::Began, {}});
-    tickN(world, 1);
+    // 使用真实来源行和装配；单目标特效在下一帧 P4 按 hitTargets 回收。
+    const auto& effectRow = config.get<conf::battle::EffectDef>(920000);
+    REQUIRE_FALSE(effectRow.clips.empty());
+    test::ScopedConfigOverride effectOverride(effectRow);
+    test::ScopedConfigOverride hitOverride(config.get<conf::battle::HitDef>(effectRow.hitId));
+    test::ScopedConfigOverride clipOverride(config.get<conf::battle::EffectClipDef>(effectRow.clips.front()));
+    effectOverride.value().clips = {clipOverride.value().id};
+    effectOverride.value().autoRelease = 2;
+    effectOverride.value().nextEffectId = -1;
+    effectOverride.value().follow = 0;
+    effectOverride.value().buffId.clear();
+    effectOverride.value().specialabilityId = -1;
+    hitOverride.value().hitType = 0;
+    hitOverride.value().hitInterval = -1;
+    hitOverride.value().hitCounts = 1;
+    const int32_t clipId = clipOverride.value().id;
+    clipOverride.value() = conf::battle::EffectClipDef{};
+    clipOverride.value().id = clipId;
+    clipOverride.value().motion = std::string("obstacle-contact");
+    clipOverride.value().rate = "1"_fx;
+    clipOverride.value().loops = "-1"_fx;
+    clipOverride.value().displacementId = -1;
+
+    TransformComponent transform;
+    transform.position = {"800"_fx, {}, "130"_fx};
+    const Entity obstacle = room::rules::spawnObstacle(world, 16, transform, 1);
+    REQUIRE(world.ecs().alive(obstacle));
+    REQUIRE(world.ecs().get<ObstacleStateComponent>(obstacle).hits == 2);
+    const auto& obstacleRow = config.get<conf::ObstacleConfig>(16);
+    REQUIRE(obstacleRow.deathEffectId > 0);
+    REQUIRE(config.find<conf::battle::EffectDef>(obstacleRow.deathEffectId) != nullptr);
+    REQUIRE(obstacleRow.deathEffectId != effectRow.id);
+    const auto obstacleMotionFile = world.ecs().get<MotionStateComponent>(obstacle).motionFile;
+    REQUIRE_FALSE(obstacleMotionFile.empty());
+    const auto* obstacleMap = assets.getMotionMap(obstacleMotionFile);
+    REQUIRE(obstacleMap != nullptr);
+    const auto* deathMotion = obstacleMap->findMotion("death");
+    REQUIRE(deathMotion != nullptr);
+    REQUIRE(deathMotion->durationMs() > 100);
+    const int32_t goodsId = config.goodsDropId(conf::GoodsDropRole::HpPotion);
+    world.ecs().get<DropTableComponent>(obstacle).goods = {goodsId};
+
+    SpawnRequest request;
+    request.kind = SpawnKind::Effect;
+    request.configId = effectRow.id;
+    request.owner = owner;
+    request.position = transform.position;
+    request.position.x += "500"_fx;
+    const Entity first = life::rules::materialize(world, request, SpawnStage::EffectTimeline);
+    REQUIRE(world.ecs().alive(first));
+    const auto& firstMotion = world.ecs().get<MotionStateComponent>(first);
+    REQUIRE_FALSE(firstMotion.motionFile.empty());
+    const auto* originalMap = assets.getMotionMap(firstMotion.motionFile);
+    REQUIRE(originalMap != nullptr);
+    REQUIRE(originalMap != obstacleMap);
+
+    // 非空动作资源经 P6 真正采样攻击框；不注入 ContactEvent 或预写世界碰撞盒。
+    CombatTimeline attackTimeline;
+    attackTimeline.duration = 1000;
+    CombatKey key;
+    key.hasBox = true;
+    key.box.pos = {-100, -100, 0};
+    key.box.size = {200, 200, 300};
+    CombatTrack track;
+    track.kind = CombatTrackKind::Attack;
+    track.keys.push_back(key);
+    attackTimeline.tracks.push_back(track);
+    MotionDef motionDef;
+    motionDef.name = "obstacle-contact";
+    motionDef.entries.push_back({"contact", MotionEntryType::kSpine, "contact", "obstacle-contact.box"});
+    MotionMap attackMap;
+    attackMap.defs.push_back(motionDef);
+    REQUIRE(attackMap.bindTimelines([&](const std::string&) { return &attackTimeline; }));
+    test::ScopedConfigOverride motionOverride(*originalMap);
+    motionOverride.value() = std::move(attackMap);
+
+    int32_t deathEffects = 0;
+    int32_t drops = 0;
+    int32_t removals = 0;
+    // P12 已清空事实队列，累积 P11 保留的生成与回收表现事实。
+    const auto advance = [&] {
+        tickN(world, 1);
+        for (const auto& event : world.ecs().singleton<PresentationEvents>().events)
+        {
+            if (const auto* spawned = std::get_if<EntitySpawned>(&event.payload))
+            {
+                if (spawned->kind == PresentEntityKind::Effect && spawned->configId == obstacleRow.deathEffectId)
+                    ++deathEffects;
+                if (spawned->kind == PresentEntityKind::Goods && spawned->configId == goodsId)
+                    ++drops;
+            }
+            if (const auto* removed = std::get_if<EntityDespawned>(&event.payload);
+                removed && event.entity == obstacle && removed->kind == PresentEntityKind::Obstacle)
+                ++removals;
+        }
+    };
+    advance();
+    REQUIRE_FALSE(world.ecs().get<HitboxesComponent>(first).attack.empty());
+    REQUIRE_FALSE(world.ecs().get<HitboxesComponent>(obstacle).damage.empty());
+    CHECK(world.ecs().get<HitboxesComponent>(first).sampledFrame == world.frame());
+    CHECK(world.ecs().get<ObstacleStateComponent>(obstacle).hits == 2);
+    CHECK(world.ecs().get<HitTrackerComponent>(first).hitTargets.empty());
+
+    world.ecs().get<TransformComponent>(first).position = transform.position;
+    advance();
+    REQUIRE(world.ecs().alive(first));
+    REQUIRE(world.ecs().get<ObstacleStateComponent>(obstacle).hits == 1);
+    CHECK(world.ecs().get<HitTrackerComponent>(first).hitTargets == std::vector<Entity>{obstacle});
+    CHECK(world.ecs().get<IdentityComponent>(first).camp == EntityCamp::Neutral);
+    CHECK_FALSE(world.ecs().get<ObstacleStateComponent>(obstacle).deathStarted);
+
+    request.position = transform.position;
+    world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
+    advance();
+    CHECK_FALSE(world.ecs().alive(first));
     CHECK(world.ecs().get<ObstacleStateComponent>(obstacle).hits == 1);
-    CHECK_FALSE(world.ecs().has<DespawningComponent>(obstacle));
-    world.ecs().singleton<EventQueue<ContactEvent>>().push({effect, obstacle, ContactPhase::Began, {}});
-    tickN(world, 1);
+    Entity second;
+    world.ecs().each<EffectInfoComponent>([&](Entity entity, const EffectInfoComponent& info) {
+        if (info.owner == owner && info.configId == effectRow.id)
+            second = entity;
+    });
+    REQUIRE(world.ecs().alive(second));
+    CHECK(world.ecs().get<IdentityComponent>(second).born.frame == world.frame());
+    CHECK(world.ecs().get<HitTrackerComponent>(second).hitTargets.empty());
+    advance();
+    REQUIRE(world.ecs().alive(obstacle));
+    CHECK(world.ecs().get<ObstacleStateComponent>(obstacle).hits == 0);
+    CHECK(world.ecs().get<ObstacleStateComponent>(obstacle).deathStarted);
+    CHECK(world.ecs().get<HitTrackerComponent>(second).hitTargets == std::vector<Entity>{obstacle});
+    CHECK(world.ecs().get<MotionStateComponent>(obstacle).motionName == "death");
+    CHECK_FALSE(world.ecs().get<MotionStateComponent>(obstacle).loop);
+    CHECK(world.ecs().get<MotionStateComponent>(obstacle).completedLoops == 0);
+    CHECK(world.ecs().get<MotionStateComponent>(obstacle).timeMs == Fixed{});
+    CHECK(deathEffects == 0);
+    CHECK(drops == 0);
+    CHECK(removals == 0);
+
+    advance();
+    CHECK_FALSE(world.ecs().alive(second));
+    REQUIRE(world.ecs().alive(obstacle));
+    CHECK(world.ecs().get<MotionStateComponent>(obstacle).timeMs > Fixed{});
+    CHECK(world.ecs().get<MotionStateComponent>(obstacle).timeMs < Fixed::fromInt(deathMotion->durationMs()));
+    CHECK(deathEffects == 0);
+    CHECK(drops == 0);
+    int32_t aliveDeathFrames = 1;
+    for (int32_t frame = 0; frame < 120 && world.ecs().alive(obstacle); ++frame)
+    {
+        advance();
+        if (world.ecs().alive(obstacle))
+        {
+            ++aliveDeathFrames;
+            CHECK(world.ecs().get<MotionStateComponent>(obstacle).motionName == "death");
+            CHECK_FALSE(world.ecs().get<MotionStateComponent>(obstacle).loop);
+            CHECK(deathEffects == 0);
+            CHECK(drops == 0);
+        }
+    }
+    CHECK(aliveDeathFrames > 1);
     CHECK_FALSE(world.ecs().alive(obstacle));
+    CHECK(deathEffects == 1);
+    CHECK(drops == 1);
+    CHECK(removals == 1);
+    for (int32_t frame = 0; frame < 120; ++frame)
+        advance();
+    CHECK(deathEffects == 1);
+    CHECK(drops == 1);
+    CHECK(removals == 1);
 }
 
-TEST_CASE("room: goods pickup collects and despawns the goods")
+TEST_CASE("room: Hero body overlap collects goods until the death motion completes")
 {
     World world = makeWorld(2010101);
     const Entity hero = roleByConfig(world, 101);
+    tickN(world, 8);
     const auto& heroPos = world.ecs().get<TransformComponent>(hero).position;
     TransformComponent transform;
     transform.position = heroPos;
@@ -480,8 +649,15 @@ TEST_CASE("room: goods pickup collects and despawns the goods")
         world, conf::Config::instance().goodsDropId(conf::GoodsDropRole::HpPotion), transform, false);
     REQUIRE(goods.value != 0);
     CHECK(world.ecs().get<GoodsStateComponent>(goods).phase == GoodsPhase::Idle);
-    world.ecs().singleton<EventQueue<ContactEvent>>().push({hero, goods, ContactPhase::Began, {}});
     tickN(world, 1);
+    REQUIRE(world.ecs().alive(goods));
+    CHECK(world.ecs().get<GoodsStateComponent>(goods).phase == GoodsPhase::Collect);
+    CHECK(world.ecs().get<GoodsStateComponent>(goods).collector == hero);
+    CHECK(world.ecs().get<MotionStateComponent>(goods).motionName == "death");
+    CHECK_FALSE(world.ecs().get<MotionStateComponent>(goods).loop);
+    CHECK_FALSE(world.ecs().has<DespawningComponent>(goods));
+    for (int i = 0; i < 120 && world.ecs().alive(goods); ++i)
+        tickN(world, 1);
     CHECK_FALSE(world.ecs().alive(goods));
 }
 

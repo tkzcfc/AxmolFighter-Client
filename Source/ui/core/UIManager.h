@@ -45,12 +45,18 @@ public:
 
     UIWidget* getTopWidget() const;
     bool hasVisibleWidget() const;
+    // 世界输入在关闭动画期间仍受实际显示的根节点阻挡。
+    bool hasRenderedWidget(const UIWidget* excluded = nullptr) const;
+    UIWidget* getTopRenderedWidget() const;
+    // 同一管理器生命周期内的打开序号，用于取消被其他界面打断的回调。
+    uint16_t openSequence() const { return m_nextOpenOrder; }
 
     ScreenManager* getScreenManager() const;
 
 private:
     void _open(std::shared_ptr<UIWidget> widget, const UIOpenOptions& options);
     bool _isActiveVisible(const UIWidget* widget) const;
+    bool _isRenderedVisible(const UIWidget* widget) const;
     void _updateBackgrounds();
     void _onWidgetHidden(UIWidget* widget);
     void _notifyFullscreenChange();

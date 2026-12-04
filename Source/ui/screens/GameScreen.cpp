@@ -5,6 +5,7 @@
 #include "resource/builtin/MapResource.h"
 #include "resource/builtin/RoleEffectHelper.h"
 #include "ui/battle/BattleHudPanel.h"
+#include "ui/battle/BattleRecoveryPanel.h"
 #include "ui/battle/BattleResultPanel.h"
 #include "ui/battle/LocalBattleMode.h"
 #include "ui/battle/LocalLoadout.h"
@@ -104,6 +105,7 @@ void GameScreen::onEnter()
 void GameScreen::onExit()
 {
     m_battleInitialized = false;
+    closeBattleRecovery();
     InputFocus::setSampler(nullptr);
     if (m_keyboardListener)
     {
@@ -146,7 +148,12 @@ void GameScreen::onUpdate(float delta)
         if (!m_resultShown && local->result())
             openDungeonResult(*local);
         if (local->returnToTownRequested())
+        {
+            closeBattleRecovery();
             getScreenManager()->switchScreen<TownScreen>();
+        }
+        else if (!m_resultShown && m_hudOpened)
+            updateBattleRecovery(*local);
     }
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
@@ -190,6 +197,8 @@ void GameScreen::setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed)
 {
     if (!m_battleMode)
         return;
+    if (pressed && !m_recoveryPanel.expired())
+        return;
 
     const auto bound = m_keyBindings.find(code);
     if (!bound)
@@ -229,6 +238,7 @@ std::unique_ptr<IBattleMode> GameScreen::createBattleMode()
 
 void GameScreen::openDungeonResult(LocalBattleMode& local)
 {
+    closeBattleRecovery();
     m_resultShown = true;
     local.setPaused(true);
     getScreenManager()->getUIManager()->open<BattleResultPanel>(*local.result(), [&local]() {
@@ -238,6 +248,46 @@ void GameScreen::openDungeonResult(LocalBattleMode& local)
         if (m_local)
             getScreenManager()->switchScreen<GameScreen>(*m_local);
     });
+}
+
+void GameScreen::updateBattleRecovery(LocalBattleMode& local)
+{
+    const auto room = mugen::sim::view::readBattleRoom(local.world(), local.localPlayer());
+    if (!room.reviving || room.failure || room.victory || room.returnToTown)
+    {
+        closeBattleRecovery();
+        return;
+    }
+
+    auto panel = m_recoveryPanel.lock();
+    if (!panel)
+    {
+        local.touchInput().cancel();
+        InputFocus::releaseHeld();
+        m_recoveryPanel = getScreenManager()->getUIManager()->open<BattleRecoveryPanel>(room.usedRevives, room.maxRevives);
+        return;
+    }
+
+    panel->setRevives(room.usedRevives, room.maxRevives);
+    if (const auto action = panel->takeAction())
+    {
+        switch (*action)
+        {
+        case BattleRecoveryPanel::Action::Revive:
+            local.requestRevive();
+            break;
+        case BattleRecoveryPanel::Action::ReturnToTown:
+            local.requestReturnToTown();
+            break;
+        }
+    }
+}
+
+void GameScreen::closeBattleRecovery()
+{
+    if (auto panel = m_recoveryPanel.lock())
+        panel->close();
+    m_recoveryPanel.reset();
 }
 
 void GameScreen::leaveTownScene()

@@ -2,6 +2,8 @@
 
 #include "mugen/core/serialize/Hash.h"
 
+#include <algorithm>
+
 namespace mugen::sim::rollback
 {
 namespace
@@ -255,6 +257,15 @@ bool RollbackSession::rollbackTo(uint64_t frame)
         MG_LOG_E("rollback target {} beyond snapshot depth (min {})", frame, m_minSnapshotFrame);
         return false;
     }
+    // 仅撤回尚未交付的旧分支事件及其键；同帧已交付事件的键必须保留。
+    std::erase_if(m_eventsToPresent, [&](const PresentationEvent& event) {
+        if (event.frame < frame)
+            return false;
+        const uint32_t index = snapshotIndex(event.frame);
+        if (m_presentedKeyFrame[index] == event.frame)
+            m_presentedKeys[index].erase(eventKey(event));
+        return true;
+    });
     m_world           = m_snapshots[snapshotIndex(frame - 1)];
     m_currentFrame    = frame - 1;
     m_pendingRollback = 0;

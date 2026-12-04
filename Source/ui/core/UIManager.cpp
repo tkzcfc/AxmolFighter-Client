@@ -146,6 +146,24 @@ bool UIManager::hasVisibleWidget() const
     return false;
 }
 
+bool UIManager::hasRenderedWidget(const UIWidget* excluded) const
+{
+    for (const auto& widget : m_widgets)
+    {
+        if (widget.get() != excluded && _isRenderedVisible(widget.get()))
+            return true;
+    }
+    return false;
+}
+
+UIWidget* UIManager::getTopRenderedWidget() const
+{
+    for (auto it = m_widgets.rbegin(); it != m_widgets.rend(); ++it)
+        if (_isRenderedVisible(it->get()))
+            return it->get();
+    return nullptr;
+}
+
 ScreenManager* UIManager::getScreenManager() const
 {
     return m_screenManager;
@@ -154,6 +172,14 @@ ScreenManager* UIManager::getScreenManager() const
 bool UIManager::_isActiveVisible(const UIWidget* widget) const
 {
     return widget && widget->m_stackVisible && widget->isVisible();
+}
+
+bool UIManager::_isRenderedVisible(const UIWidget* widget) const
+{
+    const auto state = widget->getState();
+    return widget->m_stackVisible &&
+           (state == UIState::Showing || state == UIState::Visible || state == UIState::Hiding) &&
+           widget->getRoot()->isVisible();
 }
 
 void UIManager::_updateBackgrounds()

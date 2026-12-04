@@ -1,11 +1,13 @@
 #pragma once
 #include <optional>
 
+#include "ui/battle/BattleTouchInput.h"
 #include "ui/battle/HotbarPaging.h"
 #include "ui/widgets/common/Panel.h"
 #include "ui/widgets/common/VirtualJoystick.h"
 #include "mugen/core/ecs/Entity.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -15,11 +17,11 @@ namespace gameui
 class IBattleMode;
 
 // 战斗内 HUD：玩家状态、技能按钮与冷却、摇杆、目标/首领血条、Buff 图标和暂停按钮。
-// 每帧只读取战斗世界数据，输入通过 IBattleMode::setKey / setDirectionKey 提交，与键盘输入同一通路。
+// 每帧只读取战斗世界数据，触屏与键盘输入共用战斗模式的采样器。
 class BattleHudPanel : public Panel
 {
 public:
-    explicit BattleHudPanel(IBattleMode& battle) : m_battle(battle) {}
+    explicit BattleHudPanel(IBattleMode& battle);
 
 protected:
     std::vector<std::string> getPackages() const override
@@ -46,11 +48,15 @@ private:
         std::optional<mugen::sim::SkillEntryKey> entry;
         // 触屏按下/松开对应的逻辑键。
         mugen::sim::InputKey key = mugen::sim::InputKey::None;
+        // 当前手指及取消代次，不随栏位重新绑定沿用。
+        BattleTouchInput::ButtonTouch touch;
     };
 
     void bindSkillButtons();
-    void bindFixedButton(SkillButtonBinding& binding);
+    void bindFixedButton(size_t buttonIndex);
     void bindSkillButton(size_t skillIndex);
+    void syncWarningTouch();
+    void clearTouchOwners();
     void applyCurrentHotbarPage();
     void updatePageFlipLabel();
     void onClickPageFlip(EventContext* context);
@@ -65,6 +71,7 @@ private:
     void updateCombo(mugen::Entity player);
 
     IBattleMode& m_battle;
+    BattleTouchInput& m_touchInput;
 
     GComponent* m_playerStatus = nullptr;
     GProgressBar* m_playerHp = nullptr;

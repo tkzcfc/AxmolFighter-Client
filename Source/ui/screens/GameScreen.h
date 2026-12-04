@@ -6,12 +6,14 @@
 #include "ui/input/KeyBindings.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 
 namespace gameui
 {
 
 class LocalBattleMode;
+class BattleRecoveryPanel;
 
 class GameScreen : public Screen
 {
@@ -43,6 +45,9 @@ private:
     void leaveTownScene();
     // 终点房胜利或失败后暂停，并打开结算界面。
     void openDungeonResult(LocalBattleMode& local);
+    // 复活等待只读取本地房间事实，选择由屏幕更新提交。
+    void updateBattleRecovery(LocalBattleMode& local);
+    void closeBattleRecovery();
 
 private:
     std::optional<LocalBattleParams> m_local;
@@ -55,6 +60,7 @@ private:
     bool m_battleInitialized                    = false;
     bool m_hudOpened                              = false;
     bool m_resultShown                            = false;
+    std::weak_ptr<BattleRecoveryPanel> m_recoveryPanel;
 };
 
 }  // namespace gameui

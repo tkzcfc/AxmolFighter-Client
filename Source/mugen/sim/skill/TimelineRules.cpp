@@ -197,7 +197,7 @@ void fireTimeStop(World& world, Entity entity, const conf::battle::ClipCue& cue,
     timeline.timeStopOn        = true;
     timeline.timeStopResetAtMs = world.ecs().singleton<WorldClock>().elapsedMs + Fixed::fromInt(cue.staticResetTime);
 }
-// 触发到期 cue。SpawnEffect 同帧按 effectId 升序。TimeStop 可在复位后再次触发。
+// 触发到期 cue。Ghost 随片段进入生效；SpawnEffect 同帧按 effectId 升序。TimeStop 可在复位后再次触发。
 void fireCues(World& world, Entity entity, const ClipCommon& row, ActionTimelineComponent& timeline, Fixed interval)
 {
     auto& ecs = world.ecs();
@@ -260,14 +260,6 @@ void fireCues(World& world, Entity entity, const ClipCommon& row, ActionTimeline
             event.entity = entity;
             event.kind   = CueKind::ShakeScreen;
             event.id     = cue.cameraId;
-            ecs.singleton<EventQueue<CueEvent>>().push(event);
-        }
-        else if (cue.kind == conf::battle::ClipCueKind::Ghost && cue.value != 0)
-        {
-            CueEvent event;
-            event.entity = entity;
-            event.kind   = CueKind::AfterImage;
-            event.param  = 1;
             ecs.singleton<EventQueue<CueEvent>>().push(event);
         }
         else if (cue.kind == conf::battle::ClipCueKind::Tips && cue.value > 0)
@@ -386,6 +378,17 @@ bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool de
     disp.wallPolicy   = static_cast<int32_t>(row.wallPolicy);
     disp.endOnBrake   = row.endOnBrake;
     disp.brake = disp.air = disp.floor = disp.lie = disp.wall = false;
+    // 残影属于当前片段的进入/退出生命周期，不等待首帧推进；零值也表示启用。
+    if (std::any_of(row.cues.begin(), row.cues.end(), [](const conf::battle::ClipCue& cue) {
+            return cue.kind == conf::battle::ClipCueKind::Ghost;
+        }))
+    {
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::AfterImage;
+        event.param  = 1;
+        world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+    }
     ActionEvent began;
     began.entity   = entity;
     began.actionId = clipId;
@@ -413,7 +416,7 @@ void exitClip(World& world, Entity entity)
         bool stopSound = false;
         for (const auto& cue : row.cues)
         {
-            if (cue.kind == conf::battle::ClipCueKind::Ghost && cue.value != 0)
+            if (cue.kind == conf::battle::ClipCueKind::Ghost)
                 stopGhost = true;
             if (cue.kind == conf::battle::ClipCueKind::Sound)
                 stopSound = true;

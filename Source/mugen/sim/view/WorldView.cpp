@@ -4,6 +4,7 @@
 #include "mugen/sim/buff/BuffComponents.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ProfessionRules.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -16,6 +17,7 @@
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/battle/SkillDef.h"
 
+#include <algorithm>
 #include <array>
 #include <set>
 
@@ -46,6 +48,56 @@ VisualEntityKind visualKind(SpawnKind kind)
         return VisualEntityKind::Role;
     }
     return VisualEntityKind::Role;
+}
+
+// 残影由当前片段绑定决定，零值 cue 仍表示存在；不依赖时间轴推进游标。
+bool clipGhostActive(const WorldECS& ecs, Entity entity, SpawnKind kind)
+{
+    const auto* timeline = ecs.tryGet<ActionTimelineComponent>(entity);
+    if (!timeline || timeline->clipId <= 0)
+        return false;
+
+    const auto& config = conf::Config::instance();
+    const std::vector<conf::battle::ClipCue>* cues = nullptr;
+    switch (kind)
+    {
+    case SpawnKind::Role:
+        if (const auto* clip = config.find<conf::battle::ClipDef>(timeline->clipId))
+            cues = &clip->cues;
+        break;
+    case SpawnKind::Effect:
+        if (const auto* clip = config.find<conf::battle::EffectClipDef>(timeline->clipId))
+            cues = &clip->cues;
+        break;
+    case SpawnKind::Obstacle:
+    case SpawnKind::Goods:
+    case SpawnKind::Portal:
+        break;
+    }
+    return cues && std::any_of(cues->begin(), cues->end(), [](const conf::battle::ClipCue& cue) {
+        return cue.kind == conf::battle::ClipCueKind::Ghost;
+    });
+}
+
+// 门闩记录该来源真正取得过曝气；查询不重算条件，也不把施法标记当作所有权。
+bool acquiredCrazyGhostActive(const WorldECS& ecs, Entity entity)
+{
+    const auto* list = ecs.tryGet<BuffListComponent>(entity);
+    if (!list)
+        return false;
+    for (const auto& instance : list->instances)
+    {
+        if (instance.removing || !instance.latched)
+            continue;
+        const auto* def = conf::Config::instance().find<conf::battle::BuffDef>(instance.id);
+        if (!def || def->status != conf::battle::LowerStatus::Lowered)
+            continue;
+        if (std::any_of(def->onEnter.begin(), def->onEnter.end(), [](const conf::battle::BuffOp& op) {
+                return op.effect == conf::battle::OpEffect::Active && op.kind == conf::battle::BuffOpKind::EnterCrazy;
+            }))
+            return true;
+    }
+    return false;
 }
 
 // 立即装配一个城镇角色。
@@ -321,6 +373,34 @@ private:
 
 namespace view
 {
+// 读取权威入口帧与当前房间，保留地图配置键的既有形式。
+MapPresentationView readMapPresentation(const World& world)
+{
+    const auto& region = world.ecs().singleton<MapRegion>();
+    const int32_t roomId = world.setup().mode == WorldMode::Battle
+                               ? world.ecs().singleton<RoomState>().roomId
+                               : world.setup().roomId;
+    return {region.mapKey, roomId, region.enteredFrame};
+}
+
+// 经过帧数不写入快照，保留到期后的经过时间供独立表现尾段绑定。
+BossWarningView readBossWarning(const World& world)
+{
+    const auto& room = world.ecs().singleton<RoomState>();
+    const auto& warning = room.warning;
+    BossWarningView result;
+    result.present = warning.durationFrames > 0;
+    result.blocking = room::rules::bossWarningBlocking(world);
+    result.roomId = room.roomId;
+    result.startFrame = warning.startFrame;
+    result.durationFrames = warning.durationFrames;
+    result.elapsedFrames = result.present && world.frame() > warning.startFrame ? world.frame() - warning.startFrame : 0;
+    result.resourceId = warning.resourceId;
+    result.animation = warning.animation;
+    result.bossSpineId = warning.bossSpineId;
+    return result;
+}
+
 std::vector<int32_t> collectBattleEffectIds(const WorldSetup& setup)
 {
     SpineCollector collector;
@@ -414,8 +494,14 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
             view.motionName.clear();
             view.entryId.clear();
         }
-        if (const auto* pause = ecs.tryGet<PauseComponent>(entity); pause && pause->paused)
-            view.actionScale = {};
+        view.ghostActive = clipGhostActive(ecs, entity, identity.kind) || acquiredCrazyGhostActive(ecs, entity);
+        view.ghostSamplingPaused = false;
+        if (const auto* pause = ecs.tryGet<PauseComponent>(entity))
+        {
+            view.ghostSamplingPaused = pause->paused;
+            if (pause->paused)
+                view.actionScale = {};
+        }
     });
     out.resize(count);
 }

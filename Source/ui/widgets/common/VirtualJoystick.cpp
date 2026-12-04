@@ -3,13 +3,15 @@
 namespace gameui
 {
 
-bool VirtualJoystick::bind(fairygui::GComponent* joystick, DirectionCallback onDirectionChanged)
+bool VirtualJoystick::bind(fairygui::GComponent* joystick, DirectionCallback onDirectionChanged,
+                          TouchEnabledCallback touchEnabled)
 {
     m_joystick           = nullptr;
     m_thumb              = nullptr;
-    m_touchId            = -1;
+    m_touchId.reset();
     m_direction          = {};
     m_onDirectionChanged = std::move(onDirectionChanged);
+    m_touchEnabled       = std::move(touchEnabled);
 
     if (!joystick)
         return false;
@@ -24,13 +26,17 @@ bool VirtualJoystick::bind(fairygui::GComponent* joystick, DirectionCallback onD
     m_thumbOrigin = m_thumb->getPosition();
 
     area->addEventListener(fairygui::UIEventType::TouchBegin, [this](fairygui::EventContext* context) {
-        if (m_touchId != -1)
+        if (m_touchEnabled && !m_touchEnabled())
+            return;
+        if (m_touchId.has_value())
             return;
         m_touchId = context->getInput()->getTouchId();
         context->captureTouch();
         update(context->getInput()->getPosition());
     });
     area->addEventListener(fairygui::UIEventType::TouchMove, [this](fairygui::EventContext* context) {
+        if (m_touchEnabled && !m_touchEnabled())
+            return;
         if (context->getInput()->getTouchId() == m_touchId)
             update(context->getInput()->getPosition());
     });
@@ -56,7 +62,7 @@ void VirtualJoystick::update(const ax::Vec2& stagePos)
 
 void VirtualJoystick::release()
 {
-    m_touchId = -1;
+    m_touchId.reset();
     if (m_thumb)
         m_thumb->setPosition(m_thumbOrigin.x, m_thumbOrigin.y);
     setDirection(false, false, false, false);

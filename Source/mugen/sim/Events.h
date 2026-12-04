@@ -46,8 +46,6 @@ enum class RoomRequestKind : uint8_t
     Revive = 0,
     // 回城。
     ReturnToTown = 1,
-    // 警告确认。
-    WarningDone = 2,
     // 传送。
     Transfer = 3
 };

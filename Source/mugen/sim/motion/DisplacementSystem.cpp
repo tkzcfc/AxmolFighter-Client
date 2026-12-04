@@ -6,6 +6,7 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/motion/DisplacementRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/battle/ClipDef.h"
 
@@ -33,6 +34,8 @@ void runDisplacement(World& world)
     world.ecs().each<TransformComponent, DisplacementComponent, HitboxesComponent>(
         [&](Entity entity, TransformComponent& transform, DisplacementComponent& d, const HitboxesComponent& hitboxes) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             const auto& born = world.ecs().get<IdentityComponent>(entity).born;
             if (born.frame == world.frame() && born.stage > SpawnStage::RoleTimeline)

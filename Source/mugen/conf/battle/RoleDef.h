@@ -1,8 +1,10 @@
 #pragma once
 
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/GhostColor.h"
 #include "mugen/core/reflect/Reflect.h"
 
+#include <optional>
 #include <string>
 
 namespace mugen::conf::battle
@@ -87,6 +89,8 @@ struct RoleDef
     int32_t tier = 0;
     // Spine 相对位置（表现）。
     std::vector<int32_t> spineRelativePosition;
+    // 可达残影动作的显式颜色；转换器保证具备残影的角色必有绑定。
+    std::optional<conf::GhostColor> ghostColor;
 
     MG_REFLECT(RoleDef,
                id,
@@ -128,6 +132,7 @@ struct RoleDef
                headImage,
                resFashion,
                tier,
-               spineRelativePosition)
+               spineRelativePosition,
+               ghostColor)
 };
 }  // namespace mugen::conf::battle

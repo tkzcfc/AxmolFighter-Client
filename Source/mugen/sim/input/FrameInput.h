@@ -147,15 +147,7 @@ struct ReturnToTownCommand
     uint32_t slot = 0;
     MG_REFLECT(ReturnToTownCommand, slot)
 };
-// 房间警告展示结束后由驱动提交确认。
-struct RoomWarningDone
-{
-    // 所属房间，拒绝过期确认。
-    int32_t roomId = 0;
-    MG_REFLECT(RoomWarningDone, roomId)
-};
-using SystemCommand =
-    std::variant<ReviveCommand, PauseCommand, SlowMotionCommand, ReturnToTownCommand, RoomWarningDone>;
+using SystemCommand = std::variant<ReviveCommand, PauseCommand, SlowMotionCommand, ReturnToTownCommand>;
 // 外部控制角色在一帧内的同步状态。
 struct PuppetUpdate
 {

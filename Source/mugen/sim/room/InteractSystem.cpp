@@ -1,12 +1,13 @@
 // [8.3] InteractSystem
-// 读：`ContactEvent`(物品)、`PortalStateComponent`、`HitboxesComponent`、`TransformComponent`、`RoomState`
-// 写：`GoodsStateComponent`、`PortalStateComponent`、`BuffListComponent`(拾取)、`RoomState`(传送)
-// 消费：`ContactEvent`(物品)
-// 产生：`SpawnRequest`(召唤)、`RoomEvent`、`CueEvent`
+// 读：`GoodsStateComponent`、`PortalStateComponent`、`HitboxesComponent`、`TransformComponent`、`HealthComponent`、`RoomState`
+// 写：`GoodsStateComponent`、`MotionStateComponent`、`PortalStateComponent`、`BuffListComponent`、`AbilityListComponent`
+// 消费：—
+// 产生：`SpawnRequest`(召唤)、`DespawnRequest`(收集完成)、`CueEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/motion/DisplacementRules.h"
 #include "mugen/sim/anim/HitboxRules.h"
 #include "mugen/sim/room/RoomComponents.h"
@@ -19,6 +20,19 @@ namespace mugen::sim
 {
 namespace
 {
+// 阶段动作从头播放，不能继承上一个循环动作的完成状态。
+void playGoodsMotion(MotionStateComponent& motion, const char* name, bool loop)
+{
+    motion.motionName         = name;
+    motion.entryId.clear();
+    motion.timeMs             = {};
+    motion.rate               = Fixed::fromInt(1);
+    motion.loop               = loop;
+    motion.playing            = true;
+    motion.completedLoops     = 0;
+    motion.completedThisFrame = false;
+}
+
 // 推进掉落物抛射：重力积分并在落地时转入待机。
 void updateSpurt(World& world, Entity entity, GoodsStateComponent& state)
 {
@@ -38,6 +52,7 @@ void updateSpurt(World& world, Entity entity, GoodsStateComponent& state)
         {
             state.phase    = GoodsPhase::Idle;
             state.velocity = {};
+            playGoodsMotion(world.ecs().get<MotionStateComponent>(entity), "stand", true);
         }
     }
 }
@@ -46,6 +61,41 @@ bool boxIntersects(const WorldBox& first, const WorldBox& second)
 {
     return worldBoxesOverlap(first, second, nullptr);
 }
+
+// 先锁定收集阶段与拾取者，再执行一次性奖励及表现，避免重叠盒重复准入。
+void collectGoods(World& world, Entity goods, GoodsStateComponent& state, Entity hero)
+{
+    if (state.phase != GoodsPhase::Idle)
+        return;
+    const auto& row = conf::Config::instance().get<conf::GoodsConfig>(state.configId);
+    state.phase     = GoodsPhase::Collect;
+    state.collector = hero;
+    playGoodsMotion(world.ecs().get<MotionStateComponent>(goods), "death", false);
+    if (row.soundPick > 0)
+    {
+        CueEvent event;
+        event.entity = goods;
+        event.kind   = CueKind::Sound;
+        event.id     = row.soundPick;
+        world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+    }
+    if (row.buffId > 0)
+        buff::rules::admit(world, hero, row.buffId);
+    if (row.specialabilityId > 0)
+        buff::rules::admitAbility(world, hero, row.specialabilityId);
+    if (row.summonId > 0)
+    {
+        RoleSpawnParams params;
+        params.roleId   = row.summonId;
+        params.camp     = static_cast<int32_t>(world.ecs().get<IdentityComponent>(hero).camp);
+        params.level    = world.ecs().get<IdentityComponent>(hero).level;
+        params.owner    = hero;
+        params.isAi     = true;
+        params.position = world.ecs().get<TransformComponent>(goods).position;
+        params.toward   = world.ecs().get<TransformComponent>(hero).towardX;
+        role::rules::spawnRole(world, params);
+    }
+}
 }  // namespace
 
 // 系统 InteractSystem：8.3 行，见 DESIGN.md §3.2。
@@ -53,63 +103,43 @@ void runInteract(World& world)
 {
     if (world.setup().mode == WorldMode::Town)
         return;
-    // 推进抛射中的掉落物。
-    world.ecs().each<GoodsStateComponent, TransformComponent>(
-        [&](Entity entity, GoodsStateComponent& state, const TransformComponent&) {
-            if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+    // 普通行走没有攻击接触事件，拾取按半径体积与英雄当前受击盒求交。
+    world.ecs().each<GoodsStateComponent, TransformComponent, HitboxesComponent, MotionStateComponent>(
+        [&](Entity goods, GoodsStateComponent& state, const TransformComponent& transform,
+            const HitboxesComponent& hitboxes, const MotionStateComponent& motion) {
+            if (world.ecs().has<DespawningComponent>(goods) || world.ecs().has<InactiveComponent>(goods))
                 return;
             if (state.phase == GoodsPhase::Spurt)
-                updateSpurt(world, entity, state);
+            {
+                updateSpurt(world, goods, state);
+                return;
+            }
+            if (state.phase == GoodsPhase::Collect)
+            {
+                if (motion.completedThisFrame || motion.completedLoops > 0)
+                    life::rules::despawn(world, goods, DespawnReason::ClipEnd);
+                return;
+            }
+            const Fixed radius = hitboxes.radius;
+            const Fixed span   = radius * Fixed::fromInt(2);
+            const WorldBox goodsBox{{transform.position.x - radius, transform.position.z - radius, transform.position.y},
+                                    {span, span, span}};
+            world.ecs().each<IdentityComponent, RoleStateComponent, HealthComponent, HitboxesComponent>(
+                [&](Entity hero, const IdentityComponent& identity, const RoleStateComponent& roleState,
+                    const HealthComponent& health, const HitboxesComponent& bodyBoxes) {
+                    if (identity.kind != SpawnKind::Role || identity.roleType != EntityRoleType::kHero ||
+                        roleState.state == RoleStateId::Death || roleState.deathRequested || health.dead ||
+                        health.isDead() || world.ecs().has<DespawningComponent>(hero) ||
+                        world.ecs().has<InactiveComponent>(hero))
+                        return;
+                    for (const WorldBox& body : bodyBoxes.damage)
+                        if (boxIntersects(goodsBox, body))
+                        {
+                            collectGoods(world, goods, state, hero);
+                            return;
+                        }
+                });
         });
-
-    // 物品拾取走 ContactEvent。
-    auto& contacts = world.ecs().singleton<EventQueue<ContactEvent>>().items;
-    for (const ContactEvent& contact : contacts)
-    {
-        if (contact.phase == ContactPhase::End)
-            continue;
-        const bool aGoods = world.ecs().alive(contact.a) && world.ecs().has<GoodsStateComponent>(contact.a);
-        const bool bGoods = world.ecs().alive(contact.b) && world.ecs().has<GoodsStateComponent>(contact.b);
-        if (!(aGoods != bGoods))
-            continue;
-        const Entity goods = aGoods ? contact.a : contact.b;
-        const Entity role  = aGoods ? contact.b : contact.a;
-        auto& state        = world.ecs().get<GoodsStateComponent>(goods);
-        if (state.phase == GoodsPhase::Idle && world.ecs().has<RoleStateComponent>(role) &&
-            !world.ecs().has<DespawningComponent>(goods))
-        {
-            const auto* row = conf::Config::instance().find<conf::GoodsConfig>(state.configId);
-            if (!row)
-                continue;
-            state.phase     = GoodsPhase::Collect;
-            state.collector = role;
-            if (row->buffId != -1)
-                buff::rules::admit(world, role, row->buffId);
-            if (row->soundPick > 0)
-            {
-                CueEvent event;
-                event.entity = goods;
-                event.kind   = CueKind::Sound;
-                event.id     = row->soundPick;
-                world.ecs().singleton<EventQueue<CueEvent>>().push(event);
-            }
-            if (row->summonId > 0)
-            {
-                RoleSpawnParams params;
-                params.roleId   = row->summonId;
-                params.camp     = static_cast<int32_t>(world.ecs().get<IdentityComponent>(role).camp);
-                params.level    = world.ecs().get<IdentityComponent>(role).level;
-                params.owner    = role;
-                params.isAi     = true;
-                params.position = world.ecs().get<TransformComponent>(goods).position;
-                params.toward   = world.ecs().get<TransformComponent>(role).towardX;
-                role::rules::spawnRole(world, params);
-            }
-            // 拾取后直接回收（省略收集动作，见报告）。
-            world.ecs().add(goods, DespawningComponent{});
-            world.ecs().singleton<EventQueue<DespawnRequest>>().push({goods, DespawnReason::ClipEnd});
-        }
-    }
 
     // 传送门触发：传送门与角色阵营掩码互不敌对，ContactEvent 不覆盖这一对，
     // 改由本系统按半径盒与玩家受击盒求交（对齐旧实现 CollisionSystem 的 interaction 分支）。

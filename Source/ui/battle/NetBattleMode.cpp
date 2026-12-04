@@ -248,6 +248,7 @@ void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
 
     // 刷新待回滚后再对账，避免用回滚前的陈旧快照误判失步。
     m_sync->flushRollback();
+    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
     if (m_sync->session().stats().rollbacks != rollbacksBefore)
         applyRollbackCorrections(rolesBefore);
     for (const auto& hash : push.hashes())
@@ -412,6 +413,7 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
         AXLOGW("NetBattleMode: resync to frame {} failed", push.frame());
         return;
     }
+    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
     // 快照携带服务器当前时间：直接重置时钟，使目标帧立即对齐到快照帧附近
     // （重连时快照帧远大于 0，不能靠平滑偏移慢慢收敛）。
     m_sync->resetClock(push.server_time_ms(), static_cast<uint64_t>(monotonicNowMs()));
@@ -509,6 +511,7 @@ void NetBattleMode::onUpdate(float delta)
     // 采样结果由 NetBattleSync 安排到「本帧 + 本地输入延迟 D」帧生效并提前发出，本帧自身用此前安排的输入。
     while (m_sync->session().currentFrame() < target && catchUp < kMaxCatchUpFrames && m_sync->session().canAdvance())
     {
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         const uint64_t frame = m_sync->session().currentFrame() + 1;
         // 开局校准与领先量增大后的追帧期间，这些帧的输入送到服务器时早已过期；此时不采样控制，
         // 按键状态保留，追上之后的第一帧照常发出，避免角色起步即被服务器改写、回滚拉回。
@@ -519,6 +522,7 @@ void NetBattleMode::onUpdate(float delta)
         m_sync->submitLocalInput(frame, std::move(input));
         if (!m_sync->session().tick())
             break;  // 仅在待回滚无法执行时发生，预测窗口耗尽已由 canAdvance 提前挡住。
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         advanced = true;
         ++catchUp;
     }
@@ -598,13 +602,25 @@ void NetBattleMode::finishRenderFrame(float delta)
 
 void NetBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source, uint32_t physicalId)
 {
-    m_sampler.setKey(key, down, source, physicalId);
+    if (source == mugen::sim::InputSource::Touch)
+    {
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
+        m_touchInput.setKey(key, down);
+    }
+    else
+        m_sampler.setKey(key, down, source, physicalId);
 }
 
 void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                                     uint32_t physicalId)
 {
-    m_sampler.setDirectionKey(key, down, source, physicalId);
+    if (source == mugen::sim::InputSource::Touch)
+    {
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
+        m_touchInput.setDirectionKey(key, down);
+    }
+    else
+        m_sampler.setDirectionKey(key, down, source, physicalId);
 }
 
 void NetBattleMode::onExit()

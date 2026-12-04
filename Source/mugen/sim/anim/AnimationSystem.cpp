@@ -5,6 +5,7 @@
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/avatar/MotionPlayer.h"
 
 namespace mugen::sim
@@ -15,6 +16,8 @@ void runAnimation(World& world)
     const Fixed dtMs = world.ecs().singleton<WorldClock>().dtMs;
     world.ecs().each<MotionStateComponent>([&](Entity entity, MotionStateComponent& motion) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+            return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         const auto& born = world.ecs().get<IdentityComponent>(entity).born;
         if (born.frame == world.frame() && born.stage > SpawnStage::RoleTimeline)

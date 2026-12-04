@@ -71,7 +71,7 @@ std::vector<Entity> selectTargets(Exec& exec, int32_t selector)
 {
     auto& world = *exec.world;
     auto* inst  = findInstance(world, exec.self, exec.serial);
-    const Entity eventTarget = inst ? inst->eventTarget : Entity{};
+    const Entity eventTarget = exec.fromAbility ? exec.abilityContext.target : (inst ? inst->eventTarget : Entity{});
     const Entity self        = exec.self;
     std::vector<Entity> out;
     if (!world.ecs().has<IdentityComponent>(self))
@@ -499,7 +499,8 @@ void execOp(Exec& exec, const BuffOp& op)
         if (op.res == ResourceId::Hp && world.ecs().has<HealthComponent>(self))
         {
             const HpCause cause = value >= Fixed{} ? HpCause::Heal : HpCause::Dot;
-            health::rules::applyDelta(world, self, value, cause, inst->applicator, {}, op.ignoreShield);
+            const Entity applicator = exec.fromAbility ? exec.abilityApplicator : inst->applicator;
+            health::rules::applyDelta(world, self, value, cause, applicator, {}, op.ignoreShield);
         }
         else if (op.res == ResourceId::Mp && world.ecs().has<HealthComponent>(self))
         {
@@ -520,6 +521,29 @@ void execOp(Exec& exec, const BuffOp& op)
     }
     case BuffOpKind::Apply:
     {
+        if (exec.fromAbility)
+        {
+            // 能力先选择基础池，子 Buff 再按自己的 target 从该池分派。
+            MG_ASSERT(op.pick == PickMode::All && "Ability Apply requires PickMode::All");
+            MG_ASSERT((op.to == ApplyTo::Self || op.to == ApplyTo::EventTarget) &&
+                      "Ability Apply requires a holder or event target pool");
+            const Entity base = op.to == ApplyTo::EventTarget ? exec.abilityContext.target : self;
+            if (!world.ecs().alive(base) || !world.ecs().has<BuffListComponent>(base))
+                break;
+            Exec pool = exec;
+            pool.self = base;
+            BuffContext context = exec.abilityContext;
+            context.applicator = exec.abilityApplicator.value != 0 ? exec.abilityApplicator : self;
+            for (const int32_t id : op.ids)
+            {
+                const auto* child = buffDef(id);
+                if (!child)
+                    continue;
+                for (const Entity target : selectTargets(pool, child->admission.target))
+                    rules::admit(world, target, id, context);
+            }
+            break;
+        }
         inst                = findInstance(world, self, serial);
         if (!inst)
             break;
@@ -695,7 +719,16 @@ void execOp(Exec& exec, const BuffOp& op)
         break;
     case BuffOpKind::EnterCrazy:
         if (world.ecs().has<SkillCastComponent>(self))
-            world.ecs().get<SkillCastComponent>(self).crazy = true;
+        {
+            auto& cast = world.ecs().get<SkillCastComponent>(self);
+            if (!cast.crazy)
+            {
+                cast.crazy = true;
+                // 只有实际开启曝气的 Buff 实例取得残影所有权；刷新不能抹掉已取得的门闩。
+                if (!exec.fromAbility)
+                    inst->latched = true;
+            }
+        }
         break;
     case BuffOpKind::Interrupt:
         if (world.ecs().has<SkillCastComponent>(self))
@@ -767,7 +800,8 @@ void runOps(Exec& exec, const std::vector<BuffOp>& ops)
 }
 
 // 特殊能力的一次触发：条件、概率、冷却，然后执行降级 op。
-void triggerAbility(World& world, Entity entity, AbilityInstance& ability, const AbilityDef& def)
+void triggerAbility(World& world, Entity entity, AbilityInstance& ability, const AbilityDef& def,
+                    const BuffContext& context)
 {
     if (def.status != LowerStatus::Lowered)
         return;
@@ -777,6 +811,8 @@ void triggerAbility(World& world, Entity entity, AbilityInstance& ability, const
     exec.world       = &world;
     exec.self        = entity;
     exec.fromAbility = true;
+    exec.abilityApplicator = ability.applicator;
+    exec.abilityContext = context;
     for (const auto& pred : def.conditions)
         if (!evalPredicate(exec, pred))
             return;

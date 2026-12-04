@@ -8,6 +8,7 @@
 #include "mugen/sim/combat/CombatRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/role/RoleFsmRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -60,6 +61,13 @@ void runTimelineRoles(World& world)
             const auto& born = world.ecs().get<IdentityComponent>(entity).born;
             if (born.frame == world.frame() && born.stage > SpawnStage::RoleTimeline)
                 return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
+            {
+                // 世界时钟继续推进；施法者的绝对截止点同步平移，保留有符号剩余时长。
+                if (timeline.timeStopOn)
+                    timeline.timeStopResetAtMs += world.ecs().singleton<WorldClock>().dtMs;
+                return;
+            }
             if (state.state != RoleStateId::Attack)
                 return;
             if (cast.skill == kNoSkill || timeline.finished)

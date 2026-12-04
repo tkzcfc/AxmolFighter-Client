@@ -395,6 +395,20 @@ ax::Rect Avatar::localSkeletonBounds() const
     return m_body ? m_body->bounds() : ax::Rect::ZERO;
 }
 
+void Avatar::visitBodyForCapture(ax::Renderer& renderer, const ax::Mat4& avatarToCapture)
+{
+    if (!m_revealed || !isVisible())
+        return;
+    auto& body = *m_body->node();
+    const ax::Mat4 transform = body.getNodeToParentTransform();
+    ax::Mat4 localOrigin;
+    ax::Mat4::createTranslation(-body.getPositionX(), -body.getPositionY(), 0.0f, &localOrigin);
+    // 身体位置以捕获脚底为准，骨架资源缩放和嫁接姿态仍应用一次。
+    body.visit(&renderer, avatarToCapture * localOrigin, ax::Node::FLAGS_TRANSFORM_DIRTY);
+    // 离屏访问缓存了画布矩阵，正常遍历身体时必须重新计算整棵身体子树。
+    body.setNodeToParentTransform(transform);
+}
+
 // 判断非循环动作是否到达结尾。
 bool Avatar::isFinished() const
 {

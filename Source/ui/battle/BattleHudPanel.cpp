@@ -116,6 +116,8 @@ void setTargetProgress(GProgressBar* bar, const mugen::sim::view::TargetBarView&
 
 }  // namespace
 
+BattleHudPanel::BattleHudPanel(IBattleMode& battle) : m_battle(battle), m_touchInput(m_battle.touchInput()) {}
+
 void BattleHudPanel::onCreate()
 {
     m_playerStatus = getChild<GComponent>("playerStatus");
@@ -137,16 +139,29 @@ void BattleHudPanel::onCreate()
     addClickListener(getChild<GButton>("pauseButton"), AX_CALLBACK_1(BattleHudPanel::onClickPause, this));
     bindSkillButtons();
     bindJoystick();
+    m_touchInput.setCancelCallback([this]() { clearTouchOwners(); });
+    syncWarningTouch();
 }
 
 void BattleHudPanel::onDestroy()
 {
+    m_touchInput.cancel();
+    m_touchInput.setCancelCallback({});
+}
+
+void BattleHudPanel::syncWarningTouch()
+{
+    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_battle.world()));
+}
+
+void BattleHudPanel::clearTouchOwners()
+{
     m_joystick.release();
-    for (const auto& binding : m_fixedButtons)
-        if (binding.entry.has_value())
-            m_battle.setKey(binding.key, false, InputSource::Touch);
-    for (const InputKey key : m_pager.releaseAllHeld())
-        m_battle.setKey(key, false, InputSource::Touch);
+    for (auto& binding : m_fixedButtons)
+        binding.touch = {};
+    for (auto& binding : m_skillButtons)
+        binding.touch = {};
+    m_pager.releaseAllHeld();
 }
 
 void BattleHudPanel::bindSkillButtons()
@@ -215,9 +230,9 @@ void BattleHudPanel::bindSkillButtons()
         }
         m_fixedButtons.push_back(binding);
     }
-    for (auto& binding : m_fixedButtons)
-        if (binding.entry.has_value())
-            bindFixedButton(binding);
+    for (size_t i = 0; i < m_fixedButtons.size(); ++i)
+        if (m_fixedButtons[i].entry.has_value())
+            bindFixedButton(i);
 
     m_pager.reset(hotbarRows);
     m_pageFlipButton = pad->getChild("pageFlip")->as<GButton>();
@@ -265,32 +280,38 @@ void BattleHudPanel::bindSkillButtons()
     }
 }
 
-void BattleHudPanel::bindFixedButton(SkillButtonBinding& binding)
+void BattleHudPanel::bindFixedButton(size_t buttonIndex)
 {
-    const InputKey key = binding.key;
-    binding.button->addEventListener(UIEventType::TouchBegin, [this, key](EventContext* context) {
-        context->captureTouch();
-        m_battle.setKey(key, true, InputSource::Touch);
+    auto* button = m_fixedButtons[buttonIndex].button;
+    button->addEventListener(UIEventType::TouchBegin, [this, buttonIndex](EventContext* context) {
+        syncWarningTouch();
+        auto& binding = m_fixedButtons[buttonIndex];
+        if (m_touchInput.beginButton(binding.touch, binding.key, context->getInput()->getTouchId()))
+            context->captureTouch();
     });
-    binding.button->addEventListener(UIEventType::TouchEnd,
-                                       [this, key](EventContext*) { m_battle.setKey(key, false, InputSource::Touch); });
+    button->addEventListener(UIEventType::TouchEnd, [this, buttonIndex](EventContext* context) {
+        auto& binding = m_fixedButtons[buttonIndex];
+        m_touchInput.endButton(binding.touch, context->getInput()->getTouchId());
+    });
 }
 
 void BattleHudPanel::bindSkillButton(size_t skillIndex)
 {
     auto* button = m_skillButtons[skillIndex].button;
     button->addEventListener(UIEventType::TouchBegin, [this, skillIndex](EventContext* context) {
-        context->captureTouch();
-        const auto& binding = m_skillButtons[skillIndex];
+        syncWarningTouch();
+        auto& binding = m_skillButtons[skillIndex];
         if (!binding.entry.has_value() || binding.key == InputKey::None)
             return;
+        if (!m_touchInput.beginButton(binding.touch, binding.key, context->getInput()->getTouchId()))
+            return;
+        context->captureTouch();
         m_pager.setHeld(binding.key, true);
-        m_battle.setKey(binding.key, true, InputSource::Touch);
     });
-    button->addEventListener(UIEventType::TouchEnd, [this, skillIndex](EventContext*) {
-        const auto& binding = m_skillButtons[skillIndex];
-        if (binding.key != InputKey::None && m_pager.setHeld(binding.key, false))
-            m_battle.setKey(binding.key, false, InputSource::Touch);
+    button->addEventListener(UIEventType::TouchEnd, [this, skillIndex](EventContext* context) {
+        auto& binding = m_skillButtons[skillIndex];
+        if (m_touchInput.endButton(binding.touch, context->getInput()->getTouchId()))
+            m_pager.setHeld(binding.key, false);
     });
 }
 
@@ -354,8 +375,14 @@ void BattleHudPanel::updatePageFlipLabel()
 
 void BattleHudPanel::onClickPageFlip(EventContext* /*context*/)
 {
+    syncWarningTouch();
+    if (!m_touchInput.enabled())
+        return;
+    if (m_pager.pageCount() > 1)
+        for (auto& binding : m_skillButtons)
+            m_touchInput.cancelButton(binding.touch);
     for (const InputKey key : m_pager.switchToNextPage())
-        m_battle.setKey(key, false, InputSource::Touch);
+        m_touchInput.setKey(key, false);
     applyCurrentHotbarPage();
     updateSkills(m_battle.localPlayer());
 }
@@ -363,9 +390,15 @@ void BattleHudPanel::onClickPageFlip(EventContext* /*context*/)
 void BattleHudPanel::bindJoystick()
 {
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
-    if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool pressed) {
-            m_battle.setDirectionKey(key, pressed, InputSource::Touch);
-        }))
+    if (!m_joystick.bind(
+            joystick,
+            [this](mugen::sim::DirectionKey key, bool pressed) {
+                m_battle.setDirectionKey(key, pressed, InputSource::Touch);
+            },
+            [this]() {
+                syncWarningTouch();
+                return m_touchInput.enabled();
+            }))
     {
         static bool s_warnedMissingJoystick = false;
         if (!s_warnedMissingJoystick)
@@ -384,6 +417,7 @@ void BattleHudPanel::onClickPause(EventContext* /*context*/)
 
 void BattleHudPanel::onUpdate(float /*dt*/)
 {
+    syncWarningTouch();
     const auto player = m_battle.localPlayer();
     updateCombo(player);
     if (!mugen::sim::view::readPlayerHud(m_battle.world(), player).valid)

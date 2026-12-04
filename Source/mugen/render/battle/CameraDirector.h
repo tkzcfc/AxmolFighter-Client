@@ -17,6 +17,10 @@ public:
     explicit CameraDirector(MapPresenter& map) : m_map(map) {}
 
     void follow(sim::World& world, Entity entity);
+    // 入口变化时先清震屏与旧焦点，再按当前视口和地图边界立即对准新位置。
+    void resetForMap(sim::World& world, Entity entity);
+    // 显式预加载时清除旧镜头的跟随身份与震屏。
+    void clear();
     void consume(const sim::PresentationEvent& event);
     void update(float delta);
 

@@ -7,6 +7,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffRules.h"
 #include "mugen/sim/combat/HealthRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/RoleDef.h"
@@ -21,6 +22,8 @@ void runVitalsTick(World& world)
     const Fixed dtSec = world.ecs().singleton<WorldClock>().dtSec;
     world.ecs().each<HealthComponent, RoleStateComponent>([&](Entity entity, HealthComponent& health, RoleStateComponent& state) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+            return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         const Fixed scale = world.ecs().has<StatsComponent>(entity)
                                 ? world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::MpRecoveryScale)
@@ -55,6 +58,8 @@ void runVitalsTick(World& world)
             const IdentityComponent& identity) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
+                return;
             if (world.setup().mode == WorldMode::Town && !identity.playerSlot.has_value())
                 return;
             if (!hit.hitProtectHp || hit.hitProtectExecuted)
@@ -85,6 +90,8 @@ void runVitalsTick(World& world)
     world.ecs().each<SummonComponent, HealthComponent>([&](Entity entity, SummonComponent& summon, HealthComponent& health) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
+            return;
         if (summon.remainingMs < Fixed{})
             return;
         summon.remainingMs -= dtMs;
@@ -96,6 +103,8 @@ void runVitalsTick(World& world)
     });
     world.ecs().each<TimeRageComponent>([&](Entity entity, TimeRageComponent& rage) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity) || rage.triggered)
+            return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         rage.remainingSec -= dtSec;
         if (rage.remainingSec > Fixed{})
@@ -111,6 +120,8 @@ void runVitalsTick(World& world)
     });
     world.ecs().each<ComboMeterComponent>([&](Entity entity, ComboMeterComponent& meter) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+            return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         if (meter.count > 0)
         {

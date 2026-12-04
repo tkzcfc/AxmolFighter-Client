@@ -27,6 +27,7 @@ namespace gameui
 {
 
 class TownSync;
+class TownNpcInteraction;
 
 // 进入/切换城镇参数（城际传送门传入）
 struct TownBootParams
@@ -107,6 +108,11 @@ private:
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed);
     void bindJoystick();
+    void initNpcInteraction();
+    void bindNpcInputFocus();
+    void cancelNpcInteraction();
+    std::optional<mugen::sim::VisualEntityView> localNpcHero() const;
+    bool npcOverlayPresent(const class UIWidget* excluded = nullptr) const;
 
     void sendDuelInvite(int64_t targetPlayerId);
     void respondDuelInvite(int32_t accept);
@@ -127,13 +133,20 @@ private:
     void refreshLocalPet();
 
 private:
+    struct EntryRetryLifetime
+    {
+        TownScreen* screen = nullptr;
+    };
+
     TownBootParams m_boot;
+    std::shared_ptr<EntryRetryLifetime> m_entryRetryLifetime;
     std::vector<TownPortal> m_portals;
     mugen::sim::World m_world;
     // 本地按键采样器（城镇只用方向）。
     mugen::sim::InputSampler m_sampler;
     mugen::Entity m_localEntity;
     std::unique_ptr<TownSync> m_townSync;
+    std::shared_ptr<TownNpcInteraction> m_npcInteraction;
     // 物理键 → 逻辑输入。
     KeyBindings m_keyBindings;
     VirtualJoystick m_joystick;
@@ -172,6 +185,7 @@ private:
     int64_t m_interactingPlayerId = 0;
 
     bool m_showDuelInvite   = false;
+    bool m_duelPopupVisible = false;
     int64_t m_duelInviterId = 0;
     std::string m_duelInviterName;
 

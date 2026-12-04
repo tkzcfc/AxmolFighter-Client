@@ -21,7 +21,10 @@
 #include "ui/widgets/common/MessageDialog.h"
 #include "ui/town/TownFixed.h"
 #include "ui/town/TownSync.h"
+#include "ui/town/TownNpcInteraction.h"
+#include "ui/town/NpcInteractionData.h"
 #include "ui/widgets/pet/PetLocalState.h"
+#include "mugen/conf/BattleConst.h"
 
 #include "imgui.h"
 
@@ -31,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <optional>
+#include <random>
 
 using namespace mugen;
 
@@ -46,6 +50,12 @@ constexpr float LOGIC_DT          = 1.0f / 30.0f;
 constexpr float MAIN_MENU_SLIDE_TIME = 0.25f;
 constexpr int32_t kDestTypeFunction = 1;
 constexpr int32_t kDestTypeCity     = 5;
+
+int32_t uiRandom(int32_t minimum, int32_t maximum)
+{
+    static std::mt19937 random(std::random_device{}());
+    return std::uniform_int_distribution<int32_t>(minimum, maximum)(random);
+}
 
 int64_t monotonicNowMs()
 {
@@ -108,6 +118,18 @@ void TownScreen::onPrepareLoad()
         if (portalRow && portalRow->resSpineId > 0)
             getResourceLoader().add<gameres::SpineResource>(portalRow->resSpineId);
     }
+    for (const int32_t npcId : town->npcIds)
+    {
+        const auto* npc = conf::Config::instance().find<conf::NpcConfig>(npcId);
+        if (!npc)
+            continue;
+        if (npc->resSpineId > 0)
+            getResourceLoader().add<gameres::SpineResource>(npc->resSpineId);
+        if (npc->resSpineIdExt > 0)
+            getResourceLoader().add<gameres::SpineResource>(npc->resSpineIdExt);
+        if (npc->shadow > 0)
+            getResourceLoader().add<gameres::SpineResource>(2203);
+    }
 }
 
 TownScreen::TownScreen()
@@ -115,7 +137,12 @@ TownScreen::TownScreen()
     m_boot.townId = DEFAULT_TOWN_ID;
 }
 
-TownScreen::~TownScreen() = default;
+TownScreen::~TownScreen()
+{
+    m_entryRetryLifetime.reset();
+    if (m_npcInteraction)
+        m_npcInteraction->shutdown();
+}
 
 TownScreen::TownScreen(TownBootParams boot) : m_boot(std::move(boot))
 {
@@ -126,6 +153,7 @@ TownScreen::TownScreen(TownBootParams boot) : m_boot(std::move(boot))
 void TownScreen::onEnter()
 {
     Super::onEnter();
+    m_entryRetryLifetime = std::make_shared<EntryRetryLifetime>(EntryRetryLifetime{this});
     bindMainMenuUi();
     bindJoystick();
     if (!initTown())
@@ -140,6 +168,10 @@ void TownScreen::onEnter()
 
 void TownScreen::onExit()
 {
+    m_entryRetryLifetime.reset();
+    if (m_npcInteraction)
+        m_npcInteraction->shutdown();
+    m_npcInteraction.reset();
     if (m_mainMenu)
     {
         GTween::kill(m_mainMenu, TweenPropType::None, false);
@@ -173,6 +205,11 @@ void TownScreen::onUpdate(float delta)
 {
     if (!m_initialized)
         return;
+    if (InputFocus::sampler() != &m_sampler)
+    {
+        cancelNpcInteraction();
+        bindNpcInputFocus();
+    }
     applyLocalCorrection();
     m_accumulator    = std::min(m_accumulator + delta, 4.0f * LOGIC_DT);
     uint32_t catchUp = 0;
@@ -183,10 +220,14 @@ void TownScreen::onUpdate(float delta)
         input.frame = mugen::sim::view::worldFrame(m_world) + 1;
         // 进入场景前不把本地控制输入喂进模拟：避免在服务器尚未就绪时移动，
         // 使首帧上报被服务器按出生点钳制。状态没变且无边沿时不发输入。
-        if (m_enteredScene && m_sampler.hasChange())
-            input.players.push_back(m_sampler.sample(0));
+        if (const auto hero = localNpcHero())
+            if (const auto player = m_npcInteraction->sample(*hero, m_sampler, m_enteredScene))
+                input.players.push_back(*player);
         input.puppetUpdates = m_townSync->takePuppetUpdates();
         m_world.tick(input);
+        if (m_enteredScene)
+            if (const auto hero = localNpcHero())
+                m_npcInteraction->observeContacts(*hero);
         m_accumulator -= LOGIC_DT;
         ++catchUp;
     }
@@ -309,6 +350,9 @@ void TownScreen::openMainMenu()
     if (m_mainMenu || m_mainMenuAnimating)
         return;
 
+    cancelNpcInteraction();
+    m_joystick.release();
+
     m_maskLayer->setVisible(true);
     m_mainMenu = UIPackage::createObject("Screen_Town", "MainMenu")->as<GComponent>();
     getContent()->addChild(m_mainMenu);
@@ -369,6 +413,8 @@ void TownScreen::destroyMainMenu()
 
 bool TownScreen::initTown()
 {
+    if (m_initialized)
+        return true;
     if (!conf::Config::instance().find<conf::TownConfig>(m_boot.townId))
     {
         AXLOGE("TownScreen: town {} missing", m_boot.townId);
@@ -398,6 +444,11 @@ bool TownScreen::initTown()
     getContent()->displayObject()->addChild(root, -1);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
     m_presenter->presenter->loadMap(town->mapKey);
+    if (!m_presenter->presenter->setupTownNpcs(m_boot.townId))
+    {
+        m_presenter.reset();
+        return false;
+    }
     m_presenter->presenter->setFollowEntity(m_localEntity);
     m_townSync = std::make_unique<TownSync>(m_world, *m_presenter->presenter, *this);
     if (auto* session = AppContext::get().gameSession())
@@ -405,9 +456,121 @@ bool TownScreen::initTown()
     m_presenter->presenter->setEntityPet(m_localEntity, PetLocalState::instance().activeId());
     initPortals();
     if (!initInput())
+    {
+        m_townSync->clear();
+        m_townSync.reset();
+        m_presenter.reset();
         return false;
+    }
     m_initialized = true;
+    initNpcInteraction();
     return true;
+}
+
+std::optional<mugen::sim::VisualEntityView> TownScreen::localNpcHero() const
+{
+    std::vector<mugen::sim::VisualEntityView> entities;
+    mugen::sim::view::collectVisualEntities(m_world, entities);
+    const auto hero = std::find_if(entities.begin(), entities.end(), [this](const auto& view) {
+        return view.entity == m_localEntity;
+    });
+    return hero == entities.end() ? std::nullopt : std::optional{*hero};
+}
+
+bool TownScreen::npcOverlayPresent(const UIWidget* excluded) const
+{
+    return isLoadingCovered() || m_mainMenu || m_mainMenuAnimating || m_showDuelInvite || m_duelPopupVisible ||
+           getScreenManager()->getUIManager()->hasRenderedWidget(excluded);
+}
+
+void TownScreen::cancelNpcInteraction()
+{
+    if (m_npcInteraction)
+        m_npcInteraction->cancel();
+}
+
+void TownScreen::initNpcInteraction()
+{
+    auto data = std::make_shared<NpcInteractionData>();
+    std::string error;
+    const auto text = ax::FileUtils::getInstance()->getStringFromFile("/UI/npc_text.json");
+    const auto functions = ax::FileUtils::getInstance()->getStringFromFile("/UI/npc_functions.json");
+    if (!data->load(text, functions, error))
+        AXLOGE("TownScreen: NPC interaction data unavailable: {}", error);
+
+    TownNpcInteractionServices services;
+    services.townActive = [this]() {
+        return m_initialized && m_enteredScene && getScreenManager()->getCurrentScreen() == this &&
+               getContent()->isVisible() && InputFocus::sampler() == &m_sampler;
+    };
+    services.overlayPresent = [this](const UIWidget* excluded) { return npcOverlayPresent(excluded); };
+    services.uiSequence = [this]() { return getScreenManager()->getUIManager()->openSequence(); };
+    services.logicFrame = [this]() { return mugen::sim::view::worldFrame(m_world); };
+    const auto role = mugen::sim::view::readEntityRoleInfo(m_world, m_localEntity);
+    const auto& row = conf::Config::instance().getById<conf::battle::RoleDef>(role.roleId);
+    const Fixed step = row.velocity * conf::kRunRate * mugen::sim::view::logicDtMs();
+    services.maxLogicStep = {step, step * conf::kZRate};
+    services.pick = [this](const ax::Vec2& point) { return m_presenter->presenter->pickTownNpc(point); };
+    services.query = [this](const TownNpcHandle& handle) { return m_presenter->presenter->queryTownNpc(handle); };
+    services.targets = [this]() { return m_presenter->presenter->townNpcTargets(); };
+    services.touching = [this](const TownNpcHandle& handle, const mugen::sim::VisualEntityView& hero) {
+        const auto contact = m_presenter->presenter->queryTownNpcContact(handle, hero);
+        return contact && contact->touching;
+    };
+    services.setPressed = [this](std::optional<TownNpcHandle> handle) {
+        m_presenter->presenter->setTownNpcPressed(std::move(handle));
+    };
+    services.dialogue = [data](int32_t npcId) -> std::optional<NpcDialogueParams> {
+        const auto* npc = conf::Config::instance().find<conf::NpcConfig>(npcId);
+        if (!npc)
+            return std::nullopt;
+        return makeTownNpcDialogue(*npc, *data, uiRandom);
+    };
+    services.levelGateBeforeDialogue = [](int32_t npcId) {
+        const auto* npc = conf::Config::instance().find<conf::NpcConfig>(npcId);
+        return npc && !npc->closeSystemPx.empty() && npc->closeSystemPx.front() > 0;
+    };
+    services.feature = [data](int32_t npcId) {
+        const auto* npc = conf::Config::instance().find<conf::NpcConfig>(npcId);
+        if (!npc)
+        {
+            NpcFunctionResolution resolution;
+            resolution.status = NpcFunctionStatus::UnknownFunction;
+            return resolution;
+        }
+        const auto* session = AppContext::get().gameSession();
+        return data->resolve(npc->systemId, session ? session->selectedCharacter.level : 0);
+    };
+    services.openDialogue = [this](NpcDialogueParams params) {
+        return getScreenManager()->getUIManager()->open<NpcDialogue>(std::move(params));
+    };
+    services.openFeature = [](FeatureId feature) { FeatureEntry::open(feature); };
+    services.feedback = [](std::string message) { MessageDialog::show(message); };
+    services.random = uiRandom;
+    m_npcInteraction = std::make_shared<TownNpcInteraction>(std::move(services));
+    auto* background = GComponent::create();
+    background->name = "npcWorldInput";
+    background->setSize(getContent()->getWidth(), getContent()->getHeight());
+    background->addRelation(getContent(), RelationType::Size);
+    background->setOpaque(true);
+    getContent()->addChildAt(background, 0);
+    m_npcInteraction->bindPointer(*background);
+    if (const auto hero = localNpcHero())
+        m_npcInteraction->initializeContacts(*hero);
+    bindNpcInputFocus();
+}
+
+void TownScreen::bindNpcInputFocus()
+{
+    InputFocus::setSampler(&m_sampler);
+    const std::weak_ptr<TownNpcInteraction> weak = m_npcInteraction;
+    const std::weak_ptr<EntryRetryLifetime> owner = m_entryRetryLifetime;
+    InputFocus::setReleaseCallback(&m_sampler, [weak, owner]() {
+        if (const auto interaction = weak.lock())
+            interaction->cancel();
+        if (const auto lifetime = owner.lock())
+            lifetime->screen->m_joystick.release();
+    });
 }
 
 void TownScreen::subscribeAppearanceEvents()
@@ -439,6 +602,7 @@ void TownScreen::refreshLocalPet()
 
 void TownScreen::sendEnterScene()
 {
+    cancelNpcInteraction();
     const uint64_t enterId = m_townSync->beginEnterAttempt();
     m_enterId = enterId;
     m_enteredScene = false;
@@ -458,7 +622,16 @@ void TownScreen::sendEnterScene()
         if (!resp)
         {
             m_townSync->abortEnterAttempt(enterId);
-            MessageDialog::showNetErr(error, [this]() { sendEnterScene(); });
+            const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+            MessageDialog::showNetErr(error, [weak, enterId]() {
+                const auto lifetime = weak.lock();
+                if (!lifetime)
+                    return;
+                auto& town = *lifetime->screen;
+                if (town.m_enterId == enterId && town.getScreenManager()->getCurrentScreen() == &town &&
+                    town.getContent()->isVisible())
+                    town.sendEnterScene();
+            });
             return;
         }
 
@@ -476,6 +649,8 @@ void TownScreen::sendEnterScene()
             return;
         m_enteredScene = true;
         initializePortalLatches();
+        if (const auto hero = localNpcHero())
+            m_npcInteraction->initializeContacts(*hero);
         // 新场景进入：服务端已重置校正 pending，本端 ack 状态也重置。
         m_ackCorrectionSeq = 0;
         m_forceReport      = false;
@@ -536,6 +711,7 @@ void TownScreen::applyLocalCorrection()
 {
     if (!m_pendingCorrection)
         return;
+    cancelNpcInteraction();
     mugen::sim::view::setTownEntityPosition(m_world, m_localEntity, *m_pendingCorrection);
     m_pendingCorrection.reset();
     // 校正已吸附到权威位置：确认该校正序号，并强制下一帧立即上报 ack。
@@ -551,6 +727,8 @@ void TownScreen::addMessagePushReceiver()
     this->listenPush([this](PB::Town::TownPositionCorrectionPush& push) { receivePositionCorrection(push); });
 
     this->listenPush([this](PB::Game::DuelInvitePush& push) {
+        cancelNpcInteraction();
+        m_joystick.release();
         m_duelInviterId        = push.from_player_id();
         m_duelInviterName      = push.from_name();
         m_showDuelInvite       = true;
@@ -558,6 +736,7 @@ void TownScreen::addMessagePushReceiver()
     });
 
     this->listenPush([this](PB::Game::DuelStartPush& push) {
+        cancelNpcInteraction();
         NetBattleParams params;
         params.battleId        = push.battle_id();
         params.roomId          = push.room_id();
@@ -578,6 +757,8 @@ void TownScreen::addMessagePushReceiver()
     });
 
     this->listenPush([this](PB::Game::DuelEndPush& push) {
+        cancelNpcInteraction();
+        m_duelPopupVisible    = false;
         m_showDuelInvite      = false;
         m_interactingPlayerId = 0;
         MessageDialog::show(push.message().empty() ? "决斗已取消" : push.message());
@@ -595,6 +776,7 @@ void TownScreen::receivePositionCorrection(const PB::Town::TownPositionCorrectio
     m_lastCorrectionSeq = push.client_seq();
     if (!push.has_pos())
         return;
+    cancelNpcInteraction();
     m_pendingCorrection = mugen::FixedVec3{townFromFixedPoint(push.pos().x()), townFromFixedPoint(push.pos().y()),
                                          townFromFixedPoint(push.pos().z())};
     AXLOGD("TownScreen: position correction seq={} -> ({},{},{})", push.client_seq(), push.pos().x(), push.pos().y(),
@@ -668,23 +850,21 @@ bool TownScreen::initInput()
     m_keyboardListener                = ax::EventListenerKeyboard::create();
     m_keyboardListener->onKeyPressed  = AX_CALLBACK_2(TownScreen::onKeyPressed, this);
     m_keyboardListener->onKeyReleased = AX_CALLBACK_2(TownScreen::onKeyReleased, this);
-    ax::Director::getInstance()->getEventDispatcher()->addEventListenerWithSceneGraphPriority(m_keyboardListener,
-                                                                                              scene);
+    // 先记录方向键松开，再让对话消耗事件；隐藏界面也不能遗留物理按住。
+    ax::Director::getInstance()->getEventDispatcher()->addEventListenerWithFixedPriority(m_keyboardListener, -20);
     InputFocus::setSampler(&m_sampler);
     return true;
 }
 
 void TownScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event*)
 {
-    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this || npcOverlayPresent())
         return;
     setInputFromKey(code, true);
 }
 
 void TownScreen::onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event*)
 {
-    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
-        return;
     setInputFromKey(code, false);
 }
 
@@ -703,6 +883,9 @@ void TownScreen::bindJoystick()
     auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick"));
     if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool pressed) {
             m_sampler.setDirectionKey(key, pressed, mugen::sim::InputSource::Touch);
+        }, [this]() {
+            return m_initialized && m_enteredScene && getScreenManager()->getCurrentScreen() == this &&
+                   !npcOverlayPresent();
         }))
     {
         static bool s_warnedMissingJoystick = false;
@@ -751,6 +934,7 @@ void TownScreen::updatePortalTriggers()
 
 void TownScreen::onPortalTriggered(const TownPortal& portal)
 {
+    cancelNpcInteraction();
     AXLOGI("TownScreen: portal triggered id={} slot={} destType={} destTown={}", portal.portalId, portal.slot,
            portal.destType, portal.destTownId);
 
@@ -785,6 +969,8 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
     if (targetPlayerId == 0)
         return;
 
+    cancelNpcInteraction();
+
     auto* session = AppContext::get().gameSession();
     if (session && targetPlayerId == session->account.playerID)
     {
@@ -810,6 +996,7 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 
 void TownScreen::respondDuelInvite(int32_t accept)
 {
+    cancelNpcInteraction();
     const int64_t interactingPlayerId = m_interactingPlayerId;
     if (accept == 0)
         m_interactingPlayerId = 0;
@@ -862,7 +1049,10 @@ void TownScreen::onImGUIRender()
     }
 
     if (ImGui::Button("打开副本选择", ImVec2(-1, 0)))
+    {
+        cancelNpcInteraction();
         getScreenManager()->pushScreen<DungeonSelectScreen>();
+    }
 
     if (ImGui::Button(m_mainMenu ? "关闭主菜单" : "打开主菜单", ImVec2(-1, 0)))
     {
@@ -897,6 +1087,7 @@ void TownScreen::onImGUIRender()
     {
         ImGui::OpenPopup("duel_invite");
         m_showDuelInvite = false;
+        m_duelPopupVisible = true;
     }
     if (ImGui::BeginPopupModal("duel_invite", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
@@ -905,12 +1096,14 @@ void TownScreen::onImGUIRender()
         if (ImGui::Button("接受", ImVec2(120, 0)))
         {
             respondDuelInvite(1);
+            m_duelPopupVisible = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("拒绝", ImVec2(120, 0)))
         {
             respondDuelInvite(0);
+            m_duelPopupVisible = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

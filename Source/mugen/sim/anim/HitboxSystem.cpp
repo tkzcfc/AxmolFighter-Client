@@ -6,6 +6,7 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/anim/HitboxRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/avatar/MotionPlayer.h"
 
 namespace mugen::sim
@@ -17,6 +18,9 @@ void runHitbox(World& world)
     world.ecs().each<MotionStateComponent, HitboxesComponent, TransformComponent>(
         [&](Entity entity, const MotionStateComponent& motion, HitboxesComponent& hitboxes, const TransformComponent& transform) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            // 警告只冻结角色的几何重采样；已注册的攻击框与受击框仍供碰撞使用。
+            if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             const auto& identity = world.ecs().get<IdentityComponent>(entity);
             if (identity.born.frame == world.frame() && identity.born.stage > SpawnStage::RoleTimeline)

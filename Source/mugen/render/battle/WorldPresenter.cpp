@@ -7,6 +7,7 @@
 #    include "ui/progress/SessionFashionAppearance.h"
 
 #    include <algorithm>
+#    include <cmath>
 
 NS_MG_BEGIN
 
@@ -24,6 +25,11 @@ ax::Node& createNamedChild(ax::Node& parent, const char* name, int zOrder = 0)
 bool WorldPresenter::setEntityAppearance(Entity entity, const FashionAppearance& appearance)
 {
     return m_avatars.setEntityAppearance(entity.value, appearance);
+}
+
+bool WorldPresenter::setEntityGhostColor(Entity entity, std::optional<ax::Color3B> color)
+{
+    return m_avatars.setEntityGhostColor(entity.value, color);
 }
 
 void WorldPresenter::setFollowEntity(Entity entity)
@@ -127,6 +133,7 @@ WorldPresenter::WorldPresenter(ax::Node& root)
     , m_displaySpineRoot(createNamedChild(root, "displaySpineScreen", 1))
     , m_overlay(createNamedChild(m_world, "overlay", 1000))
     , m_displaySpines(m_displaySpineRoot)
+    , m_bossWarning(root)
     , m_map(m_world)
     , m_camera(m_map)
     , m_hurtNumbers(m_overlay)
@@ -136,6 +143,8 @@ WorldPresenter::WorldPresenter(ax::Node& root)
 
 WorldPresenter::~WorldPresenter()
 {
+    m_bossWarning.clear();
+    clearTownNpcs();
     m_sound.clear();
     m_displaySpines.clear();
     m_hurtNumbers.clear();
@@ -148,19 +157,134 @@ void WorldPresenter::loadMap(const std::string& mapKey)
 {
     if (mapKey.empty())
         return;
-    m_presented = false;
-    // 换图会销毁旧地图树（含 entity 层上的角色节点），先摘下显示节点再加载。
-    m_avatars.clear();
-    m_roleBubbles.clear();
-    m_displaySpines.clear();
+    releaseRoomVisuals(false);
+    m_camera.clear();
     m_map.load(mapKey);
     m_avatars.setEntityLayer(m_map.entityLayer());
+    m_mapPresentation.reset();
+    m_lastWorldFrame.reset();
+}
+
+bool WorldPresenter::setupTownNpcs(int32_t townId)
+{
+    const bool result = m_townNpcs.setup(townId, conf::Config::instance(), m_avatars);
+    m_townNpcTownId = result ? townId : 0;
+    return result;
+}
+
+void WorldPresenter::clearTownNpcs()
+{
+    m_townNpcs.clear();
+    m_townNpcTownId = 0;
+}
+
+std::optional<TownNpcTarget> WorldPresenter::pickTownNpc(const ax::Vec2& worldPoint) const
+{
+    return m_townNpcs.pick(worldPoint);
+}
+
+std::optional<TownNpcTarget> WorldPresenter::queryTownNpc(const TownNpcHandle& handle) const
+{
+    return m_townNpcs.query(handle);
+}
+
+std::vector<TownNpcTarget> WorldPresenter::townNpcTargets() const
+{
+    return m_townNpcs.targets();
+}
+
+std::optional<TownNpcContact> WorldPresenter::queryTownNpcContact(const TownNpcHandle& handle,
+                                                               const sim::VisualEntityView& hero) const
+{
+    return m_townNpcs.queryContact(handle, hero);
+}
+
+bool WorldPresenter::setTownNpcPressed(std::optional<TownNpcHandle> handle)
+{
+    return m_townNpcs.setPressed(std::move(handle));
+}
+
+std::optional<ax::Vec2> WorldPresenter::worldToMapPoint(const ax::Vec2& worldPoint) const
+{
+    if (m_map.loadedKey().empty() || !std::isfinite(worldPoint.x) || !std::isfinite(worldPoint.y))
+        return std::nullopt;
+    ax::Mat4 inverse = m_map.entityLayer().getNodeToWorldTransform();
+    for (float value : inverse.m)
+        if (!std::isfinite(value))
+            return std::nullopt;
+    if (!inverse.inverse())
+        return std::nullopt;
+    ax::Vec3 local(worldPoint.x, worldPoint.y, 0.0f);
+    inverse.transformPoint(&local);
+    if (!std::isfinite(local.x) || !std::isfinite(local.y))
+        return std::nullopt;
+    return ax::Vec2(local.x, local.y);
+}
+
+void WorldPresenter::releaseRoomVisuals(bool preserveContinuousIntent)
+{
+    m_bossWarning.clear();
+    clearTownNpcs();
+    m_sound.clear();
+    m_roleBubbles.clear();
+    m_displaySpines.clear();
+    m_hurtNumbers.clear();
+    m_avatars.releaseMapNodes(preserveContinuousIntent);
     m_avatars.clearPool();
+    m_presented = false;
+}
+
+void WorldPresenter::reconcileTownNpcs(const sim::World& world)
+{
+    const auto& setup = world.setup();
+    if (setup.mode != sim::WorldMode::Town || setup.roomId <= 0 ||
+        !m_mapPresentation || m_mapPresentation->roomId != setup.roomId)
+        return;
+    const auto& town = conf::Config::instance().get<conf::TownConfig>(setup.roomId);
+    if (town.mapKey == m_map.loadedKey() && m_townNpcTownId != setup.roomId)
+        setupTownNpcs(setup.roomId);
+}
+
+void WorldPresenter::synchronizeMap(sim::World& world)
+{
+    const auto current = sim::view::readMapPresentation(world);
+    const uint64_t frame = sim::view::worldFrame(world);
+    const bool rewound = (m_lastWorldFrame && frame < *m_lastWorldFrame) ||
+                         (m_mapPresentation && current.enteredFrame < m_mapPresentation->enteredFrame);
+    if (rewound)
+        m_lastEventSequence = 0;
+    if (!rewound && m_mapPresentation && *m_mapPresentation == current && m_map.loadedKey() == current.mapKey)
+    {
+        m_lastWorldFrame = frame;
+        return;
+    }
+
+    // 只有初始入口允许认领匹配的预加载树；后来入口的首份快照仍需清理房间节点。
+    const bool adoptPreload = !m_mapPresentation && current.enteredFrame == 0 &&
+                              !current.mapKey.empty() && m_map.loadedKey() == current.mapKey;
+    if (!adoptPreload)
+    {
+        // 连续前进时仅携带已观察到的持续意图；回退和迟到快照没有足够的公开恢复事实。
+        releaseRoomVisuals(m_mapPresentation.has_value() && !rewound);
+        if (m_map.loadedKey() != current.mapKey)
+            m_map.load(current.mapKey);
+        if (!current.mapKey.empty())
+            m_avatars.setEntityLayer(m_map.entityLayer());
+    }
+    m_mapPresentation = current;
+    m_lastWorldFrame = frame;
+    reconcileTownNpcs(world);
+    m_camera.resetForMap(world, m_followEntity);
 }
 
 void WorldPresenter::present(sim::World& world, float interpolationAlpha, float renderDelta)
 {
+    synchronizeMap(world);
+    m_bossWarning.reconcile(sim::view::readBossWarning(world));
+    if (m_map.loadedKey().empty())
+        return;
     m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
+    m_townNpcs.present(renderDelta);
     consumeEvents(sim::view::worldEvents(world), world, true);
     m_avatars.presentBuffSpines(renderDelta);
     m_hurtNumbers.update(renderDelta);
@@ -189,7 +313,12 @@ void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& ev
                                    float interpolationAlpha,
                                    float renderDelta)
 {
+    synchronizeMap(world);
+    m_bossWarning.reconcile(sim::view::readBossWarning(world));
+    if (m_map.loadedKey().empty())
+        return;
     m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
+    m_townNpcs.present(renderDelta);
     consumeEvents(events, world, false);
     m_avatars.presentBuffSpines(renderDelta);
     m_hurtNumbers.update(renderDelta);
@@ -207,9 +336,17 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
                                    sim::World& world,
                                    bool dedupeBySeq)
 {
+    const uint64_t frame = sim::view::worldFrame(world);
+    const uint64_t enteredFrame = m_mapPresentation->enteredFrame;
     for (const auto& event : events)
     {
         if (dedupeBySeq && event.seq < m_lastEventSequence)
+            continue;
+        // 本地游标也越过被入口或未来帧边界丢弃的事件；联机批次的序号由会话拥有。
+        if (dedupeBySeq)
+            m_lastEventSequence = std::max(m_lastEventSequence, event.seq + 1);
+        // 换房在 P12，入口帧 P11 产生的事件仍属于离开的房间；初始入口允许引导帧零。
+        if (event.frame > frame || (enteredFrame > 0 && event.frame <= enteredFrame))
             continue;
         m_camera.consume(event);
         m_sound.consume(event);
@@ -220,8 +357,6 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
         m_avatars.consumeVisualEffect(event);
         if (const auto* intensity = std::get_if<sim::RoleIntensity>(&event.payload))
             m_avatars.setEntityIntensity(event.entity.value, intensity->value.toFloatForRender());
-        if (dedupeBySeq)
-            m_lastEventSequence = event.seq + 1;
     }
 }
 

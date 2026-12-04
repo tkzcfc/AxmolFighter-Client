@@ -193,29 +193,33 @@ if(_AX_TESTS)
   target_link_libraries(${TEST_TARGET_NAME} libprotobuf-lite)
 endif()
 
+function(mg_sync_bundle_fonts target_name)
+  if(APPLE)
+    # Last app phase, before implicit codesign. Xcode emits alwaysOutOfDate=1 so
+    # this runs on every xcodebuild of the target, including an up-to-date binary.
+    # Do not attach this as a separate ALL target: that would run after iOS
+    # codesign. macOS: Contents/Resources/mugen/font; iOS: mugen/font.
+    if(MACOSX)
+      set(_mg_font_bundle_rel "Resources/mugen/font")
+    else()
+      set(_mg_font_bundle_rel "mugen/font")
+    endif()
+    add_custom_command(TARGET ${target_name} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E rm -rf
+        "$<TARGET_BUNDLE_CONTENT_DIR:${target_name}>/${_mg_font_bundle_rel}"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${content_folder}/mugen/font"
+        "$<TARGET_BUNDLE_CONTENT_DIR:${target_name}>/${_mg_font_bundle_rel}")
+  endif()
+endfunction()
+
 # mark app resources, resource will be copy auto after mark
 ax_setup_app_config(${APP_NAME})
-
-if(APPLE)
-  # Last app phase, before implicit codesign. Xcode emits alwaysOutOfDate=1 so
-  # this runs on every xcodebuild of ${APP_NAME}, including an up-to-date binary.
-  # Do not attach this as a separate ALL target after ${APP_NAME}: that would run
-  # after iOS codesign. macOS: Contents/Resources/mugen/font; iOS: mugen/font.
-  if(MACOSX)
-    set(_mg_font_bundle_rel "Resources/mugen/font")
-  else()
-    set(_mg_font_bundle_rel "mugen/font")
-  endif()
-  add_custom_command(TARGET ${APP_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E rm -rf
-      "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/${_mg_font_bundle_rel}"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-      "${content_folder}/mugen/font"
-      "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/${_mg_font_bundle_rel}")
-endif()
+mg_sync_bundle_fonts(${APP_NAME})
 
 if(_AX_TESTS)
   ax_setup_app_config(${TEST_TARGET_NAME} CONSOLE)
+  mg_sync_bundle_fonts(${TEST_TARGET_NAME})
   # Both targets use the same generated shaders; Xcode needs an explicit order.
   add_dependencies(${TEST_TARGET_NAME} ${APP_NAME})
 endif()

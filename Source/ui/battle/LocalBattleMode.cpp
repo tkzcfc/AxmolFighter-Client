@@ -126,6 +126,7 @@ void LocalBattleMode::onUpdate(float delta)
     uint32_t catchUp = 0;
     while (m_accumulator >= (1.0f / 30.0f) && catchUp < 4 && (!m_debugPaused || m_debugSingleStep))
     {
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
         mugen::sim::FrameInput input;
         input.frame          = mugen::sim::view::worldFrame(m_world) + 1;
         input.systemCommands = std::move(m_systemCommands);
@@ -134,6 +135,7 @@ void LocalBattleMode::onUpdate(float delta)
         if (m_sampler.hasChange())
             input.players.push_back(m_sampler.sample(0));
         m_world.tick(input);
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
         for (const auto& event : mugen::sim::view::worldEvents(m_world))
         {
             using namespace mugen::sim;
@@ -264,9 +266,6 @@ void LocalBattleMode::renderDebugPanel()
         ImGui::Text("State %d", static_cast<int>(room.state));
         ImGui::Text("Wave %d / %d", room.wave, room.totalWaves);
         ImGui::Text("Revives %d / %d", room.usedRevives, room.maxRevives);
-        if (room.state == mugen::RoomState::ReadySpine && room.pendingEmpty)
-            if (ImGui::Button("Continue"))
-                m_systemCommands.push_back(mugen::sim::RoomWarningDone{m_roomId});
         ImGui::BeginDisabled(!room.reviving || room.failure);
         if (ImGui::Button("Revive"))
             m_systemCommands.push_back(mugen::sim::ReviveCommand{});
@@ -288,13 +287,25 @@ void LocalBattleMode::toggleCollisionDebug()
 void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
                              uint32_t physicalId)
 {
-    m_sampler.setKey(key, down, source, physicalId);
+    if (source == mugen::sim::InputSource::Touch)
+    {
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
+        m_touchInput.setKey(key, down);
+    }
+    else
+        m_sampler.setKey(key, down, source, physicalId);
 }
 
 void LocalBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                                       uint32_t physicalId)
 {
-    m_sampler.setDirectionKey(key, down, source, physicalId);
+    if (source == mugen::sim::InputSource::Touch)
+    {
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
+        m_touchInput.setDirectionKey(key, down);
+    }
+    else
+        m_sampler.setDirectionKey(key, down, source, physicalId);
 }
 
 }  // namespace gameui

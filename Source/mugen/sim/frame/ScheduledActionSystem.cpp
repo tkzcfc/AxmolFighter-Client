@@ -5,6 +5,7 @@
 // 产生：`HitStopEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 
 namespace mugen::sim
 {
@@ -16,6 +17,11 @@ void runScheduledAction(World& world)
     for (size_t i = 0; i < actions.actions.size();)
     {
         auto& action = actions.actions[i];
+        if (world.ecs().alive(action.owner) && room::rules::roleUpdatesBlocked(world, action.owner))
+        {
+            ++i;
+            continue;
+        }
         action.dueMs -= dt;
         if (action.dueMs > Fixed{})
         {

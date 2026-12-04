@@ -11,6 +11,7 @@
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/sim/view/HudView.h"
 #include "ui/battle/BattleDebugPanel.h"
+#include "ui/battle/BattleTouchInput.h"
 
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,7 @@ public:
     void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                          uint32_t physicalId) override;
     mugen::sim::InputSampler& sampler() override { return m_sampler; }
+    BattleTouchInput& touchInput() override { return m_touchInput; }
     void onExit() override;
     void renderDebugPanel();
     // 切换碰撞框调试绘制，只影响表现层。
@@ -46,6 +48,7 @@ public:
     int32_t roomId() const { return m_roomId; }
     int32_t autotestFrames() const { return m_autotestFrames; }
     // 按钮只提交下一帧系统命令。
+    void requestRevive() { m_systemCommands.push_back(mugen::sim::ReviveCommand{}); }
     void requestReturnToTown() { m_systemCommands.push_back(mugen::sim::ReturnToTownCommand{}); }
     // HUD 暂停按钮复用调试暂停开关，只停止本地推进。
     void setPaused(bool paused) override { m_debugPaused = paused; }
@@ -67,6 +70,8 @@ private:
     mugen::sim::World m_world;
     // 本地按键采样器。
     mugen::sim::InputSampler m_sampler;
+    // 触屏取消代次归生产者所有，即使 HUD 尚未创建也在采样前更新。
+    BattleTouchInput m_touchInput{m_sampler};
     mugen::sim::Replay m_replay;
     std::string m_replayPath;
     float m_accumulator    = 0.0f;

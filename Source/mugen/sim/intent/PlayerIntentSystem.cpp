@@ -1,10 +1,11 @@
 // [3.2] PlayerIntentSystem
-// 读：`PlayerControlComponent`、`PlayerInputStateComponent`(direction)、`StatusFlagsComponent`(canControl)、`PauseComponent`、`RoleStateComponent`
+// 读：`PlayerControlComponent`、`PlayerInputStateComponent`(direction)、`StatusFlagsComponent`(canControl)、`PauseComponent`、`RoleStateComponent`、房间 Boss 警告
 // 写：`IntentComponent`、`PlayerControlComponent`（单槽预输入及松开/方向状态）
 // 消费：`PlayerControlComponent.requests`（每帧排空），恢复时消费 pending
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 
 namespace mugen::sim
 {
@@ -26,9 +27,15 @@ void runPlayerIntent(World& world)
     const bool paused = world.ecs().singleton<RoomState>().paused;
     world.ecs().each<PlayerControlComponent, PlayerInputStateComponent, IntentComponent, StatusFlagsComponent, PauseComponent,
                      RoleStateComponent>(
-        [&](Entity, PlayerControlComponent& control, const PlayerInputStateComponent& input, IntentComponent& intent,
+        [&](Entity entity, PlayerControlComponent& control, const PlayerInputStateComponent& input, IntentComponent& intent,
             const StatusFlagsComponent& flags, const PauseComponent& pause, const RoleStateComponent& state) {
             intent.buttons.clear();
+            // 警告不接收预输入，也不消费入口之前已有的完整缓冲；帧内请求仍由本系统排空。
+            if (room::rules::roleUpdatesBlocked(world, entity))
+            {
+                control.requests.clear();
+                return;
+            }
             // 暂停只保留一个施法预输入。新的按下覆盖旧请求；同键 Held 保留原 Pressed 序号；Held 不得覆盖其他键的 Pressed。
             if (paused || pause.paused)
             {

@@ -66,15 +66,17 @@ void runRoomTransfer(World& world)
             room.clearedRooms                = cleared;
             room.usedRevives                 = usedRevives;
             world.ecs().singleton<SlowMotion>()  = {};
-            world.ecs().singleton<MapRegion>()   = {};
-            world.ecs().singleton<MapRegion>().mapKey = config->mapKey;
+            auto& region = world.ecs().singleton<MapRegion>();
+            region.mapKey = config->mapKey;
+            region.moveRanges.clear();
             if (!config->mapKey.empty())
-                world.ecs().singleton<MapRegion>().load(
+                region.load(
                     config->mapKey.ends_with(".layer") ? config->mapKey : "/mugen/map/" + config->mapKey + ".layer");
 
             auto& spawnEvents            = world.ecs().singleton<EventQueue<SpawnEvent>>();
             const size_t beforeSpawn     = spawnEvents.items.size();
-            room::rules::enter(world, *config, copyId);
+            if (room::rules::enter(world, *config, copyId))
+                region.enteredFrame = world.frame();
             for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
             {
                 auto& transform     = world.ecs().get<TransformComponent>(entity);

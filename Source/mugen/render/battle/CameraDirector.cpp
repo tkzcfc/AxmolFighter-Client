@@ -32,6 +32,23 @@ void CameraDirector::follow(sim::World& world, Entity entity)
     m_map.camera()->setFocusPosition({renderValue(pos.x), renderValue(pos.z)});
 }
 
+void CameraDirector::clear()
+{
+    if (m_map.camera())
+        m_map.camera()->cancelShake();
+    m_followEntity = {};
+    m_hasFollowEntity = false;
+}
+
+void CameraDirector::resetForMap(sim::World& world, Entity entity)
+{
+    clear();
+    m_map.resetCamera();
+    follow(world, entity);
+    if (m_map.camera())
+        m_map.camera()->snapToFocus();
+}
+
 void CameraDirector::consume(const sim::PresentationEvent& event)
 {
     if (const auto* shake = std::get_if<sim::CameraShake>(&event.payload); shake && m_map.camera())

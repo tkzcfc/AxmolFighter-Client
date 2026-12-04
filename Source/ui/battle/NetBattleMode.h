@@ -3,6 +3,7 @@
 #include "ui/battle/BattleMode.h"
 #include "ui/battle/BattleBootParams.h"
 #include "ui/battle/BattleDebugPanel.h"
+#include "ui/battle/BattleTouchInput.h"
 #include "mugen/render/battle/PoseTrack.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/input/InputSampler.h"
@@ -88,6 +89,7 @@ public:
     void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                          uint32_t physicalId) override;
     mugen::sim::InputSampler& sampler() override { return m_sampler; }
+    BattleTouchInput& touchInput() override { return m_touchInput; }
     void onExit() override;
     void renderDebugPanel();
 
@@ -151,6 +153,8 @@ private:
     net::NetAgent& m_agent;
     // 本地按键采样器。
     mugen::sim::InputSampler m_sampler;
+    // 与 HUD 共享的触屏边界；回滚与快照后保留键盘物理状态。
+    BattleTouchInput m_touchInput{m_sampler};
     BattleDebugPanel m_debugPanel;
 
     uint32_t m_localSlot = 0;

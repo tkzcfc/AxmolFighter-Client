@@ -1,5 +1,5 @@
 // [1.1] InputSystem
-// 读：`FrameInput`、`PlayerSlots`、`TransformComponent`(towardX)、`input_rule`
+// 读：`FrameInput`、`PlayerSlots`、`TransformComponent`(towardX)、`input_rule`、房间 Boss 警告
 // 写：`PlayerInputStateComponent`（方向、按住、连发相位、历史）、`PlayerControlComponent.requests`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` 请求位
 // 消费：—
 // 产生：`RoomRequest`（把系统命令转成房间请求入队）
@@ -7,6 +7,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/InputTables.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include <array>
 #include <map>
 #include <variant>
@@ -65,10 +66,16 @@ void pushHistory(PlayerInputStateComponent& state, const InputHistoryEntry& entr
 }
 
 // 把一帧输入写入按键状态：方向变化生成方向请求（施法中改向的依据；移动本身由 PlayerIntentSystem 按当前方向电平决定），
-// 方向变化与按下边沿记入历史。
+// 方向变化与按下边沿记入历史；警告只更新协议电平，不生成玩法请求或历史。
 void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, PlayerInputStateComponent& state,
-                      PlayerControlComponent& control)
+                      PlayerControlComponent& control, bool gameplayEnabled)
 {
+    if (!gameplayEnabled)
+    {
+        state.direction = input.direction;
+        state.held = input.held;
+        return;
+    }
     const auto* transform = world.ecs().tryGet<TransformComponent>(entity);
     const int32_t facing  = transform && transform->towardX < 0 ? -1 : 1;
     if (input.direction != state.direction)
@@ -85,11 +92,24 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
 
 // 按当前按住状态与本帧边沿生成按键请求：普攻按住每 attackRepeatFrames 帧一次（按下当帧第一次），
 // 其他键按住每帧一次；同帧点按（按下且已松开）请求一次；Skill 只在按下边沿请求（单独按住无动作）。
-// 迟到步骤只发边沿；连发相位每个世界帧只在主体推进一次。本帧松开的键另发 Released 请求。
+// 迟到步骤只发边沿；连发相位每个世界帧只在主体推进一次，警告期间也照常推进。本帧松开的键另发 Released 请求。
 void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& control, InputKeyMask pressed,
-                     InputKeyMask released, uint32_t attackRepeatFrames, bool frameBody,
+                     InputKeyMask released, uint32_t attackRepeatFrames, bool frameBody, bool gameplayEnabled,
                      InputKeyMask earlierPressed = InputKey::None)
 {
+    const bool attackDown = hasAny(pressed, InputKey::Attack);
+    const bool attackHeld = hasAny(state.held, InputKey::Attack);
+    if (attackDown)
+        state.attackHeldFrames = 0;
+    const bool repeatAttack = frameBody && attackHeld && !hasAny(earlierPressed, InputKey::Attack) &&
+                              state.attackHeldFrames == 0;
+    if (!attackHeld)
+        state.attackHeldFrames = 0;
+    else if (frameBody)
+        state.attackHeldFrames = (state.attackHeldFrames + 1) % attackRepeatFrames;
+    if (!gameplayEnabled)
+        return;
+
     for (const InputKey key : kRequestKeyOrder)
     {
         const bool down = hasAny(pressed, key);
@@ -111,14 +131,8 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
             }
         if (key == InputKey::Attack)
         {
-            if (down)
-                state.attackHeldFrames = 0;
-            if (down || (frameBody && held && !hasAny(earlierPressed, key) && state.attackHeldFrames == 0))
+            if (down || repeatAttack)
                 control.requests.push_back({InputDirection::Neutral, key, edge, serial});
-            if (!held)
-                state.attackHeldFrames = 0;
-            else if (frameBody)
-                state.attackHeldFrames = (state.attackHeldFrames + 1) % attackRepeatFrames;
         }
         else if (key == InputKey::Skill)
         {
@@ -158,6 +172,7 @@ void runInput(World& world)
         auto* control       = world.ecs().tryGet<PlayerControlComponent>(entity);
         if (!state || !control)
             continue;
+        const bool gameplayEnabled = !room::rules::roleUpdatesBlocked(world, entity);
         // 只从前一个已应用状态向前回放；双边沿按前态决定按放或松按。
         for (const auto& step : player.lateSteps)
         {
@@ -167,22 +182,23 @@ void runInput(World& world)
             late.held = inputHeldAfter(state->held, step.pressed, step.released);
             late.pressed = step.pressed;
             late.released = step.released;
-            applyPlayerInput(world, entity, late, *state, *control);
-            emitKeyRequests(*state, *control, late.pressed, late.released, attackRepeatFrames, false);
+            applyPlayerInput(world, entity, late, *state, *control, gameplayEnabled);
+            emitKeyRequests(*state, *control, late.pressed, late.released, attackRepeatFrames, false, gameplayEnabled);
             latePressedBySlot[player.slot] |= late.pressed;
         }
-        applyPlayerInput(world, entity, player, *state, *control);
+        applyPlayerInput(world, entity, player, *state, *control, gameplayEnabled);
         pressedBySlot[player.slot] |= player.pressed;
         releasedBySlot[player.slot] |= player.released;
     }
     world.ecs().each<PlayerControlComponent, PlayerInputStateComponent>(
-        [&](Entity, PlayerControlComponent& control, PlayerInputStateComponent& state) {
+        [&](Entity entity, PlayerControlComponent& control, PlayerInputStateComponent& state) {
             const auto pressed  = pressedBySlot.find(control.slot);
             const auto released = releasedBySlot.find(control.slot);
             const auto latePressed = latePressedBySlot.find(control.slot);
             emitKeyRequests(state, control, pressed == pressedBySlot.end() ? InputKey::None : pressed->second,
-                            released == releasedBySlot.end() ? InputKey::None : released->second, attackRepeatFrames, true,
-                            latePressed == latePressedBySlot.end() ? InputKey::None : latePressed->second);
+                             released == releasedBySlot.end() ? InputKey::None : released->second, attackRepeatFrames, true,
+                             !room::rules::roleUpdatesBlocked(world, entity),
+                             latePressed == latePressedBySlot.end() ? InputKey::None : latePressed->second);
         });
     // 房间级系统命令转成 RoomRequest，由 RoomDirectorSystem 统一消费（移植旧实现 World::tick 的分发）。
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>();
@@ -192,8 +208,6 @@ void runInput(World& world)
             requests.push({RoomRequestKind::Revive, static_cast<int32_t>(revive->slot)});
         else if (const auto* back = std::get_if<ReturnToTownCommand>(&command))
             requests.push({RoomRequestKind::ReturnToTown, static_cast<int32_t>(back->slot)});
-        else if (const auto* done = std::get_if<RoomWarningDone>(&command))
-            requests.push({RoomRequestKind::WarningDone, done->roomId});
     }
 }
 }  // namespace mugen::sim

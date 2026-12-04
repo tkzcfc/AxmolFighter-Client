@@ -46,17 +46,27 @@ public:
     void setTownHotspots(const std::vector<Entity>& entities) { m_townHotspots = entities; }
     void setTownImportantEntity(Entity entity) { m_townImportantEntity = entity; }
     void clear();
+    // 先由调用方清理共享层上的 NPC，再释放地图节点；保留身份校验的外观、宠物与城镇策略意图。
+    void releaseMapNodes(bool preserveContinuousIntent = false);
+    // 回退时丢弃旧画布与事件轮廓；残影在下次 present 从公开视图恢复。
+    void invalidateContinuousEffects() { m_effects.clear(); }
     // 地图 entity 层：角色/特效/宠物的显示节点与 tier 子层挂在此节点下。
     void setEntityLayer(ax::Node& layer);
+    // 城镇人口与角色共用同一 tier，保证同层按真实纵深交错。
+    ax::Node& sharedTierLayer(int32_t tier) { return tierLayer(tier); }
+    // 非角色人口也使用普通脚底阴影层，不依赖 Role 类型。
+    ax::Node& ordinaryShadowLayer();
     // Re-apply fashion on an already-created exclusive Avatar (town/battle local player).
     bool setEntityAppearance(uint32_t entityValue, const FashionAppearance& appearance);
+    // 为已有角色身份覆盖残影颜色；nullopt 恢复角色配置，身份变化会清除此意图。
+    bool setEntityGhostColor(uint32_t entityValue, std::optional<ax::Color3B> color);
     // 清空节点复用池（换图时调用，池内骨架按外观分组，跨图基本不会再命中）。
     void clearPool();
     // 战斗加载时按可达特效的配置预建同外观节点。
     void prewarmEffects(const std::vector<int32_t>& effectIds);
     // 应用受击亮度到实体显示节点；返回是否命中已有实体。
     bool setEntityIntensity(uint32_t entityValue, float intensity);
-    // 消费残影和霸体外观事件。
+    // 消费霸体及其它外观事件；Ghost 事实不改变持续开关。
     void consumeVisualEffect(const sim::PresentationEvent& event);
     // 在消费完本帧事件后推进 Buff Spine 阶段动画。
     void presentBuffSpines(float renderDelta) { m_buffSpines.present(renderDelta); }
@@ -82,7 +92,7 @@ private:
     {
         // 绑定动作文件的实体由 Avatar 按渲染帧推进、必要时 seek。
         Avatar* avatar = nullptr;
-        // 逻辑侧未绑定动作文件的实体（传送门）直接按动作名播放 Spine 动画。
+        // 逻辑侧未绑定动作文件的实体直接按动作名播放 Spine 动画。
         MgSkeletonAnimation* skeleton = nullptr;
         // 装备幻影时才创建；实体状态销毁时同时释放全部随身和地面实例。
         std::unique_ptr<AvatarPhantom> phantom;
@@ -96,6 +106,8 @@ private:
         int32_t resSpineId = 0;
         // 已解析外观对应的实体身份。
         LookIdentity identity;
+        // 地图节点释放后仍保留身份，防止回滚复用句柄继承另一实体的外观或持续意图。
+        std::optional<LookIdentity> retainedIdentity;
         // 显示节点的复用池键；空串表示节点为实例私有（时装角色），销毁时不入池。
         std::string poolKey;
         // 角色专属的地面光圈节点，位于身体层之外并忽略跳跃高度。
@@ -124,6 +136,8 @@ private:
         int32_t roleId = 0;
         // 显式下发的外观（远端玩家换装），优先于会话/默认外观。
         std::optional<FashionAppearance> overrideAppearance;
+        // 仅属于当前角色身份的颜色覆盖，不改写已发出的残影。
+        std::optional<ax::Color3B> overrideGhostColor;
         // 隐藏和排队期间只记录最新完整外观，唤醒后再提交资源更新。
         bool appearanceDirty = false;
         // 是否正在呈现，以及下次求姿态是否必须直接定位到最新模拟时间。
@@ -145,12 +159,24 @@ private:
         bool loop = true;
         // 上一逻辑帧采样到的 sim 动作时间（毫秒）。
         int lastSimTimeMs = 0;
+        // 上次求姿态读取的完整公开时间；同帧的亚毫秒回退也必须重新锚定。
+        Fixed lastViewTimeMs;
         // 上一采样对应的逻辑帧号。
         uint64_t lastLogicFrame = 0;
         // 是否已采样过 sim 动作时间。
         bool hasSimTime = false;
         // 最近一个逻辑帧 sim 动作时间是否在推进（顿帧/暂停时为 false）。
         bool simMoving = false;
+        // 角色警告期间改用渲染时钟；解除阻塞时必须回到逻辑姿态一次。
+        bool warningClockActive = false;
+        // 警告所属房间，避免新一轮警告继承上一轮的显示相位。
+        int32_t warningRoomId = 0;
+        // 警告发生帧，与房间组成发生身份。
+        uint64_t warningStartFrame = 0;
+        // 手动驱动的原始 Role Spine 时间，单位秒；非角色沿用原调度策略。
+        float skeletonTimeSeconds = 0.0f;
+        // 原始 Spine 动作时长，用于普通逻辑纠偏的过环比较。
+        float skeletonDurationSeconds = 0.0f;
         // 本次遍历是否仍存在，避免每帧创建树形存活集合。
         bool live = false;
         // 亮度材质应用到异步就绪的新骨架。
@@ -201,6 +227,9 @@ private:
                              const sim::VisualEntityView& view,
                              const AvatarState& state,
                              TownRemotePresentation presentation);
+    // 在采样之前核对当前权威开关和颜色，事件历史不参与恢复。
+    void reconcileGhost(const sim::VisualEntityView& view, const AvatarState& state,
+                        TownRemotePresentation presentation);
     // 从复用池取出同外观键的节点并复位，池空返回 false。
     bool acquirePooled(AvatarState& state);
     // 摘下实体的显示节点：可复用的入池，否则直接销毁。
@@ -229,9 +258,10 @@ private:
     bool samplePose(uint32_t entityValue, float alpha, RenderPose* out) const;
     // 按缓存角色信息构造当前应应用的外观。
     static FashionAppearance buildRoleAppearance(const AvatarState& state);
-    // 驱动 Avatar 时间：平时按渲染帧推进，跳转时 seek。
-    void driveAvatarTime(AvatarState& state, const sim::VisualEntityView& view, float renderDelta, uint64_t frame,
-                         Fixed worldDtMs, Fixed logicDt, bool motionChanged);
+    // 身体只由一个时钟驱动；角色警告不向冻结的逻辑时间纠偏，重建或回退则重新锚定。
+    void driveBodyTime(AvatarState& state, const sim::VisualEntityView& view, const sim::BossWarningView& warning,
+                       float renderDelta, uint64_t frame, Fixed worldDtMs, Fixed logicDt, bool motionChanged,
+                       bool logicalPoseOnly);
     // 返回配置层级对应的绘制层，首次使用时按层级值作为 z 序创建。
     ax::Node& tierLayer(int32_t tier);
 

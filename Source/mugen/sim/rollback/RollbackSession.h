@@ -96,7 +96,7 @@ public:
 
     // 自上次 clearEventsToPresent 以来新产生且去重后的表现事件。
     const std::vector<PresentationEvent>& eventsToPresent() const { return m_eventsToPresent; }
-    // 表现层消费完待表现事件后清空。
+    // 确认表现层已消费待表现事件；保留去重键，避免回滚后再次交付。
     void clearEventsToPresent() { m_eventsToPresent.clear(); }
 
     // 回滚统计。
@@ -164,7 +164,7 @@ private:
     // 待回滚到的最早错误预测帧；0 表示无。
     uint64_t m_pendingRollback = 0;
 
-    // 已表现事件键的每帧环形集合，键为 eventKey 结果。
+    // 已交付或仍待交付事件键的每帧环形集合，键为 eventKey 结果。
     std::vector<std::set<uint64_t>> m_presentedKeys;
     std::vector<uint64_t> m_presentedKeyFrame;
     // 待表现层消费的事件。

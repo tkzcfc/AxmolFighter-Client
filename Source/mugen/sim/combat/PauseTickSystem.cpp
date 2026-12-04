@@ -5,6 +5,7 @@
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 
 namespace mugen::sim
 {
@@ -14,6 +15,8 @@ void runPauseTick(World& world)
     const Fixed dt = world.ecs().singleton<WorldClock>().dtMs;
     world.ecs().each<PauseComponent>([&](Entity entity, PauseComponent& pause) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+            return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         pause.freezeMs = std::max(Fixed{}, pause.freezeMs - dt);
         pause.staticMs = std::max(Fixed{}, pause.staticMs - dt);

@@ -8,6 +8,7 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "mugen/render/battle/AvatarPresenter.h"
+#    include "mugen/render/battle/BossWarningPresenter.h"
 #    include "mugen/render/battle/CameraDirector.h"
 #    include "mugen/render/battle/DebugDraw.h"
 #    include "mugen/render/battle/DisplaySpinePresenter.h"
@@ -16,8 +17,10 @@
 #    include "mugen/render/battle/RoleBubble.h"
 #    include "mugen/render/battle/SoundPlayer.h"
 #    include "mugen/render/battle/TownPresentation.h"
+#    include "mugen/render/battle/TownNpcPresenter.h"
 
 #    include <string>
+#    include <optional>
 #    include <vector>
 
 NS_MG_BEGIN
@@ -29,6 +32,22 @@ public:
     ~WorldPresenter();
 
     void loadMap(const std::string& mapKey);
+    // 地图加载成功后装配独立于同步人口预算的静态 NPC。
+    bool setupTownNpcs(int32_t townId);
+    // 换图或屏幕失败清理时先于共享层拆除 NPC。
+    void clearTownNpcs();
+    // Axmol 世界触点拾取渲染人口；不消费 UI 事件，也不写入世界状态。
+    std::optional<TownNpcTarget> pickTownNpc(const ax::Vec2& worldPoint) const;
+    // 接近期间重查原批次和槽位；换图、清理或重复装配使旧句柄失效。
+    std::optional<TownNpcTarget> queryTownNpc(const TownNpcHandle& handle) const;
+    // 包含 System2 的全部放置事实，供调用方维护各自的接触进入沿。
+    std::vector<TownNpcTarget> townNpcTargets() const;
+    // 使用编译受击框和严格纵深半径门槛查询接触，不修改世界或显示时钟。
+    std::optional<TownNpcContact> queryTownNpcContact(const TownNpcHandle& handle, const sim::VisualEntityView& hero) const;
+    // 仅一个主身体显示按下亮度；空句柄恢复亮度，失效句柄也会清除旧按下外观。
+    bool setTownNpcPressed(std::optional<TownNpcHandle> handle);
+    // 以当前地图 entity 层的实际逆变换将世界触点转为地图平面 (x, z)。
+    std::optional<ax::Vec2> worldToMapPoint(const ax::Vec2& worldPoint) const;
     // 地图和装配确定后预建战斗特效节点。
     void prewarmEffects(const sim::WorldSetup& setup);
     void present(sim::World& world, float interpolationAlpha, float renderDelta);
@@ -59,10 +78,18 @@ public:
 
     // Update an existing Avatar's fashion (kAsyncExclusive only).
     bool setEntityAppearance(Entity entity, const FashionAppearance& appearance);
+    // 仅覆盖已知角色身份的后续残影，nullopt 恢复其配置颜色。
+    bool setEntityGhostColor(Entity entity, std::optional<ax::Color3B> color);
     // Find local player Role (!isAi + playerSlot) and apply session fashion/weapon.
     bool refreshLocalPlayerAppearance(sim::World& world);
 
 private:
+    // 两条表现入口先核对完整房间入口身份，空事件批次也不能跳过快照恢复。
+    void synchronizeMap(sim::World& world);
+    // 先拆 NPC 回调，再清理各拥有者的房间节点，世界叠加层与调试节点保持存活。
+    void releaseRoomVisuals(bool preserveContinuousIntent);
+    // 仅城镇模式按当前 setup 的明确城镇标识重新装配静态人口。
+    void reconcileTownNpcs(const sim::World& world);
     // 逐条消费表现事件；dedupeBySeq 为真时按全局单调 seq 去重（离线路径）。
     void consumeEvents(const std::vector<sim::PresentationEvent>& events, sim::World& world, bool dedupeBySeq);
 
@@ -73,7 +100,10 @@ private:
     // 飘字与调试框的顶层，挂在 m_world 下且 z 序高于地图
     ax::Node& m_overlay;
     DisplaySpinePresenter m_displaySpines;
+    // 独立的权威进度首领覆盖演出，不消费通用 DisplaySpine 事件。
+    BossWarningPresenter m_bossWarning;
     AvatarPresenter m_avatars;
+    TownNpcPresenter m_townNpcs;
     MapPresenter m_map;
     CameraDirector m_camera;
     SoundPlayer m_sound;
@@ -82,6 +112,12 @@ private:
     DebugDraw m_debugDraw;
     Entity m_followEntity{};
     uint64_t m_lastEventSequence = 0;
+    // 最近采用的权威入口；地图加载键仍只由 MapPresenter 拥有。
+    std::optional<sim::MapPresentationView> m_mapPresentation;
+    // 识别同入口内的回退，以便离线路径重新接受有效的较小事件序号。
+    std::optional<uint64_t> m_lastWorldFrame;
+    // 已成功装配的城镇；初次采用预加载地图时保留其节点和回调进度。
+    int32_t m_townNpcTownId = 0;
     // 至少完成一轮地图、角色与相机呈现。
     bool m_presented = false;
 };

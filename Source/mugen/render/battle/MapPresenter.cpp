@@ -13,7 +13,13 @@ void MapPresenter::load(const std::string& mapKey)
         return;
     if (m_map)
         m_map->removeFromParent();
+    m_map = nullptr;
+    m_entityLayer = nullptr;
+    m_camera.reset();
+    m_mapSize = {};
     m_mapKey               = mapKey;
+    if (mapKey.empty())
+        return;
     const std::string path = mapKey.ends_with(".layer") ? mapKey : "/mugen/map/" + mapKey + ".layer";
     m_map                  = LayerRuntimeLoader::loadNode(path);
     m_world.addChild(m_map, 0);
@@ -23,12 +29,22 @@ void MapPresenter::load(const std::string& mapKey)
         MG_LOG_E("MapPresenter: map '{}' has no entity layer", path);
         MG_ASSERT(false && "Map is missing the entity layer");
     }
-    m_camera              = VirtualCamera::create();
     const IntVec2 mapSize = LayerLoader::load(path).size;
     if (mapSize.x > 0 && mapSize.y > 0)
-        m_camera->setRegion({static_cast<float>(mapSize.x), static_cast<float>(mapSize.y)});
+        m_mapSize = {static_cast<float>(mapSize.x), static_cast<float>(mapSize.y)};
     else
         MG_LOG_E("MapPresenter: map '{}' has no size, camera cannot scroll", path);
+    resetCamera();
+}
+
+void MapPresenter::resetCamera()
+{
+    m_camera.reset();
+    if (!m_map)
+        return;
+    m_camera = VirtualCamera::create();
+    m_camera->setViewPortSize(ax::Director::getInstance()->getVisibleSize());
+    m_camera->setRegion(m_mapSize);
     m_camera->setCall([world = &m_world](float x, float y, float zoom) {
         world->setPosition(x, y);
         world->setScale(zoom);

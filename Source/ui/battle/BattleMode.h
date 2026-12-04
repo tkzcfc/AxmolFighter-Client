@@ -13,6 +13,8 @@ class Node;
 namespace gameui
 {
 
+class BattleTouchInput;
+
 // 联网战斗的延迟概况，供调试面板展示；本地战斗没有。
 struct BattleNetInfo
 {
@@ -47,6 +49,8 @@ public:
                                  uint32_t physicalId            = 0) = 0;
     // 本地采样器，供焦点丢失时统一释放。
     virtual mugen::sim::InputSampler& sampler() = 0;
+    // HUD 与生产者共享触屏所有权及警告取消边界。
+    virtual BattleTouchInput& touchInput() = 0;
     virtual void onExit() {}
 
     // 本地玩家实体（HUD 状态读取与镜头跟随）。

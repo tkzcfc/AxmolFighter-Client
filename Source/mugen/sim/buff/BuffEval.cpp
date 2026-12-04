@@ -499,6 +499,9 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
         return false;
     case PredKind::Event:
     {
+        // 能力的暴击条件读取本次事件，不依赖 Buff 实例或上一次触发。
+        if (exec.fromAbility && pred.subKind == static_cast<int32_t>(EventCheck::AbilityCrit))
+            return exec.abilityContext.critical;
         if (!inst)
             return false;
         switch (static_cast<EventCheck>(pred.subKind))

@@ -5,6 +5,7 @@
 // 产生：`CastEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/skill/SkillRules.h"
 
 namespace mugen::sim
@@ -30,6 +31,8 @@ void runSkillRequest(World& world)
     world.ecs().each<IntentComponent, SkillBookComponent, SkillCastComponent, RoleStateComponent, HitStateComponent, StatusFlagsComponent>(
         [&](Entity entity, IntentComponent& intent, const SkillBookComponent&, const SkillCastComponent&, const RoleStateComponent& state,
             const HitStateComponent& hit, const StatusFlagsComponent& flags) {
+            if (room::rules::roleUpdatesBlocked(world, entity))
+                return;
             // 已准备的 AI 请求只在产生当帧有效；受击等原因阻止提交时也必须消费。
             const int32_t preparedAiSkill = intent.aiCastCandidateCount > 0 ? intent.aiCastCandidates[0] : kNoSkill;
             intent.aiCastCandidates = {};

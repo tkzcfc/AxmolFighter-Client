@@ -1,13 +1,15 @@
 #include "AvatarVisualEffects.h"
 
 #ifdef RUNTIME_IN_AXMOL
+#    include "mugen/avatar/render/Avatar.h"
+
 #    include <algorithm>
 #    include <cmath>
 
 NS_MG_BEGIN
 namespace
 {
-// 每张离屏画布独享 uniform，避免不同角色的描边颜色互相覆盖。
+// 每张离屏画布独享 uniform，残影和描边颜色不会互相覆盖。
 void setMaterial(ax::Sprite& sprite, const char* fragment)
 {
     auto* program = ax::ProgramManager::getInstance()->loadProgram(
@@ -16,11 +18,14 @@ void setMaterial(ax::Sprite& sprite, const char* fragment)
 }
 }  // namespace
 
-void AvatarVisualEffects::setGhost(uint32_t entity, float duration)
+void AvatarVisualEffects::setGhostActive(uint32_t entity, bool active)
 {
-    auto& state = m_states[entity];
-    state.ghostDuration = duration;
-    state.ghostInterval = 0.0f;
+    m_states[entity].ghostActive = active;
+}
+
+void AvatarVisualEffects::setGhostColor(uint32_t entity, const ax::Color3B& color)
+{
+    m_states[entity].ghostColor = color;
 }
 
 void AvatarVisualEffects::setSuperArmor(uint32_t entity, bool enabled)
@@ -54,10 +59,10 @@ void AvatarVisualEffects::update(float delta)
 bool AvatarVisualEffects::active(uint32_t entity) const
 {
     const auto it = m_states.find(entity);
-    return it != m_states.end() && (it->second.armor || it->second.ghostDuration != 0.0f);
+    return it != m_states.end() && (it->second.armor || it->second.ghostActive);
 }
 
-void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin)
+void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, const ax::Vec2& origin, bool bodyOnly)
 {
     // 离屏回调和绘制命令借用画布与源子树，帧池在渲染结束后释放临时引用。
     canvas.retain();
@@ -65,11 +70,18 @@ void AvatarVisualEffects::capture(ax::RenderTexture& canvas, ax::Node& node, con
     node.retain();
     node.autorelease();
     ax::Mat4 offset;
-    ax::Mat4::createTranslation(-origin.x, -origin.y, 0.0f, &offset);
+    ax::Mat4::createTranslation(bodyOnly ? origin.x : -origin.x, bodyOnly ? origin.y : -origin.y, 0.0f, &offset);
     const ax::Mat4 transform = node.getNodeToParentTransform();
-    const ax::Mat4 local = offset * transform.getInversed();
     canvas.beginWithClear(0.0f, 0.0f, 0.0f, 0.0f);
-    node.visit(ax::Director::getInstance()->getRenderer(), local, ax::Node::FLAGS_TRANSFORM_DIRTY);
+    auto* renderer = ax::Director::getInstance()->getRenderer();
+    if (auto* avatar = bodyOnly ? dynamic_cast<Avatar*>(&node) : nullptr)
+        avatar->visitBodyForCapture(*renderer, offset);
+    else
+    {
+        // 直接 Spine 的资源缩放已写入骨架数据，外层镜像仅在残影 sprite 应用。
+        const ax::Mat4 local = offset * transform.getInversed();
+        node.visit(renderer, local, ax::Node::FLAGS_TRANSFORM_DIRTY);
+    }
     canvas.end();
     // visit 缓存了离屏矩阵；让正常场景遍历重新计算整个子树的世界矩阵。
     node.setNodeToParentTransform(transform);
@@ -86,13 +98,14 @@ void AvatarVisualEffects::place(ax::RenderTexture& canvas, ax::Node& node, const
     sprite->setPosition(origin);
 }
 
-void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rect& bounds, float delta)
+void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rect& bounds,
+                                   const GhostPlacement& ghostPlacement, bool ghostSamplingPaused, float delta)
 {
     const auto it = m_states.find(entity);
     if (it == m_states.end() || bounds.size.width < 1.0f || bounds.size.height < 1.0f)
         return;
     auto& state = it->second;
-    if (state.ghostDuration != 0.0f)
+    if (state.ghostActive && !ghostSamplingPaused)
     {
         state.ghostInterval -= delta;
         if (state.ghostInterval <= 0.0f)
@@ -103,15 +116,23 @@ void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rec
             if (canvas)
             {
                 node.getParent()->addChild(canvas);
-                place(*canvas, node, bounds.origin, 1.0f);
+                canvas->setLocalZOrder(-static_cast<int>(std::floor(ghostPlacement.depth)) - 1);
+                auto* sprite = canvas->getSprite();
+                sprite->setAnchorPoint(ax::Vec2(0.5f, 0.0f));
+                sprite->setPosition(ghostPlacement.position);
+                sprite->setScaleX(ghostPlacement.towardX);
                 setMaterial(*canvas->getSprite(), "custom/avatar_ghost_fs");
+                auto* material = canvas->getSprite()->getProgramState();
+                const ax::Vec3 color(state.ghostColor.r / 255.0f, state.ghostColor.g / 255.0f,
+                                     state.ghostColor.b / 255.0f);
+                // 发射后只改变透明度，不再改写这张画布的颜色 uniform。
+                material->setUniform(material->getUniformLocation("u_ghostColor"), &color, sizeof(color));
+                material->updateBatchId();
                 canvas->getSprite()->setBlendFunc(ax::BlendFunc::ADDITIVE);
-                capture(*canvas, node, bounds.origin);
+                capture(*canvas, node, ax::Vec2(bounds.size.width * 0.5f, 0.0f), true);
                 m_trails.push_back({entity, canvas, 0.5f});
             }
         }
-        if (state.ghostDuration > 0.0f)
-            state.ghostDuration = std::max(0.0f, state.ghostDuration - delta);
     }
     if (!state.armor)
         return;
@@ -147,7 +168,7 @@ void AvatarVisualEffects::present(uint32_t entity, ax::Node& node, const ax::Rec
     material->setUniform(material->getUniformLocation("u_texel"), &texel, sizeof(texel));
     material->setUniform(material->getUniformLocation("u_border"), &color, sizeof(color));
     material->updateBatchId();
-    capture(canvas, node, origin);
+    capture(canvas, node, origin, false);
 }
 
 void AvatarVisualEffects::erase(uint32_t entity)
@@ -162,10 +183,27 @@ void AvatarVisualEffects::erase(uint32_t entity)
 
 void AvatarVisualEffects::clear()
 {
-    for (auto& [_, state] : m_states)
+    releaseMapNodes(false);
+}
+
+void AvatarVisualEffects::releaseMapNodes(bool preserveContinuousIntent)
+{
+    for (auto it = m_states.begin(); it != m_states.end();)
+    {
+        auto& state = it->second;
         if (state.canvas)
             state.canvas->removeFromParent();
-    m_states.clear();
+        if (!preserveContinuousIntent)
+            it = m_states.erase(it);
+        else
+        {
+            // 地图只释放画布；未采样期间的相位与颜色仍属于同一实体身份。
+            state.canvas = nullptr;
+            state.canvasSize = {};
+            state.armorTime = 0.0f;
+            ++it;
+        }
+    }
     for (const auto& trail : m_trails)
         trail.canvas->removeFromParent();
     m_trails.clear();

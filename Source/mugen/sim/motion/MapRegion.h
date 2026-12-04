@@ -1,6 +1,7 @@
 #pragma once
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/math/FixedVec2.h"
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,8 @@ struct MapRegion
 {
     // 已加载的地图配置键。
     std::string mapKey;
+    // 最近一次成功换房的逻辑帧；初始进入为 0，重载移动区域不修改。
+    uint64_t enteredFrame = 0;
     // 角色可移动的矩形区域。
     std::vector<MoveRange> moveRanges;
     // 从地图层文件加载可移动区域。
@@ -30,6 +33,6 @@ struct MapRegion
     Fixed getTopRegion(FixedVec2 point) const;
     // 查询点下侧可通行边界。
     Fixed getBottomRegion(FixedVec2 point) const;
-    MG_REFLECT(MapRegion, mapKey, moveRanges)
+    MG_REFLECT(MapRegion, mapKey, enteredFrame, moveRanges)
 };
 }  // namespace mugen::sim

@@ -1,5 +1,6 @@
 #include "mugen/sim/buff/BuffInternal.h"
 #include "mugen/sim/base/Rng.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/core/MacroDefinition.h"
 #include <algorithm>
@@ -653,7 +654,7 @@ void fire(World& world, Entity entity, TriggerPoint point, const BuffContext& co
                 continue;
             if (std::find(def->events.begin(), def->events.end(), point) == def->events.end())
                 continue;
-            triggerAbility(world, entity, *ability, *def);
+            triggerAbility(world, entity, *ability, *def, context);
         }
     }
     if (--chain.depth == 0)
@@ -716,6 +717,23 @@ void tick(World& world)
     {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             continue;
+        if (room::rules::roleUpdatesBlocked(world, entity))
+        {
+            // 死亡链接仍需撤销；警告只阻塞持有者的自主计时。
+            const bool dead = world.ecs().has<HealthComponent>(entity) && world.ecs().get<HealthComponent>(entity).dead;
+            std::vector<uint32_t> expiredLinks;
+            for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
+            {
+                const auto* def = buffDef(inst.id);
+                if (!inst.removing && def && def->admission.addType == 2 &&
+                    (dead || (world.ecs().alive(inst.applicator) && world.ecs().has<HealthComponent>(inst.applicator) &&
+                              world.ecs().get<HealthComponent>(inst.applicator).dead)))
+                    expiredLinks.push_back(inst.serial);
+            }
+            for (const uint32_t serial : expiredLinks)
+                destroySerial(world, entity, serial);
+            continue;
+        }
         std::vector<uint32_t> serials;
         for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
             if (!inst.removing)
@@ -734,6 +752,8 @@ void tick(World& world)
     }
     world.ecs().each<AbilityListComponent>([&](Entity entity, AbilityListComponent& list) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+            return;
+        if (room::rules::roleUpdatesBlocked(world, entity))
             return;
         std::vector<uint32_t> ready;
         for (auto& ability : list.instances)

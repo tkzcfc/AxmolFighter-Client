@@ -6,6 +6,7 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/ai/AiRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 
 namespace mugen::sim
 {
@@ -23,6 +24,8 @@ void runAi(World& world)
             if (identity.playerSlot.has_value())
                 return;
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             // 难度已随 SpawnRequest 落盘到 IdentityComponent（出生时写），这里按实体的难度解析 AiDef。
             ai::rules::ensureBrain(world, entity, identity.aiDifficulty);

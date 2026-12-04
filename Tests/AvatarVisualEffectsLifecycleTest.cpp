@@ -118,7 +118,7 @@ void checkArmorTeardown(Teardown teardown)
     constexpr uint32_t entity = 1;
     const ax::Rect bounds(0, 0, 16, 16);
     effects.setSuperArmor(entity, true);
-    effects.present(entity, *source, bounds, 1.0f / 60.0f);
+    effects.present(entity, *source, bounds, {}, false, 1.0f / 60.0f);
     auto* canvas = findCanvas(parent);
     REQUIRE(canvas);
     observeRelease(*canvas, lifetime.canvasesDestroyed);
@@ -133,7 +133,7 @@ void checkArmorTeardown(Teardown teardown)
     REQUIRE_FALSE(framePool.contains(canvas));
     REQUIRE_FALSE(framePool.contains(source));
 
-    effects.present(entity, *source, bounds, 1.0f / 60.0f);
+    effects.present(entity, *source, bounds, {}, false, 1.0f / 60.0f);
     int expectedCanvases = 1;
     int expectedCaptures = 2;
     switch (teardown)
@@ -146,7 +146,7 @@ void checkArmorTeardown(Teardown teardown)
         break;
     case Teardown::ReplaceCanvas:
         // 同一帧先采样旧画布，再扩容替换，两个画布都有待执行命令。
-        effects.present(entity, *source, ax::Rect(0, 0, 32, 32), 1.0f / 60.0f);
+        effects.present(entity, *source, ax::Rect(0, 0, 32, 32), {}, false, 1.0f / 60.0f);
         auto* replacement = findCanvas(parent);
         REQUIRE(replacement);
         observeRelease(*replacement, lifetime.canvasesDestroyed);

@@ -8,8 +8,10 @@
 #include "mugen/sim/role/RoleState.h"
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/battle/BossWarningDef.h"
 #include <map>
 
 namespace mugen::sim
@@ -64,6 +66,35 @@ void expectState(RoomState& room, mugen::RoomState state)
         room.state  = mugen::RoomState::Check;
     }
 }
+
+// 入口边界必须具有已验证的背景绑定与本房间 Boss 资源，不允许以默认动画放行。
+bool startBossWarning(World& world, RoomState& room, int32_t bossSpineId)
+{
+    const auto& config = conf::Config::instance();
+    const auto* binding = config.find<conf::battle::BossWarningDef>(conf::battle::kBossWarningId);
+    const bool valid = binding && binding->resourceId > 0 && !binding->animation.empty() &&
+                       binding->durationFrames > 0 && config.find<conf::ResSpineConfig>(binding->resourceId) &&
+                       bossSpineId > 0 && config.find<conf::ResSpineConfig>(bossSpineId);
+    if (!valid)
+    {
+        MG_LOG_E("Invalid boss warning binding for room {} and boss Spine {}", room.roomId, bossSpineId);
+        MG_ASSERT(valid && "Boss warning requires a validated binding and boss Spine resource");
+        return false;
+    }
+    room.warning.phase          = BossWarningPhase::BossBlocking;
+    room.warning.startFrame     = world.frame();
+    room.warning.durationFrames = static_cast<uint64_t>(binding->durationFrames);
+    room.warning.resourceId     = binding->resourceId;
+    room.warning.animation      = binding->animation;
+    room.warning.bossSpineId     = bossSpineId;
+    RoomEvent warning;
+    warning.kind    = RoomEventKind::Warning;
+    warning.payload = bossSpineId;
+    warning.param   = 1;
+    world.ecs().singleton<EventQueue<RoomEvent>>().push(warning);
+    return true;
+}
+
 // 进入单个状态，只产生房间事实与本地副作用（移植旧实现 _enterState）。
 void enterState(World& world, RoomState& room, mugen::RoomState state)
 {
@@ -106,8 +137,10 @@ void enterState(World& world, RoomState& room, mugen::RoomState state)
             warning.payload = 1;
             queue.push(warning);
         }
-        // 警告确认流程（isWarning[1] != 0）未实现暂停，直接推进到 Tip。
-        expectState(room, mugen::RoomState::Tip);
+        if (const int32_t bossSpineId = at(room.config.isWarning, 1, 0); bossSpineId != 0)
+            startBossWarning(world, room, bossSpineId);
+        else
+            expectState(room, mugen::RoomState::Tip);
         break;
     case mugen::RoomState::Tip:
         if (room.config.openTips != -1)
@@ -309,23 +342,26 @@ void runRoomDirector(World& world)
         }
     }
 
+    // 期限使用未缩放帧号；在队列处理之后排入 Tip，保持下一帧才消费的 30ms 延迟。
+    auto& warning = room.warning;
+    if (warning.phase == BossWarningPhase::BossBlocking && world.frame() > warning.startFrame &&
+        world.frame() - warning.startFrame >= warning.durationFrames)
+    {
+        warning.phase = BossWarningPhase::Inactive;
+        expectState(room, mugen::RoomState::Tip);
+    }
+
     // 2. 累积本帧死亡事实到持久列表（旧实现由死亡流程写 roleDeaths，供 Process 阶段消费）。
     for (const DeathEvent& event : world.ecs().singleton<EventQueue<DeathEvent>>().items)
         room.roleDeaths.push_back(event.entity);
 
-    // 3. 复活 / 回城 / 警告确认请求：胜利/失败后仍需处理回城。
+    // 3. 复活 / 回城请求：胜利/失败后仍需处理回城。
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>().items;
     for (const RoomRequest& request : requests)
     {
         if (request.kind == RoomRequestKind::ReturnToTown)
         {
             room.returnToTown = true;
-        }
-        else if (request.kind == RoomRequestKind::WarningDone)
-        {
-            if (room.state == mugen::RoomState::ReadySpine &&
-                (request.param == 0 || request.param == room.roomId))
-                enterState(world, room, mugen::RoomState::Tip);
         }
         else if (request.kind == RoomRequestKind::Revive && room.state == mugen::RoomState::Process &&
                  room.reviving && !room.failure && !room.victory && !room.pvp &&

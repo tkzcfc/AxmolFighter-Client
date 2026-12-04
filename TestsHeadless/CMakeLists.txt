@@ -122,6 +122,8 @@ add_executable(mugen_sim_tests
     "${CLIENT_SOURCE_DIR}/ui/widgets/skill/SkillLocalLogic.cpp"
     "${CLIENT_SOURCE_DIR}/ui/battle/LocalLoadout.cpp"
     "${CLIENT_SOURCE_DIR}/ui/town/TownCrowdSelection.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/town/NpcInteractionData.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/town/TownNpcApproach.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")

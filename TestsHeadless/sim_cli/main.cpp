@@ -29,7 +29,7 @@ using namespace mugen;
 using namespace mugen::sim;
 
 // 工具版本号。
-constexpr const char* kVersion = "mugen_sim_cli 1.0 (snapshot v19)";
+constexpr const char* kVersion = "mugen_sim_cli 1.0 (snapshot v22)";
 
 // 场景清单条目。
 struct ManifestEntry
@@ -60,7 +60,7 @@ void usage()
                  "  mugen_sim_cli compare-summary <golden> <actual> [--deviations file]\n"
                   "script rows: frame slot dir <Neutral|Up|UpRight|Right|DownRight|Down|DownLeft|Left|UpLeft>\n"
                   "script rows: frame slot <press|release|tap> <Key>\n"
-                 "script rows: frame cmd <revive|return|warndone>\n"
+                 "script rows: frame cmd <revive|return>\n"
                  "export-summary also accepts: frame buff <hero|dummy1|dummy2|all-dummies> <buffId>\n");
 }
 
@@ -307,7 +307,7 @@ struct LoadedScript
     std::map<uint64_t, FrameInput> inputs;
     std::vector<sim_cli::BuffInject> buffs;
 };
-LoadedScript loadScript(const std::string& path, uint64_t frames, int32_t roomId = 0)
+LoadedScript loadScript(const std::string& path, uint64_t frames)
 {
     std::ifstream file(path);
     if (!file)
@@ -357,8 +357,6 @@ LoadedScript loadScript(const std::string& path, uint64_t frames, int32_t roomId
                 systemCommand = ReviveCommand{0};
             else if (command == "return")
                 systemCommand = ReturnToTownCommand{0};
-            else if (command == "warndone")
-                systemCommand = RoomWarningDone{roomId};
             else
                 throw std::invalid_argument("Invalid command script line " + std::to_string(lineNumber));
             auto& input = script.inputs[frame];
@@ -497,7 +495,7 @@ int runEmpty(int argc, char** argv)
 // 按清单条目运行一次并写出摘要；outputPath 为空时打印到 stdout。
 void runOne(const ManifestEntry& entry, const std::string& crit, const std::string& outputPath)
 {
-    const auto script = loadScript(entry.script, entry.frames, entry.room);
+    const auto script = loadScript(entry.script, entry.frames);
     World world       = combatWorld(entry.room, entry.seed, entry.occupation, entry.level, entry.copy, entry.professionId);
     sim_cli::ExportParams params;
     params.scenario = entry.name;
@@ -571,7 +569,7 @@ int compareOne(const ManifestEntry& entry, const std::string& crit, const std::s
     if (!summary::parseSummary(readText(goldenPath), golden, parseError))
         throw std::runtime_error("Cannot parse golden: " + parseError);
 
-    const auto script = loadScript(entry.script, entry.frames, entry.room);
+    const auto script = loadScript(entry.script, entry.frames);
     World world       = combatWorld(entry.room, entry.seed, entry.occupation, entry.level, entry.copy, entry.professionId);
     sim_cli::ExportParams params;
     params.scenario = entry.name;

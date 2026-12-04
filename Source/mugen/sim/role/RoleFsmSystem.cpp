@@ -6,6 +6,7 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleFsmRules.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/buff/BuffRules.h"
 #include "mugen/sim/motion/DisplacementRules.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -533,6 +534,8 @@ void runRoleFsm(World& world)
         [&](Entity entity, RoleStateComponent& state, const IntentComponent& intent, MotionStateComponent& motion, DisplacementComponent& disp,
             SkillCastComponent& cast, HitStateComponent& hit, const IdentityComponent& identity) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             state.prev = state.state;
             const bool paused = [&]() {

@@ -22,6 +22,10 @@ struct Exec
     bool justLatched = false;
     // 来自特殊能力。
     bool fromAbility = false;
+    // 特殊能力的施加者；能力没有 Buff 实例，由触发入口提供。
+    Entity abilityApplicator;
+    // 特殊能力本次触发的上下文；周期与初始化不保留上次事件目标。
+    BuffContext abilityContext;
 };
 
 // 按序号查找实例。
@@ -43,5 +47,6 @@ void revoke(World& world, Entity entity, uint32_t serial, bool removeKids = true
 // 逻辑删除一个实例。
 void destroySerial(World& world, Entity entity, uint32_t serial);
 // 特殊能力的一次触发。
-void triggerAbility(World& world, Entity entity, AbilityInstance& ability, const conf::battle::AbilityDef& def);
+void triggerAbility(World& world, Entity entity, AbilityInstance& ability, const conf::battle::AbilityDef& def,
+                    const BuffContext& context = {});
 }  // namespace mugen::sim::buff::detail

@@ -77,7 +77,7 @@ struct BuffInstance
     Fixed innerCd;
     // 已激活（等待事件的实例为假）。
     bool active = false;
-    // 常驻 op 门闩。
+    // 常驻 op 或成功进入曝气后取得残影所有权的门闩；由配置的释放钩子撤销。
     bool latched = false;
     // 逻辑已移除，等待从列表擦掉。
     bool removing = false;

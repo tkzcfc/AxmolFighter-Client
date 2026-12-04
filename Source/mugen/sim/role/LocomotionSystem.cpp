@@ -5,6 +5,7 @@
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/core/math/FixedMath.h"
@@ -18,6 +19,8 @@ void runLocomotion(World& world)
         [&](Entity entity, const RoleStateComponent& state, const IntentComponent& intent, TransformComponent& transform,
             DisplacementComponent& displacement, const IdentityComponent& identity) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             if (world.setup().mode == WorldMode::Town && !identity.playerSlot.has_value())
                 return;

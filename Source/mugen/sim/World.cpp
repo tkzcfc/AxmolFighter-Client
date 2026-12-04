@@ -21,6 +21,7 @@ bool World::init(const WorldSetup& setup)
     clearDebugLines();
     m_ecs.singleton<RngState>().random.seed(m_setup.seed);
     auto& region = m_ecs.singleton<MapRegion>();
+    region.enteredFrame = 0;
     if (setup.roomId > 0)
     {
         const auto& config = conf::Config::instance();

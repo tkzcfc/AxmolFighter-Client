@@ -215,6 +215,7 @@ bool enter(World& world, const conf::RoomConfig& config, int32_t copyId)
             return false;
         }
     }
+    room.warning    = {};
     room.enabled    = true;
     room.roomId     = config.id;
     room.config     = config;
@@ -410,6 +411,15 @@ Entity spawnGoods(World& world, int32_t id, const TransformComponent& transform,
         state.velocity = {random.randomF("-0.3"_fx, "0.3"_fx), "0.8"_fx, random.randomF("-0.16"_fx, "0.16"_fx)};
     }
     world.ecs().add(entity, state);
+    world.ecs().get<MotionStateComponent>(entity).motionName = spurt ? "spurt" : "stand";
+    if (row->soundDrop > 0)
+    {
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::Sound;
+        event.id     = row->soundDrop;
+        world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+    }
     writeRadiusDamage(world, entity);
     return entity;
 }

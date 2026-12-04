@@ -17,6 +17,46 @@ namespace mugen::sim
 class World;
 struct PresentationEvent;
 
+// 地图入口的权威只读身份；回退恢复也应按不相等判定入口变化。
+struct MapPresentationView
+{
+    // 已加载的地图配置键。
+    std::string mapKey;
+    // 当前战斗房间或初始城镇标识。
+    int32_t roomId = 0;
+    // 最近一次成功换房的逻辑帧；初始进入为 0。
+    uint64_t enteredFrame = 0;
+
+    // 同时比较地图、房间与入口帧，不依赖帧号递增。
+    bool operator==(const MapPresentationView&) const = default;
+};
+
+// Boss 警告的权威发生与绑定事实，可在回退或资源异步完成后重新读取。
+struct BossWarningView
+{
+    // 当前房间是否发生过 Boss 警告。
+    bool present = false;
+    // 此刻是否仍阻塞角色更新；入口当帧为假。
+    bool blocking = false;
+    // 当前房间标识，与 startFrame 组成发生身份。
+    int32_t roomId = 0;
+    // ReadySpine 进入的逻辑帧。
+    uint64_t startFrame = 0;
+    // 绑定配置给出的阻塞帧数。
+    uint64_t durationFrames = 0;
+    // 从入口帧推导的未缩放经过帧数，到期后继续增加以支持表现尾段。
+    uint64_t elapsedFrames = 0;
+    // 警告背景资源配置标识。
+    int32_t resourceId = 0;
+    // 警告背景的解锁动画名。
+    std::string animation;
+    // 本房间配置的 Boss Spine 资源标识。
+    int32_t bossSpineId = 0;
+
+    // 比较完整投影，便于验证回退恢复与查询纯度。
+    bool operator==(const BossWarningView&) const = default;
+};
+
 // 表现层可见实体的种类。召唤物与角色共用 Role。
 enum class VisualEntityKind : uint8_t
 {
@@ -72,6 +112,10 @@ struct VisualEntityView
     Fixed timeMs;
     // 动作播放倍率；顿帧或定身时为 0。
     Fixed actionScale = Fixed::fromInt(1);
+    // 当前绑定片段或已取得的曝气门闩要求残影持续开启。
+    bool ghostActive = false;
+    // 顿帧或定身暂停残影采样，与动作倍率及房间警告无关。
+    bool ghostSamplingPaused = false;
 };
 
 // 一个角色 Buff 实例的只读表现事实；不包含仿真或绘制进度。
@@ -117,6 +161,10 @@ struct TownMovementView
 
 namespace view
 {
+// 读取地图入口身份，不推进或缓存表现状态。
+MapPresentationView readMapPresentation(const World& world);
+// 读取 Boss 警告发生事实与当前权威进度，不推进表现或房间状态。
+BossWarningView readBossWarning(const World& world);
 // 当前已推进的逻辑帧号。
 uint64_t worldFrame(const World& world);
 // 当前逻辑帧的毫秒时长。

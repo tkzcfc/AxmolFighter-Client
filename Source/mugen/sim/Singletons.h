@@ -4,6 +4,7 @@
 #include "WorldSetup.h"
 #include "mugen/sim/motion/MapRegion.h"
 #include "mugen/sim/room/KoSlowMotion.h"
+#include "mugen/sim/room/RoomWarning.h"
 #include "mugen/core/ecs/EventQueue.h"
 #include "mugen/core/math/Random.h"
 #include "mugen/core/math/FixedVec3.h"
@@ -75,6 +76,8 @@ struct RoomState
     EnumBattleRule battleRuleType = EnumBattleRule::None;
     // 本场房间配置（波次、限时、掉落率等运行时读取）。
     conf::RoomConfig config;
+    // Boss 警告发生事实与确定性阻塞期限。
+    BossWarningState warning;
     // 当前状态与去重的待切换队列。
     mugen::RoomState state = mugen::RoomState::None;
     std::vector<mugen::RoomState> pending;
@@ -112,7 +115,7 @@ struct RoomState
     Fixed pvpTimeLimit;
     int32_t winnerCamp = 0;
     MG_REFLECT(RoomState, roomId, enabled, paused, levelBonus, ko, pendingKo, haveBoss, roomType,
-               battleRuleType, config, state, pending, recorded, waitMs, gameSeconds, limitSeconds,
+               battleRuleType, config, warning, state, pending, recorded, waitMs, gameSeconds, limitSeconds,
                wave, waveTimerMs, waveReady, maxRevives, usedRevives, reviving, victory, failure,
                returnToTown, clearedRooms, roleDeaths, transferRoom, transferToward, transferPosition,
                stageId, copyId, pvp, pvpTimeLimit, winnerCamp)
