@@ -542,17 +542,17 @@ private:
                    kFightPath, entry.id, record.type, record.time);
             return false;
         }
-        const bool small = record.type == 1;
-        if (small && !std::holds_alternative<std::int32_t>(record.image))
+        const bool isSmall = record.type == 1;
+        if (isSmall && !std::holds_alternative<std::int32_t>(record.image))
         {
             AXLOGE("BattleTextPresentation: '{}' id {} unavailable; small tips do not support an image",
                    kFightPath, entry.id);
             return false;
         }
-        auto& text = small ? *m_smallText : *m_largeText;
-        auto& slot = small ? static_cast<GObject&>(*m_smallText) : static_cast<GObject&>(*m_largeGroup);
+        auto& text = isSmall ? *m_smallText : *m_largeText;
+        auto& slot = isSmall ? static_cast<GObject&>(*m_smallText) : static_cast<GObject&>(*m_largeGroup);
         if (!layoutAvailable(slot, kFightPath, entry.id) ||
-            !prepareText(text, record.text, small ? kNormalFont : kTitleFont, kFightPath, entry.id))
+            !prepareText(text, record.text, isSmall ? kNormalFont : kTitleFont, kFightPath, entry.id))
             return false;
         if (const auto* image = std::get_if<std::string>(&record.image))
             return prepareImage(*image, entry.id) != nullptr;
