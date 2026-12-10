@@ -42,6 +42,8 @@ const conf::StageConfig* selectedStage(const World& world);
 int32_t maxRevives(const World& world);
 // 当前跨房间复活预算是否仍可使用。
 bool canRevive(const World& world);
+// PvE 队员为非 AI 的英雄玩家槽位；阵营掩码仍取各实体的出生事实。
+bool isPartyMember(const World& world, Entity entity);
 // 所选副本给房间怪物附加的等级。
 int32_t monsterLevelBonus(const World& world);
 // 房间是否已经到达过 Process。
@@ -91,7 +93,7 @@ bool portalLoop(const conf::PortalConfig& row, PortalPhase phase, bool defaultLo
 void drop(World& world, Entity entity);
 // 胜利后开放全部关闭状态的传送门。
 void openPortals(World& world);
-// 复活全部已死亡玩家：回满 MP/EP、清 CD、挂无敌 Buff，并置复活请求位。
+// 复活全部已死亡队员：回满 MP/EP、清 CD、挂无敌 Buff，并置复活请求位。
 void revivePlayers(World& world);
 // 按生成请求装配房间实体（物品/障碍/传送门），由 SpawnFlushSystem 在同步点调用。
 Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage);

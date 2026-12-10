@@ -10,6 +10,7 @@
 #include "rapidjson/error/en.h"
 #include "ui/battle/BattleMode.h"
 #include "ui/battle/BattleTextPresentation.h"
+#include "ui/battle/NetBattleMode.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <algorithm>
@@ -145,6 +146,7 @@ void BattleHudPanel::onCreate()
     bindSkillButtons();
     // 神器槽独立绑定：装配栏为空导致上方提前返回时仍须执行。
     bindArtifactButtons();
+    bindPartyHud();
     bindJoystick();
     // 只在此处绑定一次 battleText；文本表现借用其子节点直到 onDestroy。
     m_textPresentation = std::make_unique<BattleTextPresentation>(*getChild<GComponent>("battleText"));
@@ -498,6 +500,65 @@ void BattleHudPanel::onClickAutoFight(EventContext* /*context*/)
     m_battle.setAutoFightEnabled(!m_battle.isAutoFightEnabled());
 }
 
+// 绑定队友栏：与其它 HUD 必备节点同级。
+void BattleHudPanel::bindPartyHud()
+{
+    m_partyHud = getChild<GComponent>("partyHud");
+    m_partyHudList = m_partyHud->getChild("memberList")->as<GList>();
+    m_partyHud->setVisible(false);
+}
+
+// 组队副本时逐帧投影队友血量/倒下/队长标记；决斗与本地战斗保持隐藏。
+void BattleHudPanel::updatePartyHud()
+{
+    auto* net = dynamic_cast<NetBattleMode*>(&m_battle);
+    if (!net || net->kind() != NetBattleKind::PartyDungeon || !net->isStarted())
+    {
+        m_partyHud->setVisible(false);
+        return;
+    }
+    m_partyHud->setVisible(true);
+    if (m_partyRoster != net->roster())
+    {
+        m_partyRoster = net->roster();
+        rebuildPartyRows(m_partyRoster, net->localSlot());
+    }
+    for (auto& row : m_partyRows)
+    {
+        const auto entity = mugen::sim::view::playerEntity(m_battle.world(), row.slot);
+        const auto hud = mugen::sim::view::readPlayerHud(m_battle.world(), entity);
+        // 倒下 = 有效读数且生命不大于 0；读数缺失（未入场）维持 alive 显示，不虚构掉线状态。
+        row.stateController->setSelectedPage(hud.valid && hud.hp <= mugen::Fixed{} ? "down" : "alive");
+        if (hud.valid)
+            setProgress(row.hpBar, hud.hp, hud.maxHp);
+        row.leaderMark->setVisible(row.playerId == net->captainPlayerId());
+    }
+}
+
+// 名单变化时整行重建；本机槽位不重复入列（自身状态由 playerStatus 呈现）。
+void BattleHudPanel::rebuildPartyRows(const std::vector<NetBattleRosterPlayer>& roster, std::uint32_t localSlot)
+{
+    m_partyRows.clear();
+    m_partyHudList->removeChildrenToPool();
+    m_partyHudList->getItemPool()->clear();
+    for (const auto& player : roster)
+    {
+        if (player.slot == localSlot)
+            continue;
+        PartyHudRow row;
+        row.slot = player.slot;
+        row.playerId = player.playerId;
+        row.item = m_partyHudList->addItemFromPool()->as<GComponent>();
+        row.nameText = row.item->getChild("memberNameText")->as<GTextField>();
+        row.hpBar = row.item->getChild("hpBar")->as<GProgressBar>();
+        row.leaderMark = row.item->getChild("leaderMark")->as<GTextField>();
+        row.stateController = row.item->getController("state");
+        row.nameText->setText(player.name);
+        row.stateController->setSelectedPage("alive");
+        m_partyRows.push_back(row);
+    }
+}
+
 // 逐帧同步自动开关显示。设计冻结的机制是标题互换：
 // autoButton 为普通标题按钮（无选中态皮肤、无 selectedTitle），以标题文本表达开关。
 void BattleHudPanel::updateAutoButton()
@@ -537,6 +598,7 @@ void BattleHudPanel::onUpdate(float dt)
 
     syncWarningTouch();
     updateAutoButton();
+    updatePartyHud();
     const auto player = m_battle.localPlayer();
     updateCombo(player);
     if (!mugen::sim::view::readPlayerHud(m_battle.world(), player).valid)

@@ -60,15 +60,28 @@ struct DungeonBattleResult
     std::int32_t maxEvaluate = 0;
 };
 
-// 联网 1v1 决斗启动参数（来自 game 服 DuelStartPush）。
+// 联网战斗种类：决斗与组队副本走同一条 NetBattleMode 通路，仅入口与表现不同。
+enum class NetBattleKind : std::uint8_t
+{
+    Duel,
+    PartyDungeon,
+};
+
+// 联网 1v1 决斗 / 组队副本启动参数（来自 game 服 DuelStartPush / 组队副本开始推送）。
 struct NetBattleParams
 {
+    NetBattleKind kind = NetBattleKind::Duel;
     std::uint32_t battleId        = 0;
     std::int32_t roomId           = 0;
     std::int64_t opponentPlayerId = 0;
     std::string opponentName;
     // 全部参战者的装配（按槽位），用于预加载技能特效。
     std::vector<mugen::sim::PlayerSetup> players;
+    // 组队副本运行标识与选中副本；决斗保持 0。
+    std::uint64_t partyDungeonId = 0;
+    std::int32_t copyId = 0;
+    // 队长玩家 id；战斗内队友 HUD 的队长标记用，决斗保持 0。
+    std::int64_t captainPlayerId = 0;
 };
 
 }  // namespace gameui

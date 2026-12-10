@@ -212,6 +212,19 @@ struct BattleLeaveReqDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 BattleLeaveReqDefaultTypeInternal _BattleLeaveReq_default_instance_;
+PROTOBUF_CONSTEXPR BattleReviveReq::BattleReviveReq(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.battle_id_)*/0u
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct BattleReviveReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR BattleReviveReqDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~BattleReviveReqDefaultTypeInternal() {}
+  union {
+    BattleReviveReq _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 BattleReviveReqDefaultTypeInternal _BattleReviveReq_default_instance_;
 }  // namespace Battle
 }  // namespace PB
 namespace PB {
@@ -679,6 +692,64 @@ constexpr BattleLeaveReq_MsgId BattleLeaveReq::Id;
 constexpr BattleLeaveReq_MsgId BattleLeaveReq::MsgId_MIN;
 constexpr BattleLeaveReq_MsgId BattleLeaveReq::MsgId_MAX;
 constexpr int BattleLeaveReq::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool BattleReviveReq_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 20018:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> BattleReviveReq_MsgId_strings[2] = {};
+
+static const char BattleReviveReq_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry BattleReviveReq_MsgId_entries[] = {
+  { {BattleReviveReq_MsgId_names + 0, 2}, 20018 },
+  { {BattleReviveReq_MsgId_names + 2, 4}, 0 },
+};
+
+static const int BattleReviveReq_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 20018 -> Id
+};
+
+const std::string& BattleReviveReq_MsgId_Name(
+    BattleReviveReq_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          BattleReviveReq_MsgId_entries,
+          BattleReviveReq_MsgId_entries_by_number,
+          2, BattleReviveReq_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      BattleReviveReq_MsgId_entries,
+      BattleReviveReq_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     BattleReviveReq_MsgId_strings[idx].get();
+}
+bool BattleReviveReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleReviveReq_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      BattleReviveReq_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<BattleReviveReq_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr BattleReviveReq_MsgId BattleReviveReq::None;
+constexpr BattleReviveReq_MsgId BattleReviveReq::Id;
+constexpr BattleReviveReq_MsgId BattleReviveReq::MsgId_MIN;
+constexpr BattleReviveReq_MsgId BattleReviveReq::MsgId_MAX;
+constexpr int BattleReviveReq::MsgId_ARRAYSIZE;
 #endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
 
 // ===================================================================
@@ -4007,6 +4078,186 @@ std::string BattleLeaveReq::GetTypeName() const {
 }
 
 
+// ===================================================================
+
+class BattleReviveReq::_Internal {
+ public:
+};
+
+BattleReviveReq::BattleReviveReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Battle.BattleReviveReq)
+}
+BattleReviveReq::BattleReviveReq(const BattleReviveReq& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  BattleReviveReq* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.battle_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.battle_id_ = from._impl_.battle_id_;
+  // @@protoc_insertion_point(copy_constructor:PB.Battle.BattleReviveReq)
+}
+
+inline void BattleReviveReq::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.battle_id_){0u}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+BattleReviveReq::~BattleReviveReq() {
+  // @@protoc_insertion_point(destructor:PB.Battle.BattleReviveReq)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void BattleReviveReq::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void BattleReviveReq::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void BattleReviveReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Battle.BattleReviveReq)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.battle_id_ = 0u;
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* BattleReviveReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // uint32 battle_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.battle_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* BattleReviveReq::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Battle.BattleReviveReq)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // uint32 battle_id = 1;
+  if (this->_internal_battle_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt32ToArray(1, this->_internal_battle_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Battle.BattleReviveReq)
+  return target;
+}
+
+size_t BattleReviveReq::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Battle.BattleReviveReq)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // uint32 battle_id = 1;
+  if (this->_internal_battle_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(this->_internal_battle_id());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void BattleReviveReq::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const BattleReviveReq*>(
+      &from));
+}
+
+void BattleReviveReq::MergeFrom(const BattleReviveReq& from) {
+  BattleReviveReq* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Battle.BattleReviveReq)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_battle_id() != 0) {
+    _this->_internal_set_battle_id(from._internal_battle_id());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void BattleReviveReq::CopyFrom(const BattleReviveReq& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Battle.BattleReviveReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool BattleReviveReq::IsInitialized() const {
+  return true;
+}
+
+void BattleReviveReq::InternalSwap(BattleReviveReq* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_.battle_id_, other->_impl_.battle_id_);
+}
+
+std::string BattleReviveReq::GetTypeName() const {
+  return "PB.Battle.BattleReviveReq";
+}
+
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace Battle
 }  // namespace PB
@@ -4058,6 +4309,10 @@ Arena::CreateMaybeMessage< ::PB::Battle::BattleEndPush >(Arena* arena) {
 template<> PROTOBUF_NOINLINE ::PB::Battle::BattleLeaveReq*
 Arena::CreateMaybeMessage< ::PB::Battle::BattleLeaveReq >(Arena* arena) {
   return Arena::CreateMessageInternal< ::PB::Battle::BattleLeaveReq >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Battle::BattleReviveReq*
+Arena::CreateMaybeMessage< ::PB::Battle::BattleReviveReq >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Battle::BattleReviveReq >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

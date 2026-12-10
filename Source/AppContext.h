@@ -18,6 +18,7 @@ class EventDispatcher;
 namespace gameui
 {
 class FeatureProgressSync;
+class PartyClient;
 class WeaponLocalState;
 class SkillLocalState;
 class PetLocalState;
@@ -40,6 +41,7 @@ public:
 
     game::EventDispatcher* eventDispatcher() const { return m_eventDispatcher.get(); }
     gameui::FeatureProgressSync* featureProgressSync();
+    gameui::PartyClient* partyClient() const { return m_partyClient.get(); }
     gameui::WeaponLocalState* weaponLocalState() const { return m_weaponLocalState.get(); }
     gameui::SkillLocalState* skillLocalState() const { return m_skillLocalState.get(); }
     gameui::PetLocalState* petLocalState() const { return m_petLocalState.get(); }
@@ -72,6 +74,7 @@ private:
     // destructors call unsubscribeAll. Members destroy in reverse declaration order.
     std::unique_ptr<game::EventDispatcher> m_eventDispatcher;
     std::unique_ptr<gameui::FeatureProgressSync> m_featureProgressSync;
+    std::unique_ptr<gameui::PartyClient> m_partyClient;
     std::unique_ptr<gameui::WeaponLocalState> m_weaponLocalState;
     std::unique_ptr<gameui::SkillLocalState> m_skillLocalState;
     std::unique_ptr<gameui::PetLocalState> m_petLocalState;

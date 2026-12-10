@@ -13,6 +13,7 @@ namespace gameui
 {
 
 class LocalBattleMode;
+class NetBattleMode;
 class BattleRecoveryPanel;
 class StoryController;
 
@@ -48,6 +49,8 @@ private:
     void openDungeonResult(LocalBattleMode& local);
     // 复活等待只读取本地房间事实，选择由屏幕更新提交。
     void updateBattleRecovery(LocalBattleMode& local);
+    // 组队副本全员复活等待：成员共享已用/上限复活次数，提交后等待权威帧改变房间事实。
+    void updateNetRecovery(NetBattleMode& net);
     void closeBattleRecovery();
 
 private:
@@ -63,6 +66,8 @@ private:
     bool m_battleInitialized                    = false;
     bool m_hudOpened                              = false;
     bool m_resultShown                            = false;
+    // 权威返城参数取走后只排队切屏一次，旧屏幕不再推进战斗或打开面板。
+    bool m_netTownReturnQueued                     = false;
     std::weak_ptr<BattleRecoveryPanel> m_recoveryPanel;
 };
 

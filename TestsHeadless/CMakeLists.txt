@@ -102,6 +102,8 @@ mugen_collect_sources(MUGEN_SIM_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/sim_tests/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/sim_tests/*.cpp"
 )
+# Wire tests link the existing protobuf runtime in the focused target below.
+list(FILTER MUGEN_SIM_TEST_SOURCES EXCLUDE REGEX ".*/PartyWireTest\\.cpp$")
 mugen_collect_sources(SIM_CLI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/sim_cli/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/sim_cli/*.cpp"
@@ -133,6 +135,10 @@ add_executable(mugen_sim_tests
     "${CLIENT_SOURCE_DIR}/ui/town/TownPortalTrigger.cpp"
     "${CLIENT_SOURCE_DIR}/ui/dungeon/DungeonEntry.cpp"
     "${CLIENT_SOURCE_DIR}/ui/dungeon/DungeonText.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartyStore.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartyPermissions.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartyDungeonLedger.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartySession.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")
@@ -172,4 +178,26 @@ endif()
 option(MUGEN_BUILD_SPINE34_LOADER_TESTS "Build focused native Spine 3.4 loader tests" OFF)
 if(MUGEN_BUILD_SPINE34_LOADER_TESTS)
     add_subdirectory(spine34_tests)
+endif()
+
+option(MUGEN_BUILD_PARTY_LOGIC_TESTS "Build focused party model and wire tests" OFF)
+if(MUGEN_BUILD_PARTY_LOGIC_TESTS)
+    if(NOT TARGET libprotobuf-lite)
+        set(protobuf_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(protobuf_BUILD_PROTOC_BINARIES OFF CACHE BOOL "" FORCE)
+        set(protobuf_BUILD_LIBPROTOC OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${CLIENT_SOURCE_DIR}/3rd/protobuf/cmake" party_protobuf EXCLUDE_FROM_ALL)
+    endif()
+    add_executable(party_logic_tests
+        sim_tests/main.cpp sim_tests/PartyStateTest.cpp sim_tests/PartyWireTest.cpp
+        "${CLIENT_SOURCE_DIR}/ui/party/PartyStore.cpp"
+        "${CLIENT_SOURCE_DIR}/ui/party/PartySession.cpp"
+        "${CLIENT_SOURCE_DIR}/ui/party/PartyPermissions.cpp"
+        "${CLIENT_SOURCE_DIR}/ui/party/PartyDungeonLedger.cpp"
+        "${CLIENT_SOURCE_DIR}/ui/party/PartyWire.cpp"
+        "${CLIENT_SOURCE_DIR}/net/client_game.pb.cc"
+        "${CLIENT_SOURCE_DIR}/net/game_types.pb.cc"
+        "${DOCTEST_INCLUDE_DIR}/doctest.cpp")
+    target_include_directories(party_logic_tests PRIVATE "${CLIENT_SOURCE_DIR}" "${DOCTEST_INCLUDE_DIR}")
+    target_link_libraries(party_logic_tests PRIVATE libprotobuf-lite Threads::Threads)
 endif()

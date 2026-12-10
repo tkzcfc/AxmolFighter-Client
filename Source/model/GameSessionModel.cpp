@@ -88,6 +88,7 @@ CharacterModel characterFromProto(const PB::Types::CharacterInfo& c)
 
 void GameSessionModel::clear()
 {
+    party.clear();
     serverConfig = ServerConfigModel{};
     account      = AccountModel{};
     characters.clear();
@@ -98,6 +99,7 @@ void GameSessionModel::clear()
 
 void GameSessionModel::setFromLoginResp(const PB::Game::LoginResp& resp, const std::string& accountName)
 {
+    party.clear();
     account.playerID = resp.player_id();
     account.account  = accountName;
     account.nickname = resp.nickname();
@@ -147,6 +149,7 @@ void GameSessionModel::setSelectedFromSelectResp(const PB::Game::SelectCharacter
     {
         selectedCharacter   = characterFromProto(resp.character());
         selectedCharacterID = selectedCharacter.characterID;
+        party.begin(gameui::PartyPlayerId{account.playerID}, selectedCharacterID);
         if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
             *listed = selectedCharacter;
         gameui::FeatureProgressSync::instance().hydrateFromCharacter(resp.character());

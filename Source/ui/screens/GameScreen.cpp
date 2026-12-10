@@ -1,5 +1,6 @@
 #include "GameScreen.h"
 
+#include "AppContext.h"
 #include "TownScreen.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "resource/builtin/MapResource.h"
@@ -14,6 +15,7 @@
 #include "ui/battle/StoryController.h"
 #include "ui/core/ScreenManager.h"
 #include "ui/input/InputFocus.h"
+#include "ui/party/PartyClient.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <net/client_game.pb.h>
@@ -65,41 +67,46 @@ void GameScreen::onPrepareLoad()
     const int32_t difficulty = room->monsterAiDifficulty;
     if (m_net)
     {
-        // 联网决斗：按参战者实际装配预加载技能特效。
+        // 联网战斗：按参战者实际装配预加载技能特效。
         for (const auto& player : m_net->players)
             gameres::addPlayerEffects(loader, player);
-        return;
-    }
-    if (!m_local)
-        return;
-
-    if (m_local->roleId > 0)
-    {
-        if (const auto setup = makeExplicitOfflinePlayerSetup(m_local->roleId))
-            gameres::addPlayerEffects(loader, *setup);
-        else
-            AXLOGE("GameScreen: cannot preload explicit role {}", m_local->roleId);
-    }
-    else if (const auto setup = resolveSessionPlayerSetup())
-    {
-        gameres::addPlayerEffects(loader, *setup);
+        // 决斗房间没有怪物；组队副本继续走下面的怪物预热。
+        if (m_net->kind == NetBattleKind::Duel)
+            return;
     }
     else
     {
-        AXLOGE("GameScreen: cannot preload session player loadout");
-    }
-    if (m_local->offlinePractice)
-    {
-        const int32_t opponentRoleId =
-            m_local->opponentRoleId > 0
-                ? m_local->opponentRoleId
-                : (m_local->roleId > 0 ? m_local->roleId : resolveLocalPlayerRoleId().value_or(0));
-        if (opponentRoleId > 0)
+        if (!m_local)
+            return;
+
+        if (m_local->roleId > 0)
         {
-            if (const auto setup = makeExplicitOfflinePlayerSetup(opponentRoleId))
+            if (const auto setup = makeExplicitOfflinePlayerSetup(m_local->roleId))
                 gameres::addPlayerEffects(loader, *setup);
             else
-                AXLOGE("GameScreen: cannot preload offline opponent role {}", opponentRoleId);
+                AXLOGE("GameScreen: cannot preload explicit role {}", m_local->roleId);
+        }
+        else if (const auto setup = resolveSessionPlayerSetup())
+        {
+            gameres::addPlayerEffects(loader, *setup);
+        }
+        else
+        {
+            AXLOGE("GameScreen: cannot preload session player loadout");
+        }
+        if (m_local->offlinePractice)
+        {
+            const int32_t opponentRoleId =
+                m_local->opponentRoleId > 0
+                    ? m_local->opponentRoleId
+                    : (m_local->roleId > 0 ? m_local->roleId : resolveLocalPlayerRoleId().value_or(0));
+            if (opponentRoleId > 0)
+            {
+                if (const auto setup = makeExplicitOfflinePlayerSetup(opponentRoleId))
+                    gameres::addPlayerEffects(loader, *setup);
+                else
+                    AXLOGE("GameScreen: cannot preload offline opponent role {}", opponentRoleId);
+            }
         }
     }
     for (const int32_t monsterId : room->monsterIds)
@@ -124,7 +131,7 @@ void GameScreen::onEnter()
         return;
     }
     m_battleInitialized = true;
-    // 联网战斗由 game 服在创建时已让双方离开城镇，这里不要再发 LeaveSceneReq。
+    // 联网战斗由 game 服在创建时已让参战者离开城镇，这里不要再发 LeaveSceneReq。
     if (!m_net)
         leaveTownScene();
     // 只有本地 PvE 读取剧情事实；离线练习与联网决斗保持原流程。
@@ -132,7 +139,10 @@ void GameScreen::onEnter()
         m_story = std::make_unique<StoryController>();
     InputFocus::setSampler(&m_battleMode->sampler());
     m_keyBindings.load();
-    setLoadingMessage(m_net ? "等待双方准备就绪…" : "正在准备战斗场景…");
+    if (m_net)
+        setLoadingMessage(m_net->kind == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
+    else
+        setLoadingMessage("正在准备战斗场景…");
     AXLOGI("GameScreen: entered (localRoom={}, netBattle={})", m_local.has_value() ? m_local->roomId : 0,
            m_net.has_value() ? m_net->battleId : 0);
 }
@@ -165,13 +175,31 @@ void GameScreen::onExit()
 
 void GameScreen::onUpdate(float delta)
 {
+    if (m_netTownReturnQueued)
+        return;
+
+    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && net->kind() == NetBattleKind::PartyDungeon)
+    {
+        // 战斗服离线时可能只有权威返城载荷；不能等待结束推送或结果确认才消费。
+        if (auto boot = AppContext::get().partyClient()->takeDungeonReturnBoot(net->params().battleId))
+        {
+            m_netTownReturnQueued = true;
+            closeBattleRecovery();
+            net->touchInput().cancel();
+            InputFocus::releaseHeld();
+            // serverReturn 随载荷传入，TownScreen 直接应用已代办的入场而不重发 EnterSceneReq。
+            getScreenManager()->switchScreen<TownScreen>(std::move(*boot));
+            return;
+        }
+    }
+
     if (m_battleMode)
         m_battleMode->onUpdate(delta);
 
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
         if (!net->hasReceivedStart())
-            setLoadingMessage("等待双方准备就绪…");
+            setLoadingMessage(net->kind() == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
         else if (net->isAwaitingSnapshot())
             setLoadingMessage("正在恢复战斗进度…");
         else
@@ -209,7 +237,13 @@ void GameScreen::onUpdate(float delta)
     }
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
-        if (net->returnToTownRequested())
+        // 组队副本的复活等待面板与结算互斥：战斗结束/结算出现即收起复活面板。
+        if (m_resultShown || net->hasEnded())
+            closeBattleRecovery();
+        else if (m_hudOpened && net->kind() == NetBattleKind::PartyDungeon)
+            updateNetRecovery(*net);
+        // 组队副本只从上方的权威返城入口切城；决斗仍在确认结果后默认返城。
+        if (net->kind() == NetBattleKind::Duel && net->returnToTownRequested())
             getScreenManager()->switchScreen<TownScreen>();
     }
 }
@@ -344,6 +378,43 @@ void GameScreen::closeBattleRecovery()
     if (auto panel = m_recoveryPanel.lock())
         panel->close();
     m_recoveryPanel.reset();
+}
+
+// 组队副本全员复活等待：房间事实（含共享的已用/上限复活次数）来自权威帧投影，
+// 成员只是提交意愿；复活生效与否由服务端 ReviveCommand 改写房间事实后自然收起面板。
+void GameScreen::updateNetRecovery(NetBattleMode& net)
+{
+    const auto room = mugen::sim::view::readBattleRoom(net.world(), net.localPlayer());
+    if (!room.reviving || room.failure || room.victory || room.returnToTown)
+    {
+        closeBattleRecovery();
+        return;
+    }
+
+    auto panel = m_recoveryPanel.lock();
+    if (!panel)
+    {
+        net.touchInput().cancel();
+        InputFocus::releaseHeld();
+        m_recoveryPanel = getScreenManager()->getUIManager()->open<BattleRecoveryPanel>(room.usedRevives, room.maxRevives);
+        return;
+    }
+
+    panel->setRevives(room.usedRevives, room.maxRevives);
+    if (const auto action = panel->takeAction())
+    {
+        switch (*action)
+        {
+        case BattleRecoveryPanel::Action::Revive:
+            // 提交后等待权威变化；服务端对重复提交已合并，面板状态由房间事实驱动。
+            net.requestRevive();
+            break;
+        case BattleRecoveryPanel::Action::ReturnToTown:
+            // 只发出离场请求；返城一律等待 1424 携带的权威场景，不本地切城。
+            net.requestLeave();
+            break;
+        }
+    }
 }
 
 void GameScreen::leaveTownScene()

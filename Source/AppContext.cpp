@@ -9,6 +9,7 @@
 #include "resource/builtin/FguiPackageResource.h"
 #include "core/event/EventDispatcher.h"
 #include "ui/progress/FeatureProgressSync.h"
+#include "ui/party/PartyClient.h"
 #include "ui/widgets/weapon/WeaponLocalState.h"
 #include "ui/widgets/skill/SkillLocalState.h"
 #include "ui/widgets/pet/PetLocalState.h"
@@ -53,6 +54,8 @@ void AppContext::create()
     // FeatureProgressSync is a NetAgent — construct only after s_instance is set
     // so NetAgent can bind to netClient via AppContext::get().
     s_instance->m_featureProgressSync = std::make_unique<gameui::FeatureProgressSync>();
+    // PartyClient 同理：构造时经 AppContext 绑定收包监听，全局唯一、跨界面存活。
+    s_instance->m_partyClient = std::make_unique<gameui::PartyClient>();
 
     gameui::FGUIPackageManager::getInstance().load(kResidentPackages);
 }
@@ -71,6 +74,9 @@ void AppContext::destroy()
         if (s_instance->m_featureProgressSync)
             s_instance->m_featureProgressSync->detach();
         s_instance->m_featureProgressSync.reset();
+        if (s_instance->m_partyClient)
+            s_instance->m_partyClient->detach();
+        s_instance->m_partyClient.reset();
         // Drop screens / GRoot while EventDispatcher and FairyGUI packages are still alive.
         s_instance->m_screenManager.reset();
     }
@@ -123,6 +129,7 @@ void AppContext::init(ax::Scene* scene)
             // 主动被服务器踢下线
             if (msgId == static_cast<uint16_t>(PB::Game::AccountKickedPush::Id))
             {
+                m_gameSession->party.clear();
                 m_serverHost.clear();
 
                 std::string text = "网络连接中断";
@@ -141,6 +148,7 @@ void AppContext::init(ax::Scene* scene)
     m_netClient->setOnServiceStatusChange([this]() {
         if (!m_netClient->hasOnlineService(0))
         {
+            m_gameSession->party.clear();
             m_serverHost.clear();
             gameui::MessageDialog::showGlobal("服务器维护中", []() { ax::Director::getInstance()->end(); });
         }
@@ -150,6 +158,7 @@ void AppContext::init(ax::Scene* scene)
 void AppContext::update(float delta)
 {
     m_screenManager->update(delta);
+    m_partyClient->update();
 
     // 重连计时
     if (m_shouldReconnect && !m_connecting)
@@ -302,4 +311,3 @@ gameui::FeatureProgressSync* AppContext::featureProgressSync()
 {
     return m_featureProgressSync.get();
 }
-

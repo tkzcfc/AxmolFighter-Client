@@ -197,6 +197,17 @@ bool canRevive(const World& world)
 {
     return world.ecs().singleton<CopyRunState>().usedRevives < maxRevives(world);
 }
+// 玩家身份随当前受控形态移动，AI 标识从已归档的出生配置读取。
+bool isPartyMember(const World& world, Entity entity)
+{
+    const auto* identity = world.ecs().tryGet<IdentityComponent>(entity);
+    if (!identity || identity->kind != SpawnKind::Role || identity->roleType != EntityRoleType::kHero ||
+        !identity->playerSlot)
+        return false;
+    const auto* setup = findPlayerSetup(world.setup(), *identity->playerSlot);
+    MG_ASSERT(setup && "Controlled hero requires a player setup");
+    return !setup->isAi;
+}
 // 怪物等级加成始终读取入口所选副本。
 int32_t monsterLevelBonus(const World& world)
 {
@@ -724,11 +735,13 @@ void openPortals(World& world)
     });
 }
 
-// 复活全部已死亡玩家。
+// PvE 共用一次预算复活全部已死亡队员；PvP 保持原槽位规则。
 void revivePlayers(World& world)
 {
     for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
     {
+        if (!world.setup().pvp && !isPartyMember(world, entity))
+            continue;
         if (!world.ecs().has<RoleStateComponent>(entity))
             continue;
         auto& state = world.ecs().get<RoleStateComponent>(entity);

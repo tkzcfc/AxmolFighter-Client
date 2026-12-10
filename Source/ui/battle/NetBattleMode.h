@@ -72,6 +72,15 @@ struct SimulatedLatency
     int32_t jitterMs = 0;
 };
 
+// 联网按槽位的参战者公开信息；队友 HUD 只读投影用。
+struct NetBattleRosterPlayer
+{
+    std::uint32_t slot = 0;
+    std::int64_t playerId = 0;
+    std::string name;
+    bool operator==(const NetBattleRosterPlayer&) const = default;
+};
+
 // 联网 1v1 决斗战斗模式：服务器权威 lockstep + 客户端回滚（NetBattleSync）。
 // 进入后先发 BattleReadyReq；收到 BattleStartPush 引导世界并启动本地预测，
 // 随后以 BattleInputPush 提交预测输入、按 BattleFramesPush 确认帧对账，
@@ -110,10 +119,23 @@ public:
     bool hasReceivedStart() const { return m_started; }
     // 重连开始后等待权威快照恢复的状态。
     bool isAwaitingSnapshot() const { return m_awaitSnapshot; }
+    // 战斗已收到结束推送（含中止）；复活等待面板应立即收起。
+    bool hasEnded() const { return m_ended; }
     // 战斗结束并确认返回后置位，供 GameScreen 切回城镇。
     bool returnToTownRequested() const { return m_returnToTown; }
     // 投降：发送 BattleLeaveReq。仅由玩家显式操作触发，关闭客户端 / 断线 / 切屏都不会调用。
     void requestLeave();
+    // 组队副本全员复活请求：服务端校验全灭暂停态后排队 ReviveCommand，重复提交由服务端合并；
+    // 复活生效以权威帧改写房间事实为准，客户端不做乐观本地复活。
+    void requestRevive();
+
+    // 战斗种类与公开参战者名单；队友 HUD 只读投影，不参与模拟。
+    NetBattleKind kind() const noexcept { return m_params.kind; }
+    std::int64_t captainPlayerId() const noexcept { return m_params.captainPlayerId; }
+    std::uint32_t localSlot() const noexcept { return m_localSlot; }
+    const std::vector<NetBattleRosterPlayer>& roster() const noexcept { return m_roster; }
+    // 启动参数只读回放（含组队副本运行标识），返城对账用。
+    const NetBattleParams& params() const noexcept { return m_params; }
 
 private:
     void registerPushes();
@@ -207,6 +229,8 @@ private:
 
     // 模拟时延设置与排队中的消息。
     SimulatedLatency m_sim;
+    // 参战者公开名单（按 BattleStartPush 下发顺序），队友 HUD 投影用。
+    std::vector<NetBattleRosterPlayer> m_roster;
     struct DelayedInbound
     {
         int64_t dueMs = 0;

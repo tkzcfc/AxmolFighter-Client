@@ -26,6 +26,8 @@ constexpr float kSnapGapMs = 3.0f * kTickMs;
 constexpr size_t kMaxSnapshots = 32;
 // 时钟偏移的 EMA 平滑系数。
 constexpr double kClockSmoothing = 0.1;
+// 入场编号进程内单调计数器：本地请求与服务器代发的返城共用，避免撞号。
+uint64_t s_nextEnterId = 0;
 
 int64_t monotonicNowMs()
 {
@@ -108,12 +110,21 @@ void TownSync::handlePush(const PB::Town::ScenePlayerStatesPush& push)
 uint64_t TownSync::beginEnterAttempt()
 {
     // 网络回调与请求入口均在主线程，计数器跨城镇界面生命周期保留。
-    static uint64_t nextEnterId = 0;
-    ++nextEnterId;
-    if (nextEnterId == 0)
-        ++nextEnterId;
+    ++s_nextEnterId;
+    if (s_nextEnterId == 0)
+        ++s_nextEnterId;
     clear();
-    m_enterId = nextEnterId;
+    m_enterId = s_nextEnterId;
+    return m_enterId;
+}
+
+uint64_t TownSync::beginServerEnterAttempt(uint64_t acceptedEnterId)
+{
+    // 采用服务端接受的编号，并把本地计数推进到不小于它，避免后续请求撞号。
+    if (acceptedEnterId > s_nextEnterId)
+        s_nextEnterId = acceptedEnterId;
+    clear();
+    m_enterId = acceptedEnterId;
     return m_enterId;
 }
 
@@ -133,6 +144,19 @@ bool TownSync::applyEnterPlayers(const PB::Game::EnterSceneResp& resp)
     if (!isCurrentEnterAttempt(resp.enter_id()) || resp.code() != 0 || m_enterPlayersReady)
         return false;
     for (const auto& player : resp.players())
+        addRemotePlayer(player);
+    for (const auto& push : m_pendingPushes)
+        std::visit([this](const auto& message) { handlePush(message); }, push);
+    m_pendingPushes.clear();
+    m_enterPlayersReady = true;
+    return true;
+}
+
+bool TownSync::applyReturnPlayers(uint64_t enterId, const std::vector<PB::Types::TownPlayerInfo>& players)
+{
+    if (!isCurrentEnterAttempt(enterId) || m_enterPlayersReady)
+        return false;
+    for (const auto& player : players)
         addRemotePlayer(player);
     for (const auto& push : m_pendingPushes)
         std::visit([this](const auto& message) { handlePush(message); }, push);

@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#include <net/game_types.pb.h>
+
 namespace PB::Types
 {
 class TownMovement;
@@ -31,6 +33,18 @@ namespace gameui
 class TownSync;
 class TownNpcInteraction;
 
+// 服务器代发的返城入场（组队副本 1424）：服务端已接受入场编号并下发权威场景与玩家，
+// 客户端不再发送 EnterSceneReq。
+struct TownServerReturn
+{
+    // 服务端接受的本玩家返城入场编号。
+    std::uint64_t enterId = 0;
+    // 权威场景公开信息（只支持普通地图）。
+    PB::Types::SceneInfo scene;
+    // 场景内全部玩家快照（含自己）。
+    std::vector<PB::Types::TownPlayerInfo> players;
+};
+
 // 进入/切换城镇参数（城际传送门传入）
 struct TownBootParams
 {
@@ -39,6 +53,8 @@ struct TownBootParams
     int32_t spawnX = -1;
     int32_t spawnZ = -1;
     int32_t facing = 1;
+    // 组队副本返城：有值时跳过 EnterSceneReq，直接按服务端已入场的状态开城。
+    std::optional<TownServerReturn> serverReturn;
 };
 
 class TownScreen : public Screen
@@ -66,6 +82,8 @@ public:
     virtual void onExit() override;
     virtual void onUpdate(float delta) override;
     virtual void onImGUIRender() override;
+    // 未建立 TownSync 时暂不判断；已有同步状态只接纳严格更新的权威入场编号。
+    std::optional<bool> acceptsNewerServerEnter(std::uint64_t enterId) const;
 
 private:
     void onPrepareLoad() override;
@@ -88,6 +106,8 @@ private:
 
     bool initTown();
     void sendEnterScene();
+    // 组队副本返城：服务端已代办入场，直接落地权威场景与玩家快照。
+    void applyServerReturn();
     void fillLocalMovement(PB::Types::TownMovement* movement) const;
     void reportLocalState(float delta);
     void applyLocalCorrection();
@@ -113,6 +133,8 @@ private:
     void cancelNpcInteraction();
     std::optional<mugen::sim::VisualEntityView> localNpcHero() const;
     bool npcOverlayPresent(const class UIWidget* excluded = nullptr) const;
+    // 新到组队邀请的弹窗调度；弹窗本体由 UIManager 持有。
+    void updatePartyInvitation();
 
     void sendDuelInvite(int64_t targetPlayerId);
     void respondDuelInvite(int32_t accept);
@@ -188,6 +210,10 @@ private:
     bool m_duelPopupVisible = false;
     int64_t m_duelInviterId = 0;
     std::string m_duelInviterName;
+
+    // 组队邀请弹窗：已弹出过的邀请编号与在窗实例。
+    std::uint64_t m_lastPromptedInvitationId = 0;
+    std::weak_ptr<class PartyInvitePrompt> m_partyPrompt;
 
     GComponent* m_maskLayer      = nullptr;
     GComponent* m_mainMenuButton = nullptr;

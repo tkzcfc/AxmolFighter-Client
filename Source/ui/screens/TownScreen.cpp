@@ -3,6 +3,7 @@
 #include "AppContext.h"
 #include "DungeonSelectScreen.h"
 #include "GameScreen.h"
+#include "model/GameSessionModel.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/render/battle/WorldPresenter.h"
@@ -16,6 +17,8 @@
 #include "ui/battle/LocalRoleUtils.h"
 #include "ui/input/InputFocus.h"
 #include "ui/core/FeatureEntry.h"
+#include "ui/party/PartyInvitePrompt.h"
+#include "ui/party/TeamPanel.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "fairygui/GLoader3D.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -143,7 +146,11 @@ void TownScreen::onEnter()
     }
     subscribeAppearanceEvents();
     addMessagePushReceiver();
-    sendEnterScene();
+    // 组队副本返城：服务端已代办入场，直接落地权威场景；否则走本地请求。
+    if (m_boot.serverReturn)
+        applyServerReturn();
+    else
+        sendEnterScene();
 }
 
 void TownScreen::onExit()
@@ -215,6 +222,7 @@ void TownScreen::onUpdate(float delta)
     m_presenter->presenter->present(m_world, m_accumulator / LOGIC_DT, delta);
     if (m_enteredScene && m_initialized)
         updatePortalTriggers();
+    updatePartyInvitation();
     reportLocalState(delta);
 }
 
@@ -334,6 +342,21 @@ void TownScreen::bindMainMenuFeatureButtons()
             AXLOGW("TownScreen: dungeonButton is missing in published Screen_Town.fui; skipping dungeon menu entry");
         }
     }
+
+    // 主菜单组队入口：与其它功能入口同级的必备节点。
+    auto* teamButton = m_mainMenu->getChild("teamButton")->as<GButton>();
+    AXASSERT(teamButton, "MainMenu teamButton is required");
+    auto* teamMenu = m_mainMenu;
+    addClickListener(teamButton, [this, teamMenu](EventContext*) {
+        if (m_mainMenuAnimating || m_mainMenu != teamMenu || getScreenManager()->getCurrentScreen() != this ||
+            !getContent()->isVisible())
+            return;
+        cancelNpcInteraction();
+        m_joystick.release();
+        InputFocus::releaseHeld();
+        getScreenManager()->getUIManager()->open<TeamPanel>();
+        closeMainMenu();
+    });
 
     auto* setupButton = m_mainMenu->getChild("setupButton")->as<GButton>();
     AXASSERT(setupButton, "MainMenu setupButton is required");
@@ -687,6 +710,41 @@ void TownScreen::sendEnterScene()
     });
 }
 
+std::optional<bool> TownScreen::acceptsNewerServerEnter(std::uint64_t enterId) const
+{
+    if (!m_townSync)
+        return std::nullopt;
+    return enterId > m_townSync->currentEnterId();
+}
+
+void TownScreen::applyServerReturn()
+{
+    cancelNpcInteraction();
+    const TownServerReturn& serverReturn = *m_boot.serverReturn;
+    // 服务端已接受入场：采用其编号并把本地计数推进，之后正常走移动上报/校正链路。
+    m_enterId = m_townSync->beginServerEnterAttempt(serverReturn.enterId);
+    m_enteredScene = false;
+    m_pendingCorrection.reset();
+    m_lastCorrectionSeq = 0;
+    m_ackCorrectionSeq = 0;
+    m_forceReport = false;
+    if (!m_townSync->applyReturnPlayers(m_enterId, serverReturn.players))
+    {
+        // 理论不可达（新界面刚清空同步状态）；失败即停在本界面，绝不二次发 EnterSceneReq。
+        AXLOGE("TownScreen: server return snapshot rejected, enterId={}", m_enterId);
+        return;
+    }
+    m_enteredScene = true;
+    initializePortalLatches();
+    if (const auto hero = localNpcHero())
+        m_npcInteraction->initializeContacts(*hero);
+    // 返城视作新入场：校正 pending 已被服务端重置，本地 ack 同步清零。
+    m_ackCorrectionSeq = 0;
+    m_forceReport = false;
+    AXLOGI("TownScreen: server-entered town after party dungeon, enterId={}, players={}", m_enterId,
+           serverReturn.players.size());
+}
+
 void TownScreen::fillLocalMovement(PB::Types::TownMovement* movement) const
 {
     if (!m_initialized)
@@ -1026,6 +1084,25 @@ void TownScreen::openDungeonSelect(DungeonEntryCategory category)
     getScreenManager()->pushScreen<DungeonSelectScreen>(params);
 }
 
+// 新到组队邀请的弹窗调度：同一邀请只弹一次，已有弹窗处理期间不叠加。
+void TownScreen::updatePartyInvitation()
+{
+    auto* model = AppContext::get().gameSession();
+    if (!model)
+        return;
+    const auto& invitation = model->party.invitation();
+    const std::uint64_t invitationId = invitation ? invitation->invitationId : 0;
+    if (invitationId == 0 || invitationId == m_lastPromptedInvitationId)
+        return;
+    if (getScreenManager()->getCurrentScreen() != this || !getContent()->isVisible())
+        return;
+    if (auto existing = m_partyPrompt.lock())
+        return;
+    m_lastPromptedInvitationId = invitationId;
+    m_partyPrompt = getScreenManager()->getUIManager()->open<PartyInvitePrompt>(*invitation);
+    AXLOGI("TownScreen: showing party invitation {}", invitationId);
+}
+
 void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 {
     if (targetPlayerId == 0)
@@ -1041,6 +1118,7 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
     }
 
     PB::Game::DuelInviteReq req;
+
     req.set_target_player_id(targetPlayerId);
     m_interactingPlayerId = targetPlayerId;
     this->call(req, [this, targetPlayerId](const PB::Game::DuelInviteResp* resp, std::string_view err) {

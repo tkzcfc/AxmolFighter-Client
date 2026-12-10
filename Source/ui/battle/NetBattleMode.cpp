@@ -175,6 +175,10 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     // 快照到达前不推进、不对账，避免从帧 0 重新模拟到当前帧。
     m_awaitSnapshot = push.resume();
     m_started       = true;
+    // 参战者公开名单：槽位/玩家 id/名字原样保留，供队友 HUD 只读投影。
+    m_roster.clear();
+    for (const auto& player : push.players())
+        m_roster.push_back(NetBattleRosterPlayer{player.slot(), player.player_id(), player.name()});
     AXLOGI("NetBattleMode: battle {} started (slot={}/{}, frame_ms={}, delay={}, resume={})",
            m_params.battleId,
            m_localSlot,
@@ -443,7 +447,7 @@ void NetBattleMode::onEnd(const PB::Battle::BattleEndPush& push)
     for (const auto& result : push.players())
         if (result.slot() == m_localSlot)
             win = result.win();
-    const bool draw = push.winner_camp() == 0;
+    const bool draw = m_params.kind == NetBattleKind::Duel && push.winner_camp() == 0;
     AXLOGI("NetBattleMode: battle {} ended winner_camp={} reason={} end_frame={}",
            m_params.battleId,
            push.winner_camp(),
@@ -505,6 +509,16 @@ void NetBattleMode::requestLeave()
     req.set_battle_id(m_params.battleId);
     m_agent.notify(req);
     AXLOGI("NetBattleMode: leave requested (battle={})", m_params.battleId);
+}
+
+void NetBattleMode::requestRevive()
+{
+    if (m_params.kind != NetBattleKind::PartyDungeon || !m_started || m_ended || m_awaitSnapshot)
+        return;
+    PB::Battle::BattleReviveReq req;
+    req.set_battle_id(m_params.battleId);
+    m_agent.notify(req);
+    AXLOGI("NetBattleMode: revive requested (battle={})", m_params.battleId);
 }
 
 void NetBattleMode::onUpdate(float delta)

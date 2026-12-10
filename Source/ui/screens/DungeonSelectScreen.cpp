@@ -1,8 +1,12 @@
 #include "DungeonSelectScreen.h"
 
+#include "AppContext.h"
 #include "GameScreen.h"
+#include "model/GameSessionModel.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "ui/core/ScreenManager.h"
+#include "ui/party/PartyClient.h"
+#include "ui/party/PartyPermissions.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <algorithm>
@@ -289,6 +293,35 @@ void DungeonSelectScreen::launchSelected(bool offlinePractice)
     if (offlinePractice && roomHasMonsters(*room))
     {
         MessageDialog::show(kPracticeNeedsEmptyRoom);
+        return;
+    }
+
+    // 组队开局门：已入队时「开始」与「离线练习」都不再本地开战——
+    // 离线练习是显式拒绝（不得绕过队长入口），「开始」改走 game 服组队副本入口。
+    auto* sessionModel = AppContext::get().gameSession();
+    if (sessionModel && partyActive(sessionModel->party.state()))
+    {
+        if (offlinePractice)
+        {
+            MessageDialog::show("组队中无法离线练习，请由队长开始副本");
+            return;
+        }
+        const PartyState& partyState = sessionModel->party.state();
+        const auto permissions = partyPermissions(partyState, PartyPlayerId{sessionModel->account.playerID});
+        if (!permissions.canEnterDungeon)
+        {
+            MessageDialog::show(partyState.inDungeon ? "队伍正在副本中" : "组队中仅队长可以开始副本");
+            return;
+        }
+        // 队长发起组队副本：本页不切换，全体成员由开始推送统一进战。
+        auto* partyClient = AppContext::get().partyClient();
+        partyClient->startDungeon(m_selectedCopyId, stage->roomId, [](const PartyOpResult& result) {
+            if (result.accepted())
+                return;
+            AXLOGW("DungeonSelectScreen: startDungeon rejected (code={}, message={})", result.code, result.message);
+            MessageDialog::show(partyUserText(result, "无法开始组队副本"));
+        });
+        AXLOGI("DungeonSelectScreen: captain requests party dungeon, copy={}", m_selectedCopyId);
         return;
     }
 

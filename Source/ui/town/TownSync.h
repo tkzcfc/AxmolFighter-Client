@@ -35,6 +35,8 @@ public:
 
     // 每次请求分配进程内递增的非零标识，并清理上次入场的同步状态。
     uint64_t beginEnterAttempt();
+    // 服务器代发的返城入场：采用服务端接受的编号，并把本地计数推进到不小于该值。
+    uint64_t beginServerEnterAttempt(uint64_t acceptedEnterId);
     void abortEnterAttempt(uint64_t enterId);
     bool isCurrentEnterAttempt(uint64_t enterId) const;
     uint64_t currentEnterId() const { return m_enterId; }
@@ -42,6 +44,8 @@ public:
 
     // 首次成功入场先应用全量快照，再按接收顺序重放此前的增量。
     bool applyEnterPlayers(const PB::Game::EnterSceneResp& resp);
+    // 组队副本返城：服务端已接受入场，直接应用返城推送里的全量玩家快照。
+    bool applyReturnPlayers(uint64_t enterId, const std::vector<PB::Types::TownPlayerInfo>& players);
 
     // 每个逻辑帧调用一次：推进插值并产出木偶更新。
     void tick(float logicDt);

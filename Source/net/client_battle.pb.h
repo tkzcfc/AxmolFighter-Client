@@ -75,6 +75,9 @@ extern BattleReadyReqDefaultTypeInternal _BattleReadyReq_default_instance_;
 class BattleResyncReq;
 struct BattleResyncReqDefaultTypeInternal;
 extern BattleResyncReqDefaultTypeInternal _BattleResyncReq_default_instance_;
+class BattleReviveReq;
+struct BattleReviveReqDefaultTypeInternal;
+extern BattleReviveReqDefaultTypeInternal _BattleReviveReq_default_instance_;
 class BattleSnapshotPush;
 struct BattleSnapshotPushDefaultTypeInternal;
 extern BattleSnapshotPushDefaultTypeInternal _BattleSnapshotPush_default_instance_;
@@ -94,6 +97,7 @@ template<> ::PB::Battle::BattleLeaveReq* Arena::CreateMaybeMessage<::PB::Battle:
 template<> ::PB::Battle::BattlePlayerInfo* Arena::CreateMaybeMessage<::PB::Battle::BattlePlayerInfo>(Arena*);
 template<> ::PB::Battle::BattleReadyReq* Arena::CreateMaybeMessage<::PB::Battle::BattleReadyReq>(Arena*);
 template<> ::PB::Battle::BattleResyncReq* Arena::CreateMaybeMessage<::PB::Battle::BattleResyncReq>(Arena*);
+template<> ::PB::Battle::BattleReviveReq* Arena::CreateMaybeMessage<::PB::Battle::BattleReviveReq>(Arena*);
 template<> ::PB::Battle::BattleSnapshotPush* Arena::CreateMaybeMessage<::PB::Battle::BattleSnapshotPush>(Arena*);
 template<> ::PB::Battle::BattleStartPush* Arena::CreateMaybeMessage<::PB::Battle::BattleStartPush>(Arena*);
 PROTOBUF_NAMESPACE_CLOSE
@@ -268,6 +272,27 @@ inline const std::string& BattleLeaveReq_MsgId_Name(T enum_t_value) {
 }
 bool BattleLeaveReq_MsgId_Parse(
     ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleLeaveReq_MsgId* value);
+enum BattleReviveReq_MsgId : int {
+  BattleReviveReq_MsgId_None = 0,
+  BattleReviveReq_MsgId_Id = 20018,
+  BattleReviveReq_MsgId_BattleReviveReq_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  BattleReviveReq_MsgId_BattleReviveReq_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool BattleReviveReq_MsgId_IsValid(int value);
+constexpr BattleReviveReq_MsgId BattleReviveReq_MsgId_MsgId_MIN = BattleReviveReq_MsgId_None;
+constexpr BattleReviveReq_MsgId BattleReviveReq_MsgId_MsgId_MAX = BattleReviveReq_MsgId_Id;
+constexpr int BattleReviveReq_MsgId_MsgId_ARRAYSIZE = BattleReviveReq_MsgId_MsgId_MAX + 1;
+
+const std::string& BattleReviveReq_MsgId_Name(BattleReviveReq_MsgId value);
+template<typename T>
+inline const std::string& BattleReviveReq_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, BattleReviveReq_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function BattleReviveReq_MsgId_Name.");
+  return BattleReviveReq_MsgId_Name(static_cast<BattleReviveReq_MsgId>(enum_t_value));
+}
+bool BattleReviveReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, BattleReviveReq_MsgId* value);
 // ===================================================================
 
 class BattleReadyReq final :
@@ -2531,6 +2556,162 @@ class BattleLeaveReq final :
   union { Impl_ _impl_; };
   friend struct ::TableStruct_client_5fbattle_2eproto;
 };
+// -------------------------------------------------------------------
+
+class BattleReviveReq final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Battle.BattleReviveReq) */ {
+ public:
+  inline BattleReviveReq() : BattleReviveReq(nullptr) {}
+  ~BattleReviveReq() override;
+  explicit PROTOBUF_CONSTEXPR BattleReviveReq(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  BattleReviveReq(const BattleReviveReq& from);
+  BattleReviveReq(BattleReviveReq&& from) noexcept
+    : BattleReviveReq() {
+    *this = ::std::move(from);
+  }
+
+  inline BattleReviveReq& operator=(const BattleReviveReq& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline BattleReviveReq& operator=(BattleReviveReq&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const BattleReviveReq& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const BattleReviveReq* internal_default_instance() {
+    return reinterpret_cast<const BattleReviveReq*>(
+               &_BattleReviveReq_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    12;
+
+  friend void swap(BattleReviveReq& a, BattleReviveReq& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(BattleReviveReq* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(BattleReviveReq* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  BattleReviveReq* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<BattleReviveReq>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const BattleReviveReq& from);
+  void MergeFrom(const BattleReviveReq& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(BattleReviveReq* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Battle.BattleReviveReq";
+  }
+  protected:
+  explicit BattleReviveReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef BattleReviveReq_MsgId MsgId;
+  static constexpr MsgId None =
+    BattleReviveReq_MsgId_None;
+  static constexpr MsgId Id =
+    BattleReviveReq_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return BattleReviveReq_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    BattleReviveReq_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    BattleReviveReq_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    BattleReviveReq_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return BattleReviveReq_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return BattleReviveReq_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kBattleIdFieldNumber = 1,
+  };
+  // uint32 battle_id = 1;
+  void clear_battle_id();
+  uint32_t battle_id() const;
+  void set_battle_id(uint32_t value);
+  private:
+  uint32_t _internal_battle_id() const;
+  void _internal_set_battle_id(uint32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Battle.BattleReviveReq)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    uint32_t battle_id_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_client_5fbattle_2eproto;
+};
 // ===================================================================
 
 
@@ -3898,9 +4079,35 @@ inline void BattleLeaveReq::set_battle_id(uint32_t value) {
   // @@protoc_insertion_point(field_set:PB.Battle.BattleLeaveReq.battle_id)
 }
 
+// -------------------------------------------------------------------
+
+// BattleReviveReq
+
+// uint32 battle_id = 1;
+inline void BattleReviveReq::clear_battle_id() {
+  _impl_.battle_id_ = 0u;
+}
+inline uint32_t BattleReviveReq::_internal_battle_id() const {
+  return _impl_.battle_id_;
+}
+inline uint32_t BattleReviveReq::battle_id() const {
+  // @@protoc_insertion_point(field_get:PB.Battle.BattleReviveReq.battle_id)
+  return _internal_battle_id();
+}
+inline void BattleReviveReq::_internal_set_battle_id(uint32_t value) {
+  
+  _impl_.battle_id_ = value;
+}
+inline void BattleReviveReq::set_battle_id(uint32_t value) {
+  _internal_set_battle_id(value);
+  // @@protoc_insertion_point(field_set:PB.Battle.BattleReviveReq.battle_id)
+}
+
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
+// -------------------------------------------------------------------
+
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------
@@ -3939,6 +4146,7 @@ template <> struct is_proto_enum< ::PB::Battle::BattleResyncReq_MsgId> : ::std::
 template <> struct is_proto_enum< ::PB::Battle::BattleSnapshotPush_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Battle::BattleEndPush_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Battle::BattleLeaveReq_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::Battle::BattleReviveReq_MsgId> : ::std::true_type {};
 
 PROTOBUF_NAMESPACE_CLOSE
 

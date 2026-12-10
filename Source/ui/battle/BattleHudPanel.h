@@ -4,6 +4,7 @@
 
 #include "ui/battle/BattleTouchInput.h"
 #include "ui/battle/HotbarPaging.h"
+#include "ui/battle/NetBattleMode.h"
 #include "ui/widgets/common/Panel.h"
 #include "ui/widgets/common/VirtualJoystick.h"
 #include "mugen/core/ecs/Entity.h"
@@ -18,6 +19,19 @@ namespace gameui
 
 class IBattleMode;
 class BattleTextPresentation;
+class NetBattleMode;
+
+// 队友 HUD 一行的绑定句柄；血量与倒下状态逐帧从战斗世界投影。
+struct PartyHudRow
+{
+    std::uint32_t slot = 0;
+    std::int64_t playerId = 0;
+    GComponent* item = nullptr;
+    GTextField* nameText = nullptr;
+    GProgressBar* hpBar = nullptr;
+    GTextField* leaderMark = nullptr;
+    GController* stateController = nullptr;
+};
 
 // 战斗内 HUD：玩家状态、技能按钮与冷却、神器活动槽、摇杆、目标/首领血条、Buff 图标和暂停按钮。
 // 每帧只读取战斗世界数据，触屏与键盘输入共用战斗模式的采样器。
@@ -78,6 +92,10 @@ private:
 
     void updatePlayer(mugen::Entity player);
     void updateSkills(mugen::Entity player);
+    // 组队副本队友栏：只在 PartyDungeon 战斗显示，逐帧投影血量/倒下/队长标记。
+    void bindPartyHud();
+    void updatePartyHud();
+    void rebuildPartyRows(const std::vector<NetBattleRosterPlayer>& roster, std::uint32_t localSlot);
     // 刷新神器活动槽两格的占用、禁用与冷却显示；只投影 HudView 事实，不重算规则。
     void updateArtifacts(mugen::Entity player);
     // 收起并复位两个神器槽，同时取消未结束的神器触屏按下。
@@ -104,6 +122,12 @@ private:
     GButton* m_pageFlipButton = nullptr;
     // 自动战斗开关按钮；发布包未提供节点时为空。
     GButton* m_autoButton = nullptr;
+    // 队友 HUD；发布包未提供节点时为空。
+    GComponent* m_partyHud = nullptr;
+    GList* m_partyHudList = nullptr;
+    std::vector<PartyHudRow> m_partyRows;
+    // 最近一次重建队友栏所用的名单；名单变化时整行重建。
+    std::vector<NetBattleRosterPlayer> m_partyRoster;
 
     VirtualJoystick m_joystick;
     HotbarPager m_pager;

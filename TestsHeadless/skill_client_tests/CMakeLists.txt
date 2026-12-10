@@ -7,7 +7,14 @@ add_subdirectory("${CLIENT_SOURCE_DIR}/3rd/protobuf/cmake" protobuf EXCLUDE_FROM
 add_executable(skill_client_state_tests
     $<TARGET_OBJECTS:mugen_base>
     SkillClientStateTest.cpp
+    PartyWireTest.cpp
     "${CLIENT_SOURCE_DIR}/model/GameSessionModel.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/input/ArtifactLoadoutData.cpp"
+    ArtifactLoadoutStoreStub.cpp
+    "${CLIENT_SOURCE_DIR}/ui/party/PartyStore.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartySession.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartyDungeonLedger.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/party/PartyWire.cpp"
     "${CLIENT_SOURCE_DIR}/ui/widgets/skill/SkillLocalLogic.cpp"
     "${CLIENT_SOURCE_DIR}/ui/widgets/skill/SkillLocalState.cpp"
     "${CLIENT_SOURCE_DIR}/ui/progress/FeatureProgressSync.cpp"

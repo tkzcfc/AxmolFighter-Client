@@ -8,6 +8,7 @@
 #include "CharacterModel.h"
 #include "InventoryModel.h"
 #include "StorySeen.h"
+#include "ui/party/PartySession.h"
 
 namespace PB::Game
 {
@@ -31,6 +32,7 @@ public:
 
     CharacterModel selectedCharacter;  // 选中的角色详细信息
     InventoryModel selectedInventory;  // 选中角色的背包（装备+物品）
+    gameui::PartySession party;
 
     void clear();
 
