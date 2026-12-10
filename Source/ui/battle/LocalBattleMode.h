@@ -13,6 +13,7 @@
 #include "ui/battle/BattleDebugPanel.h"
 #include "ui/battle/BattleTouchInput.h"
 #include "ui/battle/LocalPresentationBatch.h"
+#include "ui/battle/LocalAutoFightController.h"
 
 #include <cstdint>
 #include <optional>
@@ -38,21 +39,44 @@ public:
     mugen::sim::InputSampler& sampler() override { return m_sampler; }
     BattleTouchInput& touchInput() override { return m_touchInput; }
     void onExit() override;
+    std::uint64_t textEpoch() const noexcept override;
+    std::vector<mugen::sim::PresentationEvent> takeTextBatch() override;
+    bool textPresentationRevealed() const noexcept override { return m_textRevealed; }
+    void onLoadingRevealed() override { m_textRevealed = true; }
     void renderDebugPanel();
     // 切换碰撞框调试绘制，只影响表现层。
     void toggleCollisionDebug();
 
     void setReplayPath(std::string path) { m_replayPath = std::move(path); }
     const mugen::sim::World& world() const override { return m_world; }
-    mugen::Entity localPlayer() const override { return m_localPlayer; }
+    // 当前槽位 0 的完整代际句柄；入口身份以当前 World 为准，而非引导缓存。
+    mugen::Entity localPlayer() const override { return mugen::sim::view::playerEntity(m_world, 0); }
 
     int32_t roomId() const { return m_roomId; }
     int32_t autotestFrames() const { return m_autotestFrames; }
     // 按钮只提交下一帧系统命令。
     void requestRevive() { m_systemCommands.push_back(mugen::sim::ReviveCommand{}); }
     void requestReturnToTown() { m_systemCommands.push_back(mugen::sim::ReturnToTownCommand{}); }
+    // 客户端请求房间导演进入 StoryDoing；剧情身份由调用方保留并与观察结果比对。
+    void requestStoryBegin(std::int64_t storyId);
+    // 播放完成或取消后请求继续挂起的房间转场。
+    void requestStoryResume();
+    // 当前本地玩家角色对应的创角职业（1/2/4）；非创角角色返回 0。
+    int32_t storyRoleClassId() const;
     // HUD 暂停按钮复用调试暂停开关，只停止本地推进。
     void setPaused(bool paused) override { m_debugPaused = paused; }
+    // 自动战斗开关：仅本地模式支持。
+    bool isAutoFightSupported() const override { return true; }
+    // 开启重新武装本地自动战斗；关闭立即交还控制权。
+    void setAutoFightEnabled(bool enabled) override
+    {
+        if (enabled)
+            m_autoFight.reset();
+        else
+            m_autoFight.stop();
+    }
+    // 自动战斗当前是否生效；物理输入会即时解除，HUD 逐帧查询。
+    bool isAutoFightEnabled() const override { return m_autoFight.isActive(); }
     // 最近一次受到伤害数字事件的非英雄角色，供 HUD 目标血条使用。
     mugen::Entity lastHurtTarget() const override { return m_lastHurtTarget; }
     bool returnToTownRequested() const
@@ -68,9 +92,18 @@ private:
     int32_t m_roleId         = 0;
     int32_t m_petId          = 0;
     int32_t m_autotestFrames = 0;
+    bool m_offlinePractice = false;
+    int32_t m_level = 0;
+    int32_t m_opponentRoleId = 0;
+    int32_t m_opponentLevel = 1;
+    OfflineOpponentPolicy m_opponentPolicy = OfflineOpponentPolicy::ChaseAndTap;
     mugen::sim::World m_world;
     // 本地按键采样器。
     mugen::sim::InputSampler m_sampler;
+    // 本地客户端自动战斗；物理输入出现后立即交还控制权。
+    LocalAutoFightController m_autoFight;
+    mugen::sim::InputSampler m_opponentSampler;
+    LocalAutoFightController m_opponentAutoFight;
     // 触屏取消代次归生产者所有，即使 HUD 尚未创建也在采样前更新。
     BattleTouchInput m_touchInput{m_sampler};
     mugen::sim::Replay m_replay;
@@ -79,6 +112,8 @@ private:
     LocalPresentationBatch m_presentationBatch;
     float m_accumulator    = 0.0f;
     bool m_initialized     = false;
+    // 仅由 GameScreen 的实际加载揭盖置位，控制 HUD 是否可排空文本。
+    bool m_textRevealed    = false;
     bool m_debugPaused     = false;
     bool m_debugSingleStep = false;
     BattleDebugPanel m_debugPanel;
@@ -98,6 +133,7 @@ private:
     class WorldPresenterHolder;
     std::unique_ptr<WorldPresenterHolder> m_presenter;
     mugen::Entity m_localPlayer{};
+    mugen::Entity m_opponentPlayer{};
 };
 
 }  // namespace gameui

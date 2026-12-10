@@ -4,6 +4,7 @@
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/motion/DisplacementRules.h"
+#include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/battle/ClipDef.h"
@@ -268,7 +269,7 @@ void fireCues(World& world, Entity entity, const ClipCommon& row, ActionTimeline
         {
             CueEvent event;
             event.entity = entity;
-            event.kind   = CueKind::Tip;
+            event.kind   = CueKind::FightTip;
             event.id     = cue.value;
             ecs.singleton<EventQueue<CueEvent>>().push(event);
         }
@@ -358,14 +359,13 @@ bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool de
     if (world.ecs().has<SkillCastComponent>(entity) && world.ecs().has<SkillBookComponent>(entity))
     {
         const auto& cast = world.ecs().get<SkillCastComponent>(entity);
-        const auto& book = world.ecs().get<SkillBookComponent>(entity);
         if (cast.skill != kNoSkill)
-            clipCtx.boundSkill = book.skills[static_cast<size_t>(cast.skill)].configId;
-        clipCtx.skillId = clipCtx.boundSkill;
+            clipCtx.boundSkill = skill::rules::linkFirstSkillId(world, entity, cast.skill);
     }
     for (const int32_t id : row.clipBuffs)
         if (id != -1)
             buff::rules::admit(world, entity, id, clipCtx);
+    // 动作事件没有技能身份，片段绑定不作为事件技能传递。
     if (!effect)
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeRoleSkillAction, clipCtx);
     // SteerAtEnter 在设位移前转向，后续曲线按新朝向积分。

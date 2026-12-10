@@ -265,6 +265,12 @@ public:
         sim::WorldSetup setup;
         setup.mode = sim::WorldMode::Town;
         setup.roomId = 41;
+        sim::PlayerSetup player;
+        player.slot         = 0;
+        player.roleId       = 101;
+        player.level        = 1;
+        player.clickRunMode = sim::ClickRunMode::Run;
+        setup.players.push_back(player);
         REQUIRE(m_world.init(setup));
         m_entity = sim::view::spawnTownRole(
             m_world, 101, 1, {Fixed::fromInt(460), Fixed::fromInt(80), Fixed::fromInt(220)}, 1, 0);

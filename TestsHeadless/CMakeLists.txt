@@ -119,11 +119,20 @@ add_executable(mugen_sim_tests
     ${MUGEN_SIM_TEST_SOURCES}
     ${SUMMARY_TEST_SOURCES}
     "${CLIENT_SOURCE_DIR}/ui/input/KeyBindingsData.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/input/ClickRunModeData.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/input/ArtifactLoadoutData.cpp"
     "${CLIENT_SOURCE_DIR}/ui/widgets/skill/SkillLocalLogic.cpp"
     "${CLIENT_SOURCE_DIR}/ui/battle/LocalLoadout.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/battle/LocalAutoFightController.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/battle/FightTipTextStore.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/battle/SceneNameTextStore.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/battle/ContentTextStore.cpp"
     "${CLIENT_SOURCE_DIR}/ui/town/TownCrowdSelection.cpp"
     "${CLIENT_SOURCE_DIR}/ui/town/NpcInteractionData.cpp"
     "${CLIENT_SOURCE_DIR}/ui/town/TownNpcApproach.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/town/TownPortalTrigger.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/dungeon/DungeonEntry.cpp"
+    "${CLIENT_SOURCE_DIR}/ui/dungeon/DungeonText.cpp"
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")

@@ -127,12 +127,12 @@ TEST_CASE("skill book with an empty hotbar keeps only basic actions")
             actions.push_back(leaf.basicAction);
     }
     const std::vector<conf::EnumBasicAction> expected = {
-        conf::EnumBasicAction::Attack, conf::EnumBasicAction::Sprint,
+        conf::EnumBasicAction::Attack, conf::EnumBasicAction::Attack, conf::EnumBasicAction::Sprint,
         conf::EnumBasicAction::Dodge, conf::EnumBasicAction::Crazy};
     CHECK(actions == expected);
-    std::vector<SkillEntryKey> expectedEntries;
-    for (const auto action : expected)
-        expectedEntries.push_back(basicActionKey(action));
+    const std::vector<SkillEntryKey> expectedEntries = {
+        basicActionKey(conf::EnumBasicAction::Attack), basicActionKey(conf::EnumBasicAction::Sprint),
+        basicActionKey(conf::EnumBasicAction::Dodge), basicActionKey(conf::EnumBasicAction::Crazy)};
     CHECK(book.entries == expectedEntries);
     for (const int32_t index : book.hotbar)
         CHECK(index == kNoSkill);

@@ -1,5 +1,6 @@
 #include "FeatureProgressSync.h"
 
+#include "ui/input/ArtifactLoadoutStore.h"
 #include "ui/widgets/pet/PetLocalState.h"
 #include "ui/widgets/skill/SkillLocalState.h"
 #include "ui/widgets/weapon/WeaponLocalState.h"
@@ -11,8 +12,10 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/ProfessionTables.h"
 
-#include <string>
+#include <array>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace gameui
@@ -44,6 +47,45 @@ std::string skillUpgradeError(int32_t code)
     }
 }
 
+// 把服务端下发的神器槽位按“下标 0 = 位置 1”展开并压缩为存储向量；
+// 只读 slot 字段，绝不把向量下标当槽位号。位置可缺省（缺省即空），
+// 但 slot 越界、slot 重复、空槽三字段不齐零或占用槽字段越界均判非法，返回空。
+std::optional<std::vector<mugen::sim::ArtifactSlotSetup>> compactArtifactSlotsFromProto(
+    const google::protobuf::RepeatedPtrField<PB::Types::ArtifactSlotInfo>& infos)
+{
+    std::array<mugen::sim::ArtifactSlotSetup, 2> slots{};
+    bool seen[2] = {false, false};
+    for (const auto& info : infos)
+    {
+        const int32_t slot = info.slot();
+        if (slot != 1 && slot != 2)
+            return std::nullopt;
+        const size_t index = static_cast<size_t>(slot - 1);
+        if (seen[index])
+            return std::nullopt;
+        seen[index]                = true;
+        const int32_t armamentId   = info.armament_id();
+        const int32_t occupation   = info.occupation();
+        const int32_t star         = info.star();
+        const bool empty           = armamentId == 0 && occupation == 0 && star == 0;
+        const bool occupied        = armamentId > 0 && occupation >= 1 && occupation <= 4 && star >= 1 && star <= 25;
+        if (!empty && !occupied)
+            return std::nullopt;
+        if (occupied)
+            slots[index] = {armamentId, occupation, star};
+    }
+    const bool first  = slots[0].armamentId > 0;
+    const bool second = slots[1].armamentId > 0;
+    if (first && second)
+        return std::vector<mugen::sim::ArtifactSlotSetup>{slots[0], slots[1]};
+    if (first)
+        return std::vector<mugen::sim::ArtifactSlotSetup>{slots[0]};
+    if (second)
+        // 存储向量无槽位下标：仅位置 2 占用时必须保留位置 1 的空槽占位。
+        return std::vector<mugen::sim::ArtifactSlotSetup>{{}, slots[1]};
+    return std::vector<mugen::sim::ArtifactSlotSetup>{};
+}
+
 }  // namespace
 
 FeatureProgressSync* FeatureProgressSync::getInstance()
@@ -60,6 +102,15 @@ void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& c
     ++m_skillSlotsEpoch;
     m_skillSlotsInFlight = false;
     m_skillSlotsDirty = false;
+    ++m_artifactSlotsEpoch;
+    m_artifactSlotsInFlight = false;
+    m_artifactSlotsDirty = false;
+    m_artifactSlotsRequested.clear();
+    // 换代作废在途/待发的神器请求：待发回调按失败结清避免悬挂，待发向量丢弃。
+    auto stalePendingCompletion = std::move(m_artifactSlotsPendingCompletion);
+    m_artifactSlotsPending.clear();
+    if (stalePendingCompletion)
+        stalePendingCompletion(false, "selected character changed");
 
     const int32_t occupation = character.class_id();
 
@@ -71,6 +122,23 @@ void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& c
 
     auto& pets = PetLocalState::instance();
     pets.loadFromServer(character);
+
+    // 神器槽位入库：缺行为空向量，属首次登录的预期状态，不做种子推送。
+    if (character.character_id() <= 0)
+    {
+        AXLOGE("FeatureProgressSync: hydrate artifact slots with invalid character id {}",
+               character.character_id());
+    }
+    else
+    {
+        const auto artifactSlots = compactArtifactSlotsFromProto(character.artifact_slots());
+        if (!artifactSlots)
+            AXLOGE("FeatureProgressSync: rejected invalid artifact slot shape for character {}",
+                   character.character_id());
+        else if (!saveArtifactSlotsForCharacter(character.character_id(), *artifactSlots))
+            AXLOGE("FeatureProgressSync: failed to persist hydrated artifact slots for character {}",
+                   character.character_id());
+    }
 
     AXLOGI(
         "FeatureProgressSync: hydrated armaments={} skills={} pets={} appearance={} activePet={} profession={}",
@@ -411,6 +479,168 @@ void FeatureProgressSync::syncPets()
         if (resp->code() != 0)
             AXLOGW("PetSync code={} msg={}", resp->code(), resp->message());
     });
+}
+
+void FeatureProgressSync::syncArtifactSlots(const std::vector<mugen::sim::ArtifactSlotSetup>& slots,
+                                            ArtifactSlotSyncCompletion completion)
+{
+    auto* session = AppContext::get().gameSession();
+    const int64_t characterId = session ? session->selectedCharacter.characterID : 0;
+    if (!session || characterId <= 0)
+    {
+        if (completion)
+            completion(false, "no selected character");
+        return;
+    }
+
+    if (m_artifactSlotsInFlight)
+    {
+        // 在途时不双发。先按失败结清上一个排队回调（P2）：被更新的请求取代后，
+        // 旧回调若不结清，其面板将永远停留在保存中状态。
+        auto supersededCompletion = std::move(m_artifactSlotsPendingCompletion);
+        m_artifactSlotsPending.clear();
+        if (supersededCompletion)
+            supersededCompletion(false, "superseded by a newer artifact slot request");
+        m_artifactSlotsDirty                = true;
+        m_artifactSlotsPending              = slots;
+        m_artifactSlotsPendingCompletion    = std::move(completion);
+        return;
+    }
+
+    std::string encodeError;
+    if (!encodeArtifactSlots(slots, encodeError))
+    {
+        if (completion)
+            completion(false, encodeError);
+        return;
+    }
+
+    PB::Game::ArtifactSlotSyncReq req;
+    // 空向量 → 空 repeated（服务端缺位即清空）；单元素 → 只带位置 1；
+    // 双元素 → 位置 1、2 全带（空槽显式补零）。encode 已保证规模为 0..2。
+    if (slots.size() == 1)
+    {
+        auto* info = req.add_slots();
+        info->set_slot(1);
+        info->set_armament_id(slots[0].armamentId);
+        info->set_occupation(slots[0].occupation);
+        info->set_star(slots[0].star);
+    }
+    else if (slots.size() == 2)
+    {
+        for (size_t i = 0; i < 2; ++i)
+        {
+            auto* info = req.add_slots();
+            info->set_slot(static_cast<int32_t>(i + 1));
+            info->set_armament_id(slots[i].armamentId);
+            info->set_occupation(slots[i].occupation);
+            info->set_star(slots[i].star);
+        }
+    }
+
+    const uint64_t epoch = ++m_artifactSlotsEpoch;
+    m_artifactSlotsInFlight = true;
+    m_artifactSlotsDirty    = false;
+    // 本次实际发送的装配快照，生命周期与 InFlight 一致。
+    m_artifactSlotsRequested = slots;
+    // call 在无 NetClient 时返回 0 且不通知；序列化同步失败会先通知再返回 0，
+    // 共享完成标记保证两条路径都只结清一次。
+    auto completed = std::make_shared<bool>(false);
+    auto once      = std::make_shared<ArtifactSlotSyncCompletion>(std::move(completion));
+    const auto finish = [once](bool success, std::string_view error) {
+        auto callback = std::move(*once);
+        *once         = {};
+        if (callback)
+            callback(success, error);
+    };
+    // 在途期间的待发回调按同一失败结清，脏标记一并作废，由调用方决定是否重试。
+    const auto failPending = [this](std::string_view error) {
+        m_artifactSlotsDirty = false;
+        auto pendingCompletion = std::move(m_artifactSlotsPendingCompletion);
+        m_artifactSlotsPending.clear();
+        if (pendingCompletion)
+            pendingCompletion(false, error);
+    };
+    const auto done = [this, epoch, characterId, completed, finish, failPending](
+                          const PB::Game::ArtifactSlotSyncResp* resp, std::string_view err) {
+        if (*completed)
+            return;
+        *completed = true;
+        if (epoch != m_artifactSlotsEpoch)
+        {
+            // 换代后的过期响应：不作数、不写库；待发回调已由换代路径结清。
+            finish(false, "selected character changed");
+            return;
+        }
+        m_artifactSlotsInFlight = false;
+        m_artifactSlotsRequested.clear();
+        auto* session           = AppContext::get().gameSession();
+        if (!session || session->selectedCharacter.characterID != characterId)
+        {
+            failPending("selected character changed");
+            finish(false, "selected character changed");
+            return;
+        }
+        if (!resp)
+        {
+            AXLOGW("ArtifactSlotSync failed: {}", err);
+            failPending(err);
+            finish(false, err);
+            return;
+        }
+        if (resp->code() != 0)
+        {
+            AXLOGW("ArtifactSlotSync rejected: code={} message={}", resp->code(), resp->message());
+            failPending(resp->message());
+            finish(false, resp->message());
+            return;
+        }
+        if (resp->character_id() != characterId)
+        {
+            AXLOGE("ArtifactSlotSync returned a mismatched character {}", resp->character_id());
+            failPending("artifact slot confirmation has mismatched character");
+            finish(false, "artifact slot confirmation has mismatched character");
+            return;
+        }
+        const auto confirmed = compactArtifactSlotsFromProto(resp->confirmed_slots());
+        if (!confirmed)
+        {
+            AXLOGE("ArtifactSlotSync returned invalid confirmed slot shape for character {}", characterId);
+            failPending("artifact slot confirmation has invalid shape");
+            finish(false, "artifact slot confirmation has invalid shape");
+            return;
+        }
+        if (!saveArtifactSlotsForCharacter(characterId, *confirmed))
+        {
+            AXLOGE("ArtifactSlotSync failed to persist confirmed artifact slots for character {}", characterId);
+            failPending("failed to persist confirmed artifact slots");
+            finish(false, "failed to persist confirmed artifact slots");
+            return;
+        }
+        // 在途期间收到更新的装配：当前确认先回调，再补发最新向量（技能槽模式）。
+        if (m_artifactSlotsDirty)
+        {
+            auto pendingSlots       = std::move(m_artifactSlotsPending);
+            auto pendingCompletion   = std::move(m_artifactSlotsPendingCompletion);
+            m_artifactSlotsDirty     = false;
+            finish(true, {});
+            syncArtifactSlots(pendingSlots, std::move(pendingCompletion));
+            return;
+        }
+        finish(true, {});
+    };
+    if (call(req, done) == 0)
+        done(nullptr, "artifact slot request was not sent");
+}
+
+std::optional<std::vector<mugen::sim::ArtifactSlotSetup>> FeatureProgressSync::pendingArtifactSlots() const
+{
+    if (!m_artifactSlotsInFlight)
+        return std::nullopt;
+    // 脏时以最新待发装配为准（服务端下一次将确认的内容），否则为已发送装配。
+    if (m_artifactSlotsDirty)
+        return m_artifactSlotsPending;
+    return m_artifactSlotsRequested;
 }
 
 }  // namespace gameui

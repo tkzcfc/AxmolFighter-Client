@@ -111,7 +111,8 @@ TEST_CASE("sim schedule table is ordered unique and complete")
     }
     const std::vector<std::string> expected = {
         "ClockSystem",           "ScheduledActionSystem",  "InputSystem",           "CooldownSystem",
-        "BuffTickSystem",        "VitalsTickSystem",       "PauseTickSystem",       "AiSystem",
+        "ArtifactSystem",        "BuffTickSystem",        "VitalsTickSystem",       "PauseTickSystem",
+        "AiSystem",
         "PlayerIntentSystem",    "SkillRequestSystem",     "RoleFsmSystem",         "TimelineSystem(roles)",
         "SpawnFlushSystem(RoleTimeline)", "TimelineSystem(effects)", "SpawnFlushSystem(EffectTimeline)", "HitReactionSystem",
         "LocomotionSystem",      "DisplacementSystem",     "FollowSystem",          "AnimationSystem",

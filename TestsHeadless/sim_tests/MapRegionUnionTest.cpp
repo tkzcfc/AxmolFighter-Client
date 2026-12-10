@@ -49,6 +49,12 @@ TEST_CASE("Town walker passes nested range edges and never teleports")
     WorldSetup setup;
     setup.seed = 1;
     setup.mode = WorldMode::Town;
+    PlayerSetup player;
+    player.slot         = 0;
+    player.roleId       = 261;
+    player.level        = 100;
+    player.clickRunMode = ClickRunMode::Run;
+    setup.players.push_back(player);
     REQUIRE(world.init(setup));
 
     const Entity entity = spawnTownRole(world, 261, 100, {"850"_fx, {}, "200"_fx}, 1, 0);

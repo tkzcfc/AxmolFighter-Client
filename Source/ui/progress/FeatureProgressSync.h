@@ -3,11 +3,14 @@
 #include "net/NetAgent.h"
 #include "net/client_game.pb.h"
 #include "net/game_types.pb.h"
+#include "ui/input/ArtifactLoadoutData.h"
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <string>
+#include <vector>
 
 namespace gameui
 {
@@ -43,12 +46,31 @@ public:
     bool professionChangePending() const { return m_professionChangeInFlight; }
     void syncPets();
 
+    // 双槽神器装配推送；空向量表示清空全部槽位（服务端按缺位 DELETE-replace）。
+    // 成功：先写本地存储再回调 completion(true, "")；失败 error 为英文且不写库。
+    using ArtifactSlotSyncCompletion = std::function<void(bool success, std::string_view error)>;
+    void syncArtifactSlots(const std::vector<mugen::sim::ArtifactSlotSetup>& slots,
+                           ArtifactSlotSyncCompletion completion);
+
+    // 在途请求快照（按值拷贝）：无在途返回空；在途且脏返回最新待发装配，
+    // 否则返回已发送的装配。供面板在 ack 写库前回填草稿，避免读到过期存储。
+    std::optional<std::vector<mugen::sim::ArtifactSlotSetup>> pendingArtifactSlots() const;
+
 private:
     bool m_professionChangeInFlight = false;
     uint32_t m_professionChangeEpoch = 0;
     bool m_skillSlotsInFlight = false;
     bool m_skillSlotsDirty = false;
     uint64_t m_skillSlotsEpoch = 0;
+    // 神器槽位沿用技能槽在途模式；Pending 为在途期间记住的最新装配与回调，
+    // 在途请求成功确认后自动补发。Requested 为本次实际发送的装配快照，
+    // 生命周期与 InFlight 一致，供 pendingArtifactSlots 读取。
+    bool m_artifactSlotsInFlight = false;
+    bool m_artifactSlotsDirty = false;
+    uint64_t m_artifactSlotsEpoch = 0;
+    std::vector<mugen::sim::ArtifactSlotSetup> m_artifactSlotsPending;
+    ArtifactSlotSyncCompletion m_artifactSlotsPendingCompletion;
+    std::vector<mugen::sim::ArtifactSlotSetup> m_artifactSlotsRequested;
 };
 
 }  // namespace gameui

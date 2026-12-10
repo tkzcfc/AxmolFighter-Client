@@ -1,6 +1,7 @@
 #pragma once
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/ecs/Entity.h"
+#include "mugen/sim/base/SpawnStage.h"
 #include <vector>
 
 namespace mugen::sim
@@ -23,8 +24,10 @@ struct EffectInfoComponent
     Entity attributeSource;
     // 是否允许结束后派生后继特效。
     bool next = true;
+    // 创建类别的惰性表示，不保存能力根归属引用。
+    EffectCreatorKind creatorKind = EffectCreatorKind::Ordinary;
     MG_REFLECT(EffectInfoComponent, configId, owner, hitEntity, skillId, baseSkillId, slot, attributeSource,
-               next)
+               next, creatorKind)
 };
 // 特效命中追踪：本帧命中数、命中间隔、已命中目标去重。
 struct HitTrackerComponent

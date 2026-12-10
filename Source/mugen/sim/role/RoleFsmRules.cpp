@@ -11,11 +11,17 @@ void transition(World& world, Entity entity, RoleStateComponent& state, RoleStat
     if (state.state == to)
         return;
     const RoleStateId from = state.state;
+    buff::rules::stateEnded(world, entity, from);
     BuffContext ended;
     ended.target = entity;
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::BehaviorStateEnd, ended);
-    state.state   = to;
-    state.stateMs = {};
+    // End 能力可准入效果或创建实体；重新取得组件后再提交新状态。
+    {
+        auto& current   = world.ecs().get<RoleStateComponent>(entity);
+        current.state   = to;
+        current.stateMs = {};
+    }
+    buff::rules::stateStarted(world, entity, to);
     BuffContext began;
     began.target = entity;
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::BehaviorStateStart, began);

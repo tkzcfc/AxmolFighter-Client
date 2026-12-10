@@ -58,6 +58,8 @@ void PetFollower::setPet(int32_t petId, int32_t spineId)
         MG_LOG_E("PetFollower: failed to create spine {} for pet {}", spineId, petId);
         return;
     }
+    m_skeleton->setVisible(m_visible);
+    m_skeleton->setOpacity(m_opacity);
     m_root.addChild(m_skeleton);
     m_skeleton->setAutoUpdate(!m_manualAnimation);
     m_skeleton->setCompleteListener([this](const MgTrackEntry& entry) { onAnimationComplete(entry); });
@@ -76,6 +78,17 @@ void PetFollower::setPet(int32_t petId, int32_t spineId)
     m_motion          = Motion::Follow;
     setMotion(Motion::Idle);
     MG_LOG_I("PetFollower: pet={} spine={}", m_petId, m_spineId);
+}
+
+void PetFollower::setPresentation(bool visible, uint8_t opacity)
+{
+    m_visible = visible;
+    m_opacity = opacity;
+    if (m_skeleton)
+    {
+        m_skeleton->setVisible(m_visible);
+        m_skeleton->setOpacity(m_opacity);
+    }
 }
 
 void PetFollower::clear()

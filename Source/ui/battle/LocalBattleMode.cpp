@@ -1,6 +1,7 @@
 #include "ui/battle/LocalBattleMode.h"
 
 #include "axmol.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "AppContext.h"
@@ -47,7 +48,9 @@ LocalBattleMode::LocalBattleMode(int32_t roomId) : m_roomId(roomId) {}
 
 LocalBattleMode::LocalBattleMode(LocalBattleParams params)
     : m_roomId(params.roomId), m_copyId(params.copyId), m_roleId(params.roleId), m_petId(params.petId),
-      m_autotestFrames(params.autotestFrames)
+      m_autotestFrames(params.autotestFrames), m_offlinePractice(params.offlinePractice), m_level(params.level),
+      m_opponentRoleId(params.opponentRoleId), m_opponentLevel(params.opponentLevel),
+      m_opponentPolicy(params.opponentPolicy)
 {}
 
 LocalBattleMode::~LocalBattleMode() = default;
@@ -65,6 +68,12 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     m_result.reset();
     m_lastHurtTarget = {};
     m_localPlayer    = {};
+    m_opponentPlayer = {};
+    m_textRevealed   = false;
+    // 默认手动开战：自动战斗只在 HUD 开关显式开启后生效。
+    m_autoFight.stop();
+    m_opponentAutoFight.stop();
+    m_opponentSampler.releaseAll();
 
     auto& config     = mugen::conf::Config::instance();
     const auto* room = config.find<mugen::conf::RoomConfig>(m_roomId);
@@ -75,11 +84,18 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
         std::exit(1);
         return false;
     }
+    if (m_offlinePractice &&
+        std::any_of(room->monsterIds.begin(), room->monsterIds.end(), [](const int32_t id) { return id > 0; }))
+    {
+        AXLOGE("LocalBattleMode: offline practice requires a room without configured monsters (room={})", m_roomId);
+        return false;
+    }
     mugen::sim::WorldSetup setup;
     setup.seed      = 1;
     setup.mode      = mugen::sim::WorldMode::Battle;
     setup.roomId    = m_roomId;
-    setup.aiEnabled = true;
+    setup.pvp       = m_offlinePractice;
+    setup.aiEnabled = !m_offlinePractice;
     setup.copyId    = m_copyId;
     std::optional<mugen::sim::PlayerSetup> playerSetup;
     if (m_roleId > 0)
@@ -101,10 +117,41 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
             return false;
         }
     }
+    if (m_level > 0)
+        playerSetup->level = m_level;
     playerSetup->slot = 0;
+    if (m_offlinePractice)
+        playerSetup->camp = 2;
     setup.players.push_back(*playerSetup);
+
+    if (m_offlinePractice)
+    {
+        int32_t opponentRoleId = m_opponentRoleId > 0 ? m_opponentRoleId : m_roleId;
+        if (opponentRoleId <= 0)
+        {
+            const auto localRoleId = resolveLocalPlayerRoleId();
+            if (localRoleId)
+                opponentRoleId = *localRoleId;
+        }
+        if (opponentRoleId <= 0 || m_opponentLevel <= 0)
+        {
+            AXLOGE("LocalBattleMode: offline practice requires an opponent role and positive level");
+            return false;
+        }
+        auto opponentSetup = makeExplicitOfflinePlayerSetup(opponentRoleId);
+        if (!opponentSetup)
+        {
+            AXLOGE("LocalBattleMode: explicit offline opponent role {} has no default loadout", opponentRoleId);
+            return false;
+        }
+        opponentSetup->slot = 1;
+        opponentSetup->level = m_opponentLevel;
+        opponentSetup->camp = 8;
+        opponentSetup->isAi = false;
+        setup.players.push_back(*opponentSetup);
+    }
     const auto players     = mugen::sim::bootstrapBattle(m_world, setup);
-    if (players.empty())
+    if (players.empty() || (m_offlinePractice && players.size() != 2))
         return false;
     // 引导帧零也属于首个呈现批次，不能等下一 tick 清队列后再读取。
     m_presentationBatch.collect(m_world);
@@ -115,8 +162,23 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     m_presenter->presenter->loadMap(room->mapKey);
     m_presenter->presenter->prewarmEffects(setup);
     m_presenter->presenter->setFollowEntity(player);
+    mugen::sim::view::ViewerContext viewer;
+    const auto currentViewer = mugen::sim::view::playerEntity(m_world, 0);
+    if (currentViewer.value != 0)
+        viewer = currentViewer;
+    m_presenter->presenter->setViewerContext(viewer);
     m_presenter->presenter->setPet(resolveFollowPetId());
     m_localPlayer = player;
+    if (m_offlinePractice)
+    {
+        m_opponentPlayer = players[1];
+        switch (m_opponentPolicy)
+        {
+        case OfflineOpponentPolicy::ChaseAndTap:
+            m_opponentAutoFight.reset();
+            break;
+        }
+    }
     m_replay      = {};
     m_replay.configSchemaHash = mugen::conf::configSchemaHash();
     m_replay.setup = setup;
@@ -144,9 +206,20 @@ void LocalBattleMode::onUpdate(float delta)
         input.frame          = mugen::sim::view::worldFrame(m_world) + 1;
         input.systemCommands = std::move(m_systemCommands);
         m_systemCommands.clear();
-        // 状态没变且无边沿时不发输入：缺输入 = 状态不变。
-        if (m_sampler.hasChange())
-            input.players.push_back(m_sampler.sample(0));
+        if (m_offlinePractice)
+        {
+            if (m_sampler.hasChange())
+                input.players.push_back(m_sampler.sample(0));
+            if (const auto opponentInput =
+                    m_opponentAutoFight.sample(m_world, m_opponentPlayer, m_opponentSampler))
+            {
+                auto inputForOpponent = *opponentInput;
+                inputForOpponent.slot = 1;
+                input.players.push_back(inputForOpponent);
+            }
+        }
+        else if (const auto playerInput = m_autoFight.sample(m_world, m_localPlayer, m_sampler))
+            input.players.push_back(*playerInput);
         m_world.tick(input);
         m_presentationBatch.collect(m_world);
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
@@ -175,8 +248,6 @@ void LocalBattleMode::onUpdate(float delta)
             {
                 m_roomMessage = warning->boss ? "Boss incoming" : "Warning";
             }
-            else if (const auto* tip = std::get_if<Tips>(&event.payload))
-                m_roomMessage = "Room tip: " + tip->text;
             else if (const auto* change = std::get_if<RoomStateChanged>(&event.payload))
                 if (change->state == static_cast<int32_t>(mugen::RoomState::FightRevive))
                     m_roomMessage = "Revive available";
@@ -187,6 +258,11 @@ void LocalBattleMode::onUpdate(float delta)
         ++catchUp;
         m_debugSingleStep = false;
     }
+    mugen::sim::view::ViewerContext viewer;
+    const auto currentViewer = mugen::sim::view::playerEntity(m_world, 0);
+    if (currentViewer.value != 0)
+        viewer = currentViewer;
+    m_presenter->presenter->setViewerContext(viewer);
     m_presenter->presenter->presentEvents(m_presentationBatch.events(), m_world, m_accumulator * 30.0f, delta);
     m_presentationBatch.clear();
     if (m_autotestFrames > 0 && mugen::sim::view::worldFrame(m_world) >= static_cast<uint64_t>(m_autotestFrames))
@@ -210,10 +286,30 @@ void LocalBattleMode::onExit()
     }
     if (auto* ed = AppContext::get().eventDispatcher())
         ed->unsubscribeAll(this);
+    if (m_presenter)
+        m_presenter->presenter->resetTextPresentation();
+    m_autoFight.stop();
+    m_opponentAutoFight.stop();
+    m_opponentSampler.releaseAll();
+    m_opponentPlayer = {};
+    m_textRevealed = false;
     m_presenter.reset();
     m_presentationBatch.clear();
     m_accumulator = 0.0f;
     m_initialized = false;
+}
+
+std::uint64_t LocalBattleMode::textEpoch() const noexcept
+{
+    return m_presenter ? m_presenter->presenter->textEpoch() : 0;
+}
+
+std::vector<mugen::sim::PresentationEvent> LocalBattleMode::takeTextBatch()
+{
+    // 揭盖前的破坏性读取必须保持表现层待交付队列不变。
+    if (!m_textRevealed || !m_presenter)
+        return {};
+    return m_presenter->presenter->takeTextBatch();
 }
 
 void LocalBattleMode::latchResult(bool win)
@@ -299,6 +395,25 @@ void LocalBattleMode::toggleCollisionDebug()
         return;
     auto& debugDraw = m_presenter->presenter->debugDraw();
     debugDraw.setEnabled(!debugDraw.enabled());
+}
+
+void LocalBattleMode::requestStoryBegin(std::int64_t storyId)
+{
+    m_systemCommands.push_back(mugen::sim::StoryBeginCommand{storyId});
+}
+
+void LocalBattleMode::requestStoryResume()
+{
+    m_systemCommands.push_back(mugen::sim::StoryResumeCommand{});
+}
+
+int32_t LocalBattleMode::storyRoleClassId() const
+{
+    const auto info = mugen::sim::view::readEntityRoleInfo(m_world, m_localPlayer);
+    if (!info.valid)
+        return 0;
+    const auto cls = mugen::character_class::fromRoleId(info.roleId);
+    return cls ? static_cast<int32_t>(*cls) : 0;
 }
 
 void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,

@@ -167,7 +167,7 @@ bool sameInput(const PlayerInput& a, const PlayerInput& b)
 
 TEST_CASE("Net codec round-trips setup, input and frame")
 {
-    CHECK(kWorldSetupCodecVersion == 1);
+    CHECK(kWorldSetupCodecVersion == 3);
     const auto setup      = duelSetup(2, kTestSeed);
     const std::string set = encodeWorldSetup(setup);
     WorldSetup decoded;

@@ -11,6 +11,7 @@
 #include "ui/battle/LocalLoadout.h"
 #include "ui/battle/LocalRoleUtils.h"
 #include "ui/battle/NetBattleMode.h"
+#include "ui/battle/StoryController.h"
 #include "ui/core/ScreenManager.h"
 #include "ui/input/InputFocus.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -21,6 +22,23 @@
 
 namespace gameui
 {
+
+namespace
+{
+// 把可选返城来源回填到既有 TownBootParams 整型字段；缺省才表示真正无来源（保持默认返城）。
+TownBootParams townBootFromReturn(const std::optional<TownReturnSource>& source)
+{
+    if (!source)
+        return {};
+    TownBootParams boot;
+    boot.townId = source->townId;
+    // Fixed → int 是 TownBootParams 形状不变下唯一的有损边界：半值向上取整。
+    boot.spawnX = static_cast<int32_t>(source->x.roundHalfUp().toInt());
+    boot.spawnZ = static_cast<int32_t>(source->z.roundHalfUp().toInt());
+    boot.facing = source->facing;
+    return boot;
+}
+}  // namespace
 
 GameScreen::GameScreen() = default;
 
@@ -70,6 +88,20 @@ void GameScreen::onPrepareLoad()
     {
         AXLOGE("GameScreen: cannot preload session player loadout");
     }
+    if (m_local->offlinePractice)
+    {
+        const int32_t opponentRoleId =
+            m_local->opponentRoleId > 0
+                ? m_local->opponentRoleId
+                : (m_local->roleId > 0 ? m_local->roleId : resolveLocalPlayerRoleId().value_or(0));
+        if (opponentRoleId > 0)
+        {
+            if (const auto setup = makeExplicitOfflinePlayerSetup(opponentRoleId))
+                gameres::addPlayerEffects(loader, *setup);
+            else
+                AXLOGE("GameScreen: cannot preload offline opponent role {}", opponentRoleId);
+        }
+    }
     for (const int32_t monsterId : room->monsterIds)
         if (monsterId > 0)
             gameres::addRoleEffects(loader, monsterId, difficulty);
@@ -95,6 +127,9 @@ void GameScreen::onEnter()
     // 联网战斗由 game 服在创建时已让双方离开城镇，这里不要再发 LeaveSceneReq。
     if (!m_net)
         leaveTownScene();
+    // 只有本地 PvE 读取剧情事实；离线练习与联网决斗保持原流程。
+    if (m_local && !m_local->offlinePractice)
+        m_story = std::make_unique<StoryController>();
     InputFocus::setSampler(&m_battleMode->sampler());
     m_keyBindings.load();
     setLoadingMessage(m_net ? "等待双方准备就绪…" : "正在准备战斗场景…");
@@ -106,6 +141,12 @@ void GameScreen::onExit()
 {
     m_battleInitialized = false;
     closeBattleRecovery();
+    // 强制退出不写已看集合；网络确认由控制器析构取消。
+    if (m_story)
+    {
+        m_story->cancel();
+        m_story.reset();
+    }
     InputFocus::setSampler(nullptr);
     if (m_keyboardListener)
     {
@@ -145,12 +186,23 @@ void GameScreen::onUpdate(float delta)
 
     if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
     {
+        if (m_story)
+        {
+            if (local->result() || local->returnToTownRequested())
+                m_story->cancel();
+            else
+                m_story->update(*local);
+        }
         if (!m_resultShown && local->result())
             openDungeonResult(*local);
         if (local->returnToTownRequested())
         {
+            if (m_story)
+                m_story->cancel();
             closeBattleRecovery();
-            getScreenManager()->switchScreen<TownScreen>();
+            // 返城来源随本地参数携带：有来源回到入口附近站位，无来源保持默认返城。
+            getScreenManager()->switchScreen<TownScreen>(
+                townBootFromReturn(m_local ? m_local->returnSource : std::nullopt));
         }
         else if (!m_resultShown && m_hudOpened)
             updateBattleRecovery(*local);
@@ -170,6 +222,8 @@ bool GameScreen::isReadyToReveal() const
 void GameScreen::onLoadingRevealed()
 {
     InputFocus::releaseHeld();
+    if (m_battleMode)
+        m_battleMode->onLoadingRevealed();
 }
 
 void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
@@ -239,6 +293,8 @@ std::unique_ptr<IBattleMode> GameScreen::createBattleMode()
 void GameScreen::openDungeonResult(LocalBattleMode& local)
 {
     closeBattleRecovery();
+    if (m_story)
+        m_story->cancel();
     m_resultShown = true;
     local.setPaused(true);
     getScreenManager()->getUIManager()->open<BattleResultPanel>(*local.result(), [&local]() {

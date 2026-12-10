@@ -107,27 +107,32 @@ void initHitProtect(World& world, Entity target, HitStateComponent& hitState)
 }
 }  // namespace
 
-// 步骤 1：未销毁、主人存在、hitTarget 阵营门控、间隔/次数/去重、未死且可受击。
-bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
+// 结构与阵营先确定接触路线，伤害预算不能抹去独立的接触 Buff。
+bool routeContact(World& world, const ContactEvent& contact, HitContext& ctx)
 {
     const Entity effect = contact.a;
     const Entity target = contact.b;
     auto& ecs           = world.ecs();
-    if (!ecs.alive(effect) || ecs.has<DespawningComponent>(effect) || !ecs.has<EffectInfoComponent>(effect))
+    if (!ecs.alive(effect) || ecs.has<DespawningComponent>(effect) || ecs.has<InactiveComponent>(effect) ||
+        !ecs.has<EffectInfoComponent>(effect))
         return false;
-    if (!ecs.alive(target) || ecs.has<DespawningComponent>(target) || !ecs.has<HealthComponent>(target))
+    if (!ecs.alive(target) || ecs.has<DespawningComponent>(target) || ecs.has<InactiveComponent>(target) ||
+        !ecs.has<HealthComponent>(target))
         return false;
     const auto& effectInfo = ecs.get<EffectInfoComponent>(effect);
     const auto* effectRow  = conf::Config::instance().find<conf::battle::EffectDef>(effectInfo.configId);
-    if (!effectRow || effectRow->hitId <= 0)
+    if (!effectRow)
         return false;
-    const auto* hitRow = conf::Config::instance().find<conf::battle::HitDef>(effectRow->hitId);
-    if (!hitRow)
-        return false;
-    if (!ecs.alive(effectInfo.owner) || !ecs.has<StatsComponent>(effectInfo.owner))
+    const auto* hitRow = effectRow->hitId > 0
+                             ? conf::Config::instance().find<conf::battle::HitDef>(effectRow->hitId)
+                             : nullptr;
+    if (!ecs.alive(effectInfo.owner) || ecs.has<DespawningComponent>(effectInfo.owner) ||
+        ecs.has<InactiveComponent>(effectInfo.owner) || !ecs.has<StatsComponent>(effectInfo.owner))
         return false;
     const auto& ownerIdentity  = ecs.get<IdentityComponent>(effectInfo.owner);
     const auto& targetIdentity = ecs.get<IdentityComponent>(target);
+    if (targetIdentity.kind != SpawnKind::Role)
+        return false;
     const bool hostile = hasAll(ownerIdentity.hostileMask, targetIdentity.camp);
     const bool friendly = ownerIdentity.camp == targetIdentity.camp;
     const auto hitTarget = static_cast<conf::battle::EffectHitTarget>(effectRow->hitTarget);
@@ -142,22 +147,7 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
     if (hitTarget == conf::battle::EffectHitTarget::All && !hostile && !friendly)
         return false;
 
-    const auto& tracker      = ecs.get<HitTrackerComponent>(effect);
-    const auto& targetHealth = ecs.get<HealthComponent>(target);
-    // hitCount 由 PauseTick 每帧清零：hit_interval>0 时 hit_counts 限单帧命中数；==-1 时再加按目标去重。
-    if (tracker.hitInterval > Fixed{} || (hitRow->hitCounts != -1 && tracker.hitCount >= hitRow->hitCounts))
-        return false;
-    if (targetHealth.isDead() || !targetHealth.beHitEnabled)
-        return false;
-    if (hitRow->hitInterval == -1)
-    {
-        if (std::find(tracker.hitTargets.begin(), tracker.hitTargets.end(), target) != tracker.hitTargets.end())
-            return false;
-        if (hitRow->hitCounts != -1 && static_cast<int32_t>(tracker.hitTargets.size()) >= hitRow->hitCounts)
-            return false;
-    }
-
-    // 填充上下文（hitType == -1 也要填好，后续按 hitType 走无伤害路径）。
+    // 配置指针允许没有命中行；只有 canHit 通过后才能读取其内容。
     ctx.contact     = contact;
     ctx.effect      = effect;
     ctx.target      = target;
@@ -169,26 +159,35 @@ bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
     ctx.friendly    = friendly;
     ctx.hit         = hitRow;
     ctx.effectRow   = effectRow;
-
-    // 受击规则（原版 dealWithBeHitBefore）：起身保护 / 死亡起身醒来无敌 / 不打倒地浮空。
-    const auto& roleState = ecs.get<RoleStateComponent>(target);
-    if (effectRow->hitExtraControl.size() > 1 && effectRow->hitExtraControl[1] == 0 &&
-        roleState.state == RoleStateId::GetUp && hitRow->hitMust != 1)
-        return false;
-    // hitType == -1（无伤害也无硬直）：仍算命中，且不受死亡/起身/醒来无敌拦截（原版 dealWithBeHitBefore 先于状态拦截返回）。
-    if (hitRow->hitType == -1)
-        return true;
-    if (roleState.state == RoleStateId::Death || roleState.state == RoleStateId::GetUp ||
-        roleState.state == RoleStateId::Wake)
-        return false;
-    const bool floor = roleState.state == RoleStateId::HitFloor &&
-                       ecs.get<TransformComponent>(target).position.y == Fixed{};
-    const bool air = roleState.state == RoleStateId::HitUp || roleState.state == RoleStateId::HitDown;
-    if ((hitRow->hitCondition == 0 || hitRow->hitCondition == 2) && floor)
-        return false;
-    if ((hitRow->hitCondition == 1 || hitRow->hitCondition == 2) && air)
-        return false;
     return true;
+}
+
+// 初始死亡与受击关闭不消耗预算；状态和条件拒绝必须留到记录之后。
+bool canHit(const World& world, const HitContext& ctx)
+{
+    if (!ctx.hit)
+        return false;
+    const auto& ecs = world.ecs();
+    const auto& tracker = ecs.get<HitTrackerComponent>(ctx.effect);
+    const auto& health = ecs.get<HealthComponent>(ctx.target);
+    if (tracker.hitInterval > Fixed{} || (ctx.hit->hitCounts != -1 && tracker.hitCount >= ctx.hit->hitCounts))
+        return false;
+    if (health::rules::isDead(health) || !health.beHitEnabled)
+        return false;
+    if (ctx.hit->hitInterval == -1)
+    {
+        if (std::find(tracker.hitTargets.begin(), tracker.hitTargets.end(), ctx.target) != tracker.hitTargets.end())
+            return false;
+        if (ctx.hit->hitCounts != -1 && static_cast<int32_t>(tracker.hitTargets.size()) >= ctx.hit->hitCounts)
+            return false;
+    }
+    return true;
+}
+
+// 保留直接命中查询入口；独立接触尾段使用 routeContact。
+bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
+{
+    return routeContact(world, contact, ctx) && canHit(world, ctx);
 }
 
 // 步骤 2：记一次命中。hitInterval 为 -1 时按目标去重。
@@ -254,9 +253,11 @@ void computeDamage(World& world, HitContext& ctx)
 }
 
 // 步骤 9：扣血即时生效。S2: trigger BeforeDeath（护盾、锁血、免死在 health::rules 写入前）。
-void applyDamage(World& world, const HitContext& ctx)
+void applyDamage(World& world, HitContext& ctx)
 {
+    const bool wasDead = health::rules::isDead(world.ecs().get<HealthComponent>(ctx.target));
     health::rules::applyDelta(world, ctx.target, -ctx.damage, HpCause::Hit, ctx.attacker, ctx.effect);
+    ctx.killed = ctx.killed || (!wasDead && health::rules::isDead(world.ecs().get<HealthComponent>(ctx.target)));
 }
 
 // 步骤 10：特效与攻击者覆盖写 PauseComponent（R18），受击者经 ScheduledActions 延迟写入（R13）。
@@ -348,7 +349,6 @@ void spawnHitEffects(World& world, const HitContext& ctx)
 // 步骤 15：命中结果。音效 Cue 留给 S2。
 void emitHit(World& world, const HitContext& ctx)
 {
-    const auto& targetHealth = world.ecs().get<HealthComponent>(ctx.target);
     HitEvent hitEvent;
     hitEvent.attacker = ctx.attacker;
     hitEvent.effect   = ctx.effect;
@@ -358,7 +358,7 @@ void emitHit(World& world, const HitContext& ctx)
     hitEvent.result   = HitResult::Hit;
     hitEvent.damage   = ctx.damage;
     hitEvent.critical = ctx.critical;
-    hitEvent.killed   = targetHealth.hp <= Fixed{};
+    hitEvent.killed   = ctx.killed;
     hitEvent.contact  = ctx.contact.point;
     world.ecs().singleton<EventQueue<HitEvent>>().push(hitEvent);
 }

@@ -15,6 +15,8 @@ void runScheduledAction(World&);
 void runInput(World&);
 // [2.1] CooldownSystem
 void runCooldown(World&);
+// [2.1b] ArtifactSystem
+void runArtifact(World&);
 // [2.2] BuffTickSystem
 void runBuffTick(World&);
 // [2.3] VitalsTickSystem

@@ -2,54 +2,71 @@
 
 #include "GameScreen.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "ui/battle/BattleBootParams.h"
 #include "ui/core/ScreenManager.h"
 #include "ui/widgets/common/MessageDialog.h"
 
-#include "imgui.h"
-
 #include <algorithm>
+#include <string_view>
+
+#include <fmt/format.h>
 
 using namespace mugen;
 
 namespace gameui
 {
 
+namespace
+{
+// 副本文本文件路径：界面负责读字节，路径仅作为 Store 的错误上下文。
+constexpr const char* kDungeonTextPath = "/UI/dungeon_text.json";
+// 文本不可用时的固定文案（整文件拒绝、缺失或任一条目缺名）。
+constexpr std::string_view kTextUnavailableMessage = "副本数据不可用";
+// 目录为空时的固定空态文案。
+constexpr std::string_view kEmptyCatalogMessage = "暂无可用副本";
+// 无选择时的操作提示。
+constexpr std::string_view kNoSelectionMessage = "请先选择关卡";
+// 复核未通过时的提示。
+constexpr std::string_view kCopyUnavailableMessage = "当前关卡不可用";
+// 离线练习沿用原调试入口语义：需要无怪物房间。
+constexpr std::string_view kPracticeNeedsEmptyRoom = "离线 1v1 练习需要无怪物房间";
+
+// 无怪物房间判定。
+bool roomHasMonsters(const conf::RoomConfig& room)
+{
+    return std::any_of(room.monsterIds.begin(), room.monsterIds.end(), [](const int32_t id) { return id > 0; });
+}
+}  // namespace
+
+DungeonSelectScreen::DungeonSelectScreen(DungeonSelectParams params) : m_params(std::move(params)) {}
+
+std::vector<std::string> DungeonSelectScreen::getPackages() const
+{
+    // Common_Base：btnBack/btnStart 的跨包按钮与字体；Screen_Dungeon：本页组件。
+    return {"UI/Common_Base", "UI/Screen_Dungeon"};
+}
+
+GComponent* DungeonSelectScreen::onCreateContent()
+{
+    return UIPackage::createObject("Screen_Dungeon", "DungeonSelectPanel")->as<GComponent>();
+}
+
 void DungeonSelectScreen::onEnter()
 {
     Super::onEnter();
-    rebuildChapterList();
-}
-
-void DungeonSelectScreen::rebuildChapterList()
-{
-    m_chapters.clear();
-    m_selectedChapterIndex = 0;
-    m_selectedCopyId       = 0;
-
-    auto& config = conf::Config::instance();
-    for (const auto& chapter : config.table<conf::ChapterConfig>())
+    bindContent();
+    loadDungeonText();
+    buildGroups();
+    // 文本不可用时列表保持空、详情保持空白，只呈现固定不可用文案。
+    if (m_textUsable)
     {
-        if (chapter.isHide != 0)
-            continue;
-        if (chapter.mainCopys.empty())
-            continue;
-
-        ChapterItem item;
-        item.id        = chapter.id;
-        item.nameId    = chapter.nameId;
-        item.mainCopys = chapter.mainCopys;
-        m_chapters.push_back(std::move(item));
+        rebuildChapterList();
+        rebuildCopyList();
+        refreshDetail();
     }
-
-    std::sort(m_chapters.begin(), m_chapters.end(),
-              [](const ChapterItem& a, const ChapterItem& b) { return a.id < b.id; });
-
-    if (!m_chapters.empty() && !m_chapters.front().mainCopys.empty())
-        m_selectedCopyId = m_chapters.front().mainCopys.front();
+    refreshEmptyState();
 }
 
-void DungeonSelectScreen::onUpdate(float /*delta*/)
+void DungeonSelectScreen::onUpdate(float)
 {
     if (m_requestClose)
     {
@@ -58,139 +75,234 @@ void DungeonSelectScreen::onUpdate(float /*delta*/)
     }
 }
 
+void DungeonSelectScreen::bindContent()
+{
+    // 根节点只有 btnBack；其余控件都在 container 展开的内层组件上。
+    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { requestClose(); });
+
+    m_container          = getChild<GLoader>("container")->getComponent();
+    m_chapterList        = m_container->getChild("chapterList")->as<GList>();
+    m_copyList           = m_container->getChild("copyList")->as<GList>();
+    m_detail             = m_container->getChild("detail")->as<GComponent>();
+    m_emptyText          = m_container->getChild("emptyText")->as<GTextField>();
+    m_chapterNameText    = m_detail->getChild("chapterName")->as<GTextField>();
+    m_copyNameText       = m_detail->getChild("copyName")->as<GTextField>();
+    m_recommendText      = m_detail->getChild("recommendText")->as<GTextField>();
+    m_btnStart           = m_detail->getChild("btnStart")->as<GButton>();
+    m_btnPractice        = m_detail->getChild("btnPractice")->as<GButton>();
+    m_emptyText->setVisible(false);
+    addClickListener(m_btnStart, [this](EventContext*) { launchSelected(false); });
+    addClickListener(m_btnPractice, [this](EventContext*) { launchSelected(true); });
+}
+
+void DungeonSelectScreen::loadDungeonText()
+{
+    // 文件字节由界面读取，Store 只做纯校验；整文件拒绝并清空旧数据。
+    const std::string json = ax::FileUtils::getInstance()->getStringFromFile(kDungeonTextPath);
+    std::string error;
+    m_textUsable = m_text.load(kDungeonTextPath, json, error);
+    if (!m_textUsable)
+        AXLOGE("DungeonSelectScreen: dungeon text unavailable: {}", error);
+}
+
+void DungeonSelectScreen::buildGroups()
+{
+    m_groups.clear();
+    m_selectedGroup  = 0;
+    m_selectedCopyId = 0;
+
+    // 目录是唯一的列表数据源：章节升序、章内按 mainCopys 原始顺序；
+    // 目录由可见章节构建，chapterId 恒为正，无章副本（chapterId 0）不会出现。
+    const auto catalog = resolveDungeonCatalog(conf::Config::instance(), m_params.category);
+    for (const auto& entry : catalog.entries)
+    {
+        if (m_groups.empty() || m_groups.back().chapterId != entry.chapterId)
+            m_groups.push_back(ChapterGroup{entry.chapterId, {}});
+        m_groups.back().copies.push_back(entry);
+    }
+
+    // 文本完整性：任一章节或副本缺名都按整页不可用处理，禁止 nameId 数字顶替。
+    if (m_textUsable)
+    {
+        for (const auto& group : m_groups)
+        {
+            if (!m_text.findChapter(group.chapterId))
+            {
+                m_textUsable = false;
+                AXLOGE("DungeonSelectScreen: dungeon text missing chapter name, chapterId={}", group.chapterId);
+                return;
+            }
+            for (const auto& entry : group.copies)
+            {
+                if (!m_text.findCopy(entry.copyId))
+                {
+                    m_textUsable = false;
+                    AXLOGE("DungeonSelectScreen: dungeon text missing copy name, copyId={}", entry.copyId);
+                    return;
+                }
+            }
+        }
+    }
+
+    if (!m_groups.empty())
+        m_selectedCopyId = m_groups.front().copies.front().copyId;
+}
+
+const DungeonCopyEntry* DungeonSelectScreen::selectedEntry() const
+{
+    if (m_selectedGroup >= m_groups.size())
+        return nullptr;
+    const auto& copies = m_groups[m_selectedGroup].copies;
+    const auto found =
+        std::find_if(copies.begin(), copies.end(), [this](const DungeonCopyEntry& entry) {
+            return entry.copyId == m_selectedCopyId;
+        });
+    return found == copies.end() ? nullptr : &*found;
+}
+
+void DungeonSelectScreen::rebuildChapterList()
+{
+    m_chapterList->removeChildrenToPool();
+    m_chapterList->getItemPool()->clear();
+    for (size_t index = 0; index < m_groups.size(); ++index)
+    {
+        auto* item = m_chapterList->addItemFromPool()->as<GButton>();
+        // 条目文案走 label 子节点（契约不用 FairyGUI title）。
+        item->getChild("label")->as<GTextField>()->setText(std::string(*m_text.findChapter(m_groups[index].chapterId)));
+        // 选中态完全由 C++ 驱动 selection 可见性；池化复用的条目同样显式重置。
+        item->getChild("selection")->setVisible(index == m_selectedGroup);
+        const size_t groupIndex = index;
+        addClickListener(item, [this, groupIndex](EventContext*) { selectChapter(groupIndex); });
+    }
+}
+
+void DungeonSelectScreen::rebuildCopyList()
+{
+    m_copyList->removeChildrenToPool();
+    m_copyList->getItemPool()->clear();
+    if (m_groups.empty())
+        return;
+    const auto& copies = m_groups[m_selectedGroup].copies;
+    for (const auto& entry : copies)
+    {
+        auto* item = m_copyList->addItemFromPool()->as<GButton>();
+        item->getChild("label")->as<GTextField>()->setText(std::string(*m_text.findCopy(entry.copyId)));
+        item->getChild("selection")->setVisible(entry.copyId == m_selectedCopyId);
+        item->setData(reinterpret_cast<void*>(static_cast<intptr_t>(entry.copyId)));
+        const int32_t copyId = entry.copyId;
+        // 列表点击只做选择，绝不直接开战。
+        addClickListener(item, [this, copyId](EventContext*) { selectCopy(copyId); });
+    }
+}
+
+void DungeonSelectScreen::selectChapter(size_t groupIndex)
+{
+    if (groupIndex >= m_groups.size() || !m_textUsable)
+        return;
+    m_selectedGroup  = groupIndex;
+    m_selectedCopyId = m_groups[groupIndex].copies.front().copyId;
+    // 全部章节条目的选中态由 C++ 统一刷新。
+    for (int i = 0; i < m_chapterList->numChildren(); ++i)
+        m_chapterList->getChildAt(i)->as<GComponent>()->getChild("selection")->setVisible(static_cast<size_t>(i) ==
+                                                                                            groupIndex);
+    rebuildCopyList();
+    refreshDetail();
+}
+
+void DungeonSelectScreen::selectCopy(int32_t copyId)
+{
+    if (!m_textUsable)
+        return;
+    m_selectedCopyId = copyId;
+    for (int i = 0; i < m_copyList->numChildren(); ++i)
+    {
+        auto* item = m_copyList->getChildAt(i)->as<GComponent>();
+        const auto data = static_cast<int32_t>(reinterpret_cast<intptr_t>(item->getData()));
+        item->getChild("selection")->setVisible(data == copyId);
+    }
+    refreshDetail();
+}
+
+void DungeonSelectScreen::refreshDetail()
+{
+    const auto* entry = selectedEntry();
+    if (!entry)
+    {
+        m_chapterNameText->setText("");
+        m_copyNameText->setText("");
+        m_recommendText->setText("");
+        return;
+    }
+    // 详情只展示章节名 + 副本名 + 推荐战力；页面永不呈现关卡名。
+    m_chapterNameText->setText(std::string(*m_text.findChapter(entry->chapterId)));
+    m_copyNameText->setText(std::string(*m_text.findCopy(entry->copyId)));
+    m_recommendText->setText(fmt::format("推荐战力 {}", entry->recommendFighting));
+}
+
+void DungeonSelectScreen::refreshEmptyState()
+{
+    const bool textUnavailable = !m_textUsable;
+    const bool catalogEmpty    = m_textUsable && m_groups.empty();
+    m_emptyText->setVisible(textUnavailable || catalogEmpty);
+    if (textUnavailable)
+        m_emptyText->setText(std::string(kTextUnavailableMessage));
+    else if (catalogEmpty)
+        m_emptyText->setText(std::string(kEmptyCatalogMessage));
+    setActionsEnabled(m_textUsable && !m_groups.empty());
+}
+
+void DungeonSelectScreen::setActionsEnabled(bool enabled)
+{
+    m_btnStart->setGrayed(!enabled);
+    m_btnStart->setTouchable(enabled);
+    m_btnPractice->setGrayed(!enabled);
+    m_btnPractice->setTouchable(enabled);
+}
+
 void DungeonSelectScreen::requestClose()
 {
+    // 弹栈会销毁正在派发事件的控件树，延后到下一帧的安全点执行。
     m_requestClose = true;
 }
 
-void DungeonSelectScreen::enterCopy(int32_t copyId)
+void DungeonSelectScreen::launchSelected(bool offlinePractice)
 {
-    auto& config     = conf::Config::instance();
-    const auto* copy = config.find<conf::CopyConfig>(copyId);
-    if (!copy)
+    if (m_selectedCopyId <= 0)
     {
-        MessageDialog::show(fmt::format("副本配置不存在: {}", copyId));
+        MessageDialog::show(kNoSelectionMessage);
         return;
     }
 
-    const auto* stage = config.find<conf::StageConfig>(copy->stageId);
-    if (!stage)
+    auto& config = conf::Config::instance();
+    // 开战复核只有 findRunnableCopy 一个入口：不在本次入口类别目录中的副本一律拒绝。
+    const auto entry = findRunnableCopy(config, m_params.category, m_selectedCopyId);
+    // 复核通过后的参数装配：房间号沿 Copy→Stage→Room 读取，规则判定不再重推。
+    const auto* copy  = entry ? config.find<conf::CopyConfig>(m_selectedCopyId) : nullptr;
+    const auto* stage = copy ? config.find<conf::StageConfig>(copy->stageId) : nullptr;
+    const auto* room  = stage ? config.find<conf::RoomConfig>(stage->roomId) : nullptr;
+    if (!entry || !copy || !stage || stage->roomId <= 0 || !room)
     {
-        MessageDialog::show(fmt::format("关卡配置不存在: stageId={}", copy->stageId));
+        AXLOGE("DungeonSelectScreen: copy {} failed the pre-battle recheck", m_selectedCopyId);
+        MessageDialog::show(kCopyUnavailableMessage);
         return;
     }
-
-    if (stage->roomId <= 0)
+    if (offlinePractice && roomHasMonsters(*room))
     {
-        MessageDialog::show(fmt::format("关卡未配置房间: stageId={}", copy->stageId));
+        MessageDialog::show(kPracticeNeedsEmptyRoom);
         return;
     }
-
-    const auto* room = config.find<conf::RoomConfig>(stage->roomId);
-    if (!room)
-    {
-        MessageDialog::show(fmt::format("房间配置不存在: roomId={}", stage->roomId));
-        return;
-    }
-
-    AXLOGI("DungeonSelectScreen: enter copy={} stage={} room={} mapKey={}", copyId, copy->stageId, stage->roomId,
-           room->mapKey);
 
     LocalBattleParams params;
     params.roomId = stage->roomId;
-    params.copyId = copyId;
+    params.copyId = m_selectedCopyId;
+    // 普通开局保持会话装配路径：offlinePractice=false、level=0，
+    // 等级/技能/点击跑动/神器槽都由 resolveSessionPlayerSetup 决定，页面不干预。
+    params.offlinePractice = offlinePractice;
+    // 离线练习沿用会话角色：roleId=0 走会话装配，对手回退为本机角色，对手等级保持参数默认 1。
+    params.returnSource = m_params.returnSource;
+    AXLOGI("DungeonSelectScreen: launch copy={} room={} chapter={} category={} practice={}", params.copyId,
+           params.roomId, entry->chapterId, static_cast<int>(m_params.category), offlinePractice);
     getScreenManager()->switchScreen<GameScreen>(params);
-}
-
-void DungeonSelectScreen::onImGUIRender()
-{
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(720.0f, 420.0f), ImGuiCond_FirstUseEver);
-
-    ImGui::Begin("副本选择", nullptr, ImGuiWindowFlags_NoCollapse);
-
-    if (m_chapters.empty())
-    {
-        ImGui::TextUnformatted("没有可用章节");
-        if (ImGui::Button("返回", ImVec2(120.0f, 0.0f)))
-            requestClose();
-        ImGui::End();
-        return;
-    }
-
-    // 左侧章节
-    ImGui::BeginChild("chapters", ImVec2(200.0f, -40.0f), true);
-    ImGui::TextUnformatted("章节");
-    ImGui::Separator();
-    for (int i = 0; i < static_cast<int>(m_chapters.size()); ++i)
-    {
-        const auto& chapter     = m_chapters[static_cast<size_t>(i)];
-        const std::string label = fmt::format("章节 {} (nameId:{})##ch_{}", chapter.id, chapter.nameId, chapter.id);
-        if (ImGui::Selectable(label.c_str(), m_selectedChapterIndex == i))
-        {
-            m_selectedChapterIndex = i;
-            if (!chapter.mainCopys.empty())
-                m_selectedCopyId = chapter.mainCopys.front();
-            else
-                m_selectedCopyId = 0;
-        }
-    }
-    ImGui::EndChild();
-
-    ImGui::SameLine();
-
-    // 右侧关卡
-    ImGui::BeginChild("copies", ImVec2(0.0f, -40.0f), true);
-    ImGui::TextUnformatted("关卡");
-    ImGui::Separator();
-
-    if (m_selectedChapterIndex >= 0 && m_selectedChapterIndex < static_cast<int>(m_chapters.size()))
-    {
-        auto& config        = conf::Config::instance();
-        const auto& chapter = m_chapters[static_cast<size_t>(m_selectedChapterIndex)];
-        for (int32_t copyId : chapter.mainCopys)
-        {
-            const auto* copy = config.find<conf::CopyConfig>(copyId);
-            std::string label;
-            if (copy)
-            {
-                label = fmt::format("关卡 {}  nameId:{}  战力:{}##copy_{}", copyId, copy->nameId,
-                                    copy->recommendFighting, copyId);
-            }
-            else
-            {
-                label = fmt::format("关卡 {} (缺失配置)##copy_{}", copyId, copyId);
-            }
-
-            if (ImGui::Selectable(label.c_str(), m_selectedCopyId == copyId))
-                m_selectedCopyId = copyId;
-
-            if (ImGui::IsItemHovered() && copy)
-            {
-                ImGui::BeginTooltip();
-                ImGui::Text("copyId=%d stageId=%d", copyId, copy->stageId);
-                if (const auto* stage = config.find<conf::StageConfig>(copy->stageId))
-                    ImGui::Text("roomId=%d mapKey=%s", stage->roomId, stage->mapKey.c_str());
-                ImGui::EndTooltip();
-            }
-        }
-    }
-    ImGui::EndChild();
-
-    // 底部按钮
-    if (ImGui::Button("进入", ImVec2(120.0f, 0.0f)))
-    {
-        if (m_selectedCopyId > 0)
-            enterCopy(m_selectedCopyId);
-        else
-            MessageDialog::show("请先选择关卡");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("返回", ImVec2(120.0f, 0.0f)))
-        requestClose();
-
-    ImGui::End();
 }
 
 }  // namespace gameui

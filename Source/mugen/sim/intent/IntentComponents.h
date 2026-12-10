@@ -1,9 +1,12 @@
 #pragma once
+#include "mugen/sim/input/ClickRunMode.h"
 #include "mugen/sim/input/InputTypes.h"
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/ecs/Entity.h"
+#include "mugen/core/math/Fixed.h"
 #include "mugen/core/math/FixedVec3.h"
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace mugen::sim
@@ -41,7 +44,9 @@ struct PlayerControlComponent
     InputKeyMask pendingReleases = InputKey::None;
     // 暂停期间方向发生过变化；恢复时使用输入状态的最终方向。
     bool pendingDirection = false;
-    MG_REFLECT(PlayerControlComponent, slot, requests, pending, pendingReleases, pendingDirection)
+    // 方向点按走跑选项；当前不驱动移动。
+    ClickRunMode clickMode = ClickRunMode::Run;
+    MG_REFLECT(PlayerControlComponent, slot, requests, pending, pendingReleases, pendingDirection, clickMode)
 };
 // 输入历史容量（环形缓冲条目数）。
 inline constexpr uint32_t kInputHistoryCapacity = 32;
@@ -75,8 +80,14 @@ struct PlayerInputStateComponent
     uint32_t historyCount = 0;
     // 下一条历史序号；不随环形缓冲覆盖归零，同帧不同按键也能分别消费。
     uint64_t nextHistorySerial = 1;
+    // 移动间隔毫秒。
+    Fixed moveIntervalMs;
+    // 最近一次移动横向符号。
+    int8_t lastMoveSide = 0;
+    // 是否处于跑步。
+    bool inRunning = false;
     MG_REFLECT(PlayerInputStateComponent, direction, held, attackHeldFrames, history, historyHead, historyCount,
-               nextHistorySerial)
+               nextHistorySerial, moveIntervalMs, lastMoveSide, inRunning)
 };
 // 移动意图模式。
 enum class MoveMode : uint8_t

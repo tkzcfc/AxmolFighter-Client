@@ -1,6 +1,7 @@
 #include "BuffTestSupport.h"
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/Systems.h"
+#include "mugen/sim/role/RoleFsmRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/battle/RoleDef.h"
@@ -236,7 +237,6 @@ TEST_CASE("boss warning timers: buff lifetime add-CD inner-CD and state watches 
     setWarning(h.world, 0, 2);
     h.world.ecs().get<IdentityComponent>(h.other).kind = SpawnKind::Effect;
     h.world.ecs().get<IdentityComponent>(h.other).owner = h.self;
-    h.world.ecs().get<RoleStateComponent>(h.self).state = RoleStateId::GetUp;
     auto periodic = makeBuff(nextBuffId());
     periodic.lifecycle.times       = -1;
     periodic.lifecycle.intervalSec = "4"_fx;
@@ -250,12 +250,15 @@ TEST_CASE("boss warning timers: buff lifetime add-CD inner-CD and state watches 
     auto duration = makeBuff(nextBuffId());
     duration.lifecycle.intervalSec = "1"_fx;
     const int32_t durationId = h.add(duration);
-    const int32_t childId = h.add(makeBuff(nextBuffId()));
+    auto child = makeBuff(nextBuffId());
+    child.admission.target = 1;
+    const int32_t childId = h.add(std::move(child));
     auto watch = makeBuff(nextBuffId());
+    watch.lifecycle.times = -1;
     BuffOp timer;
     timer.kind  = BuffOpKind::StateTimer;
     timer.state = StateKind::GetUp;
-    timer.f0    = "1"_fx;
+    timer.value = constVal("1"_fx);
     timer.ids   = {childId};
     watch.watch.push_back(timer);
     const int32_t watchId = h.add(watch);
@@ -269,6 +272,7 @@ TEST_CASE("boss warning timers: buff lifetime add-CD inner-CD and state watches 
         findBuff(h.world, holder, durationId)->interval = "1"_fx;
     }
     h.admit(watchId);
+    role::rules::transition(h.world, h.self, h.world.ecs().get<RoleStateComponent>(h.self), RoleStateId::GetUp);
     const Fixed hp = h.world.ecs().get<HealthComponent>(h.self).hp;
     const uint64_t held = hashCanonical(h.world.ecs().get<BuffListComponent>(h.self));
     for (uint64_t frame = 1; frame <= 2; ++frame)
@@ -289,8 +293,8 @@ TEST_CASE("boss warning timers: buff lifetime add-CD inner-CD and state watches 
     CHECK(findBuff(h.world, h.self, periodicId)->interval == "2"_fx);
     CHECK(findBuff(h.world, h.self, innerId)->innerElapsed == "1"_fx);
     CHECK(h.world.ecs().get<BuffListComponent>(h.self).cooldowns.front().left == "5"_fx);
-    CHECK(findBuff(h.world, h.self, watchId)->getUpSec == "1"_fx);
-    CHECK(findBuff(h.world, h.self, watchId)->getUpDone);
+    CHECK(findBuff(h.world, h.self, watchId)->getUpSec == Fixed{});
+    CHECK_FALSE(findBuff(h.world, h.self, watchId)->getUpValid);
     CHECK(findBuff(h.world, h.self, childId) != nullptr);
     h.tickBuff(2);
     CHECK(h.world.ecs().get<HealthComponent>(h.self).hp == hp - "3"_fx);
@@ -333,6 +337,7 @@ TEST_CASE("boss warning timers: ability period cooldown expiry and resource hook
     h.world.ecs().get<IdentityComponent>(h.other).kind = SpawnKind::Effect;
     h.world.ecs().get<IdentityComponent>(h.other).owner = h.self;
     auto ability = timedAbility();
+    ability.events = {TriggerPoint::AbilityTime};
     ability.intervalSec = "1"_fx;
     ability.cd          = "2"_fx;
     ability.endedValue  = "3"_fx;

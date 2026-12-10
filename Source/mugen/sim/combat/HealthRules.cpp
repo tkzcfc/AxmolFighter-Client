@@ -62,7 +62,6 @@ bool permitsReduction(World& world, Entity entity, Fixed delta, HpCause cause, E
 // 扣血或回血。delta 为负表示扣减。ignoreShield 为真时扣血不经过护盾。
 void applyDelta(World& world, Entity entity, Fixed delta, HpCause cause, Entity source, Entity effect, bool ignoreShield)
 {
-    auto& health = world.ecs().get<HealthComponent>(entity);
     if (!permitsReduction(world, entity, delta, cause, source, effect))
         return;
     if (cause == HpCause::Heal && world.ecs().has<StatusFlagsComponent>(entity) &&
@@ -71,70 +70,109 @@ void applyDelta(World& world, Entity entity, Fixed delta, HpCause cause, Entity 
     if (delta > Fixed{} && cause == HpCause::Heal && world.ecs().has<StatsComponent>(entity))
         delta *= Fixed::fromInt(1) +
                  world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::HealingScale);
-    if (delta < Fixed{} && !ignoreShield && health.shield > Fixed{})
+    bool shieldClean = false;
     {
-        const Fixed absorb = std::min(health.shield, -delta);
-        health.shield -= absorb;
-        delta += absorb;
-        if (absorb > Fixed{})
+        auto& health = world.ecs().get<HealthComponent>(entity);
+        if (delta < Fixed{} && !ignoreShield && health.shield > Fixed{})
         {
-            HpEvent shieldEvent;
-            shieldEvent.entity = entity;
-            shieldEvent.delta  = absorb;
-            shieldEvent.cause  = HpCause::Shield;
-            shieldEvent.source = source;
-            world.ecs().singleton<EventQueue<HpEvent>>().push(shieldEvent);
-        }
-        if (health.shield <= Fixed{})
-        {
-            health.shield = {};
-            BuffContext ctx;
-            ctx.target = entity;
-            buff::rules::fire(world, entity, conf::battle::TriggerPoint::ShieldClean, ctx);
+            const Fixed absorb = std::min(health.shield, -delta);
+            health.shield -= absorb;
+            delta += absorb;
+            if (absorb > Fixed{})
+            {
+                HpEvent shieldEvent;
+                shieldEvent.entity = entity;
+                shieldEvent.delta = absorb;
+                shieldEvent.cause = HpCause::Shield;
+                shieldEvent.source = source;
+                world.ecs().singleton<EventQueue<HpEvent>>().push(shieldEvent);
+            }
+            if (health.shield <= Fixed{})
+            {
+                health.shield = {};
+                shieldClean = true;
+            }
         }
     }
-    if (world.ecs().has<StatsComponent>(entity))
-        health.maxHp = world.ecs().get<StatsComponent>(entity).maxHp();
-    const Fixed before = health.hp;
-    Fixed floor{};
-    if (world.ecs().has<StatsComponent>(entity))
-        floor = std::max(Fixed{}, world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::HpLock));
-    Fixed hi = health.maxHp;
-    if (hi < floor)
-        hi = floor;
-    health.hp = std::clamp(before + delta, floor, hi);
-    const Fixed applied = health.hp - before;
-    if (applied != Fixed{})
+    if (shieldClean)
     {
-        HpEvent hpEvent;
-        hpEvent.entity = entity;
-        hpEvent.delta  = applied;
-        hpEvent.cause  = cause;
-        hpEvent.source = source;
-        world.ecs().singleton<EventQueue<HpEvent>>().push(hpEvent);
+        BuffContext ctx;
+        ctx.target = entity;
+        buff::rules::fire(world, entity, conf::battle::TriggerPoint::ShieldClean, ctx);
     }
-    if (health.hp <= Fixed{} && !health.dead)
+
+    Fixed before;
+    bool beforeDeath = false;
+    const bool machine = world.ecs().get<IdentityComponent>(entity).roleType == EntityRoleType::kMachine;
+    {
+        // 同步清盾回调可能治疗或扩容组件池，实际写入前重新取得生命状态。
+        auto& health = world.ecs().get<HealthComponent>(entity);
+        if (world.ecs().has<StatsComponent>(entity))
+            health.maxHp = world.ecs().get<StatsComponent>(entity).maxHp();
+        before = health.hp;
+        Fixed floor{};
+        if (world.ecs().has<StatsComponent>(entity))
+            floor = std::max(Fixed{}, world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::HpLock));
+        const Fixed hi = std::max(health.maxHp, floor);
+        const Fixed next = std::clamp(before + delta, floor, hi);
+        const Fixed applied = next - before;
+        if (applied != Fixed{})
+        {
+            health.prevHp = before;
+            health.hp = next;
+            HpEvent hpEvent;
+            hpEvent.entity = entity;
+            hpEvent.delta = applied;
+            hpEvent.cause = cause;
+            hpEvent.source = source;
+            world.ecs().singleton<EventQueue<HpEvent>>().push(hpEvent);
+        }
+        beforeDeath = !machine && health.hp <= Fixed{} && !health.dead;
+    }
+    if (beforeDeath)
     {
         BuffContext ctx;
         ctx.target = entity;
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeDeath, ctx);
     }
-    auto& after = world.ecs().get<HealthComponent>(entity);
-    if (after.hp <= Fixed{} && after.maxHp > Fixed{} && !after.dead)
+    bool hpChanged = false;
     {
-        after.dead = true;
-        DeathRequest request;
-        request.entity = entity;
-        request.killer = source;
-        request.effect = effect;
-        world.ecs().singleton<EventQueue<DeathRequest>>().push(request);
+        // 嵌套实际写入拥有自己的基线；外层只能读结果，不能重写其 prevHp。
+        auto& after = world.ecs().get<HealthComponent>(entity);
+        if (!machine && after.hp <= Fixed{} && after.maxHp > Fixed{} && !after.dead)
+        {
+            after.dead = true;
+            DeathRequest request;
+            request.entity = entity;
+            request.killer = source;
+            request.effect = effect;
+            world.ecs().singleton<EventQueue<DeathRequest>>().push(request);
+        }
+        else
+            hpChanged = !after.dead && after.hp != before;
     }
-    else if (!after.dead && after.hp != before)
+    if (hpChanged)
     {
         BuffContext ctx;
         ctx.target = entity;
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::HpChange, ctx);
     }
+}
+
+// 机械单位只消耗正的受击次数；本次耗尽时记录唯一的归属死亡请求。
+bool applyMachineHit(World& world, Entity entity, Entity source, Entity effect)
+{
+    if (world.ecs().get<IdentityComponent>(entity).roleType != EntityRoleType::kMachine)
+        return false;
+    auto& health = world.ecs().get<HealthComponent>(entity);
+    if (health.dead || health.machineHitsRemaining <= 0)
+        return false;
+    --health.machineHitsRemaining;
+    if (health.machineHitsRemaining != 0)
+        return false;
+    health.dead = true;
+    world.ecs().singleton<EventQueue<DeathRequest>>().push({entity, source, effect});
+    return true;
 }
 
 // 到期停表与直接判死共用入口；已有死亡请求由正常生命周期继续消费。
@@ -161,9 +199,9 @@ bool isExpiredTimedSummon(const World& world, Entity entity)
     return summon && summon->remainingMs < Fixed{};
 }
 
-// 已打上死亡标记，或生命耗尽且具备有效上限。
+// 死亡标记是唯一死亡事实，生命值只表示资源。
 bool isDead(const HealthComponent& health)
 {
-    return health.dead || health.isDead();
+    return health.dead;
 }
 }  // namespace mugen::sim::health::rules

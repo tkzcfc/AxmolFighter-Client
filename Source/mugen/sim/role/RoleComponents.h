@@ -33,8 +33,13 @@ struct RoleStateComponent
     Fixed movedSec;
     // 连续站立秒数。
     Fixed standingSec;
+    // 死亡演出是否已完成。
+    bool deathCompleted = false;
+    // 挤开位移配置标识；-1 表示无请求/无进行中。
+    int32_t jostleDisplacementId = -1;
     MG_REFLECT(RoleStateComponent, state, prev, stateMs, deathRequested, reviveRequested, deathAnnounced,
-               deathKiller, puppetState, puppetRequested, movedSec, standingSec)
+               deathKiller, puppetState, puppetRequested, movedSec, standingSec, deathCompleted,
+               jostleDisplacementId)
 };
 // 角色的配置驱动限时狂暴计时。到期后只触发一次配置中的 Buff 列表。
 struct TimeRageComponent
@@ -83,9 +88,11 @@ struct HitStateComponent
     std::optional<Fixed> hitProtectHp;
     // 受击保护清理倒计时。
     Fixed hitProtectTime;
+    // 受击特效配置标识；0 表示无。
+    int32_t beHitEffectId = 0;
     MG_REFLECT(HitStateComponent, rigidity, weight, fatigue, hitCounts, stiffTime, pendingHitDefId,
                pendingHitType, pendingDisplacementId, pendingTowardX, hitDefId, hitType, displacementId,
                animationEnd, displacementEnd, hitTimeMs, towardX, enterPending, hitProtectExecuted, hitProtectHp,
-               hitProtectTime)
+               hitProtectTime, beHitEffectId)
 };
 }  // namespace mugen::sim

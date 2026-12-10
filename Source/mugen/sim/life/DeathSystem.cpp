@@ -1,8 +1,8 @@
 // [9.1] DeathSystem
 // 读：`DeathRequest`、`HealthComponent`、`IdentityComponent`、`RoleStateComponent`、`HitStateComponent`、`SummonComponent`、`TransformComponent`、`StatusFlagsComponent`、`TransformLinkComponent`
-// 写：`RoleStateComponent`(死亡请求位)、`DespawningComponent`
+// 写：`RoleStateComponent`(死亡请求位与完成标记)、`DespawningComponent`
 // 消费：`DeathRequest`
-// 产生：`DeathEvent`、`SpawnRequest`(ko/死亡特效)、`DespawnRequest`
+// 产生：`DeathEvent`、`DeathCompletedEvent`、`SpawnRequest`(ko/死亡特效)、`DespawnRequest`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffRules.h"
@@ -26,9 +26,7 @@ void announceDeath(World& world, Entity entity, RoleStateComponent& state)
     deathEvent.entity = entity;
     deathEvent.killer = state.deathKiller;
     world.ecs().singleton<EventQueue<DeathEvent>>().push(deathEvent);
-    const Entity owner = world.ecs().get<IdentityComponent>(entity).owner;
-    if (owner.value != 0 && world.ecs().alive(owner))
-        buff::rules::notifySummonDeath(world, owner);
+    buff::rules::notifySummonDeath(world, entity);
 }
 // 采纳死亡请求：置位死亡请求、同步双生变换成员并生成生命归零当帧的 KO 特效。
 void acceptDeathRequest(World& world, Entity entity, Entity killer)
@@ -63,7 +61,7 @@ void acceptDeathRequest(World& world, Entity entity, Entity killer)
 
 // 系统 DeathSystem：9.1 行，见 DESIGN.md §3.2。
 // 消费死亡请求并写请求位。非受击族当帧宣布死亡；受击族等状态机进入 Death 后再宣布。
-// 非玩家槽位在死亡动作结束、位移结束（或无位移）且超过死亡延迟后生成死亡特效并回收。
+// 死亡动作、位移和延迟满足后只发一次完成事实；英雄保留，其余角色生成死亡特效并回收。
 void runDeath(World& world)
 {
     auto& requests = world.ecs().singleton<EventQueue<DeathRequest>>().items;
@@ -112,13 +110,8 @@ void runDeath(World& world)
             if (state.deathRequested && !state.deathAnnounced &&
                 (state.state == RoleStateId::Death || !role::isHitState(state.state)))
                 announceDeath(world, entity, state);
-            if (state.state != RoleStateId::Death)
+            if (state.state != RoleStateId::Death || state.deathCompleted)
                 return;
-            // 玩家槽位实体（英雄）死亡后不回收：留在 Death 状态交给房间导演做复活/失败判定
-            // （对齐旧实现中非英雄死亡实体不结束死亡体；先销毁英雄再判定会误判 victory，此处不照抄）。
-            if (identity.playerSlot.has_value())
-                return;
-            const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(identity.configId);
             // 实际套用的死亡位移由 FSM 按死亡路径写入（倒地/受击切换死亡为 -1，不套死亡位移）。
             const int32_t deathDisplacement = hit.displacementId;
             const bool noDisplacement       = deathDisplacement == -1 || deathDisplacement == 0;
@@ -126,6 +119,12 @@ void runDeath(World& world)
             if (deathBody && hit.animationEnd && (noDisplacement || hit.displacementEnd) &&
                 state.stateMs > Fixed::fromInt(conf::kRoleDeathTime))
             {
+                state.deathCompleted = true;
+                world.ecs().singleton<EventQueue<DeathCompletedEvent>>().push({entity, state.deathKiller});
+                // 英雄身份决定保留，不依赖是否装配了玩家槽位。
+                if (identity.roleType == EntityRoleType::kHero)
+                    return;
+                const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(identity.configId);
                 if (role && role->deathEffectId > 0)
                     effect::rules::spawnFromRole(world, entity, role->deathEffectId, {});
                 room::rules::drop(world, entity);

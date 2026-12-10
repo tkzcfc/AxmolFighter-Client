@@ -274,6 +274,7 @@ std::optional<InputKey> parseKeyName(const std::string& name)
     static const std::map<std::string, InputKey> kKeys = {
         {"Attack", InputKey::Attack},     {"Jump", InputKey::Jump},         {"Skill", InputKey::Skill},
         {"Dodge", InputKey::Dodge},       {"Crazy", InputKey::Crazy},       {"Awaken", InputKey::Awaken},
+        {"Artifact1", InputKey::Artifact1}, {"Artifact2", InputKey::Artifact2},
         {"Hotbar1", InputKey::Hotbar1},   {"Hotbar2", InputKey::Hotbar2},   {"Hotbar3", InputKey::Hotbar3},
         {"Hotbar4", InputKey::Hotbar4},   {"Hotbar5", InputKey::Hotbar5},   {"Hotbar6", InputKey::Hotbar6},
         {"Hotbar7", InputKey::Hotbar7},   {"Hotbar8", InputKey::Hotbar8},   {"Hotbar9", InputKey::Hotbar9},

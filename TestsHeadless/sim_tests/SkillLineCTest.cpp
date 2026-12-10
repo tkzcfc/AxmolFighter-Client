@@ -7,12 +7,16 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Systems.h"
+#include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/skill/SkillEntryKey.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/ClipDef.h"
 #include "mugen/conf/battle/EffectDef.h"
+#include "mugen/conf/battle/HitDef.h"
+#include "mugen/conf/battle/AiDef.h"
+#include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/conf/battle/SkillDef.h"
 #include "mugen/conf/BattleConst.h"
@@ -149,6 +153,34 @@ struct SkillDefGuard
     }
 };
 
+struct AiDefGuard
+{
+    // 测试添加的 AI 配置行 id。
+    std::vector<int32_t> ids;
+
+    // 删除测试插入的 AI 配置，保持全局配置表不变。
+    ~AiDefGuard()
+    {
+        auto& rows = const_cast<std::vector<conf::battle::AiDef>&>(
+            conf::Config::instance().table<conf::battle::AiDef>());
+        for (const int32_t id : ids)
+            std::erase_if(rows, [id](const conf::battle::AiDef& row) { return row.id == id; });
+    }
+
+    // 按配置表排序规则插入临时 AI 配置。
+    int32_t add(conf::battle::AiDef def)
+    {
+        const int32_t id = def.id;
+        auto& rows = const_cast<std::vector<conf::battle::AiDef>&>(
+            conf::Config::instance().table<conf::battle::AiDef>());
+        const auto it = std::lower_bound(rows.begin(), rows.end(), id,
+                                         [](const conf::battle::AiDef& row, int32_t key) { return row.id < key; });
+        rows.insert(it, std::move(def));
+        ids.push_back(id);
+        return id;
+    }
+};
+
 conf::battle::SkillDef makeTestSkill(int32_t id, const std::vector<int32_t>& clips)
 {
     conf::battle::SkillDef def;
@@ -160,6 +192,19 @@ conf::battle::SkillDef makeTestSkill(int32_t id, const std::vector<int32_t>& cli
     for (size_t i = 0; i < clips.size(); ++i)
         def.sequences[i] = {clips[i]};
     return def;
+}
+
+// 通过生产入口装配测试特效，保留完整生命周期组件。
+Entity addEffect(World& world, Entity owner, int32_t configId)
+{
+    const auto& transform = world.ecs().get<TransformComponent>(owner);
+    SpawnRequest request;
+    request.kind     = SpawnKind::Effect;
+    request.configId = configId;
+    request.owner    = owner;
+    request.position = transform.position;
+    request.vectorX  = transform.vectorX;
+    return life::rules::materialize(world, request, SpawnStage::RoleTimeline);
 }
 }  // namespace
 
@@ -185,7 +230,10 @@ TEST_CASE("skill crazy rejects repeated activation and keeps the attack entry")
             unmapped = true;
     CHECK(unmapped);
     CHECK(skill::rules::resolveKeyPress(world, hero, InputKey::Attack, KeyEdge::Pressed));
-    CHECK(world.ecs().get<SkillCastComponent>(hero).skill == a);
+    REQUIRE(cast.skill != kNoSkill);
+    const auto& selectedAttack = book.skills[static_cast<size_t>(cast.skill)];
+    CHECK(book.entries[static_cast<size_t>(selectedAttack.slot)] == basicActionKey(conf::EnumBasicAction::Attack));
+    CHECK(selectedAttack.mode == 2);
 }
 
 TEST_CASE("skill request pending hit logs a reject reason")
@@ -415,8 +463,15 @@ TEST_CASE("skill castWhileHit breaks Hit from another hotbar position")
     CHECK(entryOf(world.ecs().get<SkillBookComponent>(hero), cast.skill) == SkillEntryKey{SkillEntryKind::Hotbar, 2});
 }
 
-TEST_CASE("skill basic dodge evades without invincible gate")
+TEST_CASE("skill basic dodge follows conditional invincibility and must-hit gates")
 {
+    bool invincible = true;
+    bool mustHit = false;
+    bool extraControl = true;
+    SUBCASE("invincible Dodge evades a non-must hit") {}
+    SUBCASE("Dodge without invincibility takes an accepted hit") { invincible = false; }
+    SUBCASE("must hit bypasses invincible Dodge") { mustHit = true; }
+    SUBCASE("extra control bypasses the invincible gate") { extraControl = false; }
     World world       = makeWorld();
     const Entity hero = roleByConfig(world, 101);
     auto& book        = world.ecs().get<SkillBookComponent>(hero);
@@ -425,32 +480,36 @@ TEST_CASE("skill basic dodge evades without invincible gate")
     const int32_t f   = ensureSlot(book, basicActionKey(conf::EnumBasicAction::Dodge), book.skills[static_cast<size_t>(a)].configId);
     world.ecs().get<SkillCastComponent>(hero).skill = f;
     CHECK(skill::rules::isDodging(world, hero));
+    world.ecs().get<StatsComponent>(hero).base[static_cast<size_t>(StatId::Hp)] = "1000000"_fx;
+    world.ecs().get<HealthComponent>(hero).maxHp = world.ecs().get<StatsComponent>(hero).maxHp();
+    world.ecs().get<HealthComponent>(hero).hp = world.ecs().get<HealthComponent>(hero).maxHp;
 
-    int32_t effectId = 0;
-    const auto& effects = conf::Config::instance().table<conf::battle::EffectDef>();
-    REQUIRE_FALSE(effects.empty());
-    for (const auto& row : effects)
-    {
-        if (row.id > 0 && row.hitId > 0)
-        {
-            effectId = row.id;
-            break;
-        }
-    }
-    REQUIRE(effectId > 0);
-
+    test::ScopedConfigOverride effectRow(conf::Config::instance().get<conf::battle::EffectDef>(103930));
+    test::ScopedConfigOverride hitRow(conf::Config::instance().get<conf::battle::HitDef>(100400));
+    effectRow.value() = conf::battle::EffectDef{};
+    effectRow.value().id = 103930;
+    effectRow.value().hitId = 100400;
+    effectRow.value().hitTarget = static_cast<int32_t>(conf::battle::EffectHitTarget::Enemy);
+    effectRow.value().hitExtraControl = {extraControl ? 0 : 1, 0};
+    hitRow.value() = conf::battle::HitDef{};
+    hitRow.value().id = 100400;
+    hitRow.value().hitMust = mustHit ? 1 : 0;
+    hitRow.value().hitCounts = -1;
+    hitRow.value().hitInterval = -1;
+    hitRow.value().hitCondition = -1;
+    hitRow.value().hurtRate = "1"_fx;
+    if (invincible)
+        world.ecs().get<StatusFlagsComponent>(hero).add(ExtraState::Invincible);
     const Entity attacker = buff_test::spawnActor(world, 1, 8, 2);
-    const Entity effect   = world.ecs().create();
-    IdentityComponent effectIdn;
-    effectIdn.kind     = SpawnKind::Effect;
-    effectIdn.configId = effectId;
-    effectIdn.camp     = EntityCamp::Enemy;
-    world.ecs().add(effect, effectIdn);
-    EffectInfoComponent info;
-    info.configId = effectId;
-    info.owner    = attacker;
-    world.ecs().add(effect, info);
-    world.ecs().add(effect, HitTrackerComponent{});
+    SpawnRequest request;
+    request.kind = SpawnKind::Effect;
+    request.configId = effectRow.value().id;
+    request.owner = attacker;
+    const Entity effect = life::rules::materialize(world, request, SpawnStage::Combat);
+    DrawPolicy policy;
+    policy.dodge = "100"_fx;
+    world.setDrawPolicy(&policy);
+    const Fixed hp = world.ecs().get<HealthComponent>(hero).hp;
 
     ContactEvent contact;
     contact.a     = effect;
@@ -459,11 +518,13 @@ TEST_CASE("skill basic dodge evades without invincible gate")
     world.ecs().singleton<EventQueue<ContactEvent>>().push(contact);
     runCombat(world);
 
-    bool evaded = false;
-    for (const auto& event : world.ecs().singleton<EventQueue<HitEvent>>().items)
-        if (event.target == hero && event.result == HitResult::Evade)
-            evaded = true;
-    CHECK(evaded);
+    const bool evaded = invincible && extraControl && !mustHit;
+    const auto& hits = world.ecs().singleton<EventQueue<HitEvent>>().items;
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().target == hero);
+    CHECK(hits.front().result == (evaded ? HitResult::Evade : HitResult::Hit));
+    CHECK((world.ecs().get<HealthComponent>(hero).hp < hp) == !evaded);
+    CHECK(skill::rules::isDodging(world, hero) == evaded);
 }
 
 TEST_CASE("skill direction selects relative action sequence column")
@@ -787,4 +848,597 @@ TEST_CASE("skill EP plus on zero base cost is gated and deducted")
     REQUIRE(skill::rules::queryCastAvailability(world, hero, index, CastSource::PlayerKey) == skill::rules::CastAvailability::Ok);
     skill::rules::beginCast(world, hero, index);
     CHECK(health.ep == Fixed{});
+}
+
+TEST_CASE("run cancel acceptance follows sorder and clears a queued skill")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    const int32_t dodge = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Dodge));
+    REQUIRE(attack != kNoSkill);
+    REQUIRE(dodge != kNoSkill);
+    auto& cast = world.ecs().get<SkillCastComponent>(hero);
+    auto& state = world.ecs().get<RoleStateComponent>(hero);
+    auto& intent = world.ecs().get<IntentComponent>(hero);
+    state.state = RoleStateId::Attack;
+    cast.skill = attack;
+    intent.move.mode = MoveMode::Run;
+    auto& def = const_cast<conf::battle::SkillDef&>(
+        conf::Config::instance().getById<conf::battle::SkillDef>(book.skills[static_cast<size_t>(attack)].configId));
+    test::ScopedConfigOverride defOverride(def);
+
+    defOverride.value().sorder = 30;
+    cast.allowInterrupt = false;
+    cast.nextSkill = dodge;
+    runSkillRequest(world);
+    CHECK(cast.nextRun);
+    CHECK(cast.nextSkill == kNoSkill);
+
+    cast.nextRun = false;
+    cast.nextSkill = dodge;
+    defOverride.value().sorder = 31;
+    defOverride.value().sorderControl = {1};
+    cast.allowInterrupt = false;
+    runSkillRequest(world);
+    CHECK_FALSE(cast.nextRun);
+    CHECK(cast.nextSkill == dodge);
+
+    cast.nextSkill = dodge;
+    cast.allowInterrupt = true;
+    runSkillRequest(world);
+    CHECK(cast.nextRun);
+    CHECK(cast.nextSkill == kNoSkill);
+
+    cast.nextRun = false;
+    cast.nextSkill = dodge;
+    intent.move.mode = MoveMode::None;
+    world.ecs().get<PlayerInputStateComponent>(hero).direction = InputDirection::Left;
+    runSkillRequest(world);
+    CHECK(cast.nextRun);
+    CHECK(cast.nextSkill == kNoSkill);
+
+    cast.nextRun = false;
+    cast.nextSkill = dodge;
+    intent.move.mode = MoveMode::Run;
+    defOverride.value().sorderControl.clear();
+    runSkillRequest(world);
+    CHECK_FALSE(cast.nextRun);
+    CHECK(cast.nextSkill == dodge);
+}
+
+TEST_CASE("run cancel opens strictly and is consumed by normal and extra windows")
+{
+    loadAssets();
+    const auto& clipRows = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clipRows.empty());
+    const int32_t clipId = clipRows.front().id;
+    const int32_t skillId = 99031001;
+    SkillDefGuard defs;
+    auto skillDef = makeTestSkill(skillId, {clipId});
+    skillDef.sorder = 30;
+    defs.add(std::move(skillDef));
+
+    for (const bool extraWindow : {false, true})
+    {
+        World world = makeWorld();
+        const Entity hero = roleByConfig(world, 101);
+        world.ecs().singleton<WorldClock>().frame = 1;
+        auto& book = world.ecs().get<SkillBookComponent>(hero);
+        const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+        REQUIRE(attack != kNoSkill);
+        book.skills[static_cast<size_t>(attack)].configId = skillId;
+        auto& clip = const_cast<conf::battle::ClipDef&>(clipRows.front());
+        test::ScopedConfigOverride clipOverride(clip);
+        clipOverride.value().rate = Fixed::fromInt(1);
+        clipOverride.value().loops = Fixed::fromInt(-1);
+        clipOverride.value().displacementId = -1;
+        clipOverride.value().cancel.normalFrame = extraWindow ? -1 : 1;
+        clipOverride.value().cancel.extraFrame = extraWindow ? 1 : -1;
+
+        skill::rules::beginCast(world, hero, attack);
+        world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
+        auto& cast = world.ecs().get<SkillCastComponent>(hero);
+        cast.nextRun = true;
+        world.ecs().get<IntentComponent>(hero).move.mode = MoveMode::Run;
+        auto& timeline = world.ecs().get<ActionTimelineComponent>(hero);
+        timeline.deferAdvance = false;
+        const Fixed dt = world.ecs().singleton<WorldClock>().dtMs;
+        const Fixed threshold = Fixed::fromInt(1000) * kLogicDtSec * Fixed::fromInt(1);
+        timeline.clipMs = threshold - dt;
+        runTimelineRoles(world);
+        CHECK(cast.skill == attack);
+        CHECK_FALSE(cast.switched);
+        if (extraWindow)
+            CHECK_FALSE(cast.allowExtraInterrupt);
+        else
+            CHECK_FALSE(cast.allowInterrupt);
+
+        timeline.clipMs = threshold - dt + Fixed::fromRaw(1);
+        runTimelineRoles(world);
+        CHECK(cast.skill == kNoSkill);
+        CHECK(timeline.finished);
+        runRoleFsm(world);
+        CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Run);
+        CHECK_FALSE(cast.nextRun);
+    }
+}
+
+TEST_CASE("normal and extra Run windows remain consumable on later ticks before action end")
+{
+    loadAssets();
+    const auto& clipRows = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clipRows.empty());
+    const int32_t clipId = clipRows.front().id;
+    constexpr int32_t skillId = 99031031;
+    SkillDefGuard defs;
+    auto skillDef = makeTestSkill(skillId, {clipId});
+    skillDef.sorder = 30;
+    defs.add(std::move(skillDef));
+
+    for (const bool extraWindow : {false, true})
+    {
+        CAPTURE(extraWindow);
+        World world = makeWorld();
+        const Entity hero = roleByConfig(world, 101);
+        auto& clock = world.ecs().singleton<WorldClock>();
+        clock.frame = 1;
+        auto& book = world.ecs().get<SkillBookComponent>(hero);
+        const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+        REQUIRE(attack != kNoSkill);
+        book.skills[static_cast<size_t>(attack)].configId = skillId;
+        auto& clip = const_cast<conf::battle::ClipDef&>(clipRows.front());
+        test::ScopedConfigOverride clipOverride(clip);
+        clipOverride.value().rate = Fixed::fromInt(1);
+        clipOverride.value().loops = Fixed::fromInt(-1);
+        clipOverride.value().tailDelayMs = 0;
+        clipOverride.value().displacementId = -1;
+        clipOverride.value().cancel.normalFrame = extraWindow ? -1 : 1;
+        clipOverride.value().cancel.extraFrame = extraWindow ? 1 : -1;
+
+        skill::rules::beginCast(world, hero, attack);
+        world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
+        auto& cast = world.ecs().get<SkillCastComponent>(hero);
+        REQUIRE(cast.nextSkill == kNoSkill);
+        REQUIRE_FALSE(cast.nextRun);
+        auto& timeline = world.ecs().get<ActionTimelineComponent>(hero);
+        timeline.deferAdvance = false;
+        const Fixed threshold = Fixed::fromInt(1000) * kLogicDtSec;
+        timeline.clipMs = threshold - clock.dtMs + Fixed::fromRaw(1);
+
+        for (uint64_t frame = 1; frame <= 3; ++frame)
+        {
+            clock.frame = frame;
+            runTimelineRoles(world);
+            CHECK(cast.skill == attack);
+            CHECK(cast.allowInterrupt == !extraWindow);
+            CHECK(cast.allowExtraInterrupt == extraWindow);
+            CHECK_FALSE(cast.nextRun);
+            CHECK_FALSE(timeline.finished);
+            CHECK_FALSE(timeline.animationEnd);
+            CHECK(timeline.clipMs > threshold);
+        }
+
+        clock.frame = 4;
+        cast.nextRun = true;
+        world.ecs().get<IntentComponent>(hero).move.mode = MoveMode::Run;
+        runTimelineRoles(world);
+        CHECK(cast.skill == kNoSkill);
+        CHECK(timeline.finished);
+        runRoleFsm(world);
+        CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Run);
+        CHECK_FALSE(cast.nextRun);
+    }
+}
+
+TEST_CASE("normal and extra Run windows at frame -1 leave pending Run unconsumed")
+{
+    loadAssets();
+    const auto& clipRows = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clipRows.empty());
+    const int32_t clipId = clipRows.front().id;
+    constexpr int32_t skillId = 99031032;
+    SkillDefGuard defs;
+    auto skillDef = makeTestSkill(skillId, {clipId});
+    skillDef.sorder = 30;
+    defs.add(std::move(skillDef));
+
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    auto& clock = world.ecs().singleton<WorldClock>();
+    clock.frame = 1;
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(attack != kNoSkill);
+    book.skills[static_cast<size_t>(attack)].configId = skillId;
+    auto& clip = const_cast<conf::battle::ClipDef&>(clipRows.front());
+    test::ScopedConfigOverride clipOverride(clip);
+    clipOverride.value().rate = Fixed::fromInt(1);
+    clipOverride.value().loops = Fixed::fromInt(-1);
+    clipOverride.value().tailDelayMs = 0;
+    clipOverride.value().displacementId = -1;
+    clipOverride.value().cancel.normalFrame = -1;
+    clipOverride.value().cancel.extraFrame = -1;
+
+    skill::rules::beginCast(world, hero, attack);
+    world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
+    auto& cast = world.ecs().get<SkillCastComponent>(hero);
+    REQUIRE(cast.nextSkill == kNoSkill);
+    cast.nextRun = true;
+    world.ecs().get<IntentComponent>(hero).move.mode = MoveMode::Run;
+    auto& timeline = world.ecs().get<ActionTimelineComponent>(hero);
+    timeline.deferAdvance = false;
+    timeline.clipMs = Fixed::fromInt(1000);
+
+    for (uint64_t frame = 1; frame <= 3; ++frame)
+    {
+        clock.frame = frame;
+        const Fixed previousMs = timeline.clipMs;
+        runTimelineRoles(world);
+        CHECK(timeline.clipMs > previousMs);
+        CHECK(cast.skill == attack);
+        CHECK(cast.nextRun);
+        CHECK_FALSE(cast.allowInterrupt);
+        CHECK_FALSE(cast.allowExtraInterrupt);
+        CHECK_FALSE(cast.switched);
+        CHECK_FALSE(timeline.finished);
+        CHECK_FALSE(timeline.animationEnd);
+    }
+}
+
+TEST_CASE("queued skill blocks Run in normal and extra windows and survives snapshot")
+{
+    loadAssets();
+    const auto& clipRows = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clipRows.empty());
+    const int32_t clipId = clipRows.front().id;
+    constexpr int32_t queuedRunTestId = 99031021;
+    SkillDefGuard defs;
+    auto attackDef = makeTestSkill(queuedRunTestId, {clipId});
+    attackDef.sorder = 30;
+    defs.add(std::move(attackDef));
+
+    auto& clip = const_cast<conf::battle::ClipDef&>(clipRows.front());
+    test::ScopedConfigOverride clipOverride(clip);
+    clipOverride.value().rate = Fixed::fromInt(1);
+    clipOverride.value().loops = Fixed::fromInt(-1);
+    clipOverride.value().displacementId = -1;
+
+    for (const bool extraWindow : {false, true})
+    {
+        World world = makeWorld();
+        const Entity hero = roleByConfig(world, 101);
+        world.ecs().singleton<WorldClock>().frame = 1;
+        auto& book = world.ecs().get<SkillBookComponent>(hero);
+        const int32_t attack = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Attack));
+        const int32_t dodge = findSlotIndex(book, basicActionKey(conf::EnumBasicAction::Dodge));
+        REQUIRE(attack != kNoSkill);
+        REQUIRE(dodge != kNoSkill);
+        book.skills[static_cast<size_t>(attack)].configId = queuedRunTestId;
+
+        auto& dodgeDef = const_cast<conf::battle::SkillDef&>(
+            conf::Config::instance().getById<conf::battle::SkillDef>(book.skills[static_cast<size_t>(dodge)].configId));
+        test::ScopedConfigOverride dodgeOverride(dodgeDef);
+        dodgeOverride.value().sorder = 0;
+        dodgeOverride.value().sorderControl.clear();
+        clipOverride.value().cancel.normalFrame = extraWindow ? -1 : 1;
+        clipOverride.value().cancel.extraFrame = extraWindow ? 1 : -1;
+
+        skill::rules::beginCast(world, hero, attack);
+        world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
+        auto& cast = world.ecs().get<SkillCastComponent>(hero);
+        cast.nextSkill = dodge;
+        cast.nextRun = true;
+        auto& timeline = world.ecs().get<ActionTimelineComponent>(hero);
+        timeline.deferAdvance = false;
+        const Fixed dt = world.ecs().singleton<WorldClock>().dtMs;
+        const Fixed threshold = Fixed::fromInt(1000) * kLogicDtSec;
+        timeline.clipMs = threshold - dt + Fixed::fromRaw(1);
+
+        ByteBuffer snapshot;
+        world.serialize(snapshot);
+        const uint64_t savedHash = world.hash();
+        World restored;
+        snapshot.resetPosition();
+        REQUIRE(restored.deserialize(snapshot));
+        CHECK(restored.hash() == savedHash);
+        const Entity restoredHero = roleByConfig(restored, 101);
+        auto& restoredBook = restored.ecs().get<SkillBookComponent>(restoredHero);
+        auto& restoredCast = restored.ecs().get<SkillCastComponent>(restoredHero);
+        const int32_t restoredDodge = findSlotIndex(restoredBook, basicActionKey(conf::EnumBasicAction::Dodge));
+        REQUIRE(restoredDodge != kNoSkill);
+        CHECK(restoredCast.nextSkill == restoredDodge);
+        CHECK(restoredCast.nextRun);
+
+        runTimelineRoles(restored);
+        CHECK(restoredCast.skill == findSlotIndex(restoredBook, basicActionKey(conf::EnumBasicAction::Attack)));
+        CHECK(restoredCast.nextSkill == restoredDodge);
+        CHECK(restoredCast.nextRun);
+        CHECK(restored.ecs().get<ActionTimelineComponent>(restoredHero).clipMs > threshold);
+    }
+}
+
+TEST_CASE("crazy variants occupy Attack mode and queued variants return to base after latch end")
+{
+    loadAssets();
+    const auto& clipRows = conf::Config::instance().table<conf::battle::ClipDef>();
+    REQUIRE_FALSE(clipRows.empty());
+    constexpr int32_t baseId = 99032001;
+    constexpr int32_t baseNextId = 99032002;
+    constexpr int32_t variantId = 99032011;
+    constexpr int32_t variantNextId = 99032012;
+    SkillDefGuard defs;
+    auto base = makeTestSkill(baseId, {clipRows.front().id});
+    base.crazyVariantSkillId = variantId;
+    base.next = baseNextId;
+    defs.add(std::move(base));
+    auto baseNext = makeTestSkill(baseNextId, {clipRows.front().id});
+    baseNext.crazyVariantSkillId = variantNextId;
+    defs.add(std::move(baseNext));
+    auto variant = makeTestSkill(variantId, {clipRows.front().id});
+    variant.next = variantNextId;
+    defs.add(std::move(variant));
+    defs.add(makeTestSkill(variantNextId, {clipRows.front().id}));
+
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    auto setup = world.setup().players.front();
+    auto& leaves = const_cast<std::vector<conf::SkillLeafConfig>&>(
+        conf::Config::instance().table<conf::SkillLeafConfig>());
+    const auto attackLeafIt = std::find_if(leaves.begin(), leaves.end(), [](const auto& leaf) {
+        return leaf.basicAction == conf::EnumBasicAction::Attack;
+    });
+    REQUIRE(attackLeafIt != leaves.end());
+    test::ScopedConfigOverride attackLeafOverride(*attackLeafIt);
+    attackLeafOverride.value().skillId = baseId;
+
+    const auto hotbarLeafIt = std::find_if(leaves.begin(), leaves.end(), [&](const auto& leaf) {
+        return leaf.basicAction == conf::EnumBasicAction::None && leaf.activation == conf::EnumSkillActivation::Active &&
+               leaf.skillId > 0 && leaf.id != conf::SkillLeafId::None && leaf.id != attackLeafIt->id;
+    });
+    REQUIRE(hotbarLeafIt != leaves.end());
+    test::ScopedConfigOverride hotbarLeafOverride(*hotbarLeafIt);
+    hotbarLeafOverride.value().skillId = baseId;
+    REQUIRE_FALSE(setup.hotbarLeafIds.empty());
+    setup.hotbarLeafIds.front() = hotbarLeafIt->id;
+    world.ecs().remove<SkillBookComponent>(hero);
+    world.ecs().remove<SkillCastComponent>(hero);
+    world.ecs().remove<ActionTimelineComponent>(hero);
+    skill::rules::buildSkillBook(world, hero, setup);
+
+    auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const SkillEntryKey attackKey = basicActionKey(conf::EnumBasicAction::Attack);
+    const int32_t baseAttack = book.find(attackKey, 1, 1, 1);
+    const int32_t crazyAttack = book.find(attackKey, 1, 1, 2);
+    const int32_t baseStep2 = book.find(attackKey, 2, 1, 1);
+    const int32_t crazyStep2 = book.find(attackKey, 2, 1, 2);
+    REQUIRE(baseAttack != kNoSkill);
+    REQUIRE(crazyAttack != kNoSkill);
+    REQUIRE(baseStep2 != kNoSkill);
+    REQUIRE(crazyStep2 != kNoSkill);
+    CHECK(book.skills[static_cast<size_t>(baseAttack)].slot == book.skills[static_cast<size_t>(crazyAttack)].slot);
+    CHECK(book.skills[static_cast<size_t>(baseAttack)].link == book.skills[static_cast<size_t>(crazyAttack)].link);
+    CHECK(book.skills[static_cast<size_t>(baseStep2)].slot == book.skills[static_cast<size_t>(crazyStep2)].slot);
+    CHECK(book.skills[static_cast<size_t>(baseStep2)].link == book.skills[static_cast<size_t>(crazyStep2)].link);
+    CHECK(book.skills[static_cast<size_t>(crazyAttack)].configId == variantId);
+    CHECK(book.skills[static_cast<size_t>(crazyStep2)].configId == variantNextId);
+    const int32_t hotbarSlot = book.hotbar.front();
+    REQUIRE(hotbarSlot != kNoSkill);
+    CHECK(book.find(book.entries[static_cast<size_t>(hotbarSlot)], 1, 1, 2) == kNoSkill);
+
+    auto& cast = world.ecs().get<SkillCastComponent>(hero);
+    cast.crazy = false;
+    CHECK(skill::rules::resolveCastSkill(world, hero, attackKey) == baseAttack);
+    cast.crazy = true;
+    CHECK(skill::rules::resolveCastSkill(world, hero, attackKey) == crazyAttack);
+    REQUIRE(skill::rules::commitCast(world, hero, {baseAttack, InputKey::Attack}));
+    cast.crazy = true;
+    CHECK(skill::rules::resolveCastSkill(world, hero, attackKey) == crazyStep2);
+
+    cast.allowInterrupt = false;
+    REQUIRE(skill::rules::commitCast(world, hero, {crazyAttack, InputKey::Attack}));
+    CHECK(cast.nextSkill == crazyAttack);
+    cast.crazy = false;
+    skill::rules::endCast(world, hero);
+    CHECK(cast.skill == baseAttack);
+    CHECK(book.skills[static_cast<size_t>(cast.skill)].mode == 1);
+
+    cast.crazy = true;
+    cast.allowInterrupt = false;
+    REQUIRE(skill::rules::commitCast(world, hero, {crazyStep2, InputKey::Attack}));
+    CHECK(cast.nextSkill == crazyStep2);
+    cast.crazy = false;
+    skill::rules::endCast(world, hero);
+    REQUIRE(cast.skill == baseStep2);
+    const auto& promotedStep2 = book.skills[static_cast<size_t>(cast.skill)];
+    const auto& queuedStep2 = book.skills[static_cast<size_t>(crazyStep2)];
+    CHECK(promotedStep2.slot == queuedStep2.slot);
+    CHECK(promotedStep2.link == queuedStep2.link);
+    CHECK(promotedStep2.step == queuedStep2.step);
+    CHECK(promotedStep2.mode == 1);
+    CHECK(promotedStep2.configId == baseNextId);
+
+    auto& baseDef = const_cast<conf::battle::SkillDef&>(
+        conf::Config::instance().getById<conf::battle::SkillDef>(baseId));
+    baseDef.crazyVariantSkillId = 0;
+    world.ecs().remove<SkillBookComponent>(hero);
+    world.ecs().remove<SkillCastComponent>(hero);
+    world.ecs().remove<ActionTimelineComponent>(hero);
+    skill::rules::buildSkillBook(world, hero, setup);
+    auto& rebuiltBook = world.ecs().get<SkillBookComponent>(hero);
+    auto& rebuiltCast = world.ecs().get<SkillCastComponent>(hero);
+    rebuiltCast.crazy = true;
+    const int32_t unmappedBase = rebuiltBook.find(attackKey, 1, 1, 1);
+    CHECK(rebuiltBook.find(attackKey, 1, 1, 2) == kNoSkill);
+    CHECK(skill::rules::resolveCastSkill(world, hero, attackKey) == unmappedBase);
+}
+
+TEST_CASE("controlled effect releases only after accepted Dodge and natural release keeps successor")
+{
+    loadAssets();
+    auto& effectRows = const_cast<std::vector<conf::battle::EffectDef>&>(
+        conf::Config::instance().table<conf::battle::EffectDef>());
+    REQUIRE_FALSE(effectRows.empty());
+    auto effectIt = std::find_if(effectRows.begin(), effectRows.end(), [](const auto& row) {
+        return row.id > 0 && !row.clips.empty();
+    });
+    REQUIRE(effectIt != effectRows.end());
+    const int32_t effectId = effectIt->id;
+    const int32_t effectClipId = effectIt->clips.front();
+    const auto* effectClipRow = conf::Config::instance().find<conf::battle::EffectClipDef>(effectClipId);
+    REQUIRE(effectClipRow != nullptr);
+    test::ScopedConfigOverride effectOverride(*effectIt);
+    effectOverride.value().control = 1;
+    effectOverride.value().nextEffectId = effectId;
+    effectOverride.value().clips = {effectClipId};
+    auto& effectClip = const_cast<conf::battle::EffectClipDef&>(*effectClipRow);
+    test::ScopedConfigOverride effectClipOverride(effectClip);
+    effectClipOverride.value().rate = Fixed::fromInt(1);
+    effectClipOverride.value().loops = Fixed::fromInt(1);
+    effectClipOverride.value().tailDelayMs = 0;
+    effectClipOverride.value().displacementId = -1;
+
+    World accepted = makeWorld();
+    const Entity acceptedHero = roleByConfig(accepted, 101);
+    const int32_t acceptedDodge = findSlotIndex(accepted.ecs().get<SkillBookComponent>(acceptedHero),
+                                                basicActionKey(conf::EnumBasicAction::Dodge));
+    REQUIRE(acceptedDodge != kNoSkill);
+    const Entity acceptedEffect = addEffect(accepted, acceptedHero, effectId);
+    accepted.ecs().singleton<EventQueue<SpawnRequest>>().clear();
+    accepted.ecs().singleton<EventQueue<DespawnRequest>>().clear();
+    REQUIRE(skill::rules::commitCast(accepted, acceptedHero, {acceptedDodge, InputKey::Dodge}));
+    CHECK(accepted.ecs().has<DespawningComponent>(acceptedEffect));
+    CHECK_FALSE(accepted.ecs().get<EffectInfoComponent>(acceptedEffect).next);
+    runDespawn(accepted);
+    CHECK(accepted.ecs().singleton<EventQueue<SpawnRequest>>().empty());
+
+    World rejected = makeWorld();
+    const Entity rejectedHero = roleByConfig(rejected, 101);
+    auto& rejectedBook = rejected.ecs().get<SkillBookComponent>(rejectedHero);
+    const int32_t rejectedDodge = findSlotIndex(rejectedBook, basicActionKey(conf::EnumBasicAction::Dodge));
+    REQUIRE(rejectedDodge != kNoSkill);
+    const Entity rejectedEffect = addEffect(rejected, rejectedHero, effectId);
+    auto& rejectedCast = rejected.ecs().get<SkillCastComponent>(rejectedHero);
+    rejectedCast.skill = rejectedDodge;
+    rejectedCast.allowInterrupt = false;
+    CHECK_FALSE(skill::rules::commitCast(rejected, rejectedHero, {rejectedDodge, InputKey::Dodge}));
+    CHECK_FALSE(rejected.ecs().has<DespawningComponent>(rejectedEffect));
+    CHECK(rejected.ecs().get<EffectInfoComponent>(rejectedEffect).next);
+
+    World buffered = makeWorld();
+    const Entity bufferedHero = roleByConfig(buffered, 101);
+    auto& bufferedBook = buffered.ecs().get<SkillBookComponent>(bufferedHero);
+    const int32_t bufferedAttack = findSlotIndex(bufferedBook, basicActionKey(conf::EnumBasicAction::Attack));
+    const int32_t bufferedDodge = findSlotIndex(bufferedBook, basicActionKey(conf::EnumBasicAction::Dodge));
+    REQUIRE(bufferedAttack != kNoSkill);
+    REQUIRE(bufferedDodge != kNoSkill);
+    const Entity bufferedEffect = addEffect(buffered, bufferedHero, effectId);
+    auto& bufferedDodgeDef = const_cast<conf::battle::SkillDef&>(conf::Config::instance().getById<conf::battle::SkillDef>(
+        bufferedBook.skills[static_cast<size_t>(bufferedDodge)].configId));
+    test::ScopedConfigOverride bufferedDodgeOverride(bufferedDodgeDef);
+    bufferedDodgeOverride.value().sorder = 100;
+    auto& bufferedCast = buffered.ecs().get<SkillCastComponent>(bufferedHero);
+    bufferedCast.skill = bufferedAttack;
+    bufferedCast.allowInterrupt = true;
+    REQUIRE(skill::rules::commitCast(buffered, bufferedHero, {bufferedDodge, InputKey::Dodge}));
+    CHECK(bufferedCast.nextSkill == bufferedDodge);
+    CHECK(bufferedCast.switched);
+    CHECK(buffered.ecs().has<DespawningComponent>(bufferedEffect));
+    CHECK_FALSE(buffered.ecs().get<EffectInfoComponent>(bufferedEffect).next);
+    buffered.ecs().singleton<EventQueue<SpawnRequest>>().clear();
+    runDespawn(buffered);
+    CHECK(buffered.ecs().singleton<EventQueue<SpawnRequest>>().empty());
+
+    effectOverride.value().control = 0;
+    World uncontrolled = makeWorld();
+    const Entity uncontrolledHero = roleByConfig(uncontrolled, 101);
+    const int32_t uncontrolledDodge = findSlotIndex(uncontrolled.ecs().get<SkillBookComponent>(uncontrolledHero),
+                                                    basicActionKey(conf::EnumBasicAction::Dodge));
+    REQUIRE(uncontrolledDodge != kNoSkill);
+    const Entity uncontrolledEffect = addEffect(uncontrolled, uncontrolledHero, effectId);
+    REQUIRE(skill::rules::commitCast(uncontrolled, uncontrolledHero, {uncontrolledDodge, InputKey::Dodge}));
+    CHECK_FALSE(uncontrolled.ecs().has<DespawningComponent>(uncontrolledEffect));
+    CHECK(uncontrolled.ecs().get<EffectInfoComponent>(uncontrolledEffect).next);
+
+    effectOverride.value().control = 1;
+    World nonDodge = makeWorld();
+    const Entity nonDodgeHero = roleByConfig(nonDodge, 101);
+    const int32_t nonDodgeAttack = findSlotIndex(nonDodge.ecs().get<SkillBookComponent>(nonDodgeHero),
+                                                 basicActionKey(conf::EnumBasicAction::Attack));
+    REQUIRE(nonDodgeAttack != kNoSkill);
+    const Entity nonDodgeEffect = addEffect(nonDodge, nonDodgeHero, effectId);
+    REQUIRE(skill::rules::commitCast(nonDodge, nonDodgeHero, {nonDodgeAttack, InputKey::Attack}));
+    CHECK_FALSE(nonDodge.ecs().has<DespawningComponent>(nonDodgeEffect));
+    CHECK(nonDodge.ecs().get<EffectInfoComponent>(nonDodgeEffect).next);
+
+    World natural = makeWorld();
+    const Entity naturalHero = roleByConfig(natural, 101);
+    const auto& naturalHeroTransform = natural.ecs().get<TransformComponent>(naturalHero);
+    SpawnRequest naturalSpawn;
+    naturalSpawn.kind = SpawnKind::Effect;
+    naturalSpawn.configId = effectId;
+    naturalSpawn.owner = naturalHero;
+    naturalSpawn.position = naturalHeroTransform.position;
+    naturalSpawn.vectorX = naturalHeroTransform.vectorX;
+    const Entity naturalEffect = life::rules::materialize(natural, naturalSpawn, SpawnStage::RoleTimeline);
+    natural.ecs().get<MotionStateComponent>(naturalEffect).completedLoops = 1;
+    runTimelineEffects(natural);
+    CHECK(natural.ecs().has<DespawningComponent>(naturalEffect));
+    CHECK(natural.ecs().get<EffectInfoComponent>(naturalEffect).next);
+    runDespawn(natural);
+    CHECK(std::any_of(natural.ecs().singleton<EventQueue<SpawnRequest>>().items.begin(),
+                      natural.ecs().singleton<EventQueue<SpawnRequest>>().items.end(),
+                      [effectId](const SpawnRequest& request) { return request.configId == effectId; }));
+}
+
+TEST_CASE("joystick skill lookup is pure and follows selected AI difficulty")
+{
+    World world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const auto* roleConfig = conf::Config::instance().find<conf::battle::RoleDef>(101);
+    REQUIRE(roleConfig != nullptr);
+    test::ScopedConfigOverride roleOverride(*roleConfig);
+    AiDefGuard aiDefs;
+    const auto& skillRows = conf::Config::instance().table<conf::battle::SkillDef>();
+    REQUIRE(skillRows.size() >= 3);
+    const int32_t joystickSkillA = skillRows.front().id;
+    const int32_t joystickSkillB = skillRows[1].id;
+    const int32_t joystickSkillC = skillRows.back().id;
+    conf::battle::AiDef first;
+    first.id = 99033001;
+    first.joystickSkillIds = {{joystickSkillA, joystickSkillB}, {joystickSkillB}};
+    aiDefs.add(first);
+    conf::battle::AiDef last;
+    last.id = 99033002;
+    last.joystickSkillIds = {{joystickSkillC}};
+    aiDefs.add(last);
+    roleOverride.value().aiId = {first.id, last.id};
+    auto& identity = world.ecs().get<IdentityComponent>(hero);
+    identity.aiDifficulty = 1;
+    const uint64_t hash = world.hash();
+    CHECK(skill::rules::isJoystickSkill(world, hero, joystickSkillA));
+    CHECK(skill::rules::isJoystickSkill(world, hero, joystickSkillB));
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, joystickSkillC));
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, 0));
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, -1));
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, 999999999));
+    CHECK(world.hash() == hash);
+
+    identity.aiDifficulty = 2;
+    CHECK(skill::rules::isJoystickSkill(world, hero, joystickSkillC));
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, joystickSkillA));
+    identity.aiDifficulty = 0;
+    CHECK(skill::rules::isJoystickSkill(world, hero, joystickSkillC));
+    identity.aiDifficulty = 99;
+    CHECK(skill::rules::isJoystickSkill(world, hero, joystickSkillC));
+    roleOverride.value().aiId.clear();
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, joystickSkillC));
+    roleOverride.value().aiId = {99933001};
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, joystickSkillC));
+    roleOverride.value().aiId = {first.id};
+    identity.configId = 99933002;
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, joystickSkillA));
+    world.ecs().remove<IdentityComponent>(hero);
+    CHECK_FALSE(skill::rules::isJoystickSkill(world, hero, joystickSkillA));
 }

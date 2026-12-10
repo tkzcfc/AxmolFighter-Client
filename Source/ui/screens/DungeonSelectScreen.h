@@ -1,41 +1,88 @@
 #pragma once
 
 #include "ui/core/Screen.h"
+#include "ui/battle/BattleBootParams.h"
+#include "ui/dungeon/DungeonEntry.h"
+#include "ui/dungeon/DungeonText.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace gameui
 {
 
-// 副本选择界面（纯 ImGui，叠加在 TownScreen 上）
+// 选关页打开参数：入口类别与返城来源都由 TownScreen 在推送时捕获，页面不自行推导。
+struct DungeonSelectParams
+{
+    // 入口类别：目录查询与开战复核共用它；菜单入口固定 Stage 全量目录。
+    DungeonEntryCategory category = DungeonEntryCategory::Stage;
+    // 返城来源：随开战参数携带；缺省表示无来源（调试路径保持默认返城）。
+    std::optional<TownReturnSource> returnSource;
+};
+
+// 副本选择界面：Screen_Dungeon 包的独立选关页。
+// 列表数据只来自 resolveDungeonCatalog，开战复核只走 findRunnableCopy，页面不复算规则。
 class DungeonSelectScreen : public Screen
 {
 public:
     typedef Screen Super;
 
-public:
+    explicit DungeonSelectScreen(DungeonSelectParams params);
+
+    std::vector<std::string> getPackages() const override;
+    GComponent* onCreateContent() override;
     void onEnter() override;
     void onUpdate(float delta) override;
-    void onImGUIRender() override;
 
 private:
-    void rebuildChapterList();
-    void enterCopy(int32_t copyId);
-    void requestClose();
-
-private:
-    struct ChapterItem
+    // 目录按章节聚合后的展示分组；目录条目恒带正数 chapterId（无章副本不进目录）。
+    struct ChapterGroup
     {
-        int32_t id     = 0;
-        int32_t nameId = 0;
-        std::vector<int32_t> mainCopys;
+        int32_t chapterId = 0;
+        std::vector<DungeonCopyEntry> copies;
     };
 
-    std::vector<ChapterItem> m_chapters;
-    int32_t m_selectedChapterIndex = 0;
-    int32_t m_selectedCopyId       = 0;
-    bool m_requestClose            = false;
+    void bindContent();
+    // 读取副本文本域字节并交给纯校验 Store；整体拒绝或任一条目缺名都进入不可用状态。
+    void loadDungeonText();
+    // 目录 → 章节分组，并校验文本完整性。
+    void buildGroups();
+    // 选中条目；仅查询。
+    const DungeonCopyEntry* selectedEntry() const;
+
+    void rebuildChapterList();
+    void rebuildCopyList();
+    void selectChapter(size_t groupIndex);
+    void selectCopy(int32_t copyId);
+    void refreshDetail();
+    void refreshEmptyState();
+    void setActionsEnabled(bool enabled);
+    void requestClose();
+    // 开战提交：复核只走 findRunnableCopy，通过后装配本地战斗参数。
+    void launchSelected(bool offlinePractice);
+
+private:
+    DungeonSelectParams m_params;
+    DungeonTextStore m_text;
+    std::vector<ChapterGroup> m_groups;
+    // 文本域是否完整可用：整文件拒绝或任一目录条目缺名都为假。
+    bool m_textUsable = false;
+    size_t m_selectedGroup = 0;
+    int32_t m_selectedCopyId = 0;
+    // 弹栈延后到更新帧执行，避免在控件事件派发中销毁自身树。
+    bool m_requestClose = false;
+
+    GComponent* m_container       = nullptr;
+    GList* m_chapterList          = nullptr;
+    GList* m_copyList             = nullptr;
+    GComponent* m_detail          = nullptr;
+    GTextField* m_emptyText       = nullptr;
+    GTextField* m_chapterNameText = nullptr;
+    GTextField* m_copyNameText    = nullptr;
+    GTextField* m_recommendText   = nullptr;
+    GButton* m_btnStart           = nullptr;
+    GButton* m_btnPractice        = nullptr;
 };
 
 }  // namespace gameui

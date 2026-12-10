@@ -1,4 +1,5 @@
 #include "BuffTestSupport.h"
+#include "mugen/conf/battle/RoleDef.h"
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/sim/view/WorldView.h"
@@ -11,6 +12,21 @@ using namespace mugen::conf::battle;
 
 namespace
 {
+// 与 Harness 既有 roleType 匹配，补上严格 view 查询所需的真实配置身份。
+void useAuthoredViewRoleConfigs(buff_test::Harness& harness)
+{
+    const auto& hero = conf::Config::instance().get<RoleDef>(101);
+    const auto& boss = conf::Config::instance().get<RoleDef>(110);
+    REQUIRE(hero.roleType == static_cast<int32_t>(EntityRoleType::kHero));
+    REQUIRE(boss.roleType == static_cast<int32_t>(EntityRoleType::kBoss));
+    auto& self = harness.world.ecs().get<IdentityComponent>(harness.self);
+    auto& other = harness.world.ecs().get<IdentityComponent>(harness.other);
+    REQUIRE(self.roleType == EntityRoleType::kHero);
+    REQUIRE(other.roleType == EntityRoleType::kBoss);
+    self.configId = hero.id;
+    other.configId = boss.id;
+}
+
 // 克隆正式曝气定义，隔离准入分组并允许同一实例重进 Enter；门闩形状仍来自转换器。
 BuffDef crazyBuff()
 {
@@ -67,6 +83,7 @@ void checkSameState(const World& expected, const World& actual)
 TEST_CASE("CrazyGhostOwnership configured owner releases on removal and one shot End")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     const auto& def = conf::Config::instance().get<BuffDef>(1001);
     REQUIRE(def.admission.maxStacks == 1);
     REQUIRE(def.persistent.empty());
@@ -105,6 +122,7 @@ TEST_CASE("CrazyGhostOwnership configured owner releases on removal and one shot
 TEST_CASE("CrazyGhostOwnership refresh reenters the same owner without clearing its latch")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     const int32_t id = h.add(crazyBuff());
     h.admit(id);
     const auto* owner = buff_test::findBuff(h.world, h.self, id);
@@ -132,6 +150,7 @@ TEST_CASE("CrazyGhostOwnership refresh reenters the same owner without clearing 
 TEST_CASE("CrazyGhostOwnership distinct duplicate never acquires or releases the owner contribution")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     const int32_t ownerId = h.add(crazyBuff());
     const int32_t duplicateId = h.add(crazyBuff());
     h.admit(ownerId);
@@ -169,6 +188,7 @@ TEST_CASE("CrazyGhostOwnership distinct duplicate never acquires or releases the
 TEST_CASE("CrazyGhostOwnership preexisting Crazy and missing cast cannot acquire")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     const int32_t id = h.add(crazyBuff());
     SUBCASE("Crazy was entered by another source")
     {
@@ -190,6 +210,7 @@ TEST_CASE("CrazyGhostOwnership preexisting Crazy and missing cast cannot acquire
 TEST_CASE("CrazyGhostOwnership failed conditions and inactive ops never acquire")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     auto def = crazyBuff();
     SUBCASE("activation conditions reject Enter") { def.activation.conditions = {never()}; }
     SUBCASE("the EnterCrazy operation condition rejects execution")
@@ -219,6 +240,7 @@ TEST_CASE("CrazyGhostOwnership non one shot End releases once regardless of Craz
     {
         CAPTURE(stillCrazy);
         buff_test::Harness h;
+        useAuthoredViewRoleConfigs(h);
         const int32_t id = h.add(crazyBuff());
         h.admit(id);
         REQUIRE(buff_test::findBuff(h.world, h.self, id) != nullptr);
@@ -249,6 +271,7 @@ TEST_CASE("CrazyGhostOwnership non one shot End releases once regardless of Craz
 TEST_CASE("CrazyGhostOwnership definition replacement exits old ownership before new Enter")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     const auto original = crazyBuff();
     auto replacement = crazyBuff();
     replacement.admission.ruleId = original.admission.ruleId;
@@ -279,6 +302,7 @@ TEST_CASE("CrazyGhostOwnership clip and buff contributions release independently
     {
         CAPTURE(clipFirst);
         buff_test::Harness h;
+        useAuthoredViewRoleConfigs(h);
         const int32_t id = h.add(crazyBuff());
         h.admit(id);
         REQUIRE(buff_test::findBuff(h.world, h.self, id) != nullptr);
@@ -306,6 +330,7 @@ TEST_CASE("CrazyGhostOwnership clip and buff contributions release independently
 TEST_CASE("CrazyGhostOwnership snapshot clone hash and RNG preserve acquired ownership")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     h.world.setDrawPolicy(nullptr);
     const int32_t ownerId = h.add(crazyBuff());
     const int32_t duplicateId = h.add(crazyBuff());
@@ -373,6 +398,7 @@ TEST_CASE("CrazyGhostOwnership snapshot clone hash and RNG preserve acquired own
 TEST_CASE("CrazyGhostOwnership ability EnterCrazy is safe without a buff instance")
 {
     buff_test::Harness h;
+    useAuthoredViewRoleConfigs(h);
     SUBCASE("empty buff list") {}
     SUBCASE("no buff list component") { h.world.ecs().remove<BuffListComponent>(h.self); }
     SUBCASE("unrelated admitted buff retains its own state")

@@ -20,16 +20,41 @@ BuffOp applyOp(std::vector<int32_t> ids, ApplyTo to = ApplyTo::Self)
     return op;
 }
 
-// 隔离无关的概率、冷却与周期，仍通过真实能力触发入口执行。
+// 合成授予隔离子 Buff 消费者，不推断自然授予链或角色组来源顺序。
 AbilityDef applyAbility(BuffOp op, TriggerPoint point = TriggerPoint::InitAbility)
 {
     AbilityDef def;
     def.id          = buff_test::nextAbilityId();
+    def.ruleId      = def.id;
     def.events      = {point};
     def.probability = Fixed::fromInt(100);
     def.intervalSec = Fixed::fromInt(-1);
+    def.pvpSetting  = 1;
+    def.presentation.spineId = -1;
+    def.presentation.spineInterval = -1;
     def.ops.push_back(std::move(op));
     return def;
+}
+
+// 观察值必须拷贝，公开触发或准入之后重新查询实际实例。
+AbilityInstance onlyAbility(const World& world, Entity holder)
+{
+    const auto& instances = world.ecs().get<AbilityListComponent>(holder).instances;
+    REQUIRE(instances.size() == 1);
+    return instances.front();
+}
+
+// 仅参考世界显式建模成员目标、一次概率抽样与成功激活，不调用能力 Apply 路由。
+void expectActivation(World& expected, Entity holder, const AbilityDef& def, Entity target)
+{
+    auto& instances = expected.ecs().get<AbilityListComponent>(holder).instances;
+    REQUIRE(instances.size() == 1);
+    REQUIRE(instances.front().id == def.id);
+    instances.front().target = target;
+    rng::draw(expected, rng::DrawKind::AbilityProb);
+    instances.front().active = true;
+    instances.front().cdLeft = expected.setup().pvp ? def.cdPvp : def.cd;
+    instances.front().spineElapsed = {};
 }
 
 // 按真实实例序号核对生命周期事件，避免同 id 后续实例掩盖重复执行。
@@ -147,7 +172,7 @@ TEST_CASE("ability apply context: configured periodic children continue identica
     for (const auto& child : children)
     {
         CHECK(child.serial != 0);
-        CHECK(child.applicator == h.other);
+        CHECK(child.applicator == h.self);
         CHECK(child.eventTarget == Entity{});
     }
     CHECK(buff_test::eventCount(restored, BuffPhase::Added, 3000) > 1);
@@ -177,7 +202,7 @@ TEST_CASE("ability apply context: configured effect ability routes target four t
         const auto* child = buff_test::findBuff(h.world, target, 15400);
         REQUIRE(child != nullptr);
         REQUIRE(child->serial != 0);
-        CHECK(child->applicator == h.other);
+        CHECK(child->applicator == target);
         CHECK(child->eventTarget == Entity{});
         CHECK(serialEventCount(h.world, target, child->serial, BuffPhase::Added) == 1);
         const auto& mods = h.world.ecs().get<StatsComponent>(target).mods;
@@ -197,158 +222,202 @@ TEST_CASE("ability apply context: configured effect ability routes target four t
     CHECK_FALSE(h.world.ecs().get<StatsComponent>(teammate).mods.empty());
 }
 
-TEST_CASE("ability apply context: event target selects the base pool before child routing and All adds no choice draws")
-{
-    buff_test::Harness h;
-    h.world.setDrawPolicy(nullptr);
-    const Entity teammate = buff_test::spawnActor(h.world, 1, 2, 4);
-    const Entity enemyTeammate = buff_test::spawnActor(h.world, 4, 4, 2);
-    int32_t selector = 1;
-    std::vector<Entity> targets = {h.other};
-    SUBCASE("child Self belongs to the event target pool") {}
-    SUBCASE("child TeamMember belongs to the event target camp")
-    {
-        selector = 4;
-        targets = {h.other, enemyTeammate};
-    }
-    SUBCASE("child EnemyCamp is hostile to the event target camp")
-    {
-        selector = 5;
-        targets = {h.self, teammate};
-    }
-    auto child = buff_test::makeBuff(buff_test::nextBuffId());
-    child.admission.target = selector;
-    const int32_t childId = h.add(child);
-    const int32_t abilityId = h.addAbility(applyAbility(applyOp({childId}, ApplyTo::EventTarget), TriggerPoint::AfterHit));
-    buff::rules::admitAbility(h.world, h.self, abilityId, teammate);
-    BuffContext event;
-    event.applicator = h.other;
-    event.target = h.other;
-    event.skillId = 101;
-    event.boundSkill = 202;
-    World expected = h.world.clone();
-
-    h.fire(TriggerPoint::AfterHit, event);
-
-    BuffContext expectedContext = event;
-    expectedContext.applicator = teammate;
-    for (const Entity target : targets)
-        buff::rules::admit(expected, target, childId, expectedContext);
-    for (const Entity target : {h.self, h.other, teammate, enemyTeammate})
-    {
-        const bool selected = std::find(targets.begin(), targets.end(), target) != targets.end();
-        const auto* admitted = buff_test::findBuff(h.world, target, childId);
-        CHECK((admitted != nullptr) == selected);
-        if (!selected)
-            continue;
-        REQUIRE(admitted != nullptr);
-        CHECK(admitted->applicator == teammate);
-        CHECK(admitted->eventTarget == event.target);
-        CHECK(admitted->boundSkill == event.boundSkill);
-        CHECK(admitted->skillId == event.skillId);
-        CHECK(admitted->serial != 0);
-    }
-    CHECK(hashCanonical(h.world.ecs().singleton<RngState>()) == hashCanonical(expected.ecs().singleton<RngState>()));
-    CHECK(h.world.hash() == expected.hash());
-}
-
-TEST_CASE("ability apply context: child event selectors preserve transient targets for both base pools")
+TEST_CASE("ability apply context: bound member event admits neutral children through supported entity pools without choice draws")
 {
     for (const ApplyTo to : {ApplyTo::Self, ApplyTo::EventTarget})
-        for (const int32_t selector : {2, 3, 8})
-            for (const bool targetIsHolder : {false, true})
-                for (const bool targetDead : {false, true})
-                {
-                    INFO("base=" << static_cast<int32_t>(to) << " selector=" << selector
-                                 << " targetIsHolder=" << targetIsHolder << " targetDead=" << targetDead);
-                    buff_test::Harness h;
-                    h.world.setDrawPolicy(nullptr);
-                    const Entity teammate = buff_test::spawnActor(h.world, 1, 2, 4);
-                    const Entity enemyTeammate = buff_test::spawnActor(h.world, 4, 4, 2);
-                    const Entity eventTarget = targetIsHolder ? h.self : h.other;
-                    h.world.ecs().get<HealthComponent>(eventTarget).dead = targetDead;
-                    auto child = buff_test::makeBuff(buff_test::nextBuffId());
-                    child.admission.target = selector;
-                    child.persistent.push_back(buff_test::flagOp(BuffFlag::Stealth));
-                    const int32_t childId = h.add(child);
-                    const int32_t abilityId = h.addAbility(applyAbility(applyOp({childId}, to), TriggerPoint::AfterHit));
-                    buff::rules::admitAbility(h.world, h.self, abilityId, teammate);
-                    BuffContext event;
-                    event.target = eventTarget;
-                    event.skillId = 404;
-                    event.boundSkill = 505;
-                    World expected = h.world.clone();
-                    std::vector<Entity> targets = {eventTarget};
-                    if (selector == 3)
-                        targets = targetIsHolder ? std::vector<Entity>{h.self, teammate}
-                                                 : std::vector<Entity>{h.other, enemyTeammate};
-                    else if (selector == 8 && to == ApplyTo::Self && !targetIsHolder)
-                        targets.clear();
-                    BuffContext expectedContext = event;
-                    expectedContext.applicator = teammate;
-                    for (const Entity target : targets)
-                        buff::rules::admit(expected, target, childId, expectedContext);
+        for (const int32_t selector : {1, 4, 5, 6, 7, 9})
+        {
+            INFO("base=" << static_cast<int32_t>(to) << " selector=" << selector);
+            buff_test::Harness h;
+            h.world.setDrawPolicy(nullptr);
+            const Entity teammate = buff_test::spawnActor(h.world, 1, 2, 4);
+            const Entity enemyTeammate = buff_test::spawnActor(h.world, static_cast<int32_t>(EntityRoleType::kMonster), 4, 2);
+            const Entity elite = buff_test::spawnActor(h.world, static_cast<int32_t>(EntityRoleType::kElite), 2, 4);
+            const Entity inactive = buff_test::spawnActor(h.world, 1, 2, 4);
+            const Entity inactiveEnemy = buff_test::spawnActor(h.world, 4, 4, 2);
+            h.world.ecs().add(inactive, InactiveComponent{});
+            h.world.ecs().add(inactiveEnemy, InactiveComponent{});
+            const std::vector<Entity> actors = {h.self, h.other, teammate, enemyTeammate, elite, inactive, inactiveEnemy};
+            for (const Entity actor : actors)
+                h.world.ecs().get<HealthComponent>(actor).mp = Fixed::fromInt(20);
+            auto child = buff_test::makeBuff(buff_test::nextBuffId());
+            child.admission.target = selector;
+            child.admission.binding = 1;
+            child.persistent.push_back(buff_test::flagOp(BuffFlag::Stealth));
+            child.onEnter.push_back(buff_test::resourceOp(ResourceId::Mp, buff_test::constVal(Fixed::fromInt(7))));
+            const int32_t childId = h.add(child);
+            auto def = applyAbility(applyOp({childId}, to), TriggerPoint::AfterHit);
+            def.bindSkillType = 1;
+            const int32_t abilityId = h.addAbility(def);
+            const auto& skills = conf::Config::instance().table<SkillDef>();
+            REQUIRE_FALSE(skills.empty());
+            const int32_t skillId = skills.front().id;
+            REQUIRE(skillId > 0);
+            buff::rules::admitAbility(h.world, h.self, abilityId, teammate, skillId);
+            const auto before = onlyAbility(h.world, h.self);
+            REQUIRE(before.serial != 0);
+            REQUIRE(before.boundSkill == skillId);
+            REQUIRE_FALSE(before.active);
+            REQUIRE(before.target == Entity{});
+            BuffContext event;
+            event.applicator = h.other;
+            event.target = h.other;
+            event.skillId = skillId;
+            event.boundSkill = skillId + 1;
+            event.frontSkillId = skillId;
+            event.effectId = 909;
+            event.damage = Fixed::fromInt(3);
+            event.tpSpent = Fixed::fromInt(4);
+            event.critical = true;
+            event.targetDead = true;
+            std::vector<Entity> targets;
+            switch (selector)
+            {
+            case 1: targets = {to == ApplyTo::Self ? h.self : h.other}; break;
+            case 4: targets = to == ApplyTo::Self ? std::vector<Entity>{h.self, teammate, elite}
+                                                 : std::vector<Entity>{h.other, enemyTeammate}; break;
+            case 5: targets = to == ApplyTo::Self ? std::vector<Entity>{h.other, enemyTeammate}
+                                                 : std::vector<Entity>{h.self, teammate, elite}; break;
+            case 6: targets = {h.other}; break;
+            case 7: targets = {enemyTeammate, elite}; break;
+            case 9: targets = {h.self, h.other, teammate, enemyTeammate, elite}; break;
+            }
+            REQUIRE_FALSE(targets.empty());
+            World expected = h.world.clone();
+            expectActivation(expected, h.self, def, event.target);
+            // 无施加者的公开准入由端口规范化为各接收者自身，不继承能力或事件上下文。
+            for (const Entity target : targets)
+                buff::rules::admit(expected, target, childId, BuffContext{});
 
-                    h.fire(TriggerPoint::AfterHit, event);
+            h.fire(TriggerPoint::AfterHit, event);
 
-                    for (const Entity target : {h.self, h.other, teammate, enemyTeammate})
-                    {
-                        const bool selected = std::find(targets.begin(), targets.end(), target) != targets.end();
-                        const auto* admitted = buff_test::findBuff(h.world, target, childId);
-                        CHECK((admitted != nullptr) == selected);
-                        const bool dead = h.world.ecs().get<HealthComponent>(target).dead;
-                        CHECK(buff_test::hasFlag(h.world, target, ExtraState::Stealth) == (selected && !dead));
-                        if (!selected)
-                            continue;
-                        REQUIRE(admitted != nullptr);
-                        CHECK(admitted->serial != 0);
-                        CHECK(admitted->applicator == teammate);
-                        CHECK(admitted->eventTarget == eventTarget);
-                        CHECK(admitted->skillId == event.skillId);
-                        CHECK(admitted->boundSkill == event.boundSkill);
-                    }
-                    CHECK(hashCanonical(h.world.ecs().singleton<RngState>()) ==
-                          hashCanonical(expected.ecs().singleton<RngState>()));
-                    CHECK(h.world.hash() == expected.hash());
-                }
+            // 先要求真实投递、排除与正向效果，避免缺失孩子掩盖中性上下文回归。
+            REQUIRE(buff_test::eventCount(h.world, BuffPhase::Added, childId) == static_cast<int32_t>(targets.size()));
+            for (const Entity actor : actors)
+            {
+                const bool selected = std::find(targets.begin(), targets.end(), actor) != targets.end();
+                REQUIRE((buff_test::findBuff(h.world, actor, childId) != nullptr) == selected);
+                REQUIRE(buff_test::hasFlag(h.world, actor, ExtraState::Stealth) == selected);
+                REQUIRE(h.world.ecs().get<HealthComponent>(actor).mp == Fixed::fromInt(selected ? 27 : 20));
+            }
+            for (const Entity target : targets)
+            {
+                const auto childFact = *buff_test::findBuff(h.world, target, childId);
+                CHECK(childFact.serial != 0);
+                CHECK(childFact.stacks == 1);
+                CHECK(serialEventCount(h.world, target, childFact.serial, BuffPhase::Added) == 1);
+                CHECK(childFact.applicator == target);
+                CHECK(childFact.boundSkill == -1);
+                CHECK(childFact.frontSkillId == 0);
+                CHECK(childFact.skillId == -1);
+                CHECK(childFact.eventTarget == Entity{});
+                CHECK(childFact.effectId == 0);
+                CHECK(childFact.damage == Fixed{});
+                CHECK(childFact.tpSpent == Fixed{});
+                CHECK_FALSE(childFact.critical);
+                CHECK_FALSE(childFact.targetDead);
+                CHECK(childFact.cursor == 0);
+                CHECK(childFact.choice == -1);
+            }
+            const auto after = onlyAbility(h.world, h.self);
+            CHECK(after.id == before.id);
+            CHECK(after.serial == before.serial);
+            CHECK(after.boundSkill == skillId);
+            CHECK(after.applicator == teammate);
+            CHECK(after.target == event.target);
+            CHECK(after.active);
+            CHECK(after.elapsed == before.elapsed);
+            CHECK(after.endLeft == before.endLeft);
+            CHECK(after.rootEffects == before.rootEffects);
+            CHECK(hashCanonical(after) == hashCanonical(onlyAbility(expected, h.self)));
+            CHECK(hashCanonical(h.world.ecs().singleton<RngState>()) == hashCanonical(expected.ecs().singleton<RngState>()));
+            CHECK(h.world.hash() == expected.hash());
+        }
 }
 
-TEST_CASE("ability apply context: child event selectors skip absent and destroyed targets without RNG draws")
+TEST_CASE("ability apply context: only the holder pool admits children for absent or reclaimed event targets")
 {
     for (const ApplyTo to : {ApplyTo::Self, ApplyTo::EventTarget})
-        for (const int32_t selector : {2, 3, 8})
+        for (const int32_t selector : {1, 4, 5})
             for (const int32_t targetState : {0, 1, 2})
             {
                 INFO("base=" << static_cast<int32_t>(to) << " selector=" << selector << " targetState=" << targetState);
                 buff_test::Harness h;
                 h.world.setDrawPolicy(nullptr);
+                const Entity teammate = buff_test::spawnActor(h.world, 1, 2, 4);
+                const Entity enemyTeammate = buff_test::spawnActor(h.world, 4, 4, 2);
                 BuffContext event;
                 if (targetState != 0)
-                {
                     event.target = buff_test::spawnActor(h.world, 4, 4, 2);
+                // 普通出生事实先正常交付，随后才故意回收并复用目标槽位。
+                h.tickWorld();
+                Entity replacement;
+                if (targetState != 0)
+                {
                     h.world.ecs().destroy(event.target);
                     h.world.ecs().flushDestroyed();
                     if (targetState == 2)
                     {
-                        const Entity replacement = buff_test::spawnActor(h.world, 4, 4, 2);
+                        replacement = buff_test::spawnActor(h.world, 4, 4, 2);
                         REQUIRE(replacement.index() == event.target.index());
                         REQUIRE(replacement != event.target);
+                        REQUIRE(replacement.generation() != event.target.generation());
                     }
                     REQUIRE_FALSE(h.world.ecs().alive(event.target));
                 }
                 auto child = buff_test::makeBuff(buff_test::nextBuffId());
                 child.admission.target = selector;
+                child.persistent.push_back(buff_test::flagOp(BuffFlag::Stealth));
                 const int32_t childId = h.add(child);
-                const int32_t abilityId = h.addAbility(applyAbility(applyOp({childId}, to), TriggerPoint::AfterHit));
+                const auto def = applyAbility(applyOp({childId}, to), TriggerPoint::AfterHit);
+                const int32_t abilityId = h.addAbility(def);
                 buff::rules::admitAbility(h.world, h.self, abilityId, h.self);
-                const auto before = h.world.hash();
-                const auto beforeRng = hashCanonical(h.world.ecs().singleton<RngState>());
+                const auto before = onlyAbility(h.world, h.self);
+                std::vector<Entity> actors = {h.self, h.other, teammate, enemyTeammate};
+                if (replacement.value != 0)
+                    actors.push_back(replacement);
+                std::vector<Entity> targets;
+                if (to == ApplyTo::Self)
+                {
+                    if (selector == 1)
+                        targets = {h.self};
+                    else if (selector == 4)
+                        targets = {h.self, teammate};
+                    else
+                    {
+                        targets = {h.other, enemyTeammate};
+                        if (replacement.value != 0)
+                            targets.push_back(replacement);
+                    }
+                }
+                World expected = h.world.clone();
+                expectActivation(expected, h.self, def, event.target);
+                for (const Entity target : targets)
+                    buff::rules::admit(expected, target, childId, BuffContext{});
 
                 h.fire(TriggerPoint::AfterHit, event);
 
-                CHECK(buff_test::eventCount(h.world, BuffPhase::Added, childId) == 0);
-                CHECK(hashCanonical(h.world.ecs().singleton<RngState>()) == beforeRng);
-                CHECK(h.world.hash() == before);
+                CHECK(buff_test::eventCount(h.world, BuffPhase::Added, childId) == static_cast<int32_t>(targets.size()));
+                for (const Entity actor : actors)
+                {
+                    const bool selected = std::find(targets.begin(), targets.end(), actor) != targets.end();
+                    const auto* admitted = buff_test::findBuff(h.world, actor, childId);
+                    REQUIRE((admitted != nullptr) == selected);
+                    CHECK(buff_test::hasFlag(h.world, actor, ExtraState::Stealth) == selected);
+                    if (selected)
+                    {
+                        CHECK(admitted->serial != 0);
+                        CHECK(admitted->applicator == actor);
+                        CHECK(serialEventCount(h.world, actor, admitted->serial, BuffPhase::Added) == 1);
+                    }
+                }
+                const auto after = onlyAbility(h.world, h.self);
+                CHECK(after.serial == before.serial);
+                CHECK(after.target == event.target);
+                CHECK(after.active);
+                CHECK(after.rootEffects == before.rootEffects);
+                CHECK(hashCanonical(h.world.ecs().singleton<RngState>()) == hashCanonical(expected.ecs().singleton<RngState>()));
+                CHECK(h.world.hash() == expected.hash());
             }
 }
 
@@ -436,6 +505,7 @@ TEST_CASE("ability apply context: ordinary buff Apply retains direct routing cop
     }
     auto parent = buff_test::makeBuff(buff_test::nextBuffId());
     parent.activation.beginOn = TriggerPoint::AfterHit;
+    parent.activation.endOn = TriggerPoint::BeforeToBeHit;
     parent.onBegin.push_back(op);
     const int32_t parentId = h.add(parent);
     BuffContext context;
@@ -444,6 +514,7 @@ TEST_CASE("ability apply context: ordinary buff Apply retains direct routing cop
     context.boundSkill = 303;
     h.admit(parentId, context);
     World expected = h.world.clone();
+    buff::rules::fire(expected, h.self, TriggerPoint::BeforeToBeHit, context);
 
     for (int32_t i = 0; i < 2; ++i)
     {

@@ -4,6 +4,8 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "ui/battle/LocalLoadout.h"
+#include "ui/input/ArtifactLoadoutStore.h"
+#include "ui/input/ClickRunModeStore.h"
 #include "ui/widgets/skill/SkillLocalState.h"
 
 #include <unordered_map>
@@ -60,9 +62,39 @@ std::optional<mugen::sim::PlayerSetup> resolveSessionPlayerSetup()
     auto setup = makeSessionPlayerSetup(session->selectedCharacter.classID, session->selectedCharacter.professionId,
                                         skills.slotToLeaf(), level);
     if (!setup)
+    {
         AXLOGE("resolveSessionPlayerSetup: invalid class {} or profession {}", session->selectedCharacter.classID,
                session->selectedCharacter.professionId);
+        return setup;
+    }
+    const auto clickRunMode = resolveSessionClickRunMode();
+    if (!clickRunMode)
+        return std::nullopt;
+    setup->clickRunMode = *clickRunMode;
+    const auto artifactSlots = loadArtifactSlotsForCharacter(session->selectedCharacter.characterID);
+    if (!artifactSlots)
+    {
+        AXLOGE("resolveSessionPlayerSetup: stored artifact slots for character {} is invalid",
+               session->selectedCharacter.characterID);
+        return std::nullopt;
+    }
+    setup->artifactSlots = *artifactSlots;
     return setup;
+}
+
+std::optional<mugen::sim::ClickRunMode> resolveSessionClickRunMode()
+{
+    auto* session = AppContext::get().gameSession();
+    if (!session || session->selectedCharacter.characterID == 0)
+    {
+        AXLOGE("resolveSessionClickRunMode: no selected character");
+        return std::nullopt;
+    }
+    auto mode = loadClickRunModeForCharacter(session->selectedCharacter.characterID);
+    if (!mode)
+        AXLOGE("resolveSessionClickRunMode: stored click run mode for character {} is invalid",
+               session->selectedCharacter.characterID);
+    return mode;
 }
 
 std::optional<mugen::sim::PlayerSetup> resolveClassPlayerSetup(int32_t classId)

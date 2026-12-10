@@ -1,11 +1,11 @@
 // [9.3] DespawnSystem
-// 读：`DespawningComponent`、`EffectInfoComponent`、`LifetimeComponent`、`TransformLinkComponent`、`IdentityComponent`、`ActionTimelineComponent`
-// 写：`DespawningComponent`
+// 读：`DespawningComponent`、`EffectInfoComponent`、`LifetimeComponent`、`TransformLinkComponent`、`IdentityComponent`、`ActionTimelineComponent`、`AbilityListComponent`
+// 写：`DespawningComponent`、`AbilityListComponent`（经 buff::detail）；取消尚未交付的能力根
 // 消费：`DespawnRequest`
 // 产生：`DespawnEvent`、`SpawnRequest`(后继特效)、`DisplacementEvent`(Ended)
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
-#include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/buff/BuffInternal.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/motion/DisplacementRules.h"
@@ -18,26 +18,27 @@ namespace mugen::sim
 // 系统 DespawnSystem：9.3 行，见 DESIGN.md §3.2。回收特效并只在允许时派生后继。
 void runDespawn(World& world)
 {
-    auto& ecs      = world.ecs();
-    auto& requests = ecs.singleton<EventQueue<DespawnRequest>>().items;
-    std::vector<DespawnRequest> pending = requests;
-    // 变身组任一形态回收时其余形态一并回收。
-    for (size_t i = 0; i < pending.size(); ++i)
+    auto& ecs = world.ecs();
+    size_t expanded = 0;
+    size_t processed = 0;
+    // 先扩展现有变身组，保留原请求顺序；释放和退出回调追加的回收工作也在本次处理。
+    while (processed < ecs.singleton<EventQueue<DespawnRequest>>().items.size())
     {
-        const Entity entity = pending[i].entity;
-        if (!ecs.alive(entity) || !ecs.has<TransformLinkComponent>(entity))
-            continue;
-        const auto members = ecs.get<TransformLinkComponent>(entity).members;
-        for (const Entity member : members)
+        while (expanded < ecs.singleton<EventQueue<DespawnRequest>>().items.size())
         {
-            if (member.value == entity.value || !ecs.alive(member) || ecs.has<DespawningComponent>(member))
+            const DespawnRequest request = ecs.singleton<EventQueue<DespawnRequest>>().items[expanded++];
+            const Entity entity = request.entity;
+            if (!ecs.alive(entity) || !ecs.has<TransformLinkComponent>(entity))
                 continue;
-            life::rules::despawn(world, member, pending[i].reason);
-            pending.push_back({member, pending[i].reason});
+            const auto members = ecs.get<TransformLinkComponent>(entity).members;
+            for (const Entity member : members)
+            {
+                if (member == entity || !ecs.alive(member) || ecs.has<DespawningComponent>(member))
+                    continue;
+                life::rules::despawn(world, member, request.reason);
+            }
         }
-    }
-    for (const DespawnRequest& request : pending)
-    {
+        const DespawnRequest request = ecs.singleton<EventQueue<DespawnRequest>>().items[processed++];
         const Entity entity = request.entity;
         if (!ecs.alive(entity))
             continue;
@@ -51,6 +52,14 @@ void runDespawn(World& world)
             if (info->next && !blocked && row && row->nextEffectId > 0 && ecs.alive(info->owner))
                 effect::rules::spawnChild(world, entity, row->nextEffectId);
         }
+        std::vector<uint32_t> abilitySerials;
+        if (const auto* list = ecs.tryGet<AbilityListComponent>(entity))
+        {
+            for (const auto& ability : list->instances)
+                abilitySerials.push_back(ability.serial);
+        }
+        for (const uint32_t serial : abilitySerials)
+            buff::detail::finishAbility(world, entity, serial, buff::detail::AbilityEnd::Dispose);
         if (ecs.has<BuffListComponent>(entity))
         {
             std::vector<int32_t> ids;

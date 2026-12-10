@@ -13,12 +13,15 @@
 #    include "mugen/render/battle/DebugDraw.h"
 #    include "mugen/render/battle/DisplaySpinePresenter.h"
 #    include "mugen/render/battle/HurtNumber.h"
+#    include "mugen/render/battle/InkScreenPresenter.h"
 #    include "mugen/render/battle/MapPresenter.h"
+#    include "mugen/render/battle/OverheadHpPresenter.h"
 #    include "mugen/render/battle/RoleBubble.h"
 #    include "mugen/render/battle/SoundPlayer.h"
 #    include "mugen/render/battle/TownPresentation.h"
 #    include "mugen/render/battle/TownNpcPresenter.h"
 
+#    include <cstdint>
 #    include <string>
 #    include <optional>
 #    include <vector>
@@ -58,7 +61,17 @@ public:
                        sim::World& world,
                        float interpolationAlpha,
                        float renderDelta);
+    // 文本呈现代次只属于渲染；接收方据此清除上一入口的活动文本。
+    std::uint64_t textEpoch() const noexcept { return m_textEpoch; }
+    // 转交已接受的文本事件，未接收期间保留顺序；转交后队列为空。
+    std::vector<sim::PresentationEvent> takeTextBatch();
+    // 换入口、重同步或退出时清除待交付文本，并通知接收方丢弃旧文本。
+    void resetTextPresentation();
+    // 网络成功重同步时清除传送门拒绝的渲染覆盖。
+    void resetPortalDeniedPresentation();
     void setFollowEntity(Entity entity);
+    // 观察者只转交 Avatar 的既有投影，镜头、Ink 与跟随装备仍使用原跟随句柄。
+    void setViewerContext(sim::view::ViewerContext viewer);
     // 回滚纠正：见 AvatarPresenter::applyCorrection。联机模式在每次回滚后对位置被改写的角色调用。
     void applyCorrection(Entity entity, const VisualPos& shift) { m_avatars.applyCorrection(entity, shift); }
     void setPet(int32_t petId);
@@ -100,11 +113,15 @@ private:
     // 飘字与调试框的顶层，挂在 m_world 下且 z 序高于地图
     ax::Node& m_overlay;
     DisplaySpinePresenter m_displaySpines;
+    // 与通用演出共享屏幕根，独立拥有墨汁屏的手动时钟和节点生命周期。
+    InkScreenPresenter m_inkScreen;
     // 独立的权威进度首领覆盖演出，不消费通用 DisplaySpine 事件。
     BossWarningPresenter m_bossWarning;
     AvatarPresenter m_avatars;
     TownNpcPresenter m_townNpcs;
     MapPresenter m_map;
+    // 独立持有 Screen_Battle 包并平衡其同步占用的头顶生命条拥有者，先于地图层销毁。
+    OverheadHpPresenter m_overheadHp;
     CameraDirector m_camera;
     SoundPlayer m_sound;
     HurtNumber m_hurtNumbers;
@@ -112,6 +129,10 @@ private:
     DebugDraw m_debugDraw;
     Entity m_followEntity{};
     uint64_t m_lastEventSequence = 0;
+    // 仅保存已通过既有入口过滤的三类文本事件，等待 HUD 接收。
+    std::vector<sim::PresentationEvent> m_textBatch;
+    // 与模拟、事件序号及地图资源身份独立的文本呈现代次。
+    std::uint64_t m_textEpoch = 0;
     // 最近采用的权威入口；地图加载键仍只由 MapPresenter 拥有。
     std::optional<sim::MapPresentationView> m_mapPresentation;
     // 识别同入口内的回退，以便离线路径重新接受有效的较小事件序号。

@@ -1,4 +1,5 @@
 #pragma once
+#include "mugen/core/ecs/Entity.h"
 #include <cstdint>
 
 namespace mugen::sim
@@ -17,5 +18,24 @@ enum class SpawnStage : uint8_t
     Lifecycle = 3,
     // 房间阶段之后的同步点。
     Room = 4
+};
+
+// 特效的创建类别，与能力实例持有的根句柄归属分开表示。
+enum class EffectCreatorKind : uint8_t
+{
+    // 普通创建来源。
+    Ordinary = 0,
+    // 特殊能力创建来源；当前仅保留反射表示。
+    Capability = 1
+};
+
+// 排队根特效的未来登记引用，不替代实例上的根句柄历史。
+struct AbilityRef
+{
+    // 能力持有者，保留世代以区分槽位复用。
+    Entity holder{};
+    // 持有者上的能力实例序号；零为空引用。
+    uint32_t serial = 0;
+    MG_REFLECT(AbilityRef, holder, serial)
 };
 }  // namespace mugen::sim

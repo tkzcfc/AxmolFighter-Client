@@ -1,6 +1,7 @@
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/World.h"
-#include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/artifact/ArtifactRules.h"
+#include "mugen/sim/buff/BuffInternal.h"
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -57,6 +58,17 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
         MG_ASSERT(row != nullptr && "SpawnFlushSystem: missing role config");
         return {};
     }
+    const PlayerSetup* playerSetup = nullptr;
+    if (request.hasPlayerSlot)
+    {
+        playerSetup = findPlayerSetup(world.setup(), request.playerSlot);
+        if (!playerSetup)
+        {
+            MG_LOG_E("Controlled spawn slot {} has no PlayerSetup", request.playerSlot);
+            MG_ASSERT(playerSetup != nullptr && "Controlled spawn slot has no PlayerSetup");
+            return {};
+        }
+    }
     auto& ecs = world.ecs();
     const Entity entity = ecs.create();
 
@@ -111,6 +123,8 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     health.hp     = health.maxHp;
     health.prevHp = health.hp;
     health.prevEp = health.ep;
+    if (identity.roleType == EntityRoleType::kMachine)
+        health.machineHitsRemaining = row->hitCount;
     ecs.add(entity, health);
 
     ecs.add(entity, StatusFlagsComponent{});
@@ -142,13 +156,16 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     hitboxes.depth  = Fixed::fromInt(row->depth);
     ecs.add(entity, hitboxes);
 
-    if (identity.playerSlot)
+    if (playerSetup)
     {
         PlayerControlComponent control;
-        control.slot = *identity.playerSlot;
+        control.slot = playerSetup->slot;
+        control.clickMode = playerSetup->clickRunMode;
         ecs.add(entity, control);
         ecs.add(entity, PlayerInputStateComponent{});
-        ecs.singleton<PlayerSlots>().entities[*identity.playerSlot] = entity;
+        // 神器活动槽固定两槽装配；空槽 identity 为 0，请求排空逻辑仍统一生效。
+        ecs.add(entity, artifact::rules::buildSlots(*playerSetup));
+        ecs.singleton<PlayerSlots>().entities[playerSetup->slot] = entity;
     }
     // 职业角色按装配构建技能簿；怪物无技能簿，仅挂施法状态。
     std::optional<PlayerSetup> loadout;
@@ -175,6 +192,9 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
         for (const int32_t buffId : profession::learnedPassiveBuffIds(loadout->professionId))
             buff::rules::admit(world, entity, buffId, spawnBuff);
     }
+    // 神器星级技能的作者 buff 在出生时准入玩法链；specialAbilityIds 不准入。
+    if (playerSetup)
+        artifact::rules::admitSpawnBuffs(world, entity, *playerSetup);
 
     if (row->timeRage.size() > 2 && !row->timeRage[1].empty() && row->timeRage[1][0] > 0)
     {
@@ -198,7 +218,20 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     return entity;
 }
 
-// 由 SpawnRequest 装配一个特效实体（移植旧实现 EffectActor::create）。
+// 停止会保留根历史，因此出生能否继续还必须检查真实根的回收标签。
+bool continueEffectBirth(World& world, Entity entity, AbilityRef creator)
+{
+    if (!world.ecs().alive(entity) || world.ecs().has<DespawningComponent>(entity))
+        return false;
+    if (creator.holder.value == 0 && creator.serial == 0)
+        return true;
+    if (world.ecs().has<DespawningComponent>(creator.holder))
+        return false;
+    const auto* ability = buff::detail::findAbility(world, creator.holder, creator.serial);
+    return ability && std::find(ability->rootEffects.begin(), ability->rootEffects.end(), entity) != ability->rootEffects.end();
+}
+
+// 根在首个可重入片段之前登记；配置和请求负载不跨回调借用。
 Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage stage)
 {
     const auto* row = conf::Config::instance().find<conf::battle::EffectDef>(request.configId);
@@ -208,6 +241,12 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
         MG_ASSERT(row != nullptr && "SpawnFlushSystem: missing effect config");
         return {};
     }
+    const auto def = *row;
+    const AbilityRef creator = request.abilityRootCreator;
+    const bool abilityRoot = creator.holder.value != 0 || creator.serial != 0;
+    if (abilityRoot && (creator.serial == 0 || !buff::detail::findAbility(world, creator.holder, creator.serial) ||
+                        world.ecs().has<DespawningComponent>(creator.holder)))
+        return {};
     auto& ecs = world.ecs();
     const Entity entity = ecs.create();
 
@@ -228,11 +267,11 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     transform.towardX  = request.towardX == -1 ? -1 : 1;
     transform.vectorX  = request.vectorX;
     transform.vectorZ  = request.vectorZ;
-    transform.scale    = spineScale(row->resSpineId);
+    transform.scale    = spineScale(def.resSpineId);
     ecs.add(entity, transform);
 
     MotionStateComponent motion;
-    motion.motionFile = motionFile(row->resSpineId);
+    motion.motionFile = motionFile(def.resSpineId);
     ecs.add(entity, motion);
 
     EffectInfoComponent info;
@@ -242,56 +281,73 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     info.baseSkillId = request.source.baseSkillId;
     info.slot            = request.source.slot;
     info.attributeSource = request.owner;
+    info.creatorKind     = request.source.creatorKind;
     // 没有后继的受击特效记住目标，后续命中复用同一实例。
-    if (row->nextEffectId == -1)
+    if (def.nextEffectId == -1)
         info.hitEntity = request.hitEntity;
     ecs.add(entity, info);
     ecs.add(entity, PauseComponent{});
 
     HitboxesComponent hitboxes;
-    hitboxes.radius = Fixed::fromInt(row->radius);
-    hitboxes.depth  = Fixed::fromInt(row->depth);
+    hitboxes.radius = Fixed::fromInt(def.radius);
+    hitboxes.depth  = Fixed::fromInt(def.depth);
     ecs.add(entity, hitboxes);
 
     ecs.add(entity, DisplacementComponent{});
     ecs.add(entity, HitTrackerComponent{});
 
     LifetimeComponent lifetime;
-    lifetime.autoRelease = row->autoRelease;
+    lifetime.autoRelease = def.autoRelease;
     ecs.add(entity, lifetime);
 
-    if (row->follow != 0)
+    if (def.follow != 0)
     {
         FollowComponent follow;
         follow.target = request.owner;
-        follow.mode   = row->follow;
+        follow.mode   = def.follow;
         ecs.add(entity, follow);
     }
 
     ActionTimelineComponent timeline;
-    timeline.clips    = row->clips;
+    timeline.clips    = def.clips;
     timeline.index    = 0;
-    timeline.finished = row->clips.empty();
+    timeline.finished = def.clips.empty();
     const int32_t firstClip = timeline.finished ? 0 : timeline.clips.front();
     ecs.add(entity, std::move(timeline));
+    ecs.add(entity, ContactMemoryComponent{});
+    // 此前均为无回调装配，已验证的创建者仍是原序号；非活动本身不取消交付。
+    if (abilityRoot)
+        buff::detail::findAbility(world, creator.holder, creator.serial)->rootEffects.push_back(entity);
     // 角色时间轴出生后本帧立刻跑特效遍，与旧实现 create 后同帧 update 一致，不 defer。
     // 后继/受击/生命周期在特效遍之后才实体化，第一次推进自然落在下一帧。
-    if (firstClip != 0 && !timeline::rules::enterClip(world, entity, firstClip, true, false))
-        ecs.get<ActionTimelineComponent>(entity).finished = true;
+    if (firstClip != 0)
+    {
+        const bool entered = timeline::rules::enterClip(world, entity, firstClip, true, false);
+        if (!continueEffectBirth(world, entity, creator))
+            return entity;
+        if (!entered)
+            ecs.get<ActionTimelineComponent>(entity).finished = true;
+    }
 
     BuffContext effectBuff;
     effectBuff.applicator = request.owner;
     effectBuff.target     = request.owner;
-    effectBuff.skillId   = request.source.baseSkillId > 0 ? request.source.baseSkillId : request.source.skillId;
-    effectBuff.boundSkill = effectBuff.skillId;
+    effectBuff.frontSkillId = request.source.baseSkillId > 0 ? request.source.baseSkillId : 0;
     effectBuff.effectId  = request.configId;
-    for (const int32_t buffId : row->buffId)
+    for (const int32_t buffId : def.buffId)
         if (buffId > 0)
+        {
             buff::rules::admit(world, request.owner, buffId, effectBuff);
-    if (row->specialabilityId > 0)
-        buff::rules::admitAbility(world, request.owner, row->specialabilityId, request.owner);
+            if (!continueEffectBirth(world, entity, creator))
+                return entity;
+        }
+    if (def.specialabilityId > 0)
+    {
+        buff::rules::admitAbility(world, request.owner, def.specialabilityId, request.owner);
+        if (!continueEffectBirth(world, entity, creator))
+            return entity;
+    }
 
-    ecs.add(entity, ContactMemoryComponent{});
     return entity;
 }
 
@@ -357,8 +413,9 @@ void inheritBuffs(World& world, Entity from, Entity to, int32_t flag)
 }
 
 // 按请求装配一个实体，再挂上请求携带的掉落率与放置身份。
-Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage)
+Entity materialize(World& world, const SpawnRequest& incoming, SpawnStage stage)
 {
+    const SpawnRequest request = incoming;
     Entity entity;
     if (request.kind == SpawnKind::Role)
         entity = materializeRole(world, request, stage);
@@ -369,6 +426,8 @@ Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage)
         entity = room::rules::materialize(world, request, stage);
     else
         return {};
+    if (!world.ecs().alive(entity))
+        return {};
     attachRoomSpawnMetadata(world, entity, request);
     return entity;
 }
@@ -376,9 +435,15 @@ Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage)
 // 排空 SpawnRequest 队列并按出生阶段实体化。
 void spawnFlush(World& world, SpawnStage stage)
 {
-    auto& queue = world.ecs().singleton<EventQueue<SpawnRequest>>();
-    for (const SpawnRequest& request : queue.items)
+    while (!world.ecs().singleton<EventQueue<SpawnRequest>>().empty())
     {
+        SpawnRequest request;
+        {
+            auto& items = world.ecs().singleton<EventQueue<SpawnRequest>>().items;
+            request = std::move(items.front());
+            items.erase(items.begin());
+        }
+        // 只移出当前一项，余项始终可被出生回调取消，新请求也按队尾继续交付。
         const Entity entity = materialize(world, request, stage);
         if (entity.value != 0)
         {
@@ -391,7 +456,6 @@ void spawnFlush(World& world, SpawnStage stage)
             world.ecs().singleton<EventQueue<SpawnEvent>>().push(event);
         }
     }
-    queue.clear();
 }
 
 // 打上回收标签并入队。已标记的实体不重复。

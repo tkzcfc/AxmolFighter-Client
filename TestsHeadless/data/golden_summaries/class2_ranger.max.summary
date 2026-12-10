@@ -839,14 +839,14 @@
 503 actionend role:102#1 10402
 503 action role:102#1 10404
 504 spawn role:102#1 fx:930150#1
-512 castend role:102#1 930100 done
-512 disp- role:102#1 934190 53.500 0.000 254.000
-512 state role:102#1 Attack,Idle Idle
-512 actionend role:102#1 10404
-512 action role:102#1 stand
-513 state role:102#1 Idle Run,Idle
-513 actionend role:102#1 stand
-513 action role:102#1 walk
+509 castend role:102#1 930100 done
+509 disp- role:102#1 934190 53.500 0.000 254.000
+509 state role:102#1 Attack,Idle Idle
+509 actionend role:102#1 10404
+509 action role:102#1 stand
+510 state role:102#1 Idle Run,Idle
+510 actionend role:102#1 stand
+510 action role:102#1 walk
 520 cast role:102#1 970120 hotbar:6
 520 buff+ role:102#1 200
 520 state role:102#1 Run,Idle Attack,Idle
@@ -864,14 +864,14 @@
 525 actionend role:102#1 10624
 525 action role:102#1 10626
 526 spawn role:102#1 fx:931470#1
-533 castend role:102#1 970120 done
-533 buff- role:102#1 154
-533 state role:102#1 Attack,Idle Idle
-533 actionend role:102#1 10626
-533 action role:102#1 stand
-534 state role:102#1 Idle Run,Idle
-534 actionend role:102#1 stand
-534 action role:102#1 walk
+531 castend role:102#1 970120 done
+531 buff- role:102#1 154
+531 state role:102#1 Attack,Idle Idle
+531 actionend role:102#1 10626
+531 action role:102#1 stand
+532 state role:102#1 Idle Run,Idle
+532 actionend role:102#1 stand
+532 action role:102#1 walk
 550 cast role:102#1 930470 hotbar:7
 550 state role:102#1 Run,Idle Attack,Idle
 550 actionend role:102#1 walk

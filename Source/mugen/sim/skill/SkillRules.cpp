@@ -1,9 +1,11 @@
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/motion/DisplacementRules.h"
 #include "mugen/sim/base/Rng.h"
 #include "mugen/sim/role/RoleState.h"
+#include "mugen/sim/life/EntityFactory.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/ProfessionRules.h"
 #include "mugen/conf/tables/LoadoutTables.h"
@@ -11,6 +13,7 @@
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/BattleConst.h"
 #include "mugen/conf/battle/AiDef.h"
+#include "mugen/conf/battle/EffectDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/battle/CommandDef.h"
 #include "mugen/conf/tables/InputTables.h"
@@ -197,12 +200,47 @@ std::optional<uint64_t> matchCommand(const PlayerInputStateComponent& input, con
     return matchCommandFacing(input, def, endKey, serial, floor, stepFrames, -1);
 }
 
-// 把一条以 firstId 开头的 next 链加入技能簿槽位 slot；同名槽位已存在时作为新的 link 追加。返回槽位下标。
+// 把一个模式的 next 链加入同一槽位与连携，保留该模式自己的连段长度。
+void addModeChain(World& world, Entity entity, SkillBookComponent& book, int32_t slotIndex, int32_t firstId,
+                  conf::SkillLeafId leafId, int32_t link, int32_t mode)
+{
+    int32_t id    = firstId;
+    int32_t step  = 1;
+    const size_t start = book.skills.size();
+    while (id != -1)
+    {
+        const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(id);
+        if (!def)
+            break;
+        SkillRuntime rt;
+        rt.slot         = slotIndex;
+        rt.configId     = id;
+        rt.leafId       = leafId;
+        rt.step         = step;
+        rt.link         = link;
+        rt.mode         = mode;
+        rt.releaseMax   = def->charges == -1 ? 1 : std::max(1, def->charges);
+        rt.releaseCount = rt.releaseMax;
+        rt.coldMaxTime  = Fixed::fromInt(def->cdMs);
+        rt.cd           = {};
+        book.skills.push_back(rt);
+        if (rt.mode == 1 && def->aiGate > 0)
+            skill::rules::initSkillAiRuntime(world, entity, book.skills.back(), def->aiGate, true);
+        ++step;
+        id = def->next;
+    }
+    for (size_t i = start; i < book.skills.size(); ++i)
+        book.skills[i].stepCount = step - 1;
+    if (start < book.skills.size())
+        book.skills.back().finally = true;
+}
+
+// 同名条目追加连携；Attack 的 Crazy 链共用槽位和连携，仅模式不同。
 int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, SkillEntryKey slot, int32_t firstId,
                      conf::SkillLeafId leafId)
 {
     int32_t slotIndex = kNoSkill;
-    int32_t link      = 1;
+    int32_t link = 1;
     for (size_t i = 0; i < book.entries.size(); ++i)
     {
         if (book.entries[i] != slot)
@@ -218,38 +256,16 @@ int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, Skil
         slotIndex = static_cast<int32_t>(book.entries.size());
         book.entries.emplace_back(slot);
     }
-    int32_t id    = firstId;
-    int32_t step  = 1;
-    int32_t start = static_cast<int32_t>(book.skills.size());
-    while (id != -1)
-    {
-        const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(id);
-        if (!def)
-            break;
-        SkillRuntime rt;
-        rt.slot         = slotIndex;
-        rt.configId     = id;
-        rt.leafId       = leafId;
-        rt.step         = step;
-        rt.link         = link;
-        rt.mode         = 1;
-        rt.releaseMax   = def->charges == -1 ? 1 : std::max(1, def->charges);
-        rt.releaseCount = rt.releaseMax;
-        rt.coldMaxTime  = Fixed::fromInt(def->cdMs);
-        rt.cd           = {};
-        book.skills.push_back(rt);
-        if (rt.mode == 1 && def->aiGate > 0)
-            skill::rules::initSkillAiRuntime(world, entity, book.skills.back(), def->aiGate, true);
-        ++step;
-        id = def->next;
-    }
-    for (size_t i = static_cast<size_t>(start); i < book.skills.size(); ++i)
-        book.skills[i].stepCount = step - 1;
     for (auto& skill : book.skills)
         if (skill.slot == slotIndex)
             skill.finally = false;
-    if (start < static_cast<int32_t>(book.skills.size()))
-        book.skills.back().finally = true;
+    addModeChain(world, entity, book, slotIndex, firstId, leafId, link, 1);
+    if (slot == basicActionKey(conf::EnumBasicAction::Attack))
+    {
+        const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(firstId);
+        if (def && def->crazyVariantSkillId > 0)
+            addModeChain(world, entity, book, slotIndex, def->crazyVariantSkillId, leafId, link, 2);
+    }
     return slotIndex;
 }
 
@@ -259,6 +275,30 @@ bool hasSorderControl(const conf::battle::SkillDef* def, int32_t value)
     if (!def)
         return false;
     return std::find(def->sorderControl.begin(), def->sorderControl.end(), value) != def->sorderControl.end();
+}
+
+// 最后创建且仍有效的控制特效对应角色当前控制；不持久保存额外句柄。
+Entity currentControlledEffect(const World& world, Entity owner)
+{
+    Entity controlled;
+    world.ecs().each<EffectInfoComponent>([&](Entity effect, const EffectInfoComponent& info) {
+        if (info.owner != owner || world.ecs().has<DespawningComponent>(effect) ||
+            world.ecs().has<InactiveComponent>(effect))
+            return;
+        const auto* def = conf::Config::instance().find<conf::battle::EffectDef>(info.configId);
+        if (def && def->control == 1)
+            controlled = effect;
+    });
+    return controlled;
+}
+
+// 接受 Dodge 的释放不进入后继链；旧片段退出可能已经为该实体排队回收。
+void releaseControlledEffect(World& world, Entity controlled)
+{
+    if (controlled.value == 0)
+        return;
+    world.ecs().get<EffectInfoComponent>(controlled).next = false;
+    life::rules::despawn(world, controlled, DespawnReason::Interrupted);
 }
 
 // 技能所属条目键。
@@ -443,7 +483,7 @@ bool skillAiTargetValid(const World& world, Entity self, Entity opp)
     if (world.ecs().tryGet<TransformComponent>(opp) == nullptr)
         return false;
     if (const auto* health = world.ecs().tryGet<HealthComponent>(opp))
-        if (health->dead || health->hp <= Fixed{})
+        if (health::rules::isDead(*health))
             return false;
     return true;
 }
@@ -602,6 +642,74 @@ bool canCastWhileHit(const SkillRuntime& skill)
     return skill.leafId != conf::SkillLeafId::None && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).castWhileHit;
 }
 
+// 只读身份、角色难度与已降低的摇杆技能集合。
+bool isJoystickSkill(const World& world, Entity entity, int32_t configSkillId)
+{
+    if (configSkillId <= 0 || !conf::Config::instance().find<conf::battle::SkillDef>(configSkillId))
+        return false;
+    const auto* identity = world.ecs().tryGet<IdentityComponent>(entity);
+    if (!identity)
+        return false;
+    const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(identity->configId);
+    if (!role || role->aiId.empty())
+        return false;
+    const size_t difficulty = identity->aiDifficulty > 0 &&
+                                      static_cast<size_t>(identity->aiDifficulty) <= role->aiId.size()
+                                  ? static_cast<size_t>(identity->aiDifficulty - 1)
+                                  : role->aiId.size() - 1;
+    const auto* ai = conf::Config::instance().find<conf::battle::AiDef>(role->aiId[difficulty]);
+    if (!ai)
+        return false;
+    for (const auto& group : ai->joystickSkillIds)
+        if (std::find(group.begin(), group.end(), configSkillId) != group.end())
+            return true;
+    return false;
+}
+
+// 施放事件与片段绑定共用首步骤身份，模式必须保留以区分爆气链。
+int32_t linkFirstSkillId(const World& world, Entity entity, int32_t skillIndex)
+{
+    const auto* book = world.ecs().tryGet<SkillBookComponent>(entity);
+    if (!book || skillIndex < 0 || static_cast<size_t>(skillIndex) >= book->skills.size())
+        return -1;
+    const auto& current = book->skills[static_cast<size_t>(skillIndex)];
+    const int32_t first = book->find(slotOf(*book, current), 1, current.link, current.mode);
+    return first == kNoSkill ? -1 : book->skills[static_cast<size_t>(first)].configId;
+}
+
+bool acceptRun(World& world, Entity entity)
+{
+    if (const auto* pause = world.ecs().tryGet<PauseComponent>(entity); pause && pause->paused)
+        return false;
+    if (world.ecs().singleton<RoomState>().paused)
+        return false;
+    auto& cast = world.ecs().get<SkillCastComponent>(entity);
+    if (cast.skill == kNoSkill)
+        return false;
+    const auto& intent = world.ecs().get<IntentComponent>(entity);
+    bool runRequested = intent.move.mode == MoveMode::Run;
+    const auto* input = world.ecs().tryGet<PlayerInputStateComponent>(entity);
+    const auto* control = world.ecs().tryGet<PlayerControlComponent>(entity);
+    const auto* flags = world.ecs().tryGet<StatusFlagsComponent>(entity);
+    if (input && control && flags && flags->canControl() && input->direction != InputDirection::Neutral &&
+        (control->clickMode == ClickRunMode::Run || input->inRunning))
+        runRequested = true;
+    if (!runRequested)
+        return false;
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
+    const auto& current = book.skills[static_cast<size_t>(cast.skill)];
+    const auto* def = conf::Config::instance().find<conf::battle::SkillDef>(current.configId);
+    if (!def)
+        return false;
+    if (def->sorder > 30 && !cast.allowInterrupt)
+        return false;
+    if (def->sorder > 30 && !hasSorderControl(def, 1))
+        return false;
+    cast.nextRun = true;
+    cast.nextSkill = kNoSkill;
+    return true;
+}
+
 // 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate)
 {
@@ -716,6 +824,14 @@ int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot)
                 }
             }
         }
+    }
+    if (slot == basicActionKey(conf::EnumBasicAction::Attack))
+    {
+        mode = cast.crazy ? 2 : 1;
+        const int32_t selected = book.find(slot, step, link, mode);
+        if (selected != kNoSkill || mode == 1)
+            return selected;
+        return book.find(slot, step, link, 1);
     }
     return book.find(slot, step, link, mode);
 }
@@ -1099,11 +1215,16 @@ bool commitCast(World& world, Entity entity, const PreparedCast& prepared)
     const InputKey key = prepared.key;
     auto& cast = world.ecs().get<SkillCastComponent>(entity);
     auto& book = world.ecs().get<SkillBookComponent>(entity);
+    const bool dodge = slotOf(book, book.skills[static_cast<size_t>(next)]) ==
+                       basicActionKey(conf::EnumBasicAction::Dodge);
+    const Entity controlled = dodge ? currentControlledEffect(world, entity) : Entity{};
     if (cast.skill == kNoSkill)
     {
         cast.nextCastKey = key;
         cast.nextKeyReleased = false;
         beginCast(world, entity, next);
+        if (dodge)
+            releaseControlledEffect(world, controlled);
         return true;
     }
     const int32_t current = cast.skill;
@@ -1123,6 +1244,8 @@ bool commitCast(World& world, Entity entity, const PreparedCast& prepared)
         cast.nextCastKey = key;
     }
     cast.nextKeyReleased = false;
+    if (dodge)
+        releaseControlledEffect(world, controlled);
     return true;
 }
 
@@ -1170,24 +1293,23 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     cast.interrupted      = false;
     if (def && !cast.crazy && world.ecs().has<HealthComponent>(entity))
     {
-        auto& health = world.ecs().get<HealthComponent>(entity);
         const SkillCost cost = skillCost(world, entity, book, skill, *def);
-        const Fixed mpCost   = cost.mp;
-        const Fixed epCost   = cost.ep;
-        if (mpCost > Fixed{})
         {
-            health.mp = std::max(Fixed{}, health.mp - mpCost);
-            castCtx.tpSpent = mpCost;
-            buff::rules::fire(world, entity, conf::battle::TriggerPoint::UseTp, castCtx);
+            auto& health = world.ecs().get<HealthComponent>(entity);
+            if (cost.mp > Fixed{})
+                health.mp = std::max(Fixed{}, health.mp - cost.mp);
+            if (cost.ep > Fixed{})
+                health.ep = std::max(Fixed{}, health.ep - cost.ep);
         }
-        if (epCost > Fixed{})
-        {
-            health.ep = std::max(Fixed{}, health.ep - epCost);
+        castCtx.tpSpent = cost.mp;
+        buff::rules::fire(world, entity, conf::battle::TriggerPoint::UseTp, castCtx);
+        if (cost.ep > Fixed{})
             buff::rules::fire(world, entity, conf::battle::TriggerPoint::UseEp, castCtx);
-        }
     }
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::SkillColdStart, castCtx);
-    buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeCastSkill, castCtx);
+    BuffContext beforeCast = castCtx;
+    beforeCast.skillId = linkFirstSkillId(world, entity, index);
+    buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeCastSkill, beforeCast);
     // 建立动作时间轴：玩家按相对朝向选择方向列，AI 与无摇杆输入使用第 0 列。
     ActionTimelineComponent timeline;
     if (def)
@@ -1205,15 +1327,19 @@ void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip)
     world.ecs().get<ActionTimelineComponent>(entity) = std::move(timeline);
     CastEvent event;
     event.entity  = entity;
-    event.skillId = skill.configId;
-    event.slot    = slotOf(book, skill);
+    {
+        const auto& currentBook = world.ecs().get<SkillBookComponent>(entity);
+        const auto& currentSkill = currentBook.skills[static_cast<size_t>(index)];
+        event.skillId = currentSkill.configId;
+        event.slot = slotOf(currentBook, currentSkill);
+    }
     event.phase   = CastPhase::Began;
     world.ecs().singleton<EventQueue<CastEvent>>().push(event);
     auto& clips = world.ecs().get<ActionTimelineComponent>(entity).clips;
     if (clips.empty() || !timeline::rules::enterClip(world, entity, clips.front(), false, deferFirstClip))
         endCast(world, entity);
     else if (keyReleased)
-        releaseHeldCast(world, entity, cast.castKey);
+        releaseHeldCast(world, entity, world.ecs().get<SkillCastComponent>(entity).castKey);
 }
 
 // 结束当前施法：同步退出当前片段；有缓存下一招则同帧接续。
@@ -1228,7 +1354,9 @@ void endCast(World& world, Entity entity, bool deferNext)
     BuffContext castCtx;
     castCtx.target  = entity;
     castCtx.skillId = skill.configId;
-    buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterCastSkill, castCtx);
+    BuffContext afterCast = castCtx;
+    afterCast.skillId = linkFirstSkillId(world, entity, cast.skill);
+    buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterCastSkill, afterCast);
     if (skill.finally || skill.step >= skill.stepCount)
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterNextSkill, castCtx);
     CastEvent event;
@@ -1237,10 +1365,16 @@ void endCast(World& world, Entity entity, bool deferNext)
     event.slot    = slotOf(book, skill);
     event.phase   = CastPhase::Ended;
     world.ecs().singleton<EventQueue<CastEvent>>().push(event);
-    const int32_t next = cast.nextSkill;
+    int32_t next = cast.nextSkill;
     if (next != kNoSkill)
     {
         cast.nextSkill = kNoSkill;
+        const auto& queued = book.skills[static_cast<size_t>(next)];
+        if (!cast.crazy && queued.mode == 2 && slotOf(book, queued) == basicActionKey(conf::EnumBasicAction::Attack))
+            next = book.find(slotOf(book, queued), queued.step, queued.link, 1);
+    }
+    if (next != kNoSkill)
+    {
         // RoleFsm 在 Timeline 之前切招须 deferNext=true，否则本帧 Timeline 会推进新技首片段。
         beginCast(world, entity, next, deferNext);
     }

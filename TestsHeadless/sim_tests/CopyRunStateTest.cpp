@@ -131,7 +131,7 @@ void finishVictory(World& world)
 
 void waitForRevive(World& world)
 {
-    for (int32_t frame = 0; frame < 120 && !world.ecs().singleton<Room>().reviving; ++frame)
+    for (int32_t frame = 0; frame < 360 && !world.ecs().singleton<Room>().reviving; ++frame)
         tick(world);
     REQUIRE(world.ecs().singleton<Room>().reviving);
     REQUIRE_FALSE(world.ecs().singleton<Room>().failure);
@@ -197,6 +197,17 @@ bool deathAnnounced(const World& world, Entity entity)
     return world.ecs().get<RoleStateComponent>(entity).deathAnnounced;
 }
 
+void waitForDeathCompletion(World& world, Entity entity)
+{
+    for (int32_t frame = 0; frame < 360 && world.ecs().alive(entity) &&
+                             !world.ecs().get<RoleStateComponent>(entity).deathCompleted; ++frame)
+        tick(world);
+    bool completedOrDespawned = !world.ecs().alive(entity);
+    if (!completedOrDespawned)
+        completedOrDespawned = world.ecs().get<RoleStateComponent>(entity).deathCompleted;
+    REQUIRE(completedOrDespawned);
+}
+
 // 比较完整 RNG 字节，并只在值副本上探测下一抽样，避免污染世界。
 void checkRng(const World& first, const World& second)
 {
@@ -241,7 +252,8 @@ TEST_CASE("CopyRunState: setup queries are pure and direct entry has no revive b
     CHECK(room::rules::monsterLevelBonus(direct) == 0);
     reachProcess(direct);
     kill(direct, hero(direct));
-    tick(direct, 5);
+    waitForDeathCompletion(direct, hero(direct));
+    tick(direct);
     CHECK(direct.ecs().singleton<Room>().failure);
     CHECK_FALSE(direct.ecs().singleton<Room>().reviving);
     CHECK(run(direct).usedRevives == 0);
@@ -431,15 +443,26 @@ TEST_CASE("CopyRunState: real defense wave countdown and ready spawn both pause 
     REQUIRE(room.waveTimerMs > Fixed{});
     if (ready)
     {
-        for (int32_t frame = 0; frame < 120 && !room.waveReady; ++frame)
+        // 死亡演出期间倒计时仍推进；用克隆测出这段时长，
+        // 让真实首波在进入复活等待前一帧就绪，避免提前刷出。
+        World dying = world.clone();
+        kill(dying, hero(dying));
+        waitForRevive(dying);
+        const auto dyingCountdown = room.waveTimerMs - dying.ecs().singleton<Room>().waveTimerMs;
+        REQUIRE(dyingCountdown > Fixed{});
+        for (int32_t frame = 0; frame < 120 && room.waveTimerMs > dyingCountdown; ++frame)
             tick(world);
-        REQUIRE(room.waveReady);
     }
     else
         tick(world, 8);
-    const auto remaining = room.waveTimerMs;
     kill(world, hero(world));
     waitForRevive(world);
+    REQUIRE(room.waveReady == ready);
+    REQUIRE(room.wave == 0);
+    // 暂停约束从真实复活等待开始，不覆盖此前的死亡演出。
+    const auto remaining = room.waveTimerMs;
+    if (!ready)
+        REQUIRE(remaining > Fixed{});
     const auto waiting = run(world).elapsedSeconds;
     tick(world, 100);
     CHECK(room.waveTimerMs == remaining);
@@ -580,11 +603,11 @@ TEST_CASE("CopyRunState: lingering in a victorious Normal Clear room can fail th
     CHECK(recorded(world, mugen::RoomState::FightFailure));
 }
 
-TEST_CASE("CopyRunState: actual Athena5004 death fails copy305 even before Process")
+TEST_CASE("CopyRunState: completed Athena5004 death fails copy305 at the Process phase gate")
 {
     bool beforeProcess = false;
     SUBCASE("Process") {}
-    SUBCASE("entry queue") { beforeProcess = true; }
+    SUBCASE("death begins during the room-entry queue") { beforeProcess = true; }
     World world = makeWorld(copySetup(305));
     REQUIRE(world.ecs().singleton<Room>().roomId == 2021301);
     if (!beforeProcess)
@@ -597,13 +620,17 @@ TEST_CASE("CopyRunState: actual Athena5004 death fails copy305 even before Proce
     REQUIRE_FALSE(recorded(world, mugen::RoomState::FightFailure));
     tick(world);
     CHECK(deathAnnounced(world, athena));
-    CHECK(recorded(world, mugen::RoomState::FightFailure));
+    CHECK_FALSE(recorded(world, mugen::RoomState::FightFailure));
     CHECK_FALSE(recorded(world, mugen::RoomState::FightVictory));
     if (!beforeProcess)
     {
         REQUIRE(counter > Fixed{});
         CHECK(world.ecs().singleton<Room>().waveTimerMs < counter);
     }
+    else
+        CHECK(world.ecs().singleton<Room>().state < mugen::RoomState::Process);
+    waitForDeathCompletion(world, athena);
+    CHECK(recorded(world, mugen::RoomState::FightFailure));
     tick(world, 3);
     CHECK(world.ecs().singleton<Room>().failure);
 }
@@ -622,6 +649,7 @@ TEST_CASE("CopyRunState: an unrelated real wave death does not fail defense whil
     REQUIRE_FALSE(recorded(world, mugen::RoomState::FightFailure));
     tick(world);
     CHECK(deathAnnounced(world, targets.front()));
+    waitForDeathCompletion(world, targets.front());
     CHECK_FALSE(world.ecs().get<HealthComponent>(roleById(world, 5004)).dead);
     CHECK_FALSE(recorded(world, mugen::RoomState::FightFailure));
 }
@@ -672,6 +700,7 @@ TEST_CASE("CopyRunState: only a living active allied objective prevents defense 
     REQUIRE_FALSE(recorded(world, mugen::RoomState::FightFailure));
     tick(world);
     CHECK(deathAnnounced(world, original));
+    waitForDeathCompletion(world, original);
     const bool survives = objective && (camp == EntityCamp::Our || camp == EntityCamp::OurFriend) &&
                           !inactive && !despawning && !dying && !deathState;
     CHECK(recorded(world, mugen::RoomState::FightFailure) == !survives);
@@ -691,6 +720,7 @@ TEST_CASE("CopyRunState: defense with no authored Athena still checks the first 
     REQUIRE_FALSE(recorded(world, mugen::RoomState::FightFailure));
     tick(world);
     CHECK(deathAnnounced(world, targets.front()));
+    waitForDeathCompletion(world, targets.front());
     CHECK(recorded(world, mugen::RoomState::FightFailure));
 }
 

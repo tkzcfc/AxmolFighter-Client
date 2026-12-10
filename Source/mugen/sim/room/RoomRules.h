@@ -3,6 +3,7 @@
 #include "mugen/sim/motion/MotionComponents.h"
 #include "mugen/conf/tables/MapTables.h"
 #include "mugen/conf/tables/EntityTables.h"
+#include "mugen/sim/room/PortalDenialReason.h"
 #include "mugen/sim/base/SpawnStage.h"
 #include <optional>
 #include <string>
@@ -11,8 +12,28 @@ namespace mugen::sim
 {
 class World;
 struct SpawnRequest;
+struct WorldSetup;
 namespace room::rules
 {
+// 收集入口决定是否允许尚未落地的运行时物品。
+enum class GoodsCollectMode : uint8_t
+{
+    // 物理接触只接纳待机物品。
+    Physical,
+    // FinalBoss 自动拾取也接纳抛射中的物品。
+    Automatic
+};
+// 传送门查询的准入成本与可展示拒绝事实；其他无效情况保持不可用。
+struct PortalAdmission
+{
+    // 已准入的钥匙成本；空表示不能传送。
+    std::optional<int32_t> keyCost;
+    // 仅结构有效但钥匙不足时设置。
+    std::optional<PortalDenialReason> denial;
+};
+// PlotScene 副本胜利后的自动拾取期限。
+inline constexpr Fixed kPlotSceneAutoPickMs = Fixed::fromInt(2000);
+
 // 从已验证的世界入口读取所选副本；直接房间入口返回空。
 const conf::CopyConfig* selectedCopy(const World& world);
 // 沿所选副本读取关卡；直接房间入口返回空。
@@ -29,11 +50,13 @@ bool isRoomVisited(const World& world, int32_t roomId);
 bool isPlacementReleased(const World& world, const RoomPlacement& placement);
 // 仅记录实体携带的配置放置身份；运行时生成实体与重复释放均不追加记录。
 void recordPlacementReleased(World& world, Entity entity);
-// 一次性准入待机物品：锁定拾取者、记录放置并授予配置钥匙，之后才允许执行拾取效果。
-bool acceptGoodsCollect(World& world, Entity goods, Entity collector, const conf::GoodsConfig& config);
-// 纯查询指定开放或传送阶段的门是否可换房；成功返回实际钥匙成本。
-std::optional<int32_t> queryPortalTransferCost(const World& world, const PortalStateComponent& portal,
-                                              PortalPhase requiredPhase);
+// 一次性准入收集：锁定拾取者、记录放置、授予钥匙并共用收集动作与音效。
+bool acceptGoodsCollect(World& world, Entity goods, Entity collector, const conf::GoodsConfig& config,
+                        GoodsCollectMode mode);
+// 纯查询指定开放或传送阶段的门是否可换房。
+PortalAdmission queryPortalAdmission(const World& world, const PortalStateComponent& portal, PortalPhase requiredPhase);
+// 仅副本战斗入口具有 PlotScene 胜利自动拾取期限。
+std::optional<Fixed> autoPickDelay(const WorldSetup& setup);
 // 请求失效时解除本轮传送阶段，避免没有新接触就再次提交旧请求。
 void cancelPortalTransfers(World& world);
 // 已验证且成功进入目标房间后，恰好扣除请求捕获的钥匙成本。

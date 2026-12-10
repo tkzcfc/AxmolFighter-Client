@@ -112,6 +112,8 @@ TEST_CASE("hit interval: per-frame hitCount limit resets after PauseTick")
 
     const Entity enemy2 = spawnActor(h.world, 4, 4, 2);
     const Entity enemy3 = spawnActor(h.world, 4, 4, 2);
+    for (const Entity target : {h.other, enemy2, enemy3})
+        h.world.ecs().add(target, HitStateComponent{});
 
     const int32_t hitId = nextHitId();
     hits.add(intervalHit(hitId, 2, 1000));
@@ -157,6 +159,8 @@ TEST_CASE("hit interval -1: PauseTick clears hitCount but keeps per-target dedup
     TableGuard<HitDef> hits;
 
     const Entity enemy2 = spawnActor(h.world, 4, 4, 2);
+    h.world.ecs().add(h.other, HitStateComponent{});
+    h.world.ecs().add(enemy2, HitStateComponent{});
 
     const int32_t hitId = nextHitId();
     hits.add(intervalHit(hitId, -1, -1));

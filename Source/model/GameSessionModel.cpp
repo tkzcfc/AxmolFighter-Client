@@ -3,6 +3,9 @@
 #include "net/client_game.pb.h"
 #include "ui/progress/FeatureProgressSync.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace game::model
 {
 
@@ -70,6 +73,11 @@ CharacterModel characterFromProto(const PB::Types::CharacterInfo& c)
         const auto& s = c.skill_slots(i);
         cm.skillSlots.push_back({s.slot(), s.leaf_id()});
     }
+    std::vector<StoryId> storySeen;
+    storySeen.reserve(static_cast<size_t>(c.story_seen_size()));
+    for (int i = 0; i < c.story_seen_size(); ++i)
+        storySeen.push_back(c.story_seen(i));
+    cm.storySeen.replace(std::move(storySeen), StorySeenPersistence::ServerBacked);
     for (const auto& skill : c.skill_levels())
         cm.skillLevels[skill.leaf_id()] = skill.level();
 
@@ -196,13 +204,35 @@ void GameSessionModel::applyConfirmedProfession(int32_t professionId, const std:
 }
 
 bool GameSessionModel::applyConfirmedSkillLevel(int64_t characterId, int32_t professionId,
-                                               int32_t leafId, int32_t level)
+                                                int32_t leafId, int32_t level)
 {
     if (selectedCharacter.characterID != characterId || selectedCharacter.professionId != professionId)
         return false;
     selectedCharacter.skillLevels[leafId] = level;
     if (CharacterModel* listed = findCharacter(characterId))
         listed->skillLevels[leafId] = level;
+    return true;
+}
+
+void GameSessionModel::applySelectedStorySeen(std::vector<StoryId> storyIds, StorySeenPersistence persistence)
+{
+    selectedCharacter.storySeen.replace(std::move(storyIds), persistence);
+    if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
+        listed->storySeen = selectedCharacter.storySeen;
+}
+
+bool GameSessionModel::applyConfirmedStorySeen(StoryId storyId)
+{
+    if (storyId <= 0 || selectedCharacter.characterID == 0 ||
+        selectedCharacter.storySeen.persistence != StorySeenPersistence::ServerBacked)
+        return false;
+    if (!selectedCharacter.storySeen.contains(storyId))
+    {
+        selectedCharacter.storySeen.ids.push_back(storyId);
+        std::sort(selectedCharacter.storySeen.ids.begin(), selectedCharacter.storySeen.ids.end());
+    }
+    if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
+        listed->storySeen = selectedCharacter.storySeen;
     return true;
 }
 

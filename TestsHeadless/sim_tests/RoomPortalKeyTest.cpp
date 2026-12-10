@@ -171,7 +171,7 @@ void startTransfer(World& world, int32_t target, int32_t cost)
     const Entity portal = portalTo(world, target);
     const auto state = world.ecs().get<PortalStateComponent>(portal);
     REQUIRE(state.phase == PortalPhase::Active);
-    REQUIRE(room::rules::queryPortalTransferCost(world, state, PortalPhase::Active) == cost);
+    REQUIRE(room::rules::queryPortalAdmission(world, state, PortalPhase::Active).keyCost == cost);
     const int32_t origin = world.ecs().singleton<Room>().roomId;
     const int32_t keys = run(world).portalKeys;
     world.ecs().get<TransformComponent>(hero(world)).position = world.ecs().get<TransformComponent>(portal).position;
@@ -366,7 +366,7 @@ TEST_CASE("RoomPortalKey: real copy306 earns one key spends after P12 and revisi
     finishCopy306Victory(world);
     REQUIRE(room::rules::isRoomVisited(world, 2021402));
     const auto& returnedDoor = world.ecs().get<PortalStateComponent>(portalTo(world, 2021402));
-    CHECK(room::rules::queryPortalTransferCost(world, returnedDoor, PortalPhase::Active) == 0);
+    CHECK(room::rules::queryPortalAdmission(world, returnedDoor, PortalPhase::Active).keyCost == 0);
     transfer(world, 2021402);
     finishCopy306Victory(world);
     transfer(world, 2021405);
@@ -524,7 +524,7 @@ TEST_CASE("RoomPortalKey: invalid destination is rejected by real contact before
     const auto released = run(world).releasedPlacements;
     const auto enteredFrame = world.ecs().singleton<MapRegion>().enteredFrame;
     const auto hash = world.hash();
-    CHECK_FALSE(room::rules::queryPortalTransferCost(world, world.ecs().get<PortalStateComponent>(portal), PortalPhase::Active));
+    CHECK_FALSE(room::rules::queryPortalAdmission(world, world.ecs().get<PortalStateComponent>(portal), PortalPhase::Active).keyCost);
     CHECK(world.hash() == hash);
     world.ecs().get<TransformComponent>(hero(world)).position = world.ecs().get<TransformComponent>(portal).position;
     tick(world, 3);
@@ -583,34 +583,38 @@ TEST_CASE("RoomPortalKey: pure query rejects malformed limits phases and denied 
     fixture.goods().portalKey = 3;
     World world = makeWorld();
     const Entity portal = portalTo(world, 2010102);
-    CHECK_FALSE(room::rules::queryPortalTransferCost(world, world.ecs().get<PortalStateComponent>(portal), PortalPhase::Active));
+    CHECK_FALSE(room::rules::queryPortalAdmission(world, world.ecs().get<PortalStateComponent>(portal), PortalPhase::Active).keyCost);
     collect(world, placedGoods(world));
     finishVictory(world);
     const auto valid = world.ecs().get<PortalStateComponent>(portal);
     const auto hash = world.hash();
     for (int32_t repeat = 0; repeat < 4; ++repeat)
     {
-        CHECK(room::rules::queryPortalTransferCost(world, valid, PortalPhase::Active) == 3);
+        CHECK(room::rules::queryPortalAdmission(world, valid, PortalPhase::Active).keyCost == 3);
         auto malformed = valid;
         malformed.limit = static_cast<PortalLimitType>(99);
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active).keyCost);
         malformed = valid;
         malformed.limitValue = -1;
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
+        const auto invalidKeyValue = room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active);
+        CHECK_FALSE(invalidKeyValue.keyCost);
+        CHECK_FALSE(invalidKeyValue.denial);
         malformed.limitValue = 4;
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
+        const auto shortage = room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active);
+        CHECK_FALSE(shortage.keyCost);
+        CHECK(shortage.denial == PortalDenialReason::KeyShortage);
         malformed = valid;
         malformed.roomId = std::numeric_limits<int32_t>::max();
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active).keyCost);
         malformed.roomId = 0;
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active).keyCost);
         malformed.roomId = -1;
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active).keyCost);
         malformed = valid;
         malformed.phase = PortalPhase::Close;
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Active));
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, malformed, PortalPhase::Close));
-        CHECK_FALSE(room::rules::queryPortalTransferCost(world, valid, PortalPhase::Transfer));
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, malformed, PortalPhase::Active).keyCost);
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, malformed, PortalPhase::Close).keyCost);
+        CHECK_FALSE(room::rules::queryPortalAdmission(world, valid, PortalPhase::Transfer).keyCost);
         CHECK(world.hash() == hash);
     }
     auto& room = world.ecs().singleton<Room>();
@@ -623,7 +627,7 @@ TEST_CASE("RoomPortalKey: pure query rejects malformed limits phases and denied 
         if (gate == 3) room.returnToTown = true;
         const auto deniedHash = world.hash();
         for (int32_t repeat = 0; repeat < 4; ++repeat)
-            CHECK_FALSE(room::rules::queryPortalTransferCost(world, valid, PortalPhase::Active));
+            CHECK_FALSE(room::rules::queryPortalAdmission(world, valid, PortalPhase::Active).keyCost);
         CHECK(world.hash() == deniedHash);
         room = saved;
     }
@@ -684,7 +688,7 @@ TEST_CASE("RoomPortalKey: failure or unavailable Hero rejects physical contact e
     SUBCASE("failure and victory coexist") {}
     SUBCASE("dead health flag") { reason = 1; }
     SUBCASE("death requested before state transition") { reason = 2; }
-    SUBCASE("exhausted HP") { reason = 3; }
+    SUBCASE("zero HP with explicit death fact") { reason = 3; }
     SUBCASE("Death state") { reason = 4; }
     SUBCASE("inactive Hero") { reason = 5; }
     PortalFixture fixture;
@@ -698,7 +702,11 @@ TEST_CASE("RoomPortalKey: failure or unavailable Hero rejects physical contact e
     if (reason == 0) world.ecs().singleton<Room>().failure = true;
     if (reason == 1) world.ecs().get<HealthComponent>(player).dead = true;
     if (reason == 2) world.ecs().get<RoleStateComponent>(player).deathRequested = true;
-    if (reason == 3) world.ecs().get<HealthComponent>(player).hp = {};
+    if (reason == 3)
+    {
+        world.ecs().get<HealthComponent>(player).hp = {};
+        world.ecs().get<HealthComponent>(player).dead = true;
+    }
     if (reason == 4) world.ecs().get<RoleStateComponent>(player).state = RoleStateId::Death;
     if (reason == 5) world.ecs().add(player, InactiveComponent{});
     tick(world, 2);
@@ -707,6 +715,41 @@ TEST_CASE("RoomPortalKey: failure or unavailable Hero rejects physical contact e
     CHECK(world.ecs().singleton<Room>().transferRoom == 0);
     CHECK(world.ecs().singleton<Room>().transferKeyCost == 0);
     CHECK(run(world).portalKeys == 3);
+}
+
+TEST_CASE("S5a death facts: portal contact admits living zero HP and rejects dead positive HP")
+{
+    bool dead = false;
+    bool zeroHp = true;
+    SUBCASE("zero HP living Hero") {}
+    SUBCASE("positive HP dead Hero") { dead = true; zeroHp = false; }
+    SUBCASE("healthy Hero control") { zeroHp = false; }
+    PortalFixture fixture;
+    fixture.goods().portalKey = 3;
+    World world = makeWorld();
+    collect(world, placedGoods(world));
+    finishVictory(world);
+    const Entity player = hero(world);
+    auto& health = world.ecs().get<HealthComponent>(player);
+    health.hp = zeroHp ? Fixed{} : health.maxHp;
+    health.dead = dead;
+    if (!dead)
+    {
+        transfer(world, 2010102, 3);
+        CHECK(run(world).portalKeys == 0);
+        CHECK(hero(world) == player);
+    }
+    else
+    {
+        const Entity portal = portalTo(world, 2010102);
+        world.ecs().get<TransformComponent>(player).position = world.ecs().get<TransformComponent>(portal).position;
+        tick(world, 2);
+        CHECK(world.ecs().singleton<Room>().roomId == 2010101);
+        CHECK(world.ecs().get<PortalStateComponent>(portal).phase == PortalPhase::Active);
+        CHECK(world.ecs().singleton<Room>().transferRoom == 0);
+        CHECK(world.ecs().singleton<Room>().transferKeyCost == 0);
+        CHECK(run(world).portalKeys == 3);
+    }
 }
 
 TEST_CASE("RoomPortalKey: all known non-Key limits retain zero cost through physical P12")

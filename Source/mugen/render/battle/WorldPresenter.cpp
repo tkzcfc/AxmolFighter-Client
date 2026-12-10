@@ -8,6 +8,7 @@
 
 #    include <algorithm>
 #    include <cmath>
+#    include <span>
 
 NS_MG_BEGIN
 
@@ -36,6 +37,11 @@ void WorldPresenter::setFollowEntity(Entity entity)
 {
     m_followEntity = entity;
     m_avatars.setFollowEntity(entity);
+}
+
+void WorldPresenter::setViewerContext(sim::view::ViewerContext viewer)
+{
+    m_avatars.setViewerContext(viewer);
 }
 
 void WorldPresenter::setPet(int32_t petId)
@@ -133,6 +139,7 @@ WorldPresenter::WorldPresenter(ax::Node& root)
     , m_displaySpineRoot(createNamedChild(root, "displaySpineScreen", 1))
     , m_overlay(createNamedChild(m_world, "overlay", 1000))
     , m_displaySpines(m_displaySpineRoot)
+    , m_inkScreen(m_displaySpineRoot)
     , m_bossWarning(root)
     , m_map(m_world)
     , m_camera(m_map)
@@ -143,10 +150,13 @@ WorldPresenter::WorldPresenter(ax::Node& root)
 
 WorldPresenter::~WorldPresenter()
 {
+    // 先移除头顶生命条节点；独立包占用随成员析构在这些节点消失后释放。
+    m_overheadHp.clear();
     m_bossWarning.clear();
     clearTownNpcs();
     m_sound.clear();
     m_displaySpines.clear();
+    m_inkScreen.clear();
     m_hurtNumbers.clear();
     m_roleBubbles.clear();
     // 先拆掉角色/特效节点，让 MgSkeletonData 的节点引用在 ResourceLoader 释放之前掉干净。
@@ -223,11 +233,16 @@ std::optional<ax::Vec2> WorldPresenter::worldToMapPoint(const ax::Vec2& worldPoi
 
 void WorldPresenter::releaseRoomVisuals(bool preserveContinuousIntent)
 {
+    resetTextPresentation();
+    m_avatars.clearPortalDeniedOverrides();
+    // 条节点挂在房间 entity 层，必须先于该层释放。
+    m_overheadHp.clear();
     m_bossWarning.clear();
     clearTownNpcs();
     m_sound.clear();
     m_roleBubbles.clear();
     m_displaySpines.clear();
+    m_inkScreen.clear();
     m_hurtNumbers.clear();
     m_avatars.releaseMapNodes(preserveContinuousIntent);
     m_avatars.clearPool();
@@ -286,10 +301,14 @@ void WorldPresenter::present(sim::World& world, float interpolationAlpha, float 
     m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
     m_townNpcs.present(renderDelta);
     consumeEvents(sim::view::worldEvents(world), world, true);
+    // 生命周期事件派发会退役生产者行；重新取得本帧借用行集后核对完整条集。
+    const std::span<const OverheadHpRow> overheadRows = m_avatars.overheadHpRows();
+    m_overheadHp.present(overheadRows, m_map.entityLayer());
     m_avatars.presentBuffSpines(renderDelta);
     m_hurtNumbers.update(renderDelta);
     m_roleBubbles.update(world, renderDelta, m_map.entityLayer());
     m_displaySpines.update(renderDelta);
+    m_inkScreen.update(renderDelta);
     if (m_map.camera())
         m_map.camera()->setViewPortSize(ax::Director::getInstance()->getVisibleSize());
     m_camera.follow(world, m_followEntity);
@@ -300,7 +319,8 @@ void WorldPresenter::present(sim::World& world, float interpolationAlpha, float 
 
 bool WorldPresenter::presentationReady() const
 {
-    return m_presented && m_map.camera() && m_avatars.presentationReady();
+    // 头顶生命包不可用时不得报告可呈现，避免消费方等待永远不会出现的条。
+    return m_presented && m_map.camera() && m_avatars.presentationReady() && m_overheadHp.ready();
 }
 
 void WorldPresenter::prewarmEffects(const sim::WorldSetup& setup)
@@ -320,16 +340,38 @@ void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& ev
     m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
     m_townNpcs.present(renderDelta);
     consumeEvents(events, world, false);
+    // 联机批次同样先消费已接受的退役事件，再重新取得行集进行对账。
+    const std::span<const OverheadHpRow> overheadRows = m_avatars.overheadHpRows();
+    m_overheadHp.present(overheadRows, m_map.entityLayer());
     m_avatars.presentBuffSpines(renderDelta);
     m_hurtNumbers.update(renderDelta);
     m_roleBubbles.update(world, renderDelta, m_map.entityLayer());
     m_displaySpines.update(renderDelta);
+    m_inkScreen.update(renderDelta);
     if (m_map.camera())
         m_map.camera()->setViewPortSize(ax::Director::getInstance()->getVisibleSize());
     m_camera.follow(world, m_followEntity);
     m_camera.update(renderDelta);
     m_debugDraw.present(world, &m_avatars, std::clamp(interpolationAlpha, 0.0f, 1.0f));
     m_presented = true;
+}
+
+std::vector<sim::PresentationEvent> WorldPresenter::takeTextBatch()
+{
+    std::vector<sim::PresentationEvent> batch;
+    batch.swap(m_textBatch);
+    return batch;
+}
+
+void WorldPresenter::resetTextPresentation()
+{
+    m_textBatch.clear();
+    ++m_textEpoch;
+}
+
+void WorldPresenter::resetPortalDeniedPresentation()
+{
+    m_avatars.clearPortalDeniedOverrides();
 }
 
 void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& events,
@@ -348,10 +390,19 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
         // 换房在 P12，入口帧 P11 产生的事件仍属于离开的房间；初始入口允许引导帧零。
         if (event.frame > frame || (enteredFrame > 0 && event.frame <= enteredFrame))
             continue;
+        if (std::holds_alternative<sim::FightTip>(event.payload) ||
+            std::holds_alternative<sim::SceneTitle>(event.payload) ||
+            std::holds_alternative<sim::PortalDenied>(event.payload))
+            m_textBatch.push_back(event);
+        if (const auto* denied = std::get_if<sim::PortalDenied>(&event.payload))
+            m_avatars.presentPortalDenied(denied->portalEntity);
         m_camera.consume(event);
         m_sound.consume(event);
         if (const auto* displaySpine = std::get_if<sim::DisplaySpine>(&event.payload))
             m_displaySpines.consume(*displaySpine);
+        if (const auto* ink = std::get_if<sim::InkScreen>(&event.payload);
+            ink && m_followEntity.value != 0 && event.entity == m_followEntity)
+            m_inkScreen.consume(*ink);
         m_hurtNumbers.consume(event, world);
         m_roleBubbles.consume(event, world);
         m_avatars.consumeVisualEffect(event);

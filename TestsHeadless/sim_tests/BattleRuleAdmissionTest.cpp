@@ -257,6 +257,7 @@ TEST_CASE("effect hitTarget gates ally and self, then admits buffAllId")
 TEST_CASE("effect hitTarget All damages enemies and admits buffAllId to allies")
 {
     Harness h;
+    h.world.ecs().add(h.other, HitStateComponent{});
     TableGuard<EffectDef> effects;
     TableGuard<HitDef> hits;
 

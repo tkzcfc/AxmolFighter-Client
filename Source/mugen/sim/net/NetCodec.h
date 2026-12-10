@@ -7,7 +7,7 @@
 namespace mugen::sim::net
 {
 // WorldSetup 二进制封套版本。
-inline constexpr uint32_t kWorldSetupCodecVersion = 1;
+inline constexpr uint32_t kWorldSetupCodecVersion = 3;
 // 将世界配置编码为确定性字节串，供 protobuf bytes 字段携带。
 std::string encodeWorldSetup(const WorldSetup& setup);
 // 从字节串解码世界配置；完整且有效时返回 true。

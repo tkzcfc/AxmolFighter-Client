@@ -37,6 +37,8 @@ struct SkillDef
     int32_t aiGate = 0;
     // 技能类型（type，槽位分类；-1 表示普通技能）。
     int32_t type = 0;
+    // 暴气变体技能 id；0 表示没有映射，由转换器对照表填写。
+    int32_t crazyVariantSkillId = 0;
     // 技能图标（数字资源 id 或路径字符串）。
     std::variant<int32_t, std::string> icon;
 
@@ -56,6 +58,7 @@ struct SkillDef
                sorderControl,
                aiGate,
                type,
+               crazyVariantSkillId,
                icon)
 };
 }  // namespace mugen::conf::battle

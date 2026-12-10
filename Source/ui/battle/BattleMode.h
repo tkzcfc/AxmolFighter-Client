@@ -4,6 +4,10 @@
 
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/present/PresentationEvent.h"
+
+#include <cstdint>
+#include <vector>
 
 namespace ax
 {
@@ -53,6 +57,15 @@ public:
     virtual BattleTouchInput& touchInput() = 0;
     virtual void onExit() {}
 
+    // 战斗文本的只读渲染时代次；接收方据此清除上一入口的活动文本。
+    virtual std::uint64_t textEpoch() const noexcept = 0;
+    // 转交已接受的文本事件；揭盖前为空且不触碰表现层待交付队列。
+    virtual std::vector<mugen::sim::PresentationEvent> takeTextBatch() = 0;
+    // 仅加载揭盖后允许 HUD 排空并推进战斗文本。
+    virtual bool textPresentationRevealed() const noexcept = 0;
+    // 只由 GameScreen 的实际加载揭盖回调转发。
+    virtual void onLoadingRevealed() = 0;
+
     // 本地玩家实体（HUD 状态读取与镜头跟随）。
     virtual mugen::Entity localPlayer() const { return {}; }
     // 最近一次受到伤害数字的非英雄目标（HUD 目标血条），无则返回空实体。
@@ -63,6 +76,12 @@ public:
     virtual bool netInfo(BattleNetInfo& /*out*/) const { return false; }
     // 暂停本地推进；仅本地模式支持，联网模式默认无操作。
     virtual void setPaused(bool /*paused*/) {}
+    // 自动战斗开关；仅本地模式支持，联网模式默认不支持且无操作。
+    virtual bool isAutoFightSupported() const { return false; }
+    // 开启即（重新）武装本地自动战斗，关闭立即交还控制权。
+    virtual void setAutoFightEnabled(bool /*enabled*/) {}
+    // 当前自动战斗是否生效；物理输入会即时解除，HUD 须逐帧查询而非缓存。
+    virtual bool isAutoFightEnabled() const { return false; }
 };
 
 }  // namespace gameui

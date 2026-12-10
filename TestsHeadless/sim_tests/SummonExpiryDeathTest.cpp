@@ -658,27 +658,52 @@ TEST_CASE("summon expiry: ordinary combat death of an unexpired timed summon kee
     CHECK_FALSE(health::rules::isExpiredTimedSummon(world, summoned));
 }
 
-TEST_CASE("summon expiry: clone and snapshot preserve one owner notification drop and death cleanup")
+TEST_CASE("summon expiry: clone and snapshot preserve one bound bye pulse drop and death cleanup")
 {
     World world = makeWorld();
     const Entity owner = spawnOwner(world);
-    const Entity summoned = spawnSummon(world, owner);
+    const Entity summoned = spawnRole(world, 310348, owner, 1000000);
     buff_test::BuffDefGuard buffs;
+    buff_test::AbilityDefGuard abilities;
+    AbilityDef ability;
+    ability.id = buff_test::nextAbilityId();
+    ability.status = LowerStatus::Lowered;
+    ability.probability = "100"_fx;
+    const int32_t abilityId = abilities.add(std::move(ability));
     auto pulse = buff_test::makeBuff(buff_test::nextBuffId());
     pulse.admission.subType = -1;
+    pulse.admission.target = 1;
     pulse.onEnter.push_back(buff_test::resourceOp(ResourceId::Ep, buff_test::constVal("1"_fx)));
     const int32_t pulseId = buffs.add(std::move(pulse));
     auto listener = buff_test::makeBuff(buff_test::nextBuffId());
     BuffOp onDeath;
     onDeath.kind = BuffOpKind::OnSummonDeath;
+    onDeath.i0 = abilityId;
     onDeath.ids = {pulseId};
     listener.persistent.push_back(onDeath);
-    admitBuff(world, owner, buffs, std::move(listener));
+    const int32_t listenerId = admitBuff(world, owner, buffs, std::move(listener));
+    REQUIRE(world.ecs().get<BuffListComponent>(owner).dummyRattleSerial ==
+            buff_test::findBuff(world, owner, listenerId)->serial);
     auto link = buff_test::makeBuff(buff_test::nextBuffId());
+    link.persistent.push_back(buff_test::statOp(BuffStat::AvoidHurt, buff_test::constVal("0.2"_fx)));
+    BuffOp lock;
+    lock.kind = BuffOpKind::HpLock;
+    lock.value = buff_test::constVal("10"_fx);
+    link.persistent.push_back(lock);
+    BuffOp abilityOp;
+    abilityOp.kind = BuffOpKind::Ability;
+    abilityOp.i0 = abilityId;
+    link.persistent.push_back(abilityOp);
     BuffOp summonLink;
     summonLink.kind = BuffOpKind::SummonLink;
+    summonLink.summonRoleId = 310348;
     link.persistent.push_back(summonLink);
     const int32_t linkId = admitBuff(world, owner, buffs, std::move(link));
+    const uint32_t linkSerial = buff_test::findBuff(world, owner, linkId)->serial;
+    REQUIRE(buff_test::findBuff(world, owner, linkId)->boundSummon == summoned);
+    REQUIRE_FALSE(buff_test::findBuff(world, owner, linkId)->summonByeFired);
+    REQUIRE(world.ecs().get<BuffListComponent>(summoned).summonDeathHook.holder == owner);
+    REQUIRE(world.ecs().get<BuffListComponent>(summoned).summonDeathHook.serial == linkSerial);
     const int32_t goodsId = conf::Config::instance().goodsDropId(conf::GoodsDropRole::HpPotion);
     REQUIRE(conf::Config::instance().find<conf::GoodsConfig>(goodsId) != nullptr);
     DropTableComponent drops;
@@ -695,7 +720,9 @@ TEST_CASE("summon expiry: clone and snapshot preserve one owner notification dro
     int despawns = 0;
     int completions = 0;
     int goodsSpawns = 0;
+    int pulses = 0;
     int afterDespawn = 0;
+    const std::string pulseTrace = "buff + " + roleKey(world, owner) + ' ' + std::to_string(pulseId);
     for (int frame = 0; frame < 600 && afterDespawn < 20; ++frame)
     {
         const FrameInput input{world.frame() + 1, {}, {}, {}};
@@ -705,6 +732,7 @@ TEST_CASE("summon expiry: clone and snapshot preserve one owner notification dro
         requireMatched(world, cloned);
         requireMatched(world, restored);
         deaths += traceCount(world, "death " + key);
+        pulses += static_cast<int>(std::count(world.traceLines().begin(), world.traceLines().end(), pulseTrace));
         for (const auto& event : world.ecs().singleton<PresentationEvents>().events)
         {
             if (event.entity == summoned)
@@ -717,6 +745,7 @@ TEST_CASE("summon expiry: clone and snapshot preserve one owner notification dro
         }
         if (frame == 0)
         {
+            REQUIRE(world.ecs().alive(summoned));
             CHECK(world.ecs().get<SummonComponent>(summoned).remainingMs == Fixed::fromRaw(1));
             CHECK_FALSE(world.ecs().get<HealthComponent>(summoned).dead);
         }
@@ -730,8 +759,24 @@ TEST_CASE("summon expiry: clone and snapshot preserve one owner notification dro
         }
         if (frame >= 1)
         {
+            REQUIRE(world.ecs().alive(owner));
             CHECK(world.ecs().get<HealthComponent>(owner).ep == "1"_fx);
-            CHECK(buff_test::findBuff(world, owner, linkId) == nullptr);
+            REQUIRE(buff_test::findBuff(world, owner, linkId) != nullptr);
+            CHECK(buff_test::findBuff(world, owner, linkId)->boundSummon == summoned);
+            CHECK(buff_test::findBuff(world, owner, linkId)->summonByeFired);
+            CHECK(buff_test::statSum(world, owner, static_cast<int32_t>(BuffStat::AvoidHurt)) == Fixed{});
+            CHECK(buff_test::statSum(world, owner, static_cast<int32_t>(BuffStat::HpLock)) == Fixed{});
+        }
+        if (frame >= 1 && frame <= 3)
+        {
+            for (World* branch : {&world, &cloned, &restored})
+            {
+                REQUIRE(branch->ecs().alive(summoned));
+                REQUIRE(branch->ecs().has<SummonComponent>(summoned));
+                health::rules::expireSummon(*branch, summoned);
+            }
+            requireMatched(world, cloned);
+            requireMatched(world, restored);
         }
         if (!world.ecs().alive(summoned))
             ++afterDespawn;
@@ -741,7 +786,20 @@ TEST_CASE("summon expiry: clone and snapshot preserve one owner notification dro
     CHECK(despawns == 1);
     CHECK(completions == 1);
     CHECK(goodsSpawns == 1);
+    CHECK(pulses == 1);
+    REQUIRE(world.ecs().alive(owner));
     CHECK(world.ecs().get<HealthComponent>(owner).ep == "1"_fx);
     CHECK(buff_test::stackOf(world, owner, pulseId) == 1);
     CHECK(hashCanonical(world.ecs().singleton<RngState>()) != initialRng);
+    for (World* branch : {&world, &cloned, &restored})
+    {
+        REQUIRE(buff_test::findBuff(*branch, owner, linkId) != nullptr);
+        CHECK(buff_test::findBuff(*branch, owner, linkId)->boundSummon == summoned);
+        CHECK(buff_test::findBuff(*branch, owner, linkId)->summonByeFired);
+        buff::rules::remove(*branch, owner, linkId);
+        CHECK(buff_test::findBuff(*branch, owner, linkId) == nullptr);
+        CHECK(branch->ecs().get<HealthComponent>(owner).ep == "1"_fx);
+    }
+    requireMatched(world, cloned);
+    requireMatched(world, restored);
 }

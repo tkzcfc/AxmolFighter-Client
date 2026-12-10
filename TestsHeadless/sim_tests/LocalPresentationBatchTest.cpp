@@ -69,7 +69,7 @@ void seedBootstrapEvent(World& world, const char* text)
 {
     auto& source = world.ecs().singleton<PresentationEvents>();
     source.events.push_back(
-        PresentationEvent{0, view::playerEntity(world, 0), source.events.size(), source.nextSeq++, Tips{text}});
+        PresentationEvent{0, view::playerEntity(world, 0), source.events.size(), source.nextSeq++, HurtNumberTips{text}});
 }
 }  // namespace
 
@@ -150,7 +150,7 @@ TEST_CASE("LocalPresentationBatch keeps bootstrap events before the first tick a
 {
     World world = makeBootstrapWorld();
     gameui::LocalPresentationBatch batch;
-    seedBootstrapEvent(world, "Initial bootstrap");
+    seedBootstrapEvent(world, "MISS");
     const auto bootstrapEvents = view::worldEvents(world);
     batch.collect(world);
     checkIdentical(batch.events(), bootstrapEvents);
@@ -186,12 +186,12 @@ TEST_CASE("LocalPresentationBatch keeps bootstrap events before the first tick a
     batch.clear();
     CHECK(batch.events().empty());
     world = makeBootstrapWorld();
-    seedBootstrapEvent(world, "Reinitialized bootstrap");
+    seedBootstrapEvent(world, "DODGE");
     batch.clear();
     batch.collect(world);
     checkIdentical(batch.events(), view::worldEvents(world));
     REQUIRE_FALSE(batch.events().empty());
     CHECK(batch.events().front().frame == 0);
     CHECK(batch.events().front().seq == 0);
-    CHECK(std::get<Tips>(batch.events().front().payload).text == "Reinitialized bootstrap");
+    CHECK(std::get<HurtNumberTips>(batch.events().front().payload).text == "DODGE");
 }

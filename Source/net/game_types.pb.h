@@ -50,6 +50,9 @@ extern AccountInfoDefaultTypeInternal _AccountInfo_default_instance_;
 class ArmamentInfo;
 struct ArmamentInfoDefaultTypeInternal;
 extern ArmamentInfoDefaultTypeInternal _ArmamentInfo_default_instance_;
+class ArtifactSlotInfo;
+struct ArtifactSlotInfoDefaultTypeInternal;
+extern ArtifactSlotInfoDefaultTypeInternal _ArtifactSlotInfo_default_instance_;
 class BattlePlayerResult;
 struct BattlePlayerResultDefaultTypeInternal;
 extern BattlePlayerResultDefaultTypeInternal _BattlePlayerResult_default_instance_;
@@ -115,6 +118,7 @@ extern TownVelDefaultTypeInternal _TownVel_default_instance_;
 PROTOBUF_NAMESPACE_OPEN
 template<> ::PB::Types::AccountInfo* Arena::CreateMaybeMessage<::PB::Types::AccountInfo>(Arena*);
 template<> ::PB::Types::ArmamentInfo* Arena::CreateMaybeMessage<::PB::Types::ArmamentInfo>(Arena*);
+template<> ::PB::Types::ArtifactSlotInfo* Arena::CreateMaybeMessage<::PB::Types::ArtifactSlotInfo>(Arena*);
 template<> ::PB::Types::BattlePlayerResult* Arena::CreateMaybeMessage<::PB::Types::BattlePlayerResult>(Arena*);
 template<> ::PB::Types::BattlePlayerSpec* Arena::CreateMaybeMessage<::PB::Types::BattlePlayerSpec>(Arena*);
 template<> ::PB::Types::CharacterInfo* Arena::CreateMaybeMessage<::PB::Types::CharacterInfo>(Arena*);
@@ -1535,6 +1539,8 @@ class CharacterInfo final :
     kSkillSlotsFieldNumber = 13,
     kPetsFieldNumber = 14,
     kSkillLevelsFieldNumber = 17,
+    kStorySeenFieldNumber = 18,
+    kArtifactSlotsFieldNumber = 19,
     kNameFieldNumber = 2,
     kCharacterIdFieldNumber = 1,
     kClassIdFieldNumber = 3,
@@ -1672,6 +1678,46 @@ class CharacterInfo final :
   const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo >&
       skill_levels() const;
 
+  // repeated int64 story_seen = 18;
+  int story_seen_size() const;
+  private:
+  int _internal_story_seen_size() const;
+  public:
+  void clear_story_seen();
+  private:
+  int64_t _internal_story_seen(int index) const;
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+      _internal_story_seen() const;
+  void _internal_add_story_seen(int64_t value);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+      _internal_mutable_story_seen();
+  public:
+  int64_t story_seen(int index) const;
+  void set_story_seen(int index, int64_t value);
+  void add_story_seen(int64_t value);
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+      story_seen() const;
+  ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+      mutable_story_seen();
+
+  // repeated .PB.Types.ArtifactSlotInfo artifact_slots = 19;
+  int artifact_slots_size() const;
+  private:
+  int _internal_artifact_slots_size() const;
+  public:
+  void clear_artifact_slots();
+  ::PB::Types::ArtifactSlotInfo* mutable_artifact_slots(int index);
+  ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArtifactSlotInfo >*
+      mutable_artifact_slots();
+  private:
+  const ::PB::Types::ArtifactSlotInfo& _internal_artifact_slots(int index) const;
+  ::PB::Types::ArtifactSlotInfo* _internal_add_artifact_slots();
+  public:
+  const ::PB::Types::ArtifactSlotInfo& artifact_slots(int index) const;
+  ::PB::Types::ArtifactSlotInfo* add_artifact_slots();
+  const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArtifactSlotInfo >&
+      artifact_slots() const;
+
   // string name = 2;
   void clear_name();
   const std::string& name() const;
@@ -1782,6 +1828,9 @@ class CharacterInfo final :
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillSlotInfo > skill_slots_;
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::PetInfo > pets_;
     ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::SkillLevelInfo > skill_levels_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t > story_seen_;
+    mutable std::atomic<int> _story_seen_cached_byte_size_;
+    ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArtifactSlotInfo > artifact_slots_;
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr name_;
     int64_t character_id_;
     int32_t class_id_;
@@ -2266,6 +2315,169 @@ class SkillLevelInfo final :
 };
 // -------------------------------------------------------------------
 
+class ArtifactSlotInfo final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Types.ArtifactSlotInfo) */ {
+ public:
+  inline ArtifactSlotInfo() : ArtifactSlotInfo(nullptr) {}
+  ~ArtifactSlotInfo() override;
+  explicit PROTOBUF_CONSTEXPR ArtifactSlotInfo(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  ArtifactSlotInfo(const ArtifactSlotInfo& from);
+  ArtifactSlotInfo(ArtifactSlotInfo&& from) noexcept
+    : ArtifactSlotInfo() {
+    *this = ::std::move(from);
+  }
+
+  inline ArtifactSlotInfo& operator=(const ArtifactSlotInfo& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline ArtifactSlotInfo& operator=(ArtifactSlotInfo&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const ArtifactSlotInfo& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const ArtifactSlotInfo* internal_default_instance() {
+    return reinterpret_cast<const ArtifactSlotInfo*>(
+               &_ArtifactSlotInfo_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    12;
+
+  friend void swap(ArtifactSlotInfo& a, ArtifactSlotInfo& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(ArtifactSlotInfo* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(ArtifactSlotInfo* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  ArtifactSlotInfo* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<ArtifactSlotInfo>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const ArtifactSlotInfo& from);
+  void MergeFrom(const ArtifactSlotInfo& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(ArtifactSlotInfo* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Types.ArtifactSlotInfo";
+  }
+  protected:
+  explicit ArtifactSlotInfo(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kSlotFieldNumber = 1,
+    kArmamentIdFieldNumber = 2,
+    kOccupationFieldNumber = 3,
+    kStarFieldNumber = 4,
+  };
+  // int32 slot = 1;
+  void clear_slot();
+  int32_t slot() const;
+  void set_slot(int32_t value);
+  private:
+  int32_t _internal_slot() const;
+  void _internal_set_slot(int32_t value);
+  public:
+
+  // int32 armament_id = 2;
+  void clear_armament_id();
+  int32_t armament_id() const;
+  void set_armament_id(int32_t value);
+  private:
+  int32_t _internal_armament_id() const;
+  void _internal_set_armament_id(int32_t value);
+  public:
+
+  // int32 occupation = 3;
+  void clear_occupation();
+  int32_t occupation() const;
+  void set_occupation(int32_t value);
+  private:
+  int32_t _internal_occupation() const;
+  void _internal_set_occupation(int32_t value);
+  public:
+
+  // int32 star = 4;
+  void clear_star();
+  int32_t star() const;
+  void set_star(int32_t value);
+  private:
+  int32_t _internal_star() const;
+  void _internal_set_star(int32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Types.ArtifactSlotInfo)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    int32_t slot_;
+    int32_t armament_id_;
+    int32_t occupation_;
+    int32_t star_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_game_5ftypes_2eproto;
+};
+// -------------------------------------------------------------------
+
 class PetInfo final :
     public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Types.PetInfo) */ {
  public:
@@ -2305,7 +2517,7 @@ class PetInfo final :
                &_PetInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    12;
+    13;
 
   friend void swap(PetInfo& a, PetInfo& b) {
     a.Swap(&b);
@@ -2457,7 +2669,7 @@ class TownVec3 final :
                &_TownVec3_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    13;
+    14;
 
   friend void swap(TownVec3& a, TownVec3& b) {
     a.Swap(&b);
@@ -2609,7 +2821,7 @@ class TownVel final :
                &_TownVel_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    14;
+    15;
 
   friend void swap(TownVel& a, TownVel& b) {
     a.Swap(&b);
@@ -2761,7 +2973,7 @@ class TownMovement final :
                &_TownMovement_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    15;
+    16;
 
   friend void swap(TownMovement& a, TownMovement& b) {
     a.Swap(&b);
@@ -2958,7 +3170,7 @@ class TownFashionItem final :
                &_TownFashionItem_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    16;
+    17;
 
   friend void swap(TownFashionItem& a, TownFashionItem& b) {
     a.Swap(&b);
@@ -3099,7 +3311,7 @@ class TownAppearance final :
                &_TownAppearance_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    17;
+    18;
 
   friend void swap(TownAppearance& a, TownAppearance& b) {
     a.Swap(&b);
@@ -3318,7 +3530,7 @@ class TownPlayerInfo final :
                &_TownPlayerInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    18;
+    19;
 
   friend void swap(TownPlayerInfo& a, TownPlayerInfo& b) {
     a.Swap(&b);
@@ -3488,7 +3700,7 @@ class SceneInfo final :
                &_SceneInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    19;
+    20;
 
   friend void swap(SceneInfo& a, SceneInfo& b) {
     a.Swap(&b);
@@ -3640,7 +3852,7 @@ class BattlePlayerSpec final :
                &_BattlePlayerSpec_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    20;
+    21;
 
   friend void swap(BattlePlayerSpec& a, BattlePlayerSpec& b) {
     a.Swap(&b);
@@ -3715,6 +3927,7 @@ class BattlePlayerSpec final :
     kCampFieldNumber = 7,
     kLevelFieldNumber = 8,
     kProfessionIdFieldNumber = 10,
+    kClickRunModeFieldNumber = 12,
   };
   // repeated .PB.Types.SkillSlotInfo hotbar = 11;
   int hotbar_size() const;
@@ -3838,6 +4051,15 @@ class BattlePlayerSpec final :
   void _internal_set_profession_id(int32_t value);
   public:
 
+  // int32 click_run_mode = 12;
+  void clear_click_run_mode();
+  int32_t click_run_mode() const;
+  void set_click_run_mode(int32_t value);
+  private:
+  int32_t _internal_click_run_mode() const;
+  void _internal_set_click_run_mode(int32_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Types.BattlePlayerSpec)
  private:
   class _Internal;
@@ -3857,6 +4079,7 @@ class BattlePlayerSpec final :
     int32_t camp_;
     int32_t level_;
     int32_t profession_id_;
+    int32_t click_run_mode_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -3903,7 +4126,7 @@ class BattlePlayerResult final :
                &_BattlePlayerResult_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    21;
+    22;
 
   friend void swap(BattlePlayerResult& a, BattlePlayerResult& b) {
     a.Swap(&b);
@@ -5198,6 +5421,93 @@ CharacterInfo::skill_levels() const {
   return _impl_.skill_levels_;
 }
 
+// repeated int64 story_seen = 18;
+inline int CharacterInfo::_internal_story_seen_size() const {
+  return _impl_.story_seen_.size();
+}
+inline int CharacterInfo::story_seen_size() const {
+  return _internal_story_seen_size();
+}
+inline void CharacterInfo::clear_story_seen() {
+  _impl_.story_seen_.Clear();
+}
+inline int64_t CharacterInfo::_internal_story_seen(int index) const {
+  return _impl_.story_seen_.Get(index);
+}
+inline int64_t CharacterInfo::story_seen(int index) const {
+  // @@protoc_insertion_point(field_get:PB.Types.CharacterInfo.story_seen)
+  return _internal_story_seen(index);
+}
+inline void CharacterInfo::set_story_seen(int index, int64_t value) {
+  _impl_.story_seen_.Set(index, value);
+  // @@protoc_insertion_point(field_set:PB.Types.CharacterInfo.story_seen)
+}
+inline void CharacterInfo::_internal_add_story_seen(int64_t value) {
+  _impl_.story_seen_.Add(value);
+}
+inline void CharacterInfo::add_story_seen(int64_t value) {
+  _internal_add_story_seen(value);
+  // @@protoc_insertion_point(field_add:PB.Types.CharacterInfo.story_seen)
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+CharacterInfo::_internal_story_seen() const {
+  return _impl_.story_seen_;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >&
+CharacterInfo::story_seen() const {
+  // @@protoc_insertion_point(field_list:PB.Types.CharacterInfo.story_seen)
+  return _internal_story_seen();
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+CharacterInfo::_internal_mutable_story_seen() {
+  return &_impl_.story_seen_;
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedField< int64_t >*
+CharacterInfo::mutable_story_seen() {
+  // @@protoc_insertion_point(field_mutable_list:PB.Types.CharacterInfo.story_seen)
+  return _internal_mutable_story_seen();
+}
+
+// repeated .PB.Types.ArtifactSlotInfo artifact_slots = 19;
+inline int CharacterInfo::_internal_artifact_slots_size() const {
+  return _impl_.artifact_slots_.size();
+}
+inline int CharacterInfo::artifact_slots_size() const {
+  return _internal_artifact_slots_size();
+}
+inline void CharacterInfo::clear_artifact_slots() {
+  _impl_.artifact_slots_.Clear();
+}
+inline ::PB::Types::ArtifactSlotInfo* CharacterInfo::mutable_artifact_slots(int index) {
+  // @@protoc_insertion_point(field_mutable:PB.Types.CharacterInfo.artifact_slots)
+  return _impl_.artifact_slots_.Mutable(index);
+}
+inline ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArtifactSlotInfo >*
+CharacterInfo::mutable_artifact_slots() {
+  // @@protoc_insertion_point(field_mutable_list:PB.Types.CharacterInfo.artifact_slots)
+  return &_impl_.artifact_slots_;
+}
+inline const ::PB::Types::ArtifactSlotInfo& CharacterInfo::_internal_artifact_slots(int index) const {
+  return _impl_.artifact_slots_.Get(index);
+}
+inline const ::PB::Types::ArtifactSlotInfo& CharacterInfo::artifact_slots(int index) const {
+  // @@protoc_insertion_point(field_get:PB.Types.CharacterInfo.artifact_slots)
+  return _internal_artifact_slots(index);
+}
+inline ::PB::Types::ArtifactSlotInfo* CharacterInfo::_internal_add_artifact_slots() {
+  return _impl_.artifact_slots_.Add();
+}
+inline ::PB::Types::ArtifactSlotInfo* CharacterInfo::add_artifact_slots() {
+  ::PB::Types::ArtifactSlotInfo* _add = _internal_add_artifact_slots();
+  // @@protoc_insertion_point(field_add:PB.Types.CharacterInfo.artifact_slots)
+  return _add;
+}
+inline const ::PROTOBUF_NAMESPACE_ID::RepeatedPtrField< ::PB::Types::ArtifactSlotInfo >&
+CharacterInfo::artifact_slots() const {
+  // @@protoc_insertion_point(field_list:PB.Types.CharacterInfo.artifact_slots)
+  return _impl_.artifact_slots_;
+}
+
 // -------------------------------------------------------------------
 
 // ArmamentInfo
@@ -5408,6 +5718,90 @@ inline void SkillLevelInfo::_internal_set_level(int32_t value) {
 inline void SkillLevelInfo::set_level(int32_t value) {
   _internal_set_level(value);
   // @@protoc_insertion_point(field_set:PB.Types.SkillLevelInfo.level)
+}
+
+// -------------------------------------------------------------------
+
+// ArtifactSlotInfo
+
+// int32 slot = 1;
+inline void ArtifactSlotInfo::clear_slot() {
+  _impl_.slot_ = 0;
+}
+inline int32_t ArtifactSlotInfo::_internal_slot() const {
+  return _impl_.slot_;
+}
+inline int32_t ArtifactSlotInfo::slot() const {
+  // @@protoc_insertion_point(field_get:PB.Types.ArtifactSlotInfo.slot)
+  return _internal_slot();
+}
+inline void ArtifactSlotInfo::_internal_set_slot(int32_t value) {
+  
+  _impl_.slot_ = value;
+}
+inline void ArtifactSlotInfo::set_slot(int32_t value) {
+  _internal_set_slot(value);
+  // @@protoc_insertion_point(field_set:PB.Types.ArtifactSlotInfo.slot)
+}
+
+// int32 armament_id = 2;
+inline void ArtifactSlotInfo::clear_armament_id() {
+  _impl_.armament_id_ = 0;
+}
+inline int32_t ArtifactSlotInfo::_internal_armament_id() const {
+  return _impl_.armament_id_;
+}
+inline int32_t ArtifactSlotInfo::armament_id() const {
+  // @@protoc_insertion_point(field_get:PB.Types.ArtifactSlotInfo.armament_id)
+  return _internal_armament_id();
+}
+inline void ArtifactSlotInfo::_internal_set_armament_id(int32_t value) {
+  
+  _impl_.armament_id_ = value;
+}
+inline void ArtifactSlotInfo::set_armament_id(int32_t value) {
+  _internal_set_armament_id(value);
+  // @@protoc_insertion_point(field_set:PB.Types.ArtifactSlotInfo.armament_id)
+}
+
+// int32 occupation = 3;
+inline void ArtifactSlotInfo::clear_occupation() {
+  _impl_.occupation_ = 0;
+}
+inline int32_t ArtifactSlotInfo::_internal_occupation() const {
+  return _impl_.occupation_;
+}
+inline int32_t ArtifactSlotInfo::occupation() const {
+  // @@protoc_insertion_point(field_get:PB.Types.ArtifactSlotInfo.occupation)
+  return _internal_occupation();
+}
+inline void ArtifactSlotInfo::_internal_set_occupation(int32_t value) {
+  
+  _impl_.occupation_ = value;
+}
+inline void ArtifactSlotInfo::set_occupation(int32_t value) {
+  _internal_set_occupation(value);
+  // @@protoc_insertion_point(field_set:PB.Types.ArtifactSlotInfo.occupation)
+}
+
+// int32 star = 4;
+inline void ArtifactSlotInfo::clear_star() {
+  _impl_.star_ = 0;
+}
+inline int32_t ArtifactSlotInfo::_internal_star() const {
+  return _impl_.star_;
+}
+inline int32_t ArtifactSlotInfo::star() const {
+  // @@protoc_insertion_point(field_get:PB.Types.ArtifactSlotInfo.star)
+  return _internal_star();
+}
+inline void ArtifactSlotInfo::_internal_set_star(int32_t value) {
+  
+  _impl_.star_ = value;
+}
+inline void ArtifactSlotInfo::set_star(int32_t value) {
+  _internal_set_star(value);
+  // @@protoc_insertion_point(field_set:PB.Types.ArtifactSlotInfo.star)
 }
 
 // -------------------------------------------------------------------
@@ -6746,6 +7140,26 @@ BattlePlayerSpec::hotbar() const {
   return _impl_.hotbar_;
 }
 
+// int32 click_run_mode = 12;
+inline void BattlePlayerSpec::clear_click_run_mode() {
+  _impl_.click_run_mode_ = 0;
+}
+inline int32_t BattlePlayerSpec::_internal_click_run_mode() const {
+  return _impl_.click_run_mode_;
+}
+inline int32_t BattlePlayerSpec::click_run_mode() const {
+  // @@protoc_insertion_point(field_get:PB.Types.BattlePlayerSpec.click_run_mode)
+  return _internal_click_run_mode();
+}
+inline void BattlePlayerSpec::_internal_set_click_run_mode(int32_t value) {
+  
+  _impl_.click_run_mode_ = value;
+}
+inline void BattlePlayerSpec::set_click_run_mode(int32_t value) {
+  _internal_set_click_run_mode(value);
+  // @@protoc_insertion_point(field_set:PB.Types.BattlePlayerSpec.click_run_mode)
+}
+
 // -------------------------------------------------------------------
 
 // BattlePlayerResult
@@ -6833,6 +7247,8 @@ inline void BattlePlayerResult::set_win(bool value) {
 #ifdef __GNUC__
   #pragma GCC diagnostic pop
 #endif  // __GNUC__
+// -------------------------------------------------------------------
+
 // -------------------------------------------------------------------
 
 // -------------------------------------------------------------------

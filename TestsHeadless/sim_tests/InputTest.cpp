@@ -30,7 +30,7 @@ void loadAssets()
         REQUIRE(avatar.load("/mugen/config/avatar.bin"));
 }
 
-World makeWorld(bool pvp = false)
+World makeWorld(bool pvp = false, ClickRunMode clickMode = ClickRunMode::Run)
 {
     loadAssets();
     World world;
@@ -45,6 +45,7 @@ World makeWorld(bool pvp = false)
     player.camp        = 2;
     player.slot        = 0;
     player.isAi        = false;
+    player.clickRunMode = clickMode;
     setup.players.push_back(player);
     setup.aiEnabled = false;
     setup.pvp       = pvp;
@@ -102,9 +103,9 @@ TEST_CASE("Input codec round-trips PlayerInput and rejects invalid edges")
     releasedHeld.held     = InputKey::Jump;
     releasedHeld.released = InputKey::Jump;
     CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(releasedHeld), out));
-    // 未知键位。
+    // 未知键位（位 20 及以上不在合法键集内）。
     PlayerInput unknown;
-    unknown.held = static_cast<InputKey>(1u << 6);
+    unknown.held = static_cast<InputKey>(1u << 20);
     CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(unknown), out));
     // 非法方向。
     PlayerInput badDirection;
@@ -424,6 +425,151 @@ TEST_CASE("Level movement: a direction held through control loss resumes running
     CHECK(world.ecs().get<PlayerInputStateComponent>(h).direction == InputDirection::Right);
 }
 
+TEST_CASE("Default click run mode keeps held movement running")
+{
+    World world = makeWorld();
+    const auto h = hero(world);
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Right)));
+    CHECK(world.ecs().get<PlayerControlComponent>(h).clickMode == ClickRunMode::Run);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Run);
+}
+
+TEST_CASE("WalkThenRun latches a same-side Neutral re-press within 400ms")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Right)));
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    CHECK_FALSE(state.inRunning);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Walk);
+    world.tick(inputtest::frameWith(2, inputtest::dirInput(0, InputDirection::Neutral)));
+    CHECK_FALSE(state.inRunning);
+    CHECK(state.moveIntervalMs > Fixed{});
+    world.tick(inputtest::frameWith(3, inputtest::dirInput(0, InputDirection::Right)));
+    CHECK(state.inRunning);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Run);
+}
+
+TEST_CASE("WalkThenRun opposite-side Neutral re-press within the interval stays walking")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Right)));
+    const auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    REQUIRE_FALSE(state.inRunning);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Walk);
+    world.tick(inputtest::frameWith(2, inputtest::dirInput(0, InputDirection::Neutral)));
+    REQUIRE_FALSE(state.inRunning);
+    REQUIRE(state.moveIntervalMs > world.ecs().singleton<WorldClock>().dtMs);
+    REQUIRE(state.lastMoveSide == 1);
+    world.tick(inputtest::frameWith(3, inputtest::dirInput(0, InputDirection::Left)));
+    CHECK(state.direction == InputDirection::Left);
+    CHECK_FALSE(state.inRunning);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Walk);
+}
+
+TEST_CASE("WalkThenRun preserves the latch on an opposite-side direction change")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    state.inRunning = true;
+    state.moveIntervalMs = Fixed::fromInt(300);
+    state.lastMoveSide = 1;
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Left)));
+    CHECK(state.inRunning);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Run);
+}
+
+TEST_CASE("WalkThenRun Neutral clears the latch but keeps the interval")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    state.inRunning = true;
+    state.moveIntervalMs = Fixed::fromInt(300);
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Neutral)));
+    CHECK_FALSE(state.inRunning);
+    CHECK(state.moveIntervalMs < Fixed::fromInt(300));
+    CHECK(state.moveIntervalMs > Fixed{});
+}
+
+TEST_CASE("WalkThenRun partial 8-way direction change does not reset the timer")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    world.tick(inputtest::frameWith(1, inputtest::dirInput(0, InputDirection::Right)));
+    const auto interval = world.ecs().get<PlayerInputStateComponent>(h).moveIntervalMs;
+    world.tick(inputtest::frameWith(2, inputtest::dirInput(0, InputDirection::UpRight)));
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    CHECK(state.moveIntervalMs < interval);
+    CHECK(state.lastMoveSide == 1);
+    CHECK_FALSE(state.inRunning);
+}
+
+TEST_CASE("WalkThenRun exact timer expiry leaves the next start walking")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    state.lastMoveSide = 1;
+    state.moveIntervalMs = Fixed::fromInt(400);
+    for (uint64_t frame = 1; frame <= 12; ++frame)
+        world.tick(FrameInput{frame, {}, {}, {}});
+    CHECK(state.moveIntervalMs > Fixed{});
+    world.tick(FrameInput{13, {}, {}, {}});
+    REQUIRE(state.moveIntervalMs == Fixed{});
+    world.tick(inputtest::frameWith(14, inputtest::dirInput(0, InputDirection::Right)));
+    CHECK_FALSE(state.inRunning);
+    CHECK(world.ecs().get<IntentComponent>(h).move.mode == MoveMode::Walk);
+}
+
+TEST_CASE("WalkThenRun attack press clears the latch without resetting the interval")
+{
+    World world = makeWorld(false, ClickRunMode::WalkThenRun);
+    const auto h = hero(world);
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    state.inRunning = true;
+    state.moveIntervalMs = Fixed::fromInt(300);
+    state.direction = InputDirection::Right;
+    auto attack = inputtest::dirInput(0, InputDirection::Right);
+    attack.pressed = InputKey::Attack;
+    attack.released = InputKey::Attack;
+    world.tick(inputtest::frameWith(1, attack));
+    CHECK_FALSE(state.inRunning);
+    CHECK(state.moveIntervalMs < Fixed::fromInt(300));
+    CHECK(state.moveIntervalMs > Fixed{});
+}
+
+TEST_CASE("Input movement interval decrements once for a world tick with late steps")
+{
+    World world = makeWorld();
+    const auto h = hero(world);
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    state.moveIntervalMs = Fixed::fromInt(400);
+    state.direction = InputDirection::Right;
+    PlayerInput input = inputtest::dirInput(0, InputDirection::Right);
+    input.lateSteps = {{InputDirection::Down, InputKey::None, InputKey::None},
+                       {InputDirection::Up, InputKey::None, InputKey::None}};
+    world.tick(inputtest::frameWith(1, input));
+    CHECK(state.moveIntervalMs == Fixed::fromRaw(Fixed::fromInt(400).raw - kLogicDtMs.raw));
+}
+
+TEST_CASE("Input movement interval decrements during warning and entity pause")
+{
+    World world = makeWorld();
+    const auto h = hero(world);
+    auto& state = world.ecs().get<PlayerInputStateComponent>(h);
+    state.moveIntervalMs = Fixed::fromInt(400);
+    auto& warning = world.ecs().singleton<mugen::sim::RoomState>().warning;
+    warning.phase = BossWarningPhase::BossBlocking;
+    warning.startFrame = world.frame();
+    warning.durationFrames = 2;
+    world.ecs().get<PauseComponent>(h).freezeMs = Fixed::fromInt(1000);
+    world.tick(FrameInput{1, {}, {}, {}});
+    CHECK(state.moveIntervalMs == Fixed::fromRaw(Fixed::fromInt(400).raw - kLogicDtMs.raw));
+}
+
 TEST_CASE("PlayerInputState: attack while running resolves to the sprint slot")
 {
     World world  = makeWorld();
@@ -455,6 +601,10 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
 {
     World world = makeWorld();
     freeze(world);
+    auto& inputState = world.ecs().get<PlayerInputStateComponent>(hero(world));
+    inputState.moveIntervalMs = Fixed::fromInt(275);
+    inputState.lastMoveSide = -1;
+    inputState.inRunning = true;
     world.tick(emptyFrame(world));
     World other = world.clone();
     PlayerInput hold = inputtest::dirInput(0, InputDirection::Neutral);
@@ -473,6 +623,12 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     REQUIRE(restored.deserialize(buffer));
     CHECK(restored.hash() == world.hash());
     CHECK(restored.ecs().get<PlayerInputStateComponent>(hero(restored)).held == InputKey::Jump);
+    CHECK(restored.ecs().get<PlayerInputStateComponent>(hero(restored)).moveIntervalMs ==
+          world.ecs().get<PlayerInputStateComponent>(hero(world)).moveIntervalMs);
+    CHECK(restored.ecs().get<PlayerInputStateComponent>(hero(restored)).lastMoveSide ==
+          world.ecs().get<PlayerInputStateComponent>(hero(world)).lastMoveSide);
+    CHECK(restored.ecs().get<PlayerInputStateComponent>(hero(restored)).inRunning ==
+          world.ecs().get<PlayerInputStateComponent>(hero(world)).inRunning);
     for (int i = 0; i < 5; ++i)
     {
         world.tick(emptyFrame(world));
@@ -481,9 +637,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 17")
+TEST_CASE("Replay version is 23")
 {
-    CHECK(kReplayVersion == 17);
+    CHECK(kReplayVersion == 23);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")
@@ -584,7 +740,7 @@ TEST_CASE("Input codec rejects invalid late steps without replacing the destinat
     SUBCASE("too many") { input.lateSteps.resize(kMaxLateCarryFrames + 1); }
     SUBCASE("direction") { input.lateSteps[0].direction = static_cast<InputDirection>(9); }
     SUBCASE("unknown press") { input.lateSteps[0].pressed = static_cast<InputKey>(1u << 31); }
-    SUBCASE("unknown release") { input.lateSteps[0].released = static_cast<InputKey>(1u << 6); }
+    SUBCASE("unknown release") { input.lateSteps[0].released = static_cast<InputKey>(1u << 20); }
     SUBCASE("press inconsistent with final held") { input.lateSteps[1].released = InputKey::None; }
     SUBCASE("release inconsistent with final held")
     {

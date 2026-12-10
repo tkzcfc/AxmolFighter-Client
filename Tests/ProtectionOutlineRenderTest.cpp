@@ -234,6 +234,12 @@ public:
         setup.mode = WorldMode::Town;
         setup.roomId = 41;
         setup.fightType = 7;
+        PlayerSetup player;
+        player.slot         = 0;
+        player.roleId       = 101;
+        player.level        = 1;
+        player.clickRunMode = ClickRunMode::Run;
+        setup.players.push_back(player);
         REQUIRE(m_world.init(setup));
         m_entity = view::spawnTownRole(m_world, 101, 1, {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
         REQUIRE_NE(m_entity.value, 0U);
@@ -860,6 +866,12 @@ TEST_SUITE("ProtectionOutlineRender")
             setup.mode = WorldMode::Town;
             setup.roomId = 41;
             setup.fightType = 7;
+            PlayerSetup player;
+            player.slot         = 0;
+            player.roleId       = 101;
+            player.level        = 1;
+            player.clickRunMode = ClickRunMode::Run;
+            setup.players.push_back(player);
             World world;
             REQUIRE(world.init(setup));
             const Entity entity = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
@@ -917,7 +929,17 @@ TEST_SUITE("ProtectionOutlineRender")
             pool.clear();
             present();
             World replacement;
-            REQUIRE(replacement.init(setup));
+            WorldSetup replacementSetup;
+            replacementSetup.mode = WorldMode::Town;
+            replacementSetup.roomId = 41;
+            replacementSetup.fightType = 7;
+            PlayerSetup replacementPlayer;
+            replacementPlayer.slot         = 0;
+            replacementPlayer.roleId       = 102;
+            replacementPlayer.level        = 1;
+            replacementPlayer.clickRunMode = ClickRunMode::Run;
+            replacementSetup.players.push_back(replacementPlayer);
+            REQUIRE(replacement.init(replacementSetup));
             const Entity reused = view::spawnTownRole(replacement, 102, 1,
                 {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
             REQUIRE(reused == entity);

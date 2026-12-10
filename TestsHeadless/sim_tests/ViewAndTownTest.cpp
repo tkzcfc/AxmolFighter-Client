@@ -136,11 +136,17 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     WorldSetup setup;
     setup.seed = 1;
     setup.mode = WorldMode::Town;
+    const int32_t roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup player;
+    player.slot         = 0;
+    player.roleId       = roleId;
+    player.level        = 1;
+    player.clickRunMode = ClickRunMode::Run;
+    setup.players.push_back(player);
     REQUIRE(world.init(setup));
     world.ecs().singleton<MapRegion>().moveRanges = {{"-10000"_fx, "-10000"_fx, "20000"_fx, "20000"_fx}};
 
-    const Entity hero =
-        spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {"10"_fx, {}, {}}, 1, 0);
+    const Entity hero = spawnTownRole(world, roleId, 1, {"10"_fx, {}, {}}, 1, 0);
     REQUIRE(world.ecs().alive(hero));
     CHECK(world.ecs().has<PlayerControlComponent>(hero));
 
@@ -208,10 +214,15 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
 
 TEST_CASE("WorldView role activity follows state and resets reused non-role views")
 {
+    loadAssets();
     World world;
     const Entity role = world.ecs().create();
     IdentityComponent identity;
     identity.kind = SpawnKind::Role;
+    const auto& authoredRole = conf::Config::instance().get<conf::battle::RoleDef>(101);
+    REQUIRE(authoredRole.roleType == static_cast<int32_t>(EntityRoleType::kHero));
+    identity.configId = authoredRole.id;
+    identity.roleType = EntityRoleType::kHero;
     world.ecs().add(role, identity);
     world.ecs().add(role, RoleStateComponent{});
     world.ecs().add(role, TransformComponent{});
@@ -283,9 +294,15 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     WorldSetup setup;
     setup.seed = 2;
     setup.mode = WorldMode::Town;
+    const int32_t roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup playerSetup;
+    playerSetup.slot         = 0;
+    playerSetup.roleId       = roleId;
+    playerSetup.level        = 1;
+    playerSetup.clickRunMode = ClickRunMode::Run;
+    setup.players.push_back(playerSetup);
     REQUIRE(world.init(setup));
-    const Entity player =
-        spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {}, 1, 0);
+    const Entity player = spawnTownRole(world, roleId, 1, {}, 1, 0);
     REQUIRE(world.ecs().alive(player));
 
     const auto basic = basicActionRows(world, player);
@@ -446,15 +463,18 @@ TEST_CASE("HudView target segments project partial boundary zero full and multip
         Fixed currentHp;
         Fixed currentMax;
         int64_t lowerLayers;
+        bool dead = false;
     };
     const SegmentCase cases[] = {
         {"53.5"_fx, "100"_fx, 1, true, "13.5"_fx, "20"_fx, 2},
         {"40"_fx, "100"_fx, 1, true, "20"_fx, "20"_fx, 1},
-        {{}, "100"_fx, 1, false, {}, {}, 0},
+        {{}, "100"_fx, 1, true, {}, "20"_fx, 0},
+        {{}, "100"_fx, 1, false, {}, {}, 0, true},
+        {"50"_fx, "100"_fx, 1, false, {}, {}, 0, true},
         {"100"_fx, "100"_fx, 1, true, "20"_fx, "20"_fx, 4},
         {"53.5"_fx, "100"_fx, 2, true, "3.5"_fx, "10"_fx, 5},
         {"120"_fx, "100"_fx, 1, true, "20"_fx, "20"_fx, 4},
-        {"-1"_fx, "100"_fx, 1, false, {}, {}, 0},
+        {"-1"_fx, "100"_fx, 1, true, {}, "20"_fx, 0},
         {"50"_fx, "100"_fx, 0, true, {}, {}, 0},
         {"50"_fx, "100"_fx, -1, true, {}, {}, 0},
         {"1"_fx, {}, 1, true, {}, {}, 0},
@@ -467,8 +487,10 @@ TEST_CASE("HudView target segments project partial boundary zero full and multip
         CAPTURE(example.hp.raw);
         CAPTURE(example.maxHp.raw);
         CAPTURE(example.multiplier);
+        CAPTURE(example.dead);
         health.hp = example.hp;
         health.maxHp = example.maxHp;
+        health.dead = example.dead;
         roomState.config.monsterHpBar[2] = example.multiplier;
 
         ByteBuffer before;
@@ -496,6 +518,7 @@ TEST_CASE("HudView target segments project partial boundary zero full and multip
     world.ecs().get<IdentityComponent>(target).configId = 0;
     health.hp = "50"_fx;
     health.maxHp = "100"_fx;
+    health.dead = false;
     const auto absentRole = readTargetBar(world, target);
     REQUIRE(absentRole.valid);
     CHECK(absentRole.hpBarCount == 0);
@@ -511,9 +534,15 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     WorldSetup setup;
     setup.seed = 3;
     setup.mode = WorldMode::Town;
+    const int32_t roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup playerSetup;
+    playerSetup.slot         = 0;
+    playerSetup.roleId       = roleId;
+    playerSetup.level        = 1;
+    playerSetup.clickRunMode = ClickRunMode::Run;
+    setup.players.push_back(playerSetup);
     REQUIRE(world.init(setup));
-    const Entity player =
-        spawnTownRole(world, *character_class::defaultRoleId(CharacterClass::kSwordman), 1, {"5"_fx, {}, {}}, 1, 0);
+    const Entity player = spawnTownRole(world, roleId, 1, {"5"_fx, {}, {}}, 1, 0);
     REQUIRE(playerEntity(world, 0) == player);
 
     std::vector<ColliderDebugView> colliders;

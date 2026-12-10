@@ -16,6 +16,32 @@ namespace mugen::sim
 {
 namespace
 {
+constexpr Fixed kMoveIntervalMs = Fixed::fromInt(400);
+
+// 走跑连点计时器每个世界帧只递减一次，输入迟到步骤不重复消耗时间。
+void tickMoveInterval(PlayerInputStateComponent& state, Fixed dtMs)
+{
+    if (state.moveIntervalMs > Fixed{})
+        state.moveIntervalMs = state.moveIntervalMs > dtMs ? state.moveIntervalMs - dtMs : Fixed{};
+}
+
+// 只把可由最终方向电平表达的 Neutral -> 方向视为一次新的点按。
+void updateMoveTap(PlayerInputStateComponent& state, const PlayerInput& input)
+{
+    if (input.direction == InputDirection::Neutral)
+        state.inRunning = false;
+    else if (state.direction == InputDirection::Neutral)
+    {
+        const int32_t side = vectorX(aimOf(input.direction).quadrant);
+        if (state.moveIntervalMs > Fixed{} && side == state.lastMoveSide)
+            state.inRunning = true;
+        state.moveIntervalMs = kMoveIntervalMs;
+        state.lastMoveSide   = static_cast<int8_t>(side);
+    }
+    if (hasAny(input.pressed, InputKey::Attack))
+        state.inRunning = false;
+}
+
 // 把一帧木偶同步写成变换、动作和 FSM 请求。RoleStateComponent 本身只由 RoleFsmSystem 改。
 void applyPuppet(World& world, const PuppetUpdate& update)
 {
@@ -43,14 +69,16 @@ void applyPuppet(World& world, const PuppetUpdate& update)
 }
 
 // 同帧请求保留既定动作与装配栏优先级；Awaken 不生成请求。
-constexpr std::array<InputKey, 17> kRequestKeyOrder = {
+constexpr std::array<InputKey, 19> kRequestKeyOrder = {
     InputKey::Attack,  InputKey::Hotbar1, InputKey::Hotbar2,  InputKey::Hotbar3,  InputKey::Crazy,    InputKey::Dodge,
     InputKey::Hotbar4, InputKey::Hotbar5, InputKey::Hotbar6,  InputKey::Hotbar7,  InputKey::Hotbar8,  InputKey::Hotbar9,
     InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12, InputKey::Jump, InputKey::Skill,
+    InputKey::Artifact1, InputKey::Artifact2,
 };
 // 历史记录的键顺序：全部合法单键。
-constexpr std::array<InputKey, 18> kHistoryKeyOrder = {
+constexpr std::array<InputKey, 20> kHistoryKeyOrder = {
     InputKey::Attack,  InputKey::Jump,    InputKey::Skill,    InputKey::Dodge,    InputKey::Crazy,    InputKey::Awaken,
+    InputKey::Artifact1, InputKey::Artifact2,
     InputKey::Hotbar1, InputKey::Hotbar2, InputKey::Hotbar3,  InputKey::Hotbar4,  InputKey::Hotbar5,  InputKey::Hotbar6,
     InputKey::Hotbar7, InputKey::Hotbar8, InputKey::Hotbar9,  InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12,
 };
@@ -72,10 +100,13 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
 {
     if (!gameplayEnabled)
     {
+        if (hasAny(input.pressed, InputKey::Attack))
+            state.inRunning = false;
         state.direction = input.direction;
         state.held = input.held;
         return;
     }
+    updateMoveTap(state, input);
     const auto* transform = world.ecs().tryGet<TransformComponent>(entity);
     const int32_t facing  = transform && transform->towardX < 0 ? -1 : 1;
     if (input.direction != state.direction)
@@ -152,6 +183,10 @@ void runInput(World& world)
 {
     const auto& input = world.input();
     auto& slots       = world.ecs().singleton<PlayerSlots>().entities;
+    const Fixed dtMs   = world.ecs().singleton<WorldClock>().dtMs;
+    world.ecs().each<PlayerInputStateComponent>([&](Entity, PlayerInputStateComponent& state) {
+        tickMoveInterval(state, dtMs);
+    });
     for (const auto& update : input.puppetUpdates)
         applyPuppet(world, update);
     const uint32_t attackRepeatFrames = static_cast<uint32_t>(
@@ -202,12 +237,17 @@ void runInput(World& world)
         });
     // 房间级系统命令转成 RoomRequest，由 RoomDirectorSystem 统一消费（移植旧实现 World::tick 的分发）。
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>();
-    for (const auto& command : input.systemCommands)
+    for (size_t index = 0; index < input.systemCommands.size(); ++index)
     {
+        const auto& command = input.systemCommands[index];
         if (const auto* revive = std::get_if<ReviveCommand>(&command))
             requests.push({RoomRequestKind::Revive, static_cast<int32_t>(revive->slot)});
         else if (const auto* back = std::get_if<ReturnToTownCommand>(&command))
             requests.push({RoomRequestKind::ReturnToTown, static_cast<int32_t>(back->slot)});
+        else if (std::get_if<StoryBeginCommand>(&command))
+            requests.push({RoomRequestKind::StoryBegin, static_cast<int32_t>(index)});
+        else if (std::get_if<StoryResumeCommand>(&command))
+            requests.push({RoomRequestKind::StoryResume, 0});
     }
 }
 }  // namespace mugen::sim

@@ -1,6 +1,6 @@
 // [4.2] RoleFsmSystem
-// 读：`RoleStateComponent`（含木偶请求）、`SkillCastComponent`、`IntentComponent.move`、`HitStateComponent`、`HealthComponent`、`SummonComponent`、`DisplacementComponent` 事件位、`MotionStateComponent` 完成位
-// 写：`RoleStateComponent`（工厂初始化之外的唯一写入者）；进入/退出动作写 `MotionStateComponent`、`DisplacementComponent`、`SkillCastComponent`、`ActionTimelineComponent`（经 skill::rules）；复活写 `HealthComponent`（回血、解除死亡）
+// 读：`RoleStateComponent`（含木偶/挤开请求）、`SkillCastComponent`、`IntentComponent.move`、`HitStateComponent`、`HealthComponent`、`SummonComponent`、`DisplacementComponent` 事件位、`MotionStateComponent` 完成位
+// 写：`RoleStateComponent`（工厂初始化之外的唯一写入者）；进入/退出动作写 `MotionStateComponent`、`DisplacementComponent`、`SkillCastComponent`、`ActionTimelineComponent`（经 skill::rules）；挤开写 `TransformComponent` 朝向/方向；复活写 `HealthComponent`（回血、解除死亡）
 // 消费：—
 // 产生：`StateEvent`、`CastEvent`
 #include "mugen/sim/Systems.h"
@@ -82,6 +82,60 @@ bool motionCompleted(const MotionStateComponent& motion)
 }
 // 播放待机动作。
 using role::rules::playIdle;
+// 挂起请求不拥有当前曲线；只有挤开动作退出时才能重置位移。
+void cancelJostle(World& world, Entity entity, RoleStateComponent& state)
+{
+    if (state.state == RoleStateId::Jostled)
+        displacement::rules::reset(world, entity);
+    state.jostleDisplacementId = -1;
+}
+// 水平初速决定挤开动作的入场朝向与制动出口方向，纵深曲线不翻转。
+bool hasHorizontalVelocity(const conf::DisplacementConfig& data)
+{
+    return !data.velocity.empty() && data.velocity.front() != Fixed{};
+}
+// 请求标识保留到动作结束，不能依赖自然耗尽后会清空的曲线标识。
+void enterJostle(World& world, Entity entity, RoleStateComponent& state, MotionStateComponent& motion)
+{
+    const auto& data = conf::Config::instance().get<conf::DisplacementConfig>(state.jostleDisplacementId);
+    transition(world, entity, state, RoleStateId::Jostled);
+    motion.motionName         = role::motionName(RoleStateId::Jostled);
+    motion.timeMs             = {};
+    motion.completedLoops     = 0;
+    motion.completedThisFrame = false;
+    motion.entryId.clear();
+    motion.loop               = true;
+    motion.rate               = conf::kWalkScaleTime;
+    motion.playing            = true;
+    if (hasHorizontalVelocity(data))
+    {
+        auto& transform = world.ecs().get<TransformComponent>(entity);
+        transform.towardX = -transform.towardX;
+    }
+    displacement::rules::set(world, entity, state.jostleDisplacementId);
+}
+// 自然制动只翻转一次方向向量；外部重置则取消，不重放保留的请求。
+void updateJostle(World& world, Entity entity, RoleStateComponent& state, MotionStateComponent& motion,
+                  const DisplacementComponent& disp, Fixed dtMs)
+{
+    if (!disp.brake && disp.curveId != -1)
+    {
+        state.stateMs += dtMs;
+        return;
+    }
+    if (disp.brake)
+    {
+        const auto& data = conf::Config::instance().get<conf::DisplacementConfig>(state.jostleDisplacementId);
+        if (hasHorizontalVelocity(data))
+        {
+            auto& transform = world.ecs().get<TransformComponent>(entity);
+            transform.vectorX = -transform.vectorX;
+        }
+    }
+    cancelJostle(world, entity, state);
+    transition(world, entity, state, RoleStateId::Idle);
+    playIdle(motion);
+}
 // 启动受击位移。Began 由 displacement::rules::set 发出；缺失位移行时回退为 -1 避免永久等制动。
 void setHitDisplacement(World& world, Entity entity, HitStateComponent& hit)
 {
@@ -130,6 +184,7 @@ void enterDeath(World& world, Entity entity, RoleStateComponent& state, HitState
     motion.completedLoops     = 0;
     motion.completedThisFrame = false;
     motion.entryId.clear();
+    motion.rate               = Fixed::fromInt(1);
     motion.playing            = true;
     hit.animationEnd          = false;
     hit.displacementEnd   = false;
@@ -550,8 +605,13 @@ void runRoleFsm(World& world)
                 return false;
             }();
 
+            // 死亡取消挤开不受顿帧推迟；受击族等待死亡出口时仍保留其自身曲线。
+            const bool expired = health::rules::isExpiredTimedSummon(world, entity);
+            if (expired || state.deathRequested || state.state == RoleStateId::Death)
+                cancelJostle(world, entity, state);
+
             // 寿命到期覆盖待处理受击与旧 enter；顿帧只推迟死亡动作，不推迟状态转移。
-            if (health::rules::isExpiredTimedSummon(world, entity))
+            if (expired)
             {
                 hit.pendingHitDefId = 0;
                 if (state.state != RoleStateId::Death)
@@ -583,6 +643,7 @@ void runRoleFsm(World& world)
                 // 首次受击：转移到 Hit，enter 动作推迟到解冻。
                 if (hit.pendingHitDefId != 0 && !role::isHitState(state.state))
                 {
+                    cancelJostle(world, entity, state);
                     transition(world, entity, state, RoleStateId::Hit);
                     hit.enterPending = true;
                     return;
@@ -600,7 +661,10 @@ void runRoleFsm(World& world)
                     enterDeath(world, entity, state, hit, motion, disp, identity, role ? role->deathDisplacementId : -1);
                 }
                 else
+                {
+                    cancelJostle(world, entity, state);
                     enterHit(world, entity, state, hit, motion, true);
+                }
                 return;
             }
 
@@ -616,6 +680,7 @@ void runRoleFsm(World& world)
                     health.dead = false;
                     state.deathRequested = false;
                     state.deathAnnounced = false;
+                    state.deathCompleted = false;
                     state.deathKiller    = {};
                     transition(world, entity, state, RoleStateId::Idle);
                     playIdle(motion);
@@ -637,6 +702,7 @@ void runRoleFsm(World& world)
             {
                 const RoleStateId puppet = state.puppetState;
                 state.puppetRequested  = false;
+                cancelJostle(world, entity, state);
                 transition(world, entity, state, puppet);
                 return;
             }
@@ -735,6 +801,7 @@ void runRoleFsm(World& world)
             // 首次受击：打断施法（Combat 已做）并进入 Hit，重设受击计数。
             if (hit.pendingHitDefId != 0)
             {
+                cancelJostle(world, entity, state);
                 transition(world, entity, state, RoleStateId::Hit);
                 enterHit(world, entity, state, hit, motion, true);
                 return;
@@ -744,6 +811,7 @@ void runRoleFsm(World& world)
                 (state.state == RoleStateId::Attack || state.state == RoleStateId::Idle ||
                  state.state == RoleStateId::Walk || state.state == RoleStateId::Run))
             {
+                cancelJostle(world, entity, state);
                 skill::rules::forceInterrupt(world, entity);
                 hit.hitCounts = 1;
                 transition(world, entity, state, RoleStateId::HitDown);
@@ -761,6 +829,18 @@ void runRoleFsm(World& world)
                 (state.state == RoleStateId::Idle || role::isMoveState(state.state)))
             {
                 transition(world, entity, state, RoleStateId::Attack);
+                return;
+            }
+
+            // 挤开低于死亡、受击和已有施法，高于普通移动；活动动作不再消费请求。
+            if (state.state == RoleStateId::Jostled)
+            {
+                updateJostle(world, entity, state, motion, disp, dtMs);
+                return;
+            }
+            if (state.jostleDisplacementId != -1)
+            {
+                enterJostle(world, entity, state, motion);
                 return;
             }
 

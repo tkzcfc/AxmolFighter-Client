@@ -3,6 +3,7 @@
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/math/FixedVec3.h"
 #include "mugen/core/ecs/Entity.h"
+#include <cstdint>
 #include <string>
 #include <variant>
 #include <vector>
@@ -147,7 +148,25 @@ struct ReturnToTownCommand
     uint32_t slot = 0;
     MG_REFLECT(ReturnToTownCommand, slot)
 };
-using SystemCommand = std::variant<ReviveCommand, PauseCommand, SlowMotionCommand, ReturnToTownCommand>;
+// 请求开始房间剧情；故事标识使用 int64_t 保留源数据宽度。
+struct StoryBeginCommand
+{
+    // 要开始的故事标识。
+    int64_t storyId = 0;
+    MG_REFLECT(StoryBeginCommand, storyId)
+};
+// 请求继续当前房间剧情。
+struct StoryResumeCommand
+{
+    MG_REFLECT(StoryResumeCommand)
+};
+// 一帧可提交的房间级系统命令；新命令只能追加到既有变体末尾。
+using SystemCommand = std::variant<ReviveCommand,
+                                   PauseCommand,
+                                   SlowMotionCommand,
+                                   ReturnToTownCommand,
+                                   StoryBeginCommand,
+                                   StoryResumeCommand>;
 // 外部控制角色在一帧内的同步状态。
 struct PuppetUpdate
 {
@@ -189,6 +208,9 @@ inline bool isValidFrameInput(const FrameInput& input)
             if (input.players[j].slot == input.players[i].slot)
                 return false;
     }
+    for (const auto& command : input.systemCommands)
+        if (const auto* story = std::get_if<StoryBeginCommand>(&command); story && story->storyId <= 0)
+            return false;
     return true;
 }
 }  // namespace mugen::sim

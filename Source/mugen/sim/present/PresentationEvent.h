@@ -3,6 +3,7 @@
 #include "mugen/core/math/FixedVec2.h"
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/sim/input/InputTypes.h"
+#include "mugen/sim/room/PortalDenialReason.h"
 #include <cstdint>
 #include <map>
 #include <string>
@@ -92,12 +93,48 @@ struct Bubble
     MG_REFLECT(Bubble, id)
 };
 
-// 请求表现层显示提示文本。
-struct Tips
+// 请求表现层显示未命中或闪避文字；仅承载字面 MISS/DODGE。
+struct HurtNumberTips
 {
     // 待显示的文本内容。
     std::string text;
-    MG_REFLECT(Tips, text)
+    MG_REFLECT(HurtNumberTips, text)
+};
+
+// 请求表现层显示战斗提示（text_fighttips）。
+struct FightTip
+{
+    // 战斗提示配置标识。
+    int32_t fightTipsId = 0;
+    MG_REFLECT(FightTip, fightTipsId)
+};
+
+// 请求表现层显示房间场景名（text_name）。
+struct SceneTitle
+{
+    // 名称文本配置标识。
+    int32_t nameTextId = 0;
+    MG_REFLECT(SceneTitle, nameTextId)
+};
+
+// 通知表现层传送门被拒绝（text_content）。
+struct PortalDenied
+{
+    // 拒绝原因。
+    PortalDenialReason reason = PortalDenialReason::KeyShortage;
+    // 内容文本配置标识。
+    int32_t contentTextId = 0;
+    // 触发拒绝的传送门句柄。
+    Entity portalEntity{};
+    MG_REFLECT(PortalDenied, reason, contentTextId, portalEntity)
+};
+
+// 请求表现层播放墨汁屏。
+struct InkScreen
+{
+    // 骨骼资源标识。
+    int32_t spineId = 0;
+    MG_REFLECT(InkScreen, spineId)
 };
 
 // 通知表现层房间状态发生变化。
@@ -262,7 +299,7 @@ using PresentationPayload = std::variant<Sound,
                                          HurtNumber,
                                          Ghost,
                                          Bubble,
-                                         Tips,
+                                         HurtNumberTips,
                                          RoomStateChanged,
                                          Victory,
                                          Failure,
@@ -278,7 +315,11 @@ using PresentationPayload = std::variant<Sound,
                                          StealthView,
                                          SuperArmorBorder,
                                          CastRejected,
-                                         HitImpact>;
+                                         HitImpact,
+                                         FightTip,
+                                         SceneTitle,
+                                         PortalDenied,
+                                         InkScreen>;
 
 // 由逻辑帧产生、仅供表现层消费的事件。
 struct PresentationEvent

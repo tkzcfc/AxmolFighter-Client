@@ -109,11 +109,13 @@ struct RoomState
     bool pvp = false;
     Fixed pvpTimeLimit;
     int32_t winnerCamp = 0;
+    // 自动拾取剩余毫秒；-1 表示空闲。
+    Fixed autoPickRemainingMs = Fixed::fromInt(-1);
     MG_REFLECT(RoomState, roomId, enabled, paused, ko, pendingKo, haveBoss, roomType,
                battleRuleType, config, warning, state, pending, recorded, waitMs, gameSeconds, limitSeconds,
                wave, waveTimerMs, waveReady, reviving, victory, failure,
                returnToTown, roleDeaths, transferRoom, transferToward, transferPosition,
-               transferKeyCost, pvp, pvpTimeLimit, winnerCamp)
+               transferKeyCost, pvp, pvpTimeLimit, winnerCamp, autoPickRemainingMs)
 };
 // 一次 PvE 世界的跨房间事实；仅房间规则库写入，重新初始化世界时恢复默认值。
 struct CopyRunState
@@ -217,7 +219,8 @@ struct ScheduledActions
     X(EventQueue<DespawnEvent>)      \
     X(EventQueue<DisplacementEvent>) \
     X(EventQueue<HitStopEvent>)       \
-    X(CopyRunState)
+    X(CopyRunState)                   \
+    X(EventQueue<DeathCompletedEvent>)
 // clang-format on
 
 namespace mugen::sim

@@ -42,6 +42,8 @@ const std::pair<std::string_view, BoundInput> kInputNames[] = {
     {"Hotbar10", {false, DirectionKey::Left, InputKey::Hotbar10}},
     {"Hotbar11", {false, DirectionKey::Left, InputKey::Hotbar11}},
     {"Hotbar12", {false, DirectionKey::Left, InputKey::Hotbar12}},
+    {"Artifact1", {false, DirectionKey::Left, InputKey::Artifact1}},
+    {"Artifact2", {false, DirectionKey::Left, InputKey::Artifact2}},
 };
 
 // 只比较当前生效的分支，未使用字段不影响键位含义。
@@ -80,6 +82,8 @@ NamedKeyBindings defaultKeyBindings()
         {"KEY_R", {false, DirectionKey::Left, InputKey::Hotbar10}},
         {"KEY_T", {false, DirectionKey::Left, InputKey::Hotbar11}},
         {"KEY_Y", {false, DirectionKey::Left, InputKey::Hotbar12}},
+        {"KEY_N", {false, DirectionKey::Left, InputKey::Artifact1}},
+        {"KEY_M", {false, DirectionKey::Left, InputKey::Artifact2}},
     };
 }
 

@@ -2,6 +2,7 @@
 
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
+#include "mugen/core/math/FixedVec2.h"
 #include "mugen/core/math/FixedVec3.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/sim/WorldSetup.h"
@@ -116,6 +117,16 @@ struct VisualEntityView
     bool ghostActive = false;
     // 顿帧或定身暂停残影采样，与动作倍率及房间警告无关。
     bool ghostSamplingPaused = false;
+    // 当前隐身状态；此事实不受观察者是否存在影响。
+    bool stealthActive = false;
+    // 对显式观察者的方向性敌对关系；没有观察者时为空。
+    std::optional<bool> hostileToViewer;
+    // 角色配置给出的顶点偏移；非角色为零。
+    FixedVec2 vertexPos;
+    // 当前生命占比限制在 [0,1]；缺少生命或上限非正时为零。
+    Fixed hpRatio;
+    // 当前观察者可见且尚未判死的普通怪物或怪物机关允许头顶生命条。
+    bool showOverheadHp = false;
 };
 
 // 一个角色 Buff 实例的只读表现事实；不包含仿真或绘制进度。
@@ -181,6 +192,9 @@ struct TownMovementView
 
 namespace view
 {
+// 显式观察者；空值不进行隐身过滤，非空句柄必须存活且具有身份。
+using ViewerContext = std::optional<Entity>;
+
 // 读取地图入口身份，不推进或缓存表现状态。
 MapPresentationView readMapPresentation(const World& world);
 // 读取 Boss 警告发生事实与当前权威进度，不推进表现或房间状态。
@@ -193,8 +207,10 @@ Fixed worldDtMs(const World& world);
 Fixed logicDtMs();
 // 上一帧产生的表现事件。
 const std::vector<PresentationEvent>& worldEvents(const World& world);
-// 收集当前可视实体，跳过待回收与休眠实体。
-void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out);
+// 跳过待回收、休眠和对观察者隐身的敌对实体，保留仍活动的死亡角色。
+// 空观察者保留所有隐身实体，不推断当前玩家或跟随目标。
+void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out,
+                           ViewerContext viewer = std::nullopt);
 // 收集实体的 Buff Spine 所需只读事实，包括等待移除的实例。
 void collectBuffPresentation(const World& world, Entity entity, std::vector<BuffPresentationView>& out);
 // 只读取真正合闩的当前描边来源，不执行条件或依赖历史表现事件。

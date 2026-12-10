@@ -50,6 +50,8 @@ public:
     bool isReady() const { return m_node != nullptr; }
     bool isExclusive() const { return m_mode == AvatarLoadMode::kAsyncExclusive; }
     MgSkeletonAnimation* node() const { return m_node; }
+    // 当前请求的图集、皮肤与嫁接已应用；纯观察，不创建节点或改变姿态与显示状态。
+    bool currentLookReady() const;
 
     // 换装（仅 exclusive）：atlas 列表变化时异步加载新 atlas 后应用；多次调用最新优先；未就绪时暂存
     void setLook(const std::vector<std::string>& atlases, const std::string& skin);

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "EquipmentModel.h"
+#include "StorySeen.h"
 
 namespace game::model
 {
@@ -47,6 +48,7 @@ struct CharacterModel
     int32_t professionId         = 0;            // 当前职业（profession 表 id）
     std::vector<SkillSlotModel> skillSlots;      // 服务端确认的当前职业装配栏
     std::unordered_map<int32_t, int32_t> skillLevels;  // 全部职业的已保存等级；缺记录表示 Lv1
+    StorySeenState storySeen;                    // 当前角色的剧情已看集合与持久化能力
 };
 
 }  // namespace game::model

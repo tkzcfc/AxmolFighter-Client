@@ -28,6 +28,12 @@ struct BuffContext
     bool critical = false;
     // 事件目标是否已死。
     bool targetDead = false;
+    // 新实例准入时的前台技能；0 表示没有。
+    int32_t frontSkillId = 0;
+    // 本次神器事件的 item_artifact_skill 元数据标识；0 表示事件不来自神器施放。
+    int32_t artifactId = 0;
+    // 本次神器事件的 1-based 槽位；0 表示事件不来自神器施放。
+    int32_t artifactIndex = 0;
 };
 
 // 添加冷却。
@@ -103,16 +109,26 @@ struct BuffInstance
     int32_t choice = -1;
     // 顺序挑选游标。
     int32_t cursor = 0;
-    // Watch 上一次结果的位掩码。
+    // 按 watch op 下标存 Watch 上次结果或 StateTimer 已触发的持久清理标记。
     uint32_t watchBits = 0;
-    // 三类受击计时已经越过阈值。
-    bool getUpDone = false;
-    bool repelDone = false;
-    bool flyDone = false;
-    // 三类受击状态累计秒数。
+    // 对应状态 Start 启用计时；End 或达到阈值停表，独立于子效果清理所有权。
+    bool getUpValid = false;
+    bool repelValid = false;
+    bool flyValid = false;
+    // 三类受击状态尚未完成的累计秒数；无关状态 Start 或达到阈值时清零。
     Fixed getUpSec;
     Fixed repelSec;
     Fixed flySec;
+    // 准入时捕获的前台技能，供后续谓词读取；不是再次准入用。
+    int32_t frontSkillId = 0;
+    // 最近一次神器事件的 item_artifact_skill 元数据标识；0 表示没有。
+    int32_t artifactId = 0;
+    // 最近一次神器事件的 1-based 槽位；0 表示没有。
+    int32_t artifactIndex = 0;
+    // 绑定的召唤实体；只绑定一次并校验世代。
+    Entity boundSummon;
+    // 召唤结束反转是否已触发。
+    bool summonByeFired = false;
     MG_REFLECT(BuffInstance,
                serial,
                id,
@@ -139,12 +155,27 @@ struct BuffInstance
                choice,
                cursor,
                watchBits,
-               getUpDone,
-               repelDone,
-               flyDone,
+               getUpValid,
+               repelValid,
+               flyValid,
                getUpSec,
                repelSec,
-               flySec)
+               flySec,
+               frontSkillId,
+               boundSummon,
+               summonByeFired,
+               artifactId,
+               artifactIndex)
+};
+
+// 回调归属的值引用；空引用的持有者与实例序号均为零。
+struct BuffCallbackRef
+{
+    // 持有实例的实体，保留世代以区分槽位复用。
+    Entity holder;
+    // 持有者上的实例序号；零表示未安装。
+    uint32_t serial = 0;
+    MG_REFLECT(BuffCallbackRef, holder, serial)
 };
 
 // 角色持有的 Buff 列表。
@@ -158,7 +189,11 @@ struct BuffListComponent
     std::vector<BuffCd> cooldowns;
     // 免疫登记。
     std::vector<BuffImmune> immunity;
-    MG_REFLECT(BuffListComponent, instances, nextSerial, cooldowns, immunity)
+    // 召唤死亡钩子的归属槽；当前仅保留反射表示。
+    BuffCallbackRef summonDeathHook{};
+    // 本地傀儡反响的实例槽；零为空，当前仅保留反射表示。
+    uint32_t dummyRattleSerial = 0;
+    MG_REFLECT(BuffListComponent, instances, nextSerial, cooldowns, immunity, summonDeathHook, dummyRattleSerial)
 };
 
 // 一条特殊能力实例。
@@ -176,7 +211,18 @@ struct AbilityInstance
     Fixed endLeft;
     // 施加者。
     Entity applicator;
-    MG_REFLECT(AbilityInstance, serial, id, cdLeft, elapsed, endLeft, applicator)
+    // 能力活动状态的惰性表示，独立于冷却与可见资源。
+    bool active = false;
+    // 绑定技能的惰性表示；负值表示没有绑定。
+    int32_t boundSkill = -1;
+    // 保留目标的世代身份；生命周期尚未接入。
+    Entity target{};
+    // 独立于冷却的 Spine 已走秒数，当前不推进。
+    Fixed spineElapsed{};
+    // 唯一的根特效归属历史，保留已失效的世代句柄；当前不登记或清理。
+    std::vector<Entity> rootEffects{};
+    MG_REFLECT(AbilityInstance, serial, id, cdLeft, elapsed, endLeft, applicator,
+               active, boundSkill, target, spineElapsed, rootEffects)
 };
 
 // 角色持有的特殊能力。
@@ -186,7 +232,9 @@ struct AbilityListComponent
     std::vector<AbilityInstance> instances;
     // 下一个序号。
     uint32_t nextSerial = 1;
-    MG_REFLECT(AbilityListComponent, instances, nextSerial)
+    // 持有者同步命中结束作用域的暴击位；不是最近事件记忆，当前无生产者。
+    bool hitCritical = false;
+    MG_REFLECT(AbilityListComponent, instances, nextSerial, hitCritical)
 };
 
 // 嘲讽权重。

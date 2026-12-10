@@ -509,7 +509,7 @@ TEST_CASE("boss warning state: entry and preexpiry clone snapshot restores repla
     CHECK(view::readBossWarning(world) == savedView);
 }
 
-TEST_CASE("boss warning state: snapshot v24 rejects v23 without replacing the warning")
+TEST_CASE("boss warning state: snapshot v29 rejects v28 without replacing the warning")
 {
     WarningFixture fixture(false, true, 4);
     World world = fixture.makeWorld();
@@ -523,10 +523,10 @@ TEST_CASE("boss warning state: snapshot v24 rejects v23 without replacing the wa
     BinaryReader header(snapshot);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kWorldSnapshotVersion == 24);
-    CHECK(version == 24);
+    CHECK(kWorldSnapshotVersion == 29);
+    CHECK(version == 29);
     snapshot.resetPosition();
-    snapshot.writeUint32(23);
+    snapshot.writeUint32(27);
     snapshot.resetPosition();
     CHECK_FALSE(world.deserialize(snapshot));
     CHECK(world.hash() == beforeHash);
@@ -566,7 +566,7 @@ TEST_CASE("boss warning state: public queries preserve hash and snapshot bytes i
     checkSameBytes(after, before);
 }
 
-TEST_CASE("boss warning state: replay v17 needs no completion command and rejects v16")
+TEST_CASE("boss warning state: replay v23 needs no completion command and rejects v22")
 {
     WarningFixture fixture(true, true, 4);
     World world = fixture.makeWorld();
@@ -598,8 +598,8 @@ TEST_CASE("boss warning state: replay v17 needs no completion command and reject
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kReplayVersion == 17);
-    CHECK(version == 17);
+    CHECK(kReplayVersion == 23);
+    CHECK(version == 23);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -619,7 +619,7 @@ TEST_CASE("boss warning state: replay v17 needs no completion command and reject
     ByteBuffer accepted;
     restored.serialize(accepted);
     bytes.resetPosition(4);
-    bytes.writeUint32(16);
+    bytes.writeUint32(20);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

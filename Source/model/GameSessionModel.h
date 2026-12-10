@@ -7,6 +7,7 @@
 #include "AccountModel.h"
 #include "CharacterModel.h"
 #include "InventoryModel.h"
+#include "StorySeen.h"
 
 namespace PB::Game
 {
@@ -42,6 +43,10 @@ public:
     void applyConfirmedProfession(int32_t professionId, const std::vector<SkillSlotModel>& slots);
     // 仅当前角色/职业可接纳升级确认，同时更新选角列表缓存。
     bool applyConfirmedSkillLevel(int64_t characterId, int32_t professionId, int32_t leafId, int32_t level);
+    // 选中角色详情收到服务端已看集合后替换本地缓存；离线调用方应传 Unavailable。
+    void applySelectedStorySeen(std::vector<StoryId> storyIds, StorySeenPersistence persistence);
+    // 仅服务端确认后的剧情完成可写入本地已看集合，并同步选角列表缓存。
+    bool applyConfirmedStorySeen(StoryId storyId);
 
     CharacterModel* findCharacter(int64_t characterID);
 };

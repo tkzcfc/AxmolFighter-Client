@@ -6,6 +6,9 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/anim/HitboxRules.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/battle/EffectDef.h"
+#include "mugen/conf/battle/HitDef.h"
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -197,9 +200,18 @@ void runCollision(World& world)
 {
     const uint64_t frame = world.frame();
     std::vector<Entity> colliders;
-    world.ecs().each<IdentityComponent, HitboxesComponent>([&](Entity entity, const IdentityComponent&, const HitboxesComponent&) {
+    world.ecs().each<IdentityComponent, HitboxesComponent>([&](Entity entity, const IdentityComponent& identity, const HitboxesComponent&) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;
+        if (identity.kind == SpawnKind::Effect)
+        {
+            const auto* effectInfo = world.ecs().tryGet<EffectInfoComponent>(entity);
+            if (!effectInfo)
+                return;
+            const auto* effectRow = conf::Config::instance().find<conf::battle::EffectDef>(effectInfo->configId);
+            if (!effectRow || !conf::Config::instance().find<conf::battle::HitDef>(effectRow->hitId))
+                return;
+        }
         colliders.push_back(entity);
     });
 
@@ -216,8 +228,10 @@ void runCollision(World& world)
     for (size_t index = 0; index < colliders.size(); ++index)
     {
         const Entity collider = colliders[index];
-        const auto& source      = world.ecs().get<HitboxesComponent>(collider);
         const auto& sourceIdent = world.ecs().get<IdentityComponent>(collider);
+        if (sourceIdent.kind == SpawnKind::Portal)
+            continue;
+        const auto& source = world.ecs().get<HitboxesComponent>(collider);
         if (!world.ecs().has<ContactMemoryComponent>(collider))
             world.ecs().add(collider, ContactMemoryComponent{});
         auto& memory = world.ecs().get<ContactMemoryComponent>(collider);

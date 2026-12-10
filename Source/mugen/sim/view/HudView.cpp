@@ -1,7 +1,10 @@
 #include "mugen/sim/view/HudView.h"
 
 #include "mugen/sim/World.h"
+#include "mugen/sim/artifact/ArtifactRules.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/conf/battle/AiDef.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/RoleDef.h"
@@ -110,6 +113,21 @@ void projectTargetSegments(TargetBarView& view)
         view.remainingLayers = std::max<int64_t>(0, fullLayers - 1);
     }
 }
+
+// 作者 skill_ai_auto 首个正数标识能在 SkillAiDef 表中找到才允许自动施法；
+// 空字段或悬空引用都为假，组合、概率与次数门槛不属于视图职责。
+bool skillAiAutoPermitted(const ArtifactSlotState& slot)
+{
+    if (slot.armamentId == 0)
+        return false;
+    const auto* row = artifact::rules::findStarRow(slot.armamentId, slot.occupation, slot.star);
+    if (!row || row->skill.skillAiAuto.empty())
+        return false;
+    const int64_t id = row->skill.skillAiAuto.front();
+    if (id <= 0 || id > INT32_MAX)
+        return false;
+    return conf::Config::instance().find<conf::battle::SkillAiDef>(static_cast<int32_t>(id)) != nullptr;
+}
 }  // namespace
 
 // 按 hotbar_slot 表顺序读取装配栏各栏位绑定的技能簿槽位。
@@ -217,6 +235,39 @@ SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntry
     return view;
 }
 
+// 读取玩家两行神器槽事实；实体不可见或无组件时返回空，组件存在时恒为两行。
+std::vector<ArtifactSlotView> artifactRows(const World& world, Entity player)
+{
+    std::vector<ArtifactSlotView> rows;
+    const auto& ecs = world.ecs();
+    if (!ecs.alive(player) || hidden(ecs, player))
+        return rows;
+    const auto* slots = ecs.tryGet<ArtifactSlotsComponent>(player);
+    if (!slots)
+        return rows;
+    rows.reserve(kArtifactSlotCount);
+    for (size_t i = 0; i < kArtifactSlotCount; ++i)
+    {
+        const auto& slot = slots->slots[i];
+        ArtifactSlotView row;
+        row.occupied           = slot.armamentId != 0;
+        row.index              = static_cast<int32_t>(i + 1);
+        row.armamentId         = slot.armamentId;
+        row.occupation         = slot.occupation;
+        row.star               = slot.star;
+        row.skillId            = slot.skillId;
+        row.cdLeft             = slot.cdLeft;
+        row.delayLeft          = slot.delayLeft;
+        row.disabled           = slot.disabled;
+        row.castReady          = artifact::rules::canCast(world, player, slot);
+        row.skillAiAutoPermitted = skillAiAutoPermitted(slot);
+        row.displayRemain      = slot.delayLeft > Fixed{} ? slot.delayLeft : slot.cdLeft;
+        row.displayActive      = row.displayRemain > Fixed{};
+        rows.push_back(row);
+    }
+    return rows;
+}
+
 // 收集未移除的 Buff 实例。
 void collectActiveBuffs(const World& world, Entity player, std::vector<ActiveBuffView>& out)
 {
@@ -244,7 +295,7 @@ TargetBarView readTargetBar(const World& world, Entity target)
         return view;
     const auto* identity = ecs.tryGet<IdentityComponent>(target);
     const auto* health   = ecs.tryGet<HealthComponent>(target);
-    if (!identity || !health || health->isDead())
+    if (!identity || !health || health::rules::isDead(*health))
         return view;
     view.valid    = true;
     view.roleId   = identity->configId;

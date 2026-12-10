@@ -11,6 +11,7 @@ constexpr SystemEntry kScheduleRows[] = {
     {"ScheduledActionSystem", static_cast<uint8_t>(Phase::FrameBegin), runScheduledAction},
     {"InputSystem", static_cast<uint8_t>(Phase::Input), runInput},
     {"CooldownSystem", static_cast<uint8_t>(Phase::Tick), runCooldown},
+    {"ArtifactSystem", static_cast<uint8_t>(Phase::Tick), runArtifact},
     {"BuffTickSystem", static_cast<uint8_t>(Phase::Tick), runBuffTick},
     {"VitalsTickSystem", static_cast<uint8_t>(Phase::Tick), runVitalsTick},
     {"PauseTickSystem", static_cast<uint8_t>(Phase::Tick), runPauseTick},

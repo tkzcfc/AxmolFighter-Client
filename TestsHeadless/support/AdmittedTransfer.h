@@ -39,13 +39,14 @@ inline void admitTransferRequest(sim::World& world, int32_t destRoom, const Fixe
     REQUIRE_FALSE(room.failure);
     REQUIRE_FALSE(room.returnToTown);
     REQUIRE(world.ecs().singleton<EventQueue<sim::SpawnRequest>>().items.empty());
-    const auto cost = sim::room::rules::queryPortalTransferCost(world, admitted, sim::PortalPhase::Transfer);
-    REQUIRE(cost);
-    REQUIRE(*cost == 0);
+    const auto admission = sim::room::rules::queryPortalAdmission(world, admitted, sim::PortalPhase::Transfer);
+    REQUIRE(admission.keyCost);
+    REQUIRE(*admission.keyCost == 0);
+    REQUIRE_FALSE(admission.denial);
     room.transferRoom = target;
     room.transferPosition = arrival;
     room.transferToward = facing;
-    room.transferKeyCost = *cost;
+    room.transferKeyCost = *admission.keyCost;
 }
 
 // 缺失目标只落在门上；准入查询拒绝后完整帧不得写请求或拆房。
@@ -64,7 +65,9 @@ inline Entity seedRejectedMissingDestination(sim::World& world)
     REQUIRE(room.enabled);
     REQUIRE_FALSE(room.failure);
     REQUIRE_FALSE(room.returnToTown);
-    REQUIRE_FALSE(sim::room::rules::queryPortalTransferCost(world, rejected, sim::PortalPhase::Transfer));
+    const auto admission = sim::room::rules::queryPortalAdmission(world, rejected, sim::PortalPhase::Transfer);
+    REQUIRE_FALSE(admission.keyCost);
+    REQUIRE_FALSE(admission.denial);
     REQUIRE(room.transferRoom == 0);
     REQUIRE(world.ecs().singleton<EventQueue<sim::SpawnRequest>>().items.empty());
     return portal;

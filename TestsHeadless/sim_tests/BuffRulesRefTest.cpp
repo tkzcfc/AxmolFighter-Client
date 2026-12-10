@@ -1,4 +1,6 @@
 #include "BuffTestSupport.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/sim/life/EntityFactory.h"
 
 #include <fstream>
 #include <iterator>
@@ -584,14 +586,14 @@ TEST_CASE("buff rule BuffAddByComboEvaluate watches kids")
     const int32_t kid = watch.ids.front();
     activate(h, def->id);
     REQUIRE(findBuff(h.world, h.self, def->id) != nullptr);
-    // 先满足条件合上门闩（bits=1、不挂子），再落到未满足以挂子。
-    h.world.ecs().get<ComboMeterComponent>(h.self).grade = 99;
-    h.tickBuff();
-    CHECK(findBuff(h.world, h.self, kid) == nullptr);
+    // 低评价不挂子；满足条件后挂子，再降回低评价时撤掉。
     h.world.ecs().get<ComboMeterComponent>(h.self).grade = 0;
     h.tickBuff();
-    CHECK(findBuff(h.world, h.self, kid) != nullptr);
+    CHECK(findBuff(h.world, h.self, kid) == nullptr);
     h.world.ecs().get<ComboMeterComponent>(h.self).grade = 99;
+    h.tickBuff();
+    CHECK(findBuff(h.world, h.self, kid) != nullptr);
+    h.world.ecs().get<ComboMeterComponent>(h.self).grade = 0;
     h.tickBuff();
     CHECK(findBuff(h.world, h.self, kid) == nullptr);
 }
@@ -717,22 +719,42 @@ TEST_CASE("buff rule BuffHemophagia heals on Begin")
     CHECK(h.world.ecs().get<HealthComponent>(h.self).hp > Fixed::fromInt(4000));
 }
 
-TEST_CASE("buff rule BuffModifyCDSkill SetRatio")
+TEST_CASE("buff rule BuffModifyCDSkill AddBaseRatio")
 {
     Harness h;
-    const auto* def = findRule(5030);
-    REQUIRE(def != nullptr);
-    seedBaseSlots(h, 1);
-    const auto* cd    = firstKind(def->onEnter, BuffOpKind::Cooldown);
-    const auto* begin = firstKind(def->onBegin, BuffOpKind::Cooldown);
+    const auto* found = findRule(5030);
+    REQUIRE(found != nullptr);
+    const BuffDef def = *found;
+    const auto* cd    = firstKind(def.onEnter, BuffOpKind::Cooldown);
+    const auto* begin = firstKind(def.onBegin, BuffOpKind::Cooldown);
     const auto* op    = cd ? cd : begin;
     REQUIRE(op != nullptr);
-    CHECK(op->cdMode == CdMode::SetRatio);
-    activate(h, def->id);
-    h.setTickSeconds(1);
-    h.tickBuff(1);
-    const auto& skill = h.world.ecs().get<SkillBookComponent>(h.self).skills.front();
-    CHECK(skill.cd != Fixed::fromInt(4000));
+    CHECK(op->cdMode == CdMode::AddBaseRatio);
+    CHECK(op->cdTarget == CdTarget::Demand);
+    REQUIRE(op->value.kind == ValueKind::Const);
+    REQUIRE(op->value.a < Fixed{});
+    const auto& rows = conf::Config::instance().table<SkillDef>();
+    const auto rawSkill = std::find_if(rows.begin(), rows.end(), [](const SkillDef& row) {
+        return row.id > 0 && row.cdMs > 0;
+    });
+    REQUIRE(rawSkill != rows.end());
+    const int32_t skillId = rawSkill->id;
+    const Fixed rawCd = Fixed::fromInt(rawSkill->cdMs);
+    seedBaseSlots(h, 1);
+    for (auto& skill : h.world.ecs().get<SkillBookComponent>(h.self).skills)
+        skill.configId = skillId;
+    const auto before = h.world.ecs().get<SkillBookComponent>(h.self).skills.front();
+    BuffContext context;
+    context.boundSkill = skillId;
+    context.skillId = skillId;
+    activate(h, def.id, context);
+    const auto skill = h.world.ecs().get<SkillBookComponent>(h.self).skills.front();
+    CHECK(skill.cd == before.cd + rawCd * op->value.a);
+    CHECK(skill.cd < before.cd);
+    CHECK(skill.coldMaxTime == before.coldMaxTime);
+    CHECK(skill.timing == before.timing);
+    CHECK(skill.releaseCount == before.releaseCount);
+    CHECK(skill.releaseMax == before.releaseMax);
 }
 
 TEST_CASE("buff rule BuffConsumeCrystal noop crystal") { checkNoop(5040, "BuffConsumeCrystal"); }
@@ -972,26 +994,89 @@ TEST_CASE("buff rule BuffDummyDeathRattle OnSummonDeath Apply")
     REQUIRE(def != nullptr);
     const auto* pulse = firstKind(def->persistent, BuffOpKind::OnSummonDeath);
     REQUIRE(pulse != nullptr);
-    activate(h, def->id);
-    REQUIRE(findBuff(h.world, h.self, def->id) != nullptr);
-    buff::rules::notifySummonDeath(h.world, h.self);
-    if (!pulse->ids.empty())
-        CHECK(findBuff(h.world, h.self, pulse->ids.front()) != nullptr);
+    REQUIRE(pulse->i0 > 0);
+    REQUIRE(pulse->ids.size() == 1);
+    const int32_t abilityId = pulse->i0;
+    const int32_t childId = pulse->ids.front();
+    const int32_t rattleId = def->id;
+    activate(h, rattleId);
+    REQUIRE(findBuff(h.world, h.self, rattleId) != nullptr);
+    REQUIRE(h.world.ecs().get<BuffListComponent>(h.self).dummyRattleSerial ==
+            findBuff(h.world, h.self, rattleId)->serial);
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+    SpawnRequest request;
+    request.kind = SpawnKind::Role;
+    request.configId = 310348;
+    request.owner = h.self;
+    request.lifetimeMs = 1000000;
+    request.level = 1;
+    request.camp = static_cast<int32_t>(EntityCamp::Our);
+    request.position.x = "1000"_fx;
+    const Entity summoned = life::rules::materialize(h.world, request, SpawnStage::Lifecycle);
+    REQUIRE(h.world.ecs().alive(summoned));
+    REQUIRE(h.world.ecs().has<SummonComponent>(summoned));
+    auto link = makeBuff(nextBuffId());
+    BuffOp ability;
+    ability.kind = BuffOpKind::Ability;
+    ability.i0 = abilityId;
+    link.persistent.push_back(ability);
+    BuffOp summonLink;
+    summonLink.kind = BuffOpKind::SummonLink;
+    summonLink.summonRoleId = 310348;
+    link.persistent.push_back(summonLink);
+    const int32_t linkId = h.add(std::move(link));
+    h.admit(linkId);
+    REQUIRE(findBuff(h.world, h.self, linkId) != nullptr);
+    REQUIRE(findBuff(h.world, h.self, linkId)->boundSummon == summoned);
+    REQUIRE_FALSE(findBuff(h.world, h.self, linkId)->summonByeFired);
+    REQUIRE(findBuff(h.world, h.self, childId) == nullptr);
+    h.world.ecs().get<PauseComponent>(summoned).freezeMs = "10000"_fx;
+    h.world.ecs().get<SummonComponent>(summoned).remainingMs = kLogicDtMs;
+    const auto identity = h.world.ecs().get<IdentityComponent>(h.self);
+    const std::string childTrace = "buff + role:" + std::to_string(identity.configId) + '#' +
+                                   std::to_string(identity.ordinal) + ' ' + std::to_string(childId);
+    h.tickWorld();
+    REQUIRE(h.world.ecs().alive(h.self));
+    // Require the configured child at announcement; its later lifetime belongs to its own rule.
+    REQUIRE(findBuff(h.world, h.self, childId) != nullptr);
+    int pulses = static_cast<int>(std::count(h.world.traceLines().begin(), h.world.traceLines().end(), childTrace));
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        REQUIRE(h.world.ecs().alive(summoned));
+        REQUIRE(h.world.ecs().get<HealthComponent>(summoned).dead);
+        REQUIRE(h.world.ecs().get<RoleStateComponent>(summoned).deathAnnounced);
+        REQUIRE_FALSE(h.world.ecs().has<DespawningComponent>(summoned));
+        REQUIRE(h.world.ecs().alive(h.self));
+        REQUIRE(findBuff(h.world, h.self, linkId) != nullptr);
+        CHECK(findBuff(h.world, h.self, linkId)->boundSummon == summoned);
+        CHECK(findBuff(h.world, h.self, linkId)->summonByeFired);
+        h.tickWorld();
+        pulses += static_cast<int>(std::count(h.world.traceLines().begin(), h.world.traceLines().end(), childTrace));
+    }
+    CHECK(pulses == 1);
+    h.remove(linkId);
+    h.tickWorld();
+    REQUIRE(h.world.ecs().alive(h.self));
+    CHECK(findBuff(h.world, h.self, linkId) == nullptr);
+    CHECK(std::count(h.world.traceLines().begin(), h.world.traceLines().end(), childTrace) == 0);
+    CHECK(findBuff(h.world, h.self, rattleId) != nullptr);
 }
 
 TEST_CASE("buff 100830 BuffLoopCheck2 saturates innerCd without Fixed overflow")
 {
     // 100830 的 innerCd=1e16 在定点里饱和到最大值；旧实现 tick 时做 innerElapsed += dt 触发
     // Fixed operator+ 溢出断言（Fixed.h:104）。新 sim 已在该加法前比较，饱和值不会再溢出。
-    // 拆出 buff_spawn 后，此处单测覆盖其准入与"无子 Buff"的循环检查语义。
+    // 拆出 buff_spawn 后，此处单测覆盖其准入、首轮子 Buff 和饱和冷却的后续推进。
     Harness h;
     h.admit(100830);
     REQUIRE(findBuff(h.world, h.self, 100830) != nullptr);
-    // BuffLoopCheck2 的 Watch 边沿模式在条件通过时移除子 Buff（而非追加），故无子 Buff 出现。
+    // 准入尚未推进 Watch；条件通过的首轮更新会添加子 Buff。
     CHECK(findBuff(h.world, h.self, 100831) == nullptr);
     CHECK(findBuff(h.world, h.self, 100832) == nullptr);
     h.tickWorld(3);
     REQUIRE(findBuff(h.world, h.self, 100830) != nullptr);
-    CHECK(findBuff(h.world, h.self, 100831) == nullptr);
+    CHECK(findBuff(h.world, h.self, 100831) != nullptr);
     CHECK(findBuff(h.world, h.self, 100832) == nullptr);
 }

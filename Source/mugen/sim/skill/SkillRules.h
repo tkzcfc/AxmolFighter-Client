@@ -37,6 +37,12 @@ void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t a
 bool isBaseSkill(const SkillRuntime& skill);
 // 受击施放权限来自来源叶子，不依赖技能条目所在位置。
 bool canCastWhileHit(const SkillRuntime& skill);
+// 角色配置的摇杆技能组是否包含指定技能；只读角色与 AI 配置。
+bool isJoystickSkill(const World& world, Entity entity, int32_t configSkillId);
+// 同条目、同链、同模式的首步骤配置标识；缺失时返回 -1，不替换为当前步骤。
+int32_t linkFirstSkillId(const World& world, Entity entity, int32_t skillIndex);
+// 接受当前跑动请求；成功时清除已缓存的下一技能，实际消耗仍由时间轴窗口完成。
+bool acceptRun(World& world, Entity entity);
 // 施放查询结果；按规则检查顺序报告首个失败原因。
 enum class CastAvailability : uint8_t
 {

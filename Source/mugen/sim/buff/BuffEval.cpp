@@ -152,6 +152,18 @@ const SkillRuntime* casting(World& world, Entity entity)
     return &book.skills[static_cast<size_t>(index)];
 }
 
+// 配置标识按技能簿插入顺序取首个匹配，保留重复标识的槽位别名。
+const SkillRuntime* skillById(const World& world, Entity entity, int32_t configId)
+{
+    const auto* book = world.ecs().tryGet<SkillBookComponent>(entity);
+    if (configId <= 0 || !book)
+        return nullptr;
+    const auto found = std::find_if(book->skills.begin(), book->skills.end(), [configId](const SkillRuntime& skill) {
+        return skill.configId == configId;
+    });
+    return found == book->skills.end() ? nullptr : &*found;
+}
+
 // 技能运行下标对应的条目键。
 SkillEntryKey entryKey(World& world, Entity entity, int32_t slot)
 {
@@ -172,30 +184,78 @@ bool evalSkill(World& world, Entity entity, const Predicate& pred, const BuffIns
     {
         if (!world.ecs().has<SkillBookComponent>(entity))
             return false;
-        for (const auto& row : world.ecs().get<SkillBookComponent>(entity).skills)
-            if (row.configId == pred.id && row.timing && row.cd > Fixed{})
+        const auto& book = world.ecs().get<SkillBookComponent>(entity);
+        for (const auto& row : book.skills)
+            if (row.cd > Fixed{} &&
+                std::any_of(pred.targets.begin(), pred.targets.end(), [&](SkillEntryKey target) {
+                    return matchesSkillEntry(target, book.entries[static_cast<size_t>(row.slot)]);
+                }))
                 return true;
         return false;
+    }
+    if (kind == SkillCheck::CommandAngle)
+    {
+        const auto* eventSkill = inst.skillId > 0 ? skillById(world, entity, inst.skillId) : skill;
+        return eventSkill && skill::rules::isJoystickSkill(world, entity, eventSkill->configId);
+    }
+    if (kind == SkillCheck::OpeningStep)
+    {
+        if (inst.skillId <= 0)
+            return skill && skill->link > 1;
+        const auto* first = skillById(world, entity, inst.skillId);
+        if (!first)
+            return false;
+        const int32_t slot = first->slot;
+        const auto& skills = world.ecs().get<SkillBookComponent>(entity).skills;
+        return std::any_of(skills.begin(), skills.end(), [&](const SkillRuntime& row) {
+            return row.slot == slot && row.configId == inst.skillId && row.link > 1 && row.step == 1;
+        });
+    }
+    if (kind == SkillCheck::ChainFirst || kind == SkillCheck::ChainLast || kind == SkillCheck::ChainNotLast)
+    {
+        const int32_t demand = inst.boundSkill > 0 ? inst.boundSkill : inst.skillId;
+        const auto* first = skillById(world, entity, demand);
+        if (!first)
+            return false;
+        const int32_t slot = first->slot;
+        const auto& skills = world.ecs().get<SkillBookComponent>(entity).skills;
+        int32_t maxLink = 0;
+        for (const auto& row : skills)
+            if (row.slot == slot)
+                maxLink = std::max(maxLink, row.link);
+        if (maxLink <= 1)
+            return false;
+        return std::any_of(skills.begin(), skills.end(), [&](const SkillRuntime& row) {
+            if (row.slot != slot || row.configId != demand)
+                return false;
+            if (kind == SkillCheck::ChainFirst)
+                return row.link == 1;
+            if (kind == SkillCheck::ChainLast)
+                return row.link == maxLink;
+            return row.link != maxLink;
+        });
+    }
+    if (kind == SkillCheck::SameSlotNext || kind == SkillCheck::DifferentSlot)
+    {
+        const auto* current = skillById(world, entity, inst.skillId);
+        const auto* front = skillById(world, entity, inst.frontSkillId);
+        if (!current || !front)
+            return false;
+        const auto& entries = world.ecs().get<SkillBookComponent>(entity).entries;
+        if (current->slot < 0 || static_cast<size_t>(current->slot) >= entries.size() ||
+            front->slot < 0 || static_cast<size_t>(front->slot) >= entries.size())
+            return false;
+        const auto currentKey = entries[static_cast<size_t>(current->slot)];
+        const auto frontKey = entries[static_cast<size_t>(front->slot)];
+        if (kind == SkillCheck::SameSlotNext)
+            return currentKey == frontKey && current->link == front->link + 1;
+        return current->configId != front->configId && currentKey != frontKey;
     }
     if (!skill)
         return false;
     const auto key = entryKey(world, entity, skill->slot);
     switch (kind)
     {
-    case SkillCheck::CommandAngle:
-        return true;
-    case SkillCheck::OpeningStep:
-        return skill->step == 1;
-    case SkillCheck::ChainFirst:
-        return skill->step == 1;
-    case SkillCheck::ChainLast:
-        return skill->finally || skill->step >= skill->stepCount;
-    case SkillCheck::ChainNotLast:
-        return !skill->finally && skill->step < skill->stepCount;
-    case SkillCheck::SameSlotNext:
-        return inst.boundSkill > 0 && skill->configId != inst.boundSkill && key == entryKey(world, entity, 0);
-    case SkillCheck::DifferentSlot:
-        return inst.boundSkill <= 0 || skill->configId != inst.boundSkill;
     case SkillCheck::SlotList:
         return std::any_of(pred.targets.begin(), pred.targets.end(), [key](SkillEntryKey target) {
             return matchesSkillEntry(target, key);
@@ -409,7 +469,6 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
         const auto scale = world.ecs().has<StatsComponent>(who)
                                ? world.ecs().get<StatsComponent>(who).finalStat(BuffStat::MoveScaleX)
                                : Fixed::fromInt(1);
-        const bool air = world.ecs().has<TransformComponent>(who) && world.ecs().get<TransformComponent>(who).position.y > Fixed{};
         switch (static_cast<MotionCheck>(pred.subKind))
         {
         case MotionCheck::SpeedUp:
@@ -417,9 +476,21 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
         case MotionCheck::SpeedDown:
             return scale < Fixed::fromInt(1);
         case MotionCheck::Air:
-            return air;
         case MotionCheck::NotAir:
-            return !air;
+        {
+            Entity subject = exec.self;
+            if (pred.subject == Subject::EventTarget)
+                subject = inst ? inst->eventTarget : Entity{};
+            else if (pred.subject == Subject::Applicator)
+                subject = inst ? inst->applicator : Entity{};
+            const auto* state = world.ecs().tryGet<RoleStateComponent>(subject);
+            if (!state)
+                return false;
+            const bool air = state->state == RoleStateId::HitUp || state->state == RoleStateId::HitDown;
+            if (pred.subKind == static_cast<int32_t>(MotionCheck::Air))
+                return air;
+            return !air && state->state != RoleStateId::GetUp && state->state != RoleStateId::HitFloor;
+        }
         default:
             return false;
         }
@@ -462,10 +533,10 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
             return health.ep > health.prevEp;
         case DeltaCheck::HpChangePercent:
         {
-            if (health.prevHp <= Fixed{})
-                return false;
-            const Fixed delta = (health.hp - health.prevHp) / health.prevHp;
-            return delta >= pred.min && (pred.max == Fixed{} || delta <= pred.max);
+            const Fixed delta = health.hp == Fixed{} ? Fixed{} : (health.hp - health.prevHp) / health.hp;
+            if (pred.min < Fixed{})
+                return delta <= pred.min;
+            return pred.min > Fixed{} && delta >= pred.min;
         }
         default:
             return false;
@@ -496,12 +567,33 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
     case PredKind::Skill:
         return inst && evalSkill(world, who, pred, *inst);
     case PredKind::Artifact:
+    {
+        if (!inst)
+            return false;
+        // 事件携带的神器标识/槽位与条件参数精确相等；参数 0 永不匹配正标识。
+        switch (static_cast<ArtifactCheck>(pred.subKind))
+        {
+        case ArtifactCheck::Id:
+            return inst->artifactId > 0 && std::any_of(pred.ids.begin(), pred.ids.end(), [&](int32_t id) {
+                       return id == inst->artifactId;
+                   });
+        case ArtifactCheck::Index:
+            return inst->artifactIndex > 0 && std::any_of(pred.ids.begin(), pred.ids.end(), [&](int32_t id) {
+                       return id == inst->artifactIndex;
+                   });
+        case ArtifactCheck::None:
+            return false;
+        }
         return false;
+    }
     case PredKind::Event:
     {
-        // 能力的暴击条件读取本次事件，不依赖 Buff 实例或上一次触发。
+        // 能力只读取持有者当前同步命中作用域，不把事件载荷当作暴击历史。
         if (exec.fromAbility && pred.subKind == static_cast<int32_t>(EventCheck::AbilityCrit))
-            return exec.abilityContext.critical;
+        {
+            const auto* abilities = world.ecs().tryGet<AbilityListComponent>(exec.self);
+            return abilities && abilities->hitCritical;
+        }
         if (!inst)
             return false;
         switch (static_cast<EventCheck>(pred.subKind))
@@ -515,9 +607,16 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
             return inst->critical;
         case EventCheck::DarkHit:
         case EventCheck::LightHit:
-            return inst->effectId != 0;
+        {
+            const auto* hit = world.ecs().tryGet<HitStateComponent>(exec.self);
+            if (!hit || hit->beHitEffectId <= 0)
+                return false;
+            const auto* effect = conf::Config::instance().find<EffectDef>(hit->beHitEffectId);
+            const int32_t type = pred.subKind == static_cast<int32_t>(EventCheck::DarkHit) ? 2 : 1;
+            return effect && effect->effectType == type;
+        }
         case EventCheck::UseTp:
-            return inst->tpSpent > Fixed{};
+            return inst->tpSpent >= pred.min;
         default:
             return false;
         }

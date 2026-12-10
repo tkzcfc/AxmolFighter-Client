@@ -130,6 +130,8 @@ void runDebugSink(World& world)
     }
     for (const DeathEvent& event : ecs.singleton<EventQueue<DeathEvent>>().items)
         world.appendTrace("death " + entityKey(world, event.entity));
+    for (const DeathCompletedEvent& event : ecs.singleton<EventQueue<DeathCompletedEvent>>().items)
+        world.appendTrace("deathcompleted " + entityKey(world, event.entity));
     // 房间流程事实：状态切换、胜负、警告。摘要导出按这些追踪行还原成 roomstate/victory/failure/warning 行。
     for (const RoomEvent& event : ecs.singleton<EventQueue<RoomEvent>>().items)
     {
@@ -148,6 +150,12 @@ void runDebugSink(World& world)
             world.appendTrace("warning " + std::to_string(event.payload));
             break;
         case RoomEventKind::PvpEnded:
+            break;
+        case RoomEventKind::PortalDenied:
+            world.appendTrace("portaldenied " + std::to_string(event.payload));
+            break;
+        case RoomEventKind::RoomEntered:
+            world.appendTrace("roomentered " + std::to_string(event.payload));
             break;
         }
     }

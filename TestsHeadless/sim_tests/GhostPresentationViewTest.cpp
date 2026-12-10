@@ -3,6 +3,7 @@
 #include "InputTestSupport.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/battle/ClipDef.h"
 #include "mugen/conf/battle/EffectDef.h"
 #include "mugen/core/serialize/Hash.h"
@@ -235,6 +236,13 @@ TEST_CASE("GhostPresentationView defaults and empty worlds clear reused output")
         const Entity entity = world.ecs().create();
         IdentityComponent identity;
         identity.kind = kind;
+        if (kind == SpawnKind::Role)
+        {
+            const auto& role = conf::Config::instance().get<RoleDef>(101);
+            REQUIRE(role.roleType == static_cast<int32_t>(EntityRoleType::kHero));
+            identity.configId = role.id;
+            identity.roleType = EntityRoleType::kHero;
+        }
         world.ecs().add(entity, identity);
         CHECK_FALSE(ghostView(world, entity).ghostActive);
         CHECK_FALSE(ghostView(world, entity).ghostSamplingPaused);
@@ -387,7 +395,13 @@ TEST_CASE("GhostPresentationView missing bindings and reused slots cannot retain
     const Entity stale = hero;
     view::destroyTownEntity(world, hero);
     const Entity replacement = world.ecs().create();
-    world.ecs().add(replacement, IdentityComponent{});
+    IdentityComponent replacementIdentity;
+    replacementIdentity.kind = SpawnKind::Role;
+    const auto& replacementRole = conf::Config::instance().get<RoleDef>(101);
+    REQUIRE(replacementRole.roleType == static_cast<int32_t>(EntityRoleType::kHero));
+    replacementIdentity.configId = replacementRole.id;
+    replacementIdentity.roleType = EntityRoleType::kHero;
+    world.ecs().add(replacement, replacementIdentity);
     view::collectVisualEntities(world, views);
     CHECK(std::none_of(views.begin(), views.end(), [stale](const auto& item) { return item.entity == stale; }));
     CHECK_FALSE(ghostView(world, replacement).ghostActive);

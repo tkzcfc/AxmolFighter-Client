@@ -8,6 +8,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/net/NetBattleSync.h"
+#include "mugen/sim/present/PresentationEvent.h"
 
 #include <net/client_battle.pb.h>
 
@@ -91,10 +92,15 @@ public:
     mugen::sim::InputSampler& sampler() override { return m_sampler; }
     BattleTouchInput& touchInput() override { return m_touchInput; }
     void onExit() override;
+    std::uint64_t textEpoch() const noexcept override;
+    std::vector<mugen::sim::PresentationEvent> takeTextBatch() override;
+    bool textPresentationRevealed() const noexcept override { return m_textRevealed; }
+    void onLoadingRevealed() override { m_textRevealed = true; }
     void renderDebugPanel();
 
     const mugen::sim::World& world() const override;
-    mugen::Entity localPlayer() const override { return m_localPlayer; }
+    // 当前本地槽位的完整代际句柄；快照替换后仍以当前同步 World 为准。
+    mugen::Entity localPlayer() const override;
     mugen::Entity lastHurtTarget() const override { return m_lastHurtTarget; }
     bool netInfo(BattleNetInfo& out) const override;
 
@@ -160,6 +166,8 @@ private:
     uint32_t m_localSlot = 0;
     uint32_t m_frameMs   = 33;
     bool m_initialized   = false;
+    // 仅由 GameScreen 的实际加载揭盖置位，控制 HUD 是否可排空文本。
+    bool m_textRevealed  = false;
     bool m_started       = false;
     // 已收到 resume 开始参数但快照尚未到达：此期间不推进、不对账。
     bool m_awaitSnapshot = false;

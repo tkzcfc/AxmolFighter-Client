@@ -129,8 +129,14 @@ void checkWorldApproach(TownGroundPoint begin, TownGroundPoint target, int logic
     setup.seed   = 831;
     setup.mode   = WorldMode::Town;
     setup.roomId = 41;
-    REQUIRE(world.init(setup));
     const int32_t roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    PlayerSetup player;
+    player.slot         = 0;
+    player.roleId       = roleId;
+    player.level        = 1;
+    player.clickRunMode = ClickRunMode::Run;
+    setup.players.push_back(player);
+    REQUIRE(world.init(setup));
     const Entity hero   = view::spawnTownRole(world, roleId, 1, {begin.x, {}, begin.z}, 1, 0);
     REQUIRE(hero.value != 0);
     const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(roleId);

@@ -108,7 +108,7 @@ void runTimelineRoles(World& world)
                         done          = true;
                         cast.switched = true;
                     }
-                    else if (cast.nextRun)
+                    else if (cast.nextSkill == kNoSkill && cast.nextRun)
                     {
                         done          = true;
                         cast.switched = true;
@@ -119,6 +119,11 @@ void runTimelineRoles(World& world)
                     cast.allowExtraInterrupt = true;
                     if (cast.nextSkill != kNoSkill &&
                         skill::rules::canCancel(world, entity, cast.nextSkill, cast.skill, true))
+                    {
+                        done          = true;
+                        cast.switched = true;
+                    }
+                    else if (cast.nextSkill == kNoSkill && cast.nextRun)
                     {
                         done          = true;
                         cast.switched = true;
@@ -135,8 +140,11 @@ void runTimelineRoles(World& world)
 // 系统 TimelineSystem(effects)：4.3b 行。片段在出生时已同步进入。
 void runTimelineEffects(World& world)
 {
+    const bool storyBlocked = room::rules::storyDoing(world);
     world.ecs().each<ActionTimelineComponent, EffectInfoComponent, MotionStateComponent>(
         [&](Entity entity, ActionTimelineComponent& timeline, const EffectInfoComponent&, MotionStateComponent&) {
+            if (storyBlocked)
+                return;
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
             const auto& born = world.ecs().get<IdentityComponent>(entity).born;

@@ -34,6 +34,7 @@ void clearEventQueues(World& world)
     ecs.singleton<EventQueue<DespawnEvent>>().clear();
     ecs.singleton<EventQueue<DisplacementEvent>>().clear();
     ecs.singleton<EventQueue<HitStopEvent>>().clear();
+    ecs.singleton<EventQueue<DeathCompletedEvent>>().clear();
 }
 }  // namespace
 

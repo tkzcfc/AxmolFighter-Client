@@ -50,16 +50,27 @@ void placeFrom(World& world, Entity entity, Entity base, bool ground)
 // 由主人动作生成特效。
 void spawnFromRole(World& world, Entity owner, int32_t effectId, const SourceContext& source)
 {
+    spawnFromBase(world, owner, owner, effectId, source);
+}
+
+// 放置基准不改变伤害归属；失效世代不能借用回收槽的新实体。
+void spawnFromBase(World& world, Entity owner, Entity base, int32_t effectId, const SourceContext& source,
+                   AbilityRef abilityRootCreator)
+{
     const auto* row = conf::Config::instance().find<conf::battle::EffectDef>(effectId);
     if (!row)
+        return;
+    const auto* baseTransform = world.ecs().tryGet<TransformComponent>(base);
+    if (!baseTransform)
         return;
     SpawnRequest request;
     request.kind     = SpawnKind::Effect;
     request.configId = effectId;
     request.owner    = owner;
     request.source   = source;
+    request.abilityRootCreator = abilityRootCreator;
     TransformComponent target;
-    placement(*row, world.ecs().get<TransformComponent>(owner), world.ecs().singleton<MapRegion>(), target);
+    placement(*row, *baseTransform, world.ecs().singleton<MapRegion>(), target);
     request.position = target.position;
     request.towardX  = target.towardX;
     request.vectorX  = target.vectorX;
@@ -81,6 +92,7 @@ void spawnChild(World& world, Entity parent, int32_t effectId)
     request.source.skillId     = info.skillId;
     request.source.baseSkillId = info.baseSkillId;
     request.source.slot        = info.slot;
+    request.source.creatorKind = info.creatorKind;
     TransformComponent target;
     placement(*row, world.ecs().get<TransformComponent>(parent), world.ecs().singleton<MapRegion>(), target);
     request.position = target.position;
@@ -97,7 +109,9 @@ void spawnHitEffect(World& world, Entity owner, Entity sourceEffect, int32_t eff
     const auto* row = conf::Config::instance().find<conf::battle::EffectDef>(effectId);
     if (!row)
         return;
-    const auto& facing = world.ecs().get<TransformComponent>(sourceEffect);
+    const auto facing = world.ecs().get<TransformComponent>(sourceEffect);
+    SourceContext inherited = source;
+    inherited.creatorKind = world.ecs().get<EffectInfoComponent>(sourceEffect).creatorKind;
     // 接触点是世界坐标：x 横向，y 高度，z 纵深。纵深减 1，让火花画在重叠中心前方。
     const FixedVec3 position{contact.point.x, contact.point.y, contact.point.z - Fixed::fromInt(1)};
     Entity reused;
@@ -108,25 +122,31 @@ void spawnHitEffect(World& world, Entity owner, Entity sourceEffect, int32_t eff
     });
     if (reused.value != 0)
     {
-        auto& transform        = world.ecs().get<TransformComponent>(reused);
-        transform.position   = position;
-        transform.towardX    = facing.towardX;
-        transform.vectorX    = facing.vectorX;
-        transform.vectorZ    = facing.vectorZ;
-        auto& info             = world.ecs().get<EffectInfoComponent>(reused);
-        info.skillId         = source.skillId;
-        info.baseSkillId     = source.baseSkillId;
-        info.slot            = source.slot;
-        const auto& timeline   = world.ecs().get<ActionTimelineComponent>(reused);
-        if (!timeline.clips.empty())
-            timeline::rules::enterClip(world, reused, timeline.clips.front(), true, true);
+        int32_t firstClip = 0;
+        {
+            auto& transform      = world.ecs().get<TransformComponent>(reused);
+            transform.position   = position;
+            transform.towardX    = facing.towardX;
+            transform.vectorX    = facing.vectorX;
+            transform.vectorZ    = facing.vectorZ;
+            auto& info           = world.ecs().get<EffectInfoComponent>(reused);
+            info.skillId         = inherited.skillId;
+            info.baseSkillId     = inherited.baseSkillId;
+            info.slot            = inherited.slot;
+            info.creatorKind     = inherited.creatorKind;
+            const auto& clips    = world.ecs().get<ActionTimelineComponent>(reused).clips;
+            if (!clips.empty())
+                firstClip = clips.front();
+        }
+        if (firstClip != 0)
+            timeline::rules::enterClip(world, reused, firstClip, true, true);
         return;
     }
     SpawnRequest request;
     request.kind             = SpawnKind::Effect;
     request.configId         = effectId;
     request.owner            = owner;
-    request.source           = source;
+    request.source           = inherited;
     request.position         = position;
     request.towardX          = facing.towardX;
     request.vectorX          = facing.vectorX;

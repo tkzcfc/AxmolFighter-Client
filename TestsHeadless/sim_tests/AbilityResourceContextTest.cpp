@@ -1,6 +1,7 @@
 #include "BuffTestSupport.h"
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/Systems.h"
+#include "mugen/sim/base/Rng.h"
 #include "mugen/sim/room/RoomRules.h"
 
 using namespace mugen;
@@ -31,6 +32,14 @@ void checkHpEvent(const HpEvent& event, Entity target, Fixed delta, HpCause caus
     CHECK(event.cause == cause);
     CHECK(event.source == source);
 }
+
+// 成员事件即使必中也抽样一次；只在触发前的参考副本上推进 RNG。
+uint64_t expectedMemberRngHash(const World& world)
+{
+    World expected = world.clone();
+    rng::draw(expected, rng::DrawKind::AbilityProb);
+    return hashCanonical(expected.ecs().singleton<RngState>());
+}
 }  // namespace
 
 TEST_CASE("ability resource context: InitAbility HP uses the admitted applicator without a BuffInstance")
@@ -50,7 +59,7 @@ TEST_CASE("ability resource context: InitAbility HP uses the admitted applicator
     auto& health = h.world.ecs().get<HealthComponent>(h.self);
     health.hp = health.maxHp / Fixed::fromInt(2);
     const Fixed before = health.hp;
-    const auto rng = hashCanonical(h.world.ecs().singleton<RngState>());
+    const auto rng = expectedMemberRngHash(h.world);
     const auto buffs = hashCanonical(h.world.ecs().get<BuffListComponent>(h.self));
     REQUIRE(h.world.ecs().get<BuffListComponent>(h.self).instances.empty());
     const int32_t id = h.addAbility(hpAbility(delta));
@@ -79,7 +88,7 @@ TEST_CASE("ability resource context: negative HP preserves shield bypass and dam
     auto& health = h.world.ecs().get<HealthComponent>(h.self);
     health.shield = Fixed::fromInt(20);
     const Fixed before = health.hp;
-    const auto rng = hashCanonical(h.world.ecs().singleton<RngState>());
+    const auto rng = expectedMemberRngHash(h.world);
     const int32_t id = h.addAbility(hpAbility(Fixed::fromInt(-30), ignoreShield));
 
     buff::rules::admitAbility(h.world, h.self, id, h.other);
@@ -187,7 +196,7 @@ TEST_CASE("ability resource context: later triggers restore the existing seriali
     World restored;
     REQUIRE(restored.deserialize(snapshot));
     REQUIRE(restored.hash() == h.world.hash());
-    const auto rng = hashCanonical(restored.ecs().singleton<RngState>());
+    const auto rng = expectedMemberRngHash(restored);
 
     SUBCASE("targeted ability event")
     {

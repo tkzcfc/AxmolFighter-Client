@@ -236,6 +236,12 @@ public:
         WorldSetup setup;
         setup.mode = WorldMode::Town;
         setup.roomId = 41;
+        PlayerSetup player;
+        player.slot         = 0;
+        player.roleId       = 101;
+        player.level        = 1;
+        player.clickRunMode = ClickRunMode::Run;
+        setup.players.push_back(player);
         REQUIRE(world.init(setup));
         m_hero = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(300), {}, Fixed::fromInt(220)}, 1, 0);
         REQUIRE_NE(m_hero.value, 0U);

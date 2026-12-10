@@ -522,6 +522,7 @@ TEST_CASE("RoomPlacement: only a consumed Machine death releases its exact autho
     REQUIRE(machine != roles.end());
     test::ScopedConfigOverride machineRow(*machine);
     machineRow.value().isPassRoom = 0;
+    machineRow.value().hitCount = 1;
     machineRow.value().buffIds.clear();
     machineRow.value().deathEffectId = -1;
     machineRow.value().koEffectId = -1;
@@ -546,7 +547,11 @@ TEST_CASE("RoomPlacement: only a consumed Machine death releases its exact autho
     CHECK_FALSE(world.ecs().has<RoomPlacementComponent>(ordinary));
     if (release)
     {
-        kill(world, first);
+        REQUIRE(world.ecs().get<HealthComponent>(first).machineHitsRemaining == 1);
+        REQUIRE(health::rules::applyMachineHit(world, first, hero(world)));
+        CHECK(world.ecs().get<HealthComponent>(first).machineHitsRemaining == 0);
+        CHECK(world.ecs().get<HealthComponent>(first).dead);
+        CHECK_FALSE(health::rules::applyMachineHit(world, first, hero(world)));
         CHECK(run(world).releasedPlacements.empty());
         tick(world);
         CHECK(world.ecs().get<RoleStateComponent>(first).deathAnnounced);

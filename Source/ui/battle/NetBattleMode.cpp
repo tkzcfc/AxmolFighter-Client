@@ -74,6 +74,7 @@ NetBattleMode::~NetBattleMode() = default;
 bool NetBattleMode::init(ax::Node& screenRoot)
 {
     m_screenRoot = &screenRoot;
+    m_textRevealed = false;
     registerPushes();
     sendReady();
     m_initialized = true;
@@ -160,6 +161,11 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     m_presenter->presenter->prewarmEffects(setup);
     if (m_localPlayer.value != 0)
         m_presenter->presenter->setFollowEntity(m_localPlayer);
+    mugen::sim::view::ViewerContext viewer;
+    const auto currentViewer = mugen::sim::view::playerEntity(m_sync->session().world(), m_localSlot);
+    if (currentViewer.value != 0)
+        viewer = currentViewer;
+    m_presenter->presenter->setViewerContext(viewer);
     m_presenter->presenter->setPet(resolveFollowPetId());
     m_presenter->presenter->refreshLocalPlayerAppearance(m_sync->session().world());
     applyRemoteAppearances(push);
@@ -418,6 +424,12 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
     // （重连时快照帧远大于 0，不能靠平滑偏移慢慢收敛）。
     m_sync->resetClock(push.server_time_ms(), static_cast<uint64_t>(monotonicNowMs()));
     m_awaitSnapshot = false;
+    // 同帧或前进的快照同样开启新入口，必须丢弃旧入口已接受的文本。
+    if (m_presenter)
+    {
+        m_presenter->presenter->resetTextPresentation();
+        m_presenter->presenter->resetPortalDeniedPresentation();
+    }
     AXLOGI("NetBattleMode: resynced to frame {}", push.frame());
 }
 
@@ -551,6 +563,11 @@ void NetBattleMode::onUpdate(float delta)
                 m_lastHurtTarget = event.entity;
         }
     const double presentBegin = preciseNowMs();
+    mugen::sim::view::ViewerContext viewer;
+    const auto currentViewer = mugen::sim::view::playerEntity(session.world(), m_localSlot);
+    if (currentViewer.value != 0)
+        viewer = currentViewer;
+    m_presenter->presenter->setViewerContext(viewer);
     m_presenter->presenter->presentEvents(session.eventsToPresent(), session.world(), m_tickAlpha.alpha(step), delta);
     session.clearEventsToPresent();
     const double presentMs = preciseNowMs() - presentBegin;
@@ -631,9 +648,25 @@ void NetBattleMode::onExit()
         ed->unsubscribeAll(this);
     // 世界与表现层由析构函数释放（m_presenter 摘除根节点、m_sync 释放世界），
     // 保持 world() 在 HUD 关闭前始终有效。
+    if (m_presenter)
+        m_presenter->presenter->resetTextPresentation();
+    m_textRevealed = false;
     m_initialized = false;
     m_started     = false;
     m_screenRoot  = nullptr;
+}
+
+std::uint64_t NetBattleMode::textEpoch() const noexcept
+{
+    return m_presenter ? m_presenter->presenter->textEpoch() : 0;
+}
+
+std::vector<mugen::sim::PresentationEvent> NetBattleMode::takeTextBatch()
+{
+    // 揭盖前的破坏性读取必须保持表现层待交付队列不变。
+    if (!m_textRevealed || !m_presenter)
+        return {};
+    return m_presenter->presenter->takeTextBatch();
 }
 
 bool NetBattleMode::presentationReady() const
@@ -667,6 +700,14 @@ int32_t NetBattleMode::resolveFollowPetId() const
 const battle_sim::World& NetBattleMode::world() const
 {
     return m_sync->session().world();
+}
+
+mugen::Entity NetBattleMode::localPlayer() const
+{
+    // 网络 World 尚未建立时没有可用的本地入口身份。
+    if (!m_sync)
+        return {};
+    return battle_sim::view::playerEntity(m_sync->session().world(), m_localSlot);
 }
 
 void NetBattleMode::renderDebugPanel()

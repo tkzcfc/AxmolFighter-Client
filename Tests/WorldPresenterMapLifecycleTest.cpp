@@ -12,6 +12,7 @@
 #    include "mugen/render/LayerRuntimeLoader.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/sim/BattleBootstrap.h"
+#    include "mugen/sim/room/RoomRules.h"
 #    include "mugen/sim/skill/LoadoutRules.h"
 #    include "ui/battle/LocalPresentationBatch.h"
 #    include "../TestsHeadless/support/AdmittedTransfer.h"
@@ -88,6 +89,19 @@ size_t countNamed(ax::Node& root, const std::string& name)
     return count;
 }
 
+// 同层可能挂有其他角色的同名锚点；按所有者身体坐标选出本玩家的锚点。
+ax::Node* findNamedAt(ax::Node& root, const std::string& name, const ax::Vec2& position)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (child->getName() == name && child->getPosition().distance(position) < 0.01f)
+            return child;
+        if (auto* found = findNamedAt(*child, name, position))
+            return found;
+    }
+    return nullptr;
+}
+
 // 身体查找与权威坐标读取分开，递归过程不重复查询世界。
 Avatar* playerAvatarInTree(ax::Node& root, const ax::Vec2& position)
 {
@@ -127,6 +141,22 @@ MgSkeletonAnimation* findSkeleton(ax::Node& root, const MgSkeletonData* data)
         if (auto* skeleton = dynamic_cast<MgSkeletonAnimation*>(child); skeleton && skeleton->skeletonData() == data)
             return skeleton;
         if (auto* found = findSkeleton(*child, data))
+            return found;
+    }
+    return nullptr;
+}
+
+// 传送门节点按实体权威坐标识别；不同传送门可共用同一份骨架资源。
+MgSkeletonAnimation* portalNodeAt(ax::Node& root, const FixedVec3& position)
+{
+    const ax::Vec2 expected(position.x.toFloatForRender(),
+                            (position.y + position.z).toFloatForRender());
+    for (auto* child : root.getChildren())
+    {
+        if (auto* skeleton = dynamic_cast<MgSkeletonAnimation*>(child);
+            skeleton && skeleton->getPosition().distance(expected) < 0.01f)
+            return skeleton;
+        if (auto* found = portalNodeAt(*child, position))
             return found;
     }
     return nullptr;
@@ -407,6 +437,12 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         WorldSetup setup;
         setup.mode = WorldMode::Town;
         setup.roomId = 41;
+        PlayerSetup playerSetup;
+        playerSetup.slot         = 0;
+        playerSetup.roleId       = 101;
+        playerSetup.level        = 1;
+        playerSetup.clickRunMode = ClickRunMode::Run;
+        setup.players.push_back(playerSetup);
         REQUIRE(world.init(setup));
         const auto player = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);
         REQUIRE_EQ(view::readMapPresentation(world).enteredFrame, 0U);
@@ -525,8 +561,9 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         REQUIRE(probe->init());
         skeleton->addChild(probe);
         probe->release();
-        auto* front = findNode(*body->getParent(), "buff_front");
-        auto* back = findNode(*body->getParent(), "buff_back");
+        // Buff 锚点按玩家身体坐标识别；同层首个同名锚点可能属于其他角色。
+        auto* front = findNamedAt(*body->getParent(), "buff_front", body->getPosition());
+        auto* back = findNamedAt(*body->getParent(), "buff_back", body->getPosition());
         REQUIRE(front);
         REQUIRE(back);
         REQUIRE_EQ(front->getChildrenCount(), 1U);
@@ -855,6 +892,222 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         CHECK_EQ(countNumber(scene.overlay(), 8303), 1U);
         CHECK_EQ(countNumber(scene.overlay(), 8304), 1U);
         scene.settle(world, player);
+    }
+
+    TEST_CASE("accepted text waits without a HUD and drains once in order on both entry paths")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        scene.presenter().loadMap(view::readMapPresentation(world).mapKey);
+        const auto epoch = scene.presenter().textEpoch();
+        bool localPath = true;
+        SUBCASE("local sequence cursor") {}
+        SUBCASE("caller owns network deduplication") { localPath = false; }
+        std::vector<PresentationEvent> batch{
+            {0, player, 0, 10, SceneTitle{101}},
+            numberEvent(player, 0, 11, 9100),
+            {0, player, 2, 12, FightTip{102}},
+            {0, player, 3, 13, PortalDenied{PortalDenialReason::KeyShortage, 103, player}},
+            {1, player, 4, 14, FightTip{104}}};
+        if (localPath)
+        {
+            world.ecs().singleton<PresentationEvents>().events = batch;
+            scene.presenter().present(world, 1.0f, 0.0f);
+            scene.presenter().present(world, 1.0f, 0.0f);
+        }
+        else
+        {
+            for (auto& event : batch)
+                event.seq = 0;
+            scene.presenter().presentEvents(batch, world, 1.0f, 0.0f);
+        }
+        scene.empty(world);
+        scene.empty(world);
+        CHECK_EQ(scene.presenter().textEpoch(), epoch);
+        const auto delivered = scene.presenter().takeTextBatch();
+        REQUIRE_EQ(delivered.size(), 3U);
+        CHECK_EQ(std::get<SceneTitle>(delivered[0].payload).nameTextId, 101);
+        CHECK_EQ(std::get<FightTip>(delivered[1].payload).fightTipsId, 102);
+        CHECK_EQ(std::get<PortalDenied>(delivered[2].payload).contentTextId, 103);
+        CHECK(std::get<PortalDenied>(delivered[2].payload).portalEntity == player);
+        CHECK(delivered[2].entity == player);
+        CHECK_EQ(delivered[1].seq, batch[2].seq);
+        CHECK_EQ(delivered[1].ordinal, batch[2].ordinal);
+        scene.empty(world);
+        if (localPath)
+            scene.presenter().present(world, 1.0f, 0.0f);
+        CHECK(scene.presenter().takeTextBatch().empty());
+        // 用例结束前等待异步骨架装配完成，避免工作线程在全局析构后仍向调度器回投。
+        scene.settle(world, player);
+    }
+
+    TEST_CASE("portal denial overrides exactly the denied portal spine and clears on base motion change and resync")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        FixedVec3 playerPos;
+        REQUIRE(view::readEntityPosition(world, player, playerPos));
+        // 房间入口已生成一座正式传送门；再用正式出生入口补第二座，两门共用同一骨架资源。
+        const auto& rooms = conf::Config::instance().table<conf::RoomConfig>();
+        const auto portalRoom = std::find_if(rooms.begin(), rooms.end(), [](const auto& row) {
+            return row.portalIds.size() >= 2;
+        });
+        REQUIRE(portalRoom != rooms.end());
+        const int32_t extraPortalId = portalRoom->portalIds.front();
+        const auto* extraRow = conf::Config::instance().find<conf::PortalConfig>(extraPortalId);
+        REQUIRE(extraRow);
+        REQUIRE(AvatarPaths::resolveSpine(extraRow->resSpineId).valid);
+        TransformComponent extraTransform;
+        extraTransform.position = {Fixed::fromInt(720), {}, Fixed::fromInt(215)};
+        extraTransform.towardX = 1;
+        extraTransform.vectorX = Fixed::fromInt(1);
+        const Entity extra = room::rules::spawnPortal(world, extraPortalId, extraTransform, 0, 1,
+                                                       PortalLimitType::None, 0, {});
+        REQUIRE_NE(extra.value, 0);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        scene.settle(world, player);
+        scene.empty(world);
+
+        // 两座门都是活跃可视事实；拒绝目标按“离玩家更远”计算，句柄路由不得退化为近邻推断。
+        std::vector<VisualEntityView> visuals;
+        view::collectVisualEntities(world, visuals);
+        std::vector<const VisualEntityView*> portalViews;
+        for (const auto& v : visuals)
+            if (v.kind == VisualEntityKind::Portal)
+                portalViews.push_back(&v);
+        REQUIRE_EQ(portalViews.size(), 2U);
+        const auto distanceToPlayer = [&](const VisualEntityView& v) {
+            const auto dx = v.position.x - playerPos.x;
+            const auto dz = v.position.z - playerPos.z;
+            return dx * dx + dz * dz;
+        };
+        const bool frontIsNearest = distanceToPlayer(*portalViews[0]) < distanceToPlayer(*portalViews[1]);
+        const auto* nearest = frontIsNearest ? portalViews[0] : portalViews[1];
+        const auto* deniedView = frontIsNearest ? portalViews[1] : portalViews[0];
+        MgSkeletonAnimation* deniedNode = portalNodeAt(scene.root(), deniedView->position);
+        MgSkeletonAnimation* nearestNode = portalNodeAt(scene.root(), nearest->position);
+        REQUIRE(deniedNode);
+        REQUIRE(nearestNode);
+        REQUIRE(deniedNode != nearestNode);
+
+        // 期望动作直接取被拒门配置行的作者状态数组第 8 项，不从生产解析器复制实现。
+        const auto& deniedRow = conf::Config::instance().get<conf::PortalConfig>(deniedView->configId);
+        REQUIRE_GT(deniedRow.spineAnimations.size(), 7U);
+        REQUIRE_FALSE(deniedRow.spineAnimations[7].empty());
+        std::string deniedName;
+        if (const auto* text = std::get_if<std::string>(&deniedRow.spineAnimations[7].front()))
+            deniedName = *text;
+        else if (const auto* id = std::get_if<int32_t>(&deniedRow.spineAnimations[7].front()))
+            deniedName = std::to_string(*id);
+        REQUIRE_FALSE(deniedName.empty());
+        REQUIRE_GE(deniedRow.closeSystemPx.size(), 2U);
+
+        // 事件按生产链路送达：内容文本取门配置 closeSystemPx 第二项，句柄指向非最近门。
+        PresentationEvent denial;
+        denial.entity = player;
+        denial.frame = world.frame();
+        denial.payload = PortalDenied{PortalDenialReason::KeyShortage, deniedRow.closeSystemPx[1],
+                                      deniedView->entity};
+        scene.presenter().presentEvents({denial}, world, 1.0f, 0.0f);
+        const auto deniedTrack = deniedNode->getCurrent();
+        REQUIRE(deniedTrack.valid());
+        CHECK_EQ(std::string(deniedTrack.animationName()), deniedName);
+        const auto nearestTrack = nearestNode->getCurrent();
+        REQUIRE(nearestTrack.valid());
+        CHECK_EQ(std::string(nearestTrack.animationName()), nearest->motionName);
+        // 若作者把两门的基础与拒绝动作写成同名，本用例将失去身份判别力。
+        CHECK_NE(std::string(nearestTrack.animationName()), deniedName);
+
+        // 重复送达不重置覆盖；空批次重播也不得把覆盖清回基础动作。
+        scene.presenter().presentEvents({denial}, world, 1.0f, 0.0f);
+        CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedName);
+        scene.empty(world);
+        CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedName);
+
+        // 基础动作事实变化（开门）清除覆盖，两门都回到各自的新基础动作。
+        room::rules::openPortals(world);
+        std::vector<VisualEntityView> opened;
+        view::collectVisualEntities(world, opened);
+        const auto openedView = [&](Entity entity) {
+            const auto found = std::find_if(opened.begin(), opened.end(), [&](const auto& v) {
+                return v.entity == entity && v.kind == VisualEntityKind::Portal;
+            });
+            REQUIRE(found != opened.end());
+            return *found;
+        };
+        const auto deniedOpened = openedView(deniedView->entity);
+        const auto nearestOpened = openedView(nearest->entity);
+        REQUIRE_NE(deniedOpened.motionName, deniedName);
+        scene.empty(world);
+        CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedOpened.motionName);
+        CHECK_EQ(std::string(nearestNode->getCurrent().animationName()), nearestOpened.motionName);
+
+        // 覆盖可重新建立；显式重同步入口清覆盖后，一次呈现恢复基础动作。
+        scene.presenter().presentEvents({denial}, world, 1.0f, 0.0f);
+        CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedName);
+        scene.presenter().resetPortalDeniedPresentation();
+        scene.empty(world);
+        CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedOpened.motionName);
+        CHECK_EQ(std::string(nearestNode->getCurrent().animationName()), nearestOpened.motionName);
+    }
+
+    TEST_CASE("text epochs discard pending batches on entries rewind and explicit resync reset")
+    {
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        scene.empty(world);
+        ByteBuffer earlier;
+        world.serialize(earlier);
+        scene.presenter().presentEvents({{0, player, 0, 0, FightTip{201}}}, world, 1.0f, 0.0f);
+        auto epoch = scene.presenter().textEpoch();
+        int32_t destination = world.setup().roomId;
+        SUBCASE("same-map entry") {}
+        SUBCASE("different-map entry") { destination = destinationRoom(false).id; }
+        const auto entry = transfer(world, destination);
+        tick(world);
+        // 入口前、入口帧及未来事件均不能污染新入口唯一有效的文本。
+        scene.presenter().presentEvents({{entry.enteredFrame - 1, player, 0, 0, FightTip{202}},
+                                         {entry.enteredFrame, player, 1, 0, SceneTitle{203}},
+                                         {world.frame() + 1, player, 2, 0, FightTip{204}},
+                                         {world.frame(), player, 3, 0, SceneTitle{205}}}, world, 1.0f, 0.0f);
+        CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
+        const auto delivered = scene.presenter().takeTextBatch();
+        REQUIRE_EQ(delivered.size(), 1U);
+        CHECK_EQ(std::get<SceneTitle>(delivered.front().payload).nameTextId, 205);
+        scene.presenter().presentEvents({delivered.front()}, world, 1.0f, 0.0f);
+        epoch = scene.presenter().textEpoch();
+        earlier.resetPosition();
+        REQUIRE(world.deserialize(earlier));
+        scene.empty(world);
+        CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
+        CHECK(scene.presenter().takeTextBatch().empty());
+        // 同帧和前进帧重同步都由调用方显式重置，稳定入口自身不得误触发。
+        for (int advance = 0; advance < 2; ++advance)
+        {
+            epoch = scene.presenter().textEpoch();
+            if (advance != 0)
+                tick(world);
+            scene.empty(world);
+            CHECK_EQ(scene.presenter().textEpoch(), epoch);
+            scene.presenter().presentEvents({{world.frame(), player, 0, 0, FightTip{206}}}, world, 1.0f, 0.0f);
+            scene.presenter().resetTextPresentation();
+            CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
+            CHECK(scene.presenter().takeTextBatch().empty());
+        }
     }
 
     TEST_CASE("backwards identity and clock snapshots reset room layers and invalidate continuous intent")

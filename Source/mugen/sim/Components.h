@@ -12,6 +12,7 @@
 #include "mugen/sim/ai/AiComponents.h"
 #include "mugen/sim/life/LifeComponents.h"
 #include "mugen/sim/room/RoomComponents.h"
+#include "mugen/sim/artifact/ArtifactComponents.h"
 #include "mugen/sim/base/SpawnStage.h"
 #include "mugen/sim/Events.h"
 #include "mugen/core/ecs/Entity.h"
@@ -117,7 +118,8 @@ struct DespawningComponent
     X(PortalStateComponent)    \
     X(DropTableComponent)      \
     X(AiBrainComponent)        \
-    X(RoomPlacementComponent)
+    X(RoomPlacementComponent)  \
+    X(ArtifactSlotsComponent)
 // clang-format on
 
 namespace mugen::sim

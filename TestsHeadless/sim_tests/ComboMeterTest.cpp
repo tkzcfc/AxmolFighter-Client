@@ -294,6 +294,7 @@ TEST_CASE("combat system wires combo, threat and EP before AfterHit")
     World world           = makeWorld();
     const Entity attacker = buff_test::spawnActor(world, 1, 8, 2, 1000);
     const Entity target   = buff_test::spawnActor(world, 2, 2, 8, 1000);
+    world.ecs().add(target, HitStateComponent{});
     world.ecs().add(target, AiBrainComponent{});
     world.ecs().get<StatusFlagsComponent>(target).add(ExtraState::SuperArmor);
     world.ecs().get<HealthComponent>(attacker).ep = {};

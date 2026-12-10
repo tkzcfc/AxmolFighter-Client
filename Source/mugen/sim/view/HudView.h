@@ -95,6 +95,40 @@ struct SkillCooldownView
 // 读取技能池槽位的第一条技能冷却。
 SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntryKey entry);
 
+// 神器活动槽 HUD 只读摘要；只投影事实，不重算任何规则。
+struct ArtifactSlotView
+{
+    // 是否占用（armamentId != 0）。
+    bool occupied = false;
+    // 1-based 槽位。
+    int32_t index = 0;
+    // 武装配置标识；空槽为 0。
+    int32_t armamentId = 0;
+    // 职业槽位。
+    int32_t occupation = 0;
+    // 1-based 星级。
+    int32_t star = 0;
+    // item_artifact_skill 元数据标识；不是 SkillDef。
+    int32_t skillId = 0;
+    // 剩余冷却秒数；作者未写 skill_cd 时保持 0。
+    Fixed cdLeft;
+    // 施法前剩余延迟秒数。
+    Fixed delayLeft;
+    // 是否被禁用。
+    bool disabled = false;
+    // 是否可施放；只取 artifact::rules::canCast 的结果，不重算任何门。
+    bool castReady = false;
+    // 作者 skill_ai_auto 首个正数标识在 SkillAiDef 表中存在；不评估组合、概率或次数门槛。
+    bool skillAiAutoPermitted = false;
+    // UI 显示的剩余秒数：延迟优先于冷却；UI 不自行挑选。
+    Fixed displayRemain;
+    // 是否有剩余量在走（displayRemain > 0）。
+    bool displayActive = false;
+};
+
+// 读取玩家两行神器槽事实；无 ArtifactSlotsComponent 时返回空，组件存在时恒为两行。
+std::vector<ArtifactSlotView> artifactRows(const World& world, Entity player);
+
 // 生效中的 Buff 图标。
 struct ActiveBuffView
 {

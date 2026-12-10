@@ -739,6 +739,12 @@ TEST_SUITE("TownNpcPicking")
         sim::WorldSetup setup;
         setup.mode = sim::WorldMode::Town;
         setup.roomId = 41;
+        sim::PlayerSetup player;
+        player.slot         = 0;
+        player.roleId       = 101;
+        player.level        = 1;
+        player.clickRunMode = sim::ClickRunMode::Run;
+        setup.players.push_back(player);
         REQUIRE(world.init(setup));
         const auto heroEntity = sim::view::spawnTownRole(world, 101, 1,
             {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);

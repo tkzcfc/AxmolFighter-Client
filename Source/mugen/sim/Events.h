@@ -1,5 +1,7 @@
 #pragma once
+#include "mugen/sim/base/SpawnStage.h"
 #include "mugen/sim/skill/SkillEntryKey.h"
+#include "mugen/sim/room/PortalDenialReason.h"
 #include "mugen/sim/room/RoomComponents.h"
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/core/math/Fixed.h"
@@ -49,7 +51,11 @@ enum class RoomRequestKind : uint8_t
     // 回城。
     ReturnToTown = 1,
     // 传送。
-    Transfer = 3
+    Transfer = 3,
+    // 开始房间剧情；参数为本帧系统命令索引。
+    StoryBegin = 4,
+    // 继续当前房间剧情。
+    StoryResume = 5
 };
 // 接触阶段。
 enum class ContactPhase : uint8_t
@@ -134,8 +140,8 @@ enum class CueKind : uint8_t
     ShakeScreen = 1,
     // 残影。
     AfterImage = 2,
-    // 提示文字。
-    Tip = 3,
+    // 战斗提示（text_fighttips）。
+    FightTip = 3,
     // 对白。
     Dialogue = 4,
     // 全屏演出。
@@ -165,7 +171,11 @@ enum class RoomEventKind : uint8_t
     // 警告。
     Warning = 3,
     // PVP 结束。
-    PvpEnded = 4
+    PvpEnded = 4,
+    // 传送门拒绝。
+    PortalDenied = 5,
+    // 房间进入（Tip 阶段场景名）。
+    RoomEntered = 6
 };
 // 技能来源上下文，随生成请求传递给新实体。
 struct SourceContext
@@ -180,7 +190,9 @@ struct SourceContext
     int32_t artifactId = 0;
     // 神器序号。
     int32_t artifactIndex = 0;
-    MG_REFLECT(SourceContext, skillId, baseSkillId, slot, artifactId, artifactIndex)
+    // 创建类别的惰性表示，与根特效归属分开保存。
+    EffectCreatorKind creatorKind = EffectCreatorKind::Ordinary;
+    MG_REFLECT(SourceContext, skillId, baseSkillId, slot, artifactId, artifactIndex, creatorKind)
 };
 
 // ---------------- 请求事件 ----------------
@@ -226,6 +238,8 @@ struct SpawnRequest
     std::optional<RoomMonsterDropRates> dropRates;
     // 可选的房间放置身份；缺省表示非配置放置。
     std::optional<RoomPlacement> placement;
+    // 能力根特效未来登记引用；当前不在实体化时消费。
+    AbilityRef abilityRootCreator{};
     MG_REFLECT(SpawnRequest,
                kind,
                configId,
@@ -245,7 +259,8 @@ struct SpawnRequest
                aiDifficulty,
                hitEntity,
                dropRates,
-               placement)
+               placement,
+               abilityRootCreator)
 };
 // 请求销毁实体（同时已立即打上 DespawningComponent）。
 struct DespawnRequest
@@ -285,7 +300,7 @@ struct RoomRequest
 {
     // 请求种类。
     RoomRequestKind kind = RoomRequestKind::Revive;
-    // 相关玩家槽位或目标实体的参数。
+    // 相关玩家槽位、目标实体或本帧系统命令索引的参数。
     int32_t param = 0;
     MG_REFLECT(RoomRequest, kind, param)
 };
@@ -368,6 +383,15 @@ struct DeathEvent
     Entity killer;
     MG_REFLECT(DeathEvent, entity, killer)
 };
+// 死亡演出完成。逻辑死亡事实仍由 DeathEvent 承担。
+struct DeathCompletedEvent
+{
+    // 完成死亡演出的实体。
+    Entity entity;
+    // 击杀者。
+    Entity killer;
+    MG_REFLECT(DeathCompletedEvent, entity, killer)
+};
 // 施法阶段变化。
 struct CastEvent
 {
@@ -444,9 +468,13 @@ struct RoomEvent
     int32_t payload = 0;
     // 附加参数：警告事件时为是否暂停推进（1 暂停）。
     int32_t param = 0;
-    // 相关实体（英雄死亡进入复活/失败时指向该英雄）。
+    // 相关实体（英雄死亡进入复活/失败时指向该英雄；传送门拒绝时为接触英雄）。
     Entity entity;
-    MG_REFLECT(RoomEvent, kind, payload, param, entity)
+    // 传送门拒绝原因；其他房间事件保持默认值。
+    PortalDenialReason reason = PortalDenialReason::KeyShortage;
+    // 传送门拒绝时实际接触的传送门句柄；其他房间事件保持无效。
+    Entity portalEntity{};
+    MG_REFLECT(RoomEvent, kind, payload, param, entity, reason, portalEntity)
 };
 // 实体已销毁。
 struct DespawnEvent

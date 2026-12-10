@@ -70,7 +70,7 @@ HurtNumber::HurtNumber(ax::Node& root) : m_root(root)
 
 void HurtNumber::consume(const sim::PresentationEvent& event, sim::World& world)
 {
-    if (const auto* tips = std::get_if<sim::Tips>(&event.payload))
+    if (const auto* tips = std::get_if<sim::HurtNumberTips>(&event.payload))
     {
         // 闪避/未命中由逻辑侧以固定文本提示，数字以外的飘字走文字字体。
         const char* glyph = tips->text == "MISS" ? kMissGlyph : tips->text == "DODGE" ? kDodgeGlyph : nullptr;

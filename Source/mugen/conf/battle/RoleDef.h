@@ -2,6 +2,7 @@
 
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/GhostColor.h"
+#include "mugen/core/math/FixedVec2.h"
 #include "mugen/core/reflect/Reflect.h"
 
 #include <optional>
@@ -49,6 +50,8 @@ struct RoleDef
     int32_t radius = 0;
     // 命中深度全长（世界单位）。0 使用动作框深度，大于 0 则盖过动作框并绕纵深居中。
     int32_t depth = 0;
+    // 作者给出的两个顶点偏移，不回退缺省。
+    FixedVec2 vertexPos;
     // 出生相对位置。
     std::vector<int32_t> relativePosition;
     // 技能对话气泡位置。
@@ -112,6 +115,7 @@ struct RoleDef
                monsterCamps,
                radius,
                depth,
+               vertexPos,
                relativePosition,
                dialogPos,
                resSpineId,

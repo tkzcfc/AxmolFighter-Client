@@ -3,6 +3,7 @@
 #include "mugen/core/reflect/Reflect.h"
 #include "mugen/core/math/Fixed.h"
 #include "mugen/conf/tables/ProfessionTables.h"
+#include "mugen/sim/input/ClickRunMode.h"
 #include <string>
 #include <vector>
 
@@ -15,6 +16,17 @@ enum class WorldMode : uint8_t
     Battle,
     // 城镇场景模式。
     Town
+};
+// 出生时选定的一个神器活动槽；armamentId 为 0 表示空槽（occupation/star 同为 0）。
+struct ArtifactSlotSetup
+{
+    // 武装配置标识；0 表示空槽。
+    int32_t armamentId = 0;
+    // 职业槽位（1..4）；空槽为 0。
+    int32_t occupation = 0;
+    // 1-based 星级；空槽为 0。
+    int32_t star = 0;
+    MG_REFLECT(ArtifactSlotSetup, armamentId, occupation, star)
 };
 // 单个玩家槽位的出生配置。
 struct PlayerSetup
@@ -35,8 +47,13 @@ struct PlayerSetup
     conf::ProfessionId professionId = conf::ProfessionId::None;
     // 装配栏条目（skill_leaf id），下标即 hotbar_slot 表顺序，0 表示空栏位。
     std::vector<conf::SkillLeafId> hotbarLeafIds;
+    // 方向点按走跑选项；出生时原样拷贝到 PlayerControlComponent.clickMode。
+    ClickRunMode clickRunMode = ClickRunMode::Run;
+    // 神器活动槽位，下标 0/1 对应槽位 1/2；仅本地 PvE 战斗可用，空槽 armamentId 为 0。
+    std::vector<ArtifactSlotSetup> artifactSlots;
     // 参与世界配置归档的字段。
-    MG_REFLECT(PlayerSetup, slot, roleId, level, camp, aiDifficulty, isAi, professionId, hotbarLeafIds)
+    MG_REFLECT(PlayerSetup, slot, roleId, level, camp, aiDifficulty, isAi, professionId, hotbarLeafIds, clickRunMode,
+               artifactSlots)
 };
 // 创建世界时写入回放和快照的固定参数。
 struct WorldSetup
@@ -79,6 +96,8 @@ struct WorldSetup
 };
 // 校验初始房间/城镇与所选副本的正向引用；roomId=copyId=0 允许无地图的独立模拟。
 bool validateWorldSetup(const WorldSetup& setup, std::string& error);
+// 按槽位查询出生配置；无匹配条目时返回空。
+const PlayerSetup* findPlayerSetup(const WorldSetup& setup, uint32_t slot);
 // 固定逻辑帧的秒数。
 inline constexpr Fixed kLogicDtSec = "0.03333332"_fx;
 // 固定逻辑帧的毫秒数。

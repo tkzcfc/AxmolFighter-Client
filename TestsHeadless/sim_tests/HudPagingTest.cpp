@@ -181,10 +181,15 @@ TEST_CASE("HudPaging mage default loadout keeps all twelve slots on one page")
     mugen::sim::WorldSetup setup;
     setup.seed = 4;
     setup.mode = mugen::sim::WorldMode::Town;
+    const int32_t roleId = *mugen::character_class::defaultRoleId(mugen::CharacterClass::kMage);
+    mugen::sim::PlayerSetup playerSetup;
+    playerSetup.slot         = 0;
+    playerSetup.roleId       = roleId;
+    playerSetup.level        = 1;
+    playerSetup.clickRunMode = mugen::sim::ClickRunMode::Run;
+    setup.players.push_back(playerSetup);
     REQUIRE(world.init(setup));
-    const mugen::Entity player =
-        mugen::sim::view::spawnTownRole(world, *mugen::character_class::defaultRoleId(mugen::CharacterClass::kMage), 1,
-                                        {}, 1, 0);
+    const mugen::Entity player = mugen::sim::view::spawnTownRole(world, roleId, 1, {}, 1, 0);
     REQUIRE(world.ecs().alive(player));
 
     const auto rows = mugen::sim::view::hotbarRows(world, player);

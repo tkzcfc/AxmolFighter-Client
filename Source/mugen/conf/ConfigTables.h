@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tables/ArtifactTables.h"
 #include "tables/SkillTables.h"
 #include "tables/LoadoutTables.h"
 #include "tables/ProfessionTables.h"
@@ -53,6 +54,7 @@
 // res_fashion -> ResFashionConfig -> tables/FashionTables.h
 // item_base -> ItemBaseConfig -> tables/ItemTables.h
 // armament -> ArmamentConfig -> tables/ArmamentTables.h
+// artifact -> ArtifactConfig -> tables/ArtifactTables.h
 // pet -> PetConfig -> tables/PetTables.h
 // create_role -> CreateRoleConfig -> tables/CreateRoleTables.h
 // avatar_class -> AvatarClassConfig -> tables/AvatarClassTables.h
@@ -94,6 +96,7 @@ struct FashionSuitConfig;
 struct ResFashionConfig;
 struct ItemBaseConfig;
 struct ArmamentConfig;
+struct ArtifactConfig;
 struct PetConfig;
 struct CreateRoleConfig;
 struct AvatarClassConfig;
@@ -191,6 +194,7 @@ struct KeyByOrdinal
     X(res_fashion, ResFashionConfig, KeyById)                \
     X(item_base, ItemBaseConfig, KeyById)                    \
     X(armament, ArmamentConfig, KeyByIdAndOccupation)        \
+    X(artifact, ArtifactConfig, KeyById)                     \
     X(pet, PetConfig, KeyById)                               \
     X(create_role, CreateRoleConfig, KeyById)                \
     X(avatar_class, AvatarClassConfig, KeyById)              \

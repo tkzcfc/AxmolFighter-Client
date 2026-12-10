@@ -2,15 +2,17 @@
 // 读：`DeathEvent`、`RoomRequest`、`RoomState`、`CopyRunState`、角色身份与生死状态
 // 写：`RoomState`、房间规则拥有的副本事实、`SlowMotion`(KO 慢放)、复活、怪物清场
 // 消费：`RoomRequest`
-// 产生：`RoomEvent`、`SpawnRequest`(波次)、`CueEvent`、`RoomEvent`(PvpEnded)
+// 产生：`RoomEvent`、`SpawnRequest`(波次)、`CueEvent`(FightTip)、`RoomEvent`(RoomEntered/PvpEnded)
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleState.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/battle/BossWarningDef.h"
+#include <algorithm>
 #include <map>
 
 namespace mugen::sim
@@ -27,6 +29,53 @@ Entity hero(World& world)
 {
     const auto& slots = world.ecs().singleton<PlayerSlots>().entities;
     return slots.empty() ? Entity{} : slots.begin()->second;
+}
+// 从本帧输入中取出由 InputSystem 标记的故事命令，故事标识不复制进 RoomRequest。
+template <class Command>
+const Command* storyCommand(const World& world, const RoomRequest& request, RoomRequestKind kind)
+{
+    if (request.kind != kind || request.param < 0)
+        return nullptr;
+    const size_t index = static_cast<size_t>(request.param);
+    const auto& commands = world.input().systemCommands;
+    if (index >= commands.size())
+        return nullptr;
+    return std::get_if<Command>(&commands[index]);
+}
+// 故事仅能在现有 Check -> pending 过渡前接管房间；这保留可恢复的原队列。
+bool beginStory(World& world, RoomState& room, const std::vector<RoomRequest>& requests)
+{
+    if (world.setup().mode != WorldMode::Battle || world.setup().pvp || room.pvp ||
+        room.state != mugen::RoomState::Check || room.pending.empty())
+        return false;
+    for (const RoomRequest& request : requests)
+    {
+        const auto* command = storyCommand<StoryBeginCommand>(world, request, RoomRequestKind::StoryBegin);
+        if (!command || command->storyId <= 0)
+            continue;
+        room.state = mugen::RoomState::StoryDoing;
+        world.ecs().singleton<EventQueue<RoomEvent>>().push(
+            RoomEvent{RoomEventKind::StateChanged, static_cast<int32_t>(room.state), 0, {}});
+        return true;
+    }
+    return false;
+}
+// 继续剧情只恢复 Check，pending 与 recorded 保持原样等待下一次状态切换。
+bool resumeStory(World& world, RoomState& room, const std::vector<RoomRequest>& requests)
+{
+    if (world.setup().mode != WorldMode::Battle || world.setup().pvp || room.pvp ||
+        room.state != mugen::RoomState::StoryDoing)
+        return false;
+    for (const RoomRequest& request : requests)
+    {
+        if (request.kind != RoomRequestKind::StoryResume)
+            continue;
+        room.state = mugen::RoomState::Check;
+        world.ecs().singleton<EventQueue<RoomEvent>>().push(
+            RoomEvent{RoomEventKind::StateChanged, static_cast<int32_t>(room.state), 0, {}});
+        return true;
+    }
+    return false;
 }
 // 实体是否与主控玩家敌对。
 bool isEnemy(World& world, const IdentityComponent& identity)
@@ -68,6 +117,22 @@ bool alliedAthenaAlive(World& world)
                 alive = true;
         });
     return alive;
+}
+// FinalBoss 结算时按实体创建顺序自动准入可拾取物品，不执行物理奖励分支。
+void autoPickGoods(World& world)
+{
+    const Entity collector = hero(world);
+    if (collector.value == 0)
+        return;
+    world.ecs().each<IdentityComponent, GoodsStateComponent>(
+        [&](Entity entity, const IdentityComponent& identity, GoodsStateComponent& state) {
+            if (identity.kind != SpawnKind::Goods ||
+                (state.phase != GoodsPhase::Idle && state.phase != GoodsPhase::Spurt) ||
+                world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
+                return;
+            const auto& row = conf::Config::instance().get<conf::GoodsConfig>(state.configId);
+            room::rules::acceptGoodsCollect(world, entity, collector, row, room::rules::GoodsCollectMode::Automatic);
+        });
 }
 // 状态在排队时即被记录，胜负准入不能等待状态入口才生效。
 bool recorded(const RoomState& room, mugen::RoomState state)
@@ -167,16 +232,16 @@ void enterState(World& world, RoomState& room, mugen::RoomState state)
         if (room.config.openTips != -1)
         {
             CueEvent tips;
-            tips.kind = CueKind::Tip;
+            tips.kind = CueKind::FightTip;
             tips.id   = room.config.openTips;
             world.ecs().singleton<EventQueue<CueEvent>>().push(tips);
         }
         if (room.config.sceneName > 0)
         {
-            CueEvent scene;
-            scene.kind = CueKind::Tip;
-            scene.id   = room.config.sceneName;
-            world.ecs().singleton<EventQueue<CueEvent>>().push(scene);
+            RoomEvent entered;
+            entered.kind    = RoomEventKind::RoomEntered;
+            entered.payload = room.roomId;
+            queue.push(entered);
         }
         expectState(room, mugen::RoomState::Process);
         break;
@@ -196,6 +261,13 @@ void enterState(World& world, RoomState& room, mugen::RoomState state)
         break;
     case mugen::RoomState::FightVictory:
         room.victory = true;
+        if (room.roomType == mugen::EnumRoomType::FinalBoss && room.autoPickRemainingMs < Fixed{})
+        {
+            const Entity control = hero(world);
+            const auto delay = room::rules::autoPickDelay(world.setup());
+            if (control.value != 0 && world.ecs().get<IdentityComponent>(control).roleType == EntityRoleType::kHero && delay)
+                room.autoPickRemainingMs = *delay;
+        }
         {
             RoomEvent win;
             win.kind    = RoomEventKind::Victory;
@@ -348,9 +420,31 @@ void runRoomDirector(World& world)
     auto& room = world.ecs().singleton<RoomState>();
     if (!room.enabled || room.paused || room.returnToTown)
         return;
+    auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>().items;
+    const bool storyStarted = beginStory(world, room, requests);
+    const bool storyResumed = !storyStarted && resumeStory(world, room, requests);
+    const bool queuedPostProcess = room.state == mugen::RoomState::Check && !room.pending.empty() &&
+                                   room.pending.front() > mugen::RoomState::Process;
+    const bool completionPhaseEligible =
+        (room.state >= mugen::RoomState::Process || queuedPostProcess) && !room.reviving;
+
+    if (room.state != mugen::RoomState::StoryDoing && room.autoPickRemainingMs >= Fixed{})
+    {
+        room.autoPickRemainingMs -= kLogicDtMs;
+        if (room.autoPickRemainingMs <= Fixed{})
+        {
+            room.autoPickRemainingMs = Fixed::fromInt(-1);
+            const auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>().items;
+            const bool returning = std::any_of(requests.begin(), requests.end(), [](const RoomRequest& request) {
+                return request.kind == RoomRequestKind::ReturnToTown;
+            });
+            if (!returning)
+                autoPickGoods(world);
+        }
+    }
 
     // 1. 状态切换队列（30ms 一次）。
-    if (!room.pending.empty())
+    if (!storyStarted && !storyResumed && room.state != mugen::RoomState::StoryDoing && !room.pending.empty())
     {
         room.waitMs -= world.ecs().singleton<WorldClock>().dtMs;
         if (room.waitMs <= Fixed{})
@@ -371,35 +465,45 @@ void runRoomDirector(World& world)
         expectState(room, mugen::RoomState::Tip);
     }
 
-    // 2. 累积本帧死亡事实到持久列表（旧实现由死亡流程写 roleDeaths，供 Process 阶段消费）。
+    // 2. 逻辑死亡仍负责释放机械放置；房间消费者只缓存实际演出完成。
     for (const DeathEvent& event : world.ecs().singleton<EventQueue<DeathEvent>>().items)
     {
-        room.roleDeaths.push_back(event.entity);
         const auto* placement = world.ecs().tryGet<RoomPlacementComponent>(event.entity);
         if (placement && placement->placement.kind == RoomPlacementKind::Machine)
             room::rules::recordPlacementReleased(world, event.entity);
     }
+    for (const DeathCompletedEvent& event : world.ecs().singleton<EventQueue<DeathCompletedEvent>>().items)
+    {
+        // 非英雄可能已被销毁；完成事件的代际句柄仍是有效的完成标记，不再读取实体组件。
+        if (std::find(room.roleDeaths.begin(), room.roleDeaths.end(), event.entity) == room.roleDeaths.end())
+            room.roleDeaths.push_back(event.entity);
+    }
+    const bool consumeCompletions = completionPhaseEligible && !room.reviving;
 
     // 3. 复活 / 回城请求：胜利/失败后仍需处理回城。
-    auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>().items;
+    bool reviveRequested = false;
     for (const RoomRequest& request : requests)
     {
         if (request.kind == RoomRequestKind::ReturnToTown)
         {
             room.returnToTown = true;
         }
-        else if (request.kind == RoomRequestKind::Revive && room.state == mugen::RoomState::Process &&
-                 room.reviving && !room.failure && !room.victory && !room.pvp &&
-                 room::rules::canRevive(world))
-        {
-            room::rules::consumeRevive(world);
-            room.reviving = false;
-            room::rules::revivePlayers(world);
-        }
+        else if (request.kind == RoomRequestKind::Revive)
+            reviveRequested = true;
     }
 
     if (room.returnToTown)
+    {
+        room.autoPickRemainingMs = Fixed::fromInt(-1);
         return;
+    }
+    if (reviveRequested && room.state >= mugen::RoomState::Process && room.reviving && !room.pvp &&
+        room::rules::canRevive(world))
+    {
+        room::rules::consumeRevive(world);
+        room.reviving = false;
+        room::rules::revivePlayers(world);
+    }
     if (room.pvp)
     {
         if (room.state == mugen::RoomState::Process && !room.failure && !room.victory)
@@ -407,14 +511,38 @@ void runRoomDirector(World& world)
         return;
     }
 
-    // 4. 守护失败逐条响应本帧死亡事实，不受房间状态或复活等待门控。
-    if (room.battleRuleType == EnumBattleRule::Defense)
-        for (const DeathEvent& event : world.ecs().singleton<EventQueue<DeathEvent>>().items)
+    // 4. 已完成角色死亡在 Process 及结算后消费；英雄以当前受控死亡事实复核。
+    if (consumeCompletions)
+    {
+        const bool completedRole = !room.roleDeaths.empty();
+        const Entity own = hero(world);
+        bool heroCompleted = false;
+        if (own.value != 0 && std::find(room.roleDeaths.begin(), room.roleDeaths.end(), own) != room.roleDeaths.end() &&
+            world.ecs().alive(own))
         {
-            static_cast<void>(event);
-            if (!alliedAthenaAlive(world))
-                expectState(room, mugen::RoomState::FightFailure);
+            const auto& identity = world.ecs().get<IdentityComponent>(own);
+            const auto& state = world.ecs().get<RoleStateComponent>(own);
+            const auto& health = world.ecs().get<HealthComponent>(own);
+            heroCompleted = identity.kind == SpawnKind::Role && identity.roleType == EntityRoleType::kHero &&
+                            state.state == RoleStateId::Death && state.deathCompleted && health::rules::isDead(health);
         }
+        if (room.battleRuleType == EnumBattleRule::Defense && completedRole && !alliedAthenaAlive(world))
+            expectState(room, mugen::RoomState::FightFailure);
+        room.roleDeaths.clear();
+        if (heroCompleted)
+        {
+            if (!room::rules::canRevive(world))
+                expectState(room, mugen::RoomState::FightFailure);
+            else
+            {
+                room.reviving = true;
+                RoomEvent event;
+                event.kind    = RoomEventKind::StateChanged;
+                event.payload = static_cast<int32_t>(mugen::RoomState::FightRevive);
+                world.ecs().singleton<EventQueue<RoomEvent>>().push(event);
+            }
+        }
+    }
 
     // 5. 清怪限时属于整个副本；普通房间胜利后的停留仍可排入失败。
     const auto& run = world.ecs().singleton<CopyRunState>();
@@ -442,30 +570,11 @@ void runRoomDirector(World& world)
                     [&](Entity entity, const IdentityComponent& identity, const HealthComponent& health) {
                         if (world.ecs().has<DespawningComponent>(entity))
                             return;
-                        if (identity.roleType == EntityRoleType::kBoss && health.hp > Fixed{})
+                        if (identity.roleType == EntityRoleType::kBoss && !health::rules::isDead(health))
                             bossAlive = true;
                     });
                 if (!bossAlive)
                     room.pendingKo = true;
-            }
-
-            // 英雄死亡仅消费 Process 内积累的事实。
-            const Entity own = hero(world);
-            const bool heroDied = own.value != 0 &&
-                                  std::find(room.roleDeaths.begin(), room.roleDeaths.end(), own) != room.roleDeaths.end();
-            room.roleDeaths.clear();
-            if (heroDied)
-            {
-                if (!room::rules::canRevive(world))
-                    expectState(room, mugen::RoomState::FightFailure);
-                else
-                {
-                    room.reviving = true;
-                    RoomEvent event;
-                    event.kind    = RoomEventKind::StateChanged;
-                    event.payload = static_cast<int32_t>(mugen::RoomState::FightRevive);
-                    world.ecs().singleton<EventQueue<RoomEvent>>().push(event);
-                }
             }
 
             // 刚生成的波次要到下一同步点才实体化，本帧不能据此判定清场。

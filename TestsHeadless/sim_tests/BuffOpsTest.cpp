@@ -1,4 +1,8 @@
 #include "BuffTestSupport.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/conf/battle/RoleDef.h"
+#include "mugen/sim/life/EntityFactory.h"
+#include "mugen/sim/role/RoleFsmRules.h"
 
 using namespace buff_test;
 using namespace mugen;
@@ -180,6 +184,7 @@ TEST_CASE("buff op Kids admit on latch and remove on revoke")
 {
     Harness h;
     BuffDef child = makeBuff(nextBuffId());
+    child.admission.target = 1;
     child.persistent.push_back(flagOp(BuffFlag::Invincible));
     const int32_t childId = h.add(child);
     BuffDef parent = makeBuff(nextBuffId());
@@ -350,10 +355,13 @@ TEST_CASE("buff op Apply Self Applicator EventTarget Area Sequential")
     SUBCASE("EventTarget")
     {
         BuffDef def = makeBuff(nextBuffId());
-        def.onEnter.push_back(applyOp({childId}, ApplyTo::EventTarget));
+        def.lifecycle.executeType = 3;
+        def.activation.beginOn = TriggerPoint::AfterHit;
+        def.onBegin.push_back(applyOp({childId}, ApplyTo::EventTarget));
+        h.admit(h.add(def));
         BuffContext ctx;
         ctx.target = h.other;
-        h.admit(h.add(def), ctx);
+        h.fire(TriggerPoint::AfterHit, ctx);
         CHECK(findBuff(h.world, h.other, childId) != nullptr);
     }
     SUBCASE("Area")
@@ -660,6 +668,7 @@ TEST_CASE("buff op Watch Latched vs Edge")
 {
     Harness h;
     BuffDef child = makeBuff(nextBuffId());
+    child.admission.target = 1;
     child.persistent.push_back(flagOp(BuffFlag::Stealth));
     const int32_t childId = h.add(child);
     Predicate pred;
@@ -680,28 +689,29 @@ TEST_CASE("buff op Watch Latched vs Edge")
 
     SUBCASE("Latched only acts on change")
     {
-        h.world.ecs().get<StatusFlagsComponent>(h.self).addFlag(BuffFlag::SuperArmor);
+        h.world.ecs().get<StatusFlagsComponent>(h.self).removeFlag(BuffFlag::SuperArmor);
         const int32_t id = makeWatch(WatchMode::Latched);
         h.admit(id);
         h.tickBuff();
         CHECK(findBuff(h.world, h.self, childId) == nullptr);
-        h.world.ecs().get<StatusFlagsComponent>(h.self).removeFlag(BuffFlag::SuperArmor);
+        h.world.ecs().get<StatusFlagsComponent>(h.self).addFlag(BuffFlag::SuperArmor);
         h.tickBuff();
         CHECK(findBuff(h.world, h.self, childId) != nullptr);
         CHECK(stackOf(h.world, h.self, childId) == 1);
         h.tickBuff();
         CHECK(stackOf(h.world, h.self, childId) == 1);
-        h.world.ecs().get<StatusFlagsComponent>(h.self).addFlag(BuffFlag::SuperArmor);
+        h.world.ecs().get<StatusFlagsComponent>(h.self).removeFlag(BuffFlag::SuperArmor);
         h.tickBuff();
         CHECK(findBuff(h.world, h.self, childId) == nullptr);
     }
-    SUBCASE("Edge reapplies every tick while failing")
+    SUBCASE("Edge reapplies every tick while passing")
     {
         child.admission.subType = -1;
         // child 已注册，覆盖子类型后再写回表。
         h.buffs.add(child);
         const int32_t id = makeWatch(WatchMode::Edge);
         h.admit(id);
+        h.world.ecs().get<StatusFlagsComponent>(h.self).addFlag(BuffFlag::SuperArmor);
         h.tickBuff();
         auto countKids = [&]() {
             int32_t n = 0;
@@ -721,6 +731,7 @@ TEST_CASE("buff op StateTimer admits kids after threshold")
     Harness h;
     h.setTickSeconds(1);
     BuffDef child = makeBuff(nextBuffId());
+    child.admission.target = 1;
     child.persistent.push_back(flagOp(BuffFlag::Silence));
     const int32_t childId = h.add(child);
     BuffDef def = makeBuff(nextBuffId());
@@ -728,11 +739,11 @@ TEST_CASE("buff op StateTimer admits kids after threshold")
     BuffOp timer;
     timer.kind  = BuffOpKind::StateTimer;
     timer.state = StateKind::GetUp;
-    timer.f0    = Fixed::fromInt(2);
+    timer.value = constVal(Fixed::fromInt(2));
     timer.ids   = {childId};
     def.watch.push_back(timer);
     h.admit(h.add(def));
-    h.world.ecs().get<RoleStateComponent>(h.self).state = RoleStateId::GetUp;
+    role::rules::transition(h.world, h.self, h.world.ecs().get<RoleStateComponent>(h.self), RoleStateId::GetUp);
     h.tickBuff();
     CHECK(findBuff(h.world, h.self, childId) == nullptr);
     h.tickBuff();
@@ -743,24 +754,105 @@ TEST_CASE("buff op StateTimer admits kids after threshold")
 TEST_CASE("buff op SummonLink and OnSummonDeath")
 {
     Harness h;
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+    REQUIRE(conf::Config::instance().find<RoleDef>(310348) != nullptr);
+    SpawnRequest request;
+    request.kind = SpawnKind::Role;
+    request.configId = 310348;
+    request.owner = h.self;
+    request.level = 1;
+    request.lifetimeMs = 1000000;
+    request.camp = static_cast<int32_t>(h.world.ecs().get<IdentityComponent>(h.self).camp);
+    const Entity summoned = life::rules::materialize(h.world, request, SpawnStage::Lifecycle);
+    REQUIRE(h.world.ecs().alive(summoned));
+    REQUIRE(h.world.ecs().get<HealthComponent>(summoned).hp > Fixed{});
+    REQUIRE_FALSE(h.world.ecs().get<HealthComponent>(summoned).dead);
+    REQUIRE(h.world.ecs().get<IdentityComponent>(summoned).kind == SpawnKind::Role);
+    REQUIRE(h.world.ecs().get<IdentityComponent>(summoned).roleType == EntityRoleType::kSummon);
+    REQUIRE(h.world.ecs().get<IdentityComponent>(summoned).configId == 310348);
+    REQUIRE(h.world.ecs().get<IdentityComponent>(summoned).owner == h.self);
+    REQUIRE(h.world.ecs().has<SummonComponent>(summoned));
+    REQUIRE(h.world.ecs().get<SummonComponent>(summoned).remainingMs > Fixed{});
+
+    AbilityDef ability;
+    ability.id = nextAbilityId();
+    ability.status = LowerStatus::Lowered;
+    ability.probability = "100"_fx;
+    const int32_t key = h.addAbility(ability);
+    REQUIRE(key > 0);
     BuffDef pulse = makeBuff(nextBuffId());
+    pulse.admission.target = 1;
+    pulse.admission.subType = -1;
     pulse.persistent.push_back(flagOp(BuffFlag::Stealth));
     const int32_t pulseId = h.add(pulse);
-    BuffDef link = makeBuff(nextBuffId());
-    BuffOp summon;
-    summon.kind = BuffOpKind::SummonLink;
-    link.persistent.push_back(summon);
+    BuffDef rattle = makeBuff(nextBuffId());
     BuffOp death;
     death.kind = BuffOpKind::OnSummonDeath;
-    death.ids  = {pulseId};
-    link.onEnter.push_back(death);
+    death.i0 = key;
+    death.ids = {pulseId};
+    rattle.persistent.push_back(death);
+    const int32_t rattleId = h.add(rattle);
+    h.admit(rattleId);
+    REQUIRE(findBuff(h.world, h.self, rattleId) != nullptr);
+    REQUIRE(findBuff(h.world, h.self, rattleId)->active);
+    REQUIRE(findBuff(h.world, h.self, rattleId)->latched);
+    const uint32_t rattleSerial = findBuff(h.world, h.self, rattleId)->serial;
+    REQUIRE(h.world.ecs().get<BuffListComponent>(h.self).dummyRattleSerial == rattleSerial);
+    BuffDef link = makeBuff(nextBuffId());
+    BuffOp grant;
+    grant.kind = BuffOpKind::Ability;
+    grant.i0 = key;
+    link.persistent.push_back(grant);
+    BuffOp summon;
+    summon.kind = BuffOpKind::SummonLink;
+    summon.summonRoleId = 310348;
+    link.persistent.push_back(summon);
     const int32_t linkId = h.add(link);
     h.admit(linkId);
     REQUIRE(findBuff(h.world, h.self, linkId) != nullptr);
-    CHECK(findBuff(h.world, h.self, pulseId) == nullptr);
-    buff::rules::notifySummonDeath(h.world, h.self);
+    REQUIRE(findBuff(h.world, h.self, linkId)->latched);
+    REQUIRE(findBuff(h.world, h.self, linkId)->boundSummon == summoned);
+    REQUIRE_FALSE(findBuff(h.world, h.self, linkId)->summonByeFired);
+    const uint32_t serial = findBuff(h.world, h.self, linkId)->serial;
+    REQUIRE(h.world.ecs().alive(summoned));
+    REQUIRE(h.world.ecs().get<BuffListComponent>(summoned).summonDeathHook.holder == h.self);
+    REQUIRE(h.world.ecs().get<BuffListComponent>(summoned).summonDeathHook.serial == serial);
+    REQUIRE(std::any_of(h.world.ecs().get<AbilityListComponent>(h.self).instances.begin(),
+                        h.world.ecs().get<AbilityListComponent>(h.self).instances.end(),
+                        [key](const auto& installed) { return installed.id == key; }));
+    REQUIRE(findBuff(h.world, h.self, pulseId) == nullptr);
+    REQUIRE_FALSE(hasFlag(h.world, h.self, ExtraState::Stealth));
+
+    // Public Exit is the op-level bye control; logical death is covered by the factory lifecycle suite.
+    h.remove(linkId);
     CHECK(findBuff(h.world, h.self, linkId) == nullptr);
-    CHECK(findBuff(h.world, h.self, pulseId) != nullptr);
+    REQUIRE(findBuff(h.world, h.self, pulseId) != nullptr);
+    CHECK(hasFlag(h.world, h.self, ExtraState::Stealth));
+    CHECK(eventCount(h.world, BuffPhase::Added, pulseId) == 1);
+    REQUIRE(findBuff(h.world, h.self, rattleId) != nullptr);
+    CHECK(findBuff(h.world, h.self, rattleId)->serial == rattleSerial);
+    CHECK(findBuff(h.world, h.self, rattleId)->latched);
+    CHECK(h.world.ecs().get<BuffListComponent>(h.self).dummyRattleSerial == rattleSerial);
+    REQUIRE(h.world.ecs().alive(summoned));
+    CHECK(h.world.ecs().get<BuffListComponent>(summoned).summonDeathHook.holder.value == 0);
+    CHECK(h.world.ecs().get<BuffListComponent>(summoned).summonDeathHook.serial == 0);
+    h.remove(linkId);
+    h.tickBuff();
+    CHECK(eventCount(h.world, BuffPhase::Added, pulseId) == 1);
+    REQUIRE(findBuff(h.world, h.self, rattleId) != nullptr);
+    CHECK(h.world.ecs().get<BuffListComponent>(h.self).dummyRattleSerial == rattleSerial);
+    h.remove(rattleId);
+    h.remove(rattleId);
+    h.remove(pulseId);
+    h.remove(pulseId);
+    h.tickBuff();
+    CHECK(findBuff(h.world, h.self, rattleId) == nullptr);
+    CHECK(findBuff(h.world, h.self, pulseId) == nullptr);
+    CHECK_FALSE(hasFlag(h.world, h.self, ExtraState::Stealth));
+    CHECK(h.world.ecs().get<BuffListComponent>(h.self).dummyRattleSerial == 0);
+    CHECK(eventCount(h.world, BuffPhase::Added, pulseId) == 1);
 }
 
 TEST_CASE("buff ValueExpr kinds")

@@ -47,8 +47,8 @@ void runRoomTransfer(World& world)
                 state.roomId != target || state.toward != toward || state.destination.x != position.x ||
                 state.destination.y != position.y || state.destination.z != position.z)
                 return;
-            const auto cost = room::rules::queryPortalTransferCost(world, state, PortalPhase::Transfer);
-            admitted = cost && *cost == keyCost;
+            const auto admission = room::rules::queryPortalAdmission(world, state, PortalPhase::Transfer);
+            admitted = admission.keyCost && *admission.keyCost == keyCost;
         });
         if (!admitted)
         {
@@ -77,6 +77,7 @@ void runRoomTransfer(World& world)
                 state->state   = RoleStateId::Idle;
                 state->prev    = RoleStateId::Idle;
                 state->stateMs = {};
+                state->jostleDisplacementId = -1;
             }
             if (auto* intent = world.ecs().tryGet<IntentComponent>(entity))
                 intent->move = MoveIntent{};
@@ -124,13 +125,13 @@ void runRoomTransfer(World& world)
         if (room.transferRoom != 0 || world.ecs().has<DespawningComponent>(entity) ||
             world.ecs().has<InactiveComponent>(entity))
             return;
-        const auto cost = room::rules::queryPortalTransferCost(world, state, PortalPhase::Transfer);
-        if (!cost)
+        const auto admission = room::rules::queryPortalAdmission(world, state, PortalPhase::Transfer);
+        if (!admission.keyCost)
             return;
         room.transferRoom     = state.roomId;
         room.transferPosition = state.destination;
         room.transferToward   = state.toward;
-        room.transferKeyCost  = *cost;
+        room.transferKeyCost  = *admission.keyCost;
     });
 }
 }  // namespace mugen::sim

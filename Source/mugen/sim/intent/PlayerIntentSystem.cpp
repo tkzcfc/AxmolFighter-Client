@@ -11,11 +11,13 @@ namespace mugen::sim
 {
 namespace
 {
-// 把一个方向写成移动意图：Neutral 为停止，其余为跑动。
-void applyDirection(MoveIntent& move, InputDirection direction)
+// 把一个方向写成移动意图：Neutral 为停止，点按走跑由玩家输入状态决定。
+void applyDirection(MoveIntent& move, InputDirection direction, ClickRunMode clickMode, bool inRunning)
 {
     const DirectionAim aim = aimOf(direction);
-    move.mode              = direction == InputDirection::Neutral ? MoveMode::Stop : MoveMode::Run;
+    move.mode = direction == InputDirection::Neutral
+                    ? MoveMode::Stop
+                    : clickMode == ClickRunMode::WalkThenRun && !inRunning ? MoveMode::Walk : MoveMode::Run;
     move.quadrant          = aim.quadrant;
     move.angle             = aim.angle;
 }
@@ -74,7 +76,7 @@ void runPlayerIntent(World& world)
             }
             bool hasMove = control.pendingDirection;
             if (hasMove)
-                applyDirection(intent.move, input.direction);
+                applyDirection(intent.move, input.direction, control.clickMode, input.inRunning);
             // 恢复帧的新按下取代预输入；同键按住只消费已有预输入一次。其他键的 Held 不得挤掉预输入。
             bool usePending = control.pending.key != InputKey::None;
             for (const auto& request : control.requests)
@@ -91,7 +93,7 @@ void runPlayerIntent(World& world)
             {
                 if (request.key == InputKey::None)
                 {
-                    applyDirection(intent.move, request.direction);
+                    applyDirection(intent.move, request.direction, control.clickMode, input.inRunning);
                     hasMove = true;
                     continue;
                 }
@@ -101,7 +103,7 @@ void runPlayerIntent(World& world)
             // 移动是电平语义：可控制且不在施法中时，移动意图每帧等于当前按住的方向，硬直结束后仍按着方向键会继续跑动。
             // Attack 中只在方向变化时改写，否则只清掉移动模式、保留象限：施法结束不会被拉回 Run，片段 FreeMove 仍能读到粘滞摇杆。
             if (state.state != RoleStateId::Attack)
-                applyDirection(intent.move, input.direction);
+                applyDirection(intent.move, input.direction, control.clickMode, input.inRunning);
             else if (!hasMove)
                 intent.move.mode = MoveMode::None;
             control.requests.clear();

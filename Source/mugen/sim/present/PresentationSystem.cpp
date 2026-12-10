@@ -10,6 +10,7 @@
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/tables/ActionTables.h"
+#include "mugen/conf/tables/EntityTables.h"
 #include <map>
 #include <string>
 #include <utility>
@@ -113,9 +114,9 @@ void runPresentation(World& world)
     for (const HitEvent& ev : ecs.singleton<EventQueue<HitEvent>>().items)
     {
         if (ev.result == HitResult::Miss)
-            emit(world, ev.target, ordinal, Tips{"MISS"});
+            emit(world, ev.target, ordinal, HurtNumberTips{"MISS"});
         else if (ev.result == HitResult::Evade)
-            emit(world, ev.target, ordinal, Tips{"DODGE"});
+            emit(world, ev.target, ordinal, HurtNumberTips{"DODGE"});
         else if (ev.result == HitResult::Hit)
         {
             // 命中确认独立于扣血结果，零伤害仍保留逐击反馈。
@@ -164,8 +165,8 @@ void runPresentation(World& world)
         case CueKind::AfterImage:
             emit(world, ev.entity, ordinal, Ghost{ev.param != 0 ? "-1"_fx : Fixed{}});
             break;
-        case CueKind::Tip:
-            emit(world, ev.entity, ordinal, Tips{std::to_string(ev.id)});
+        case CueKind::FightTip:
+            emit(world, ev.entity, ordinal, FightTip{ev.id});
             break;
         case CueKind::Dialogue:
             emit(world, ev.entity, ordinal, Bubble{ev.id});
@@ -186,6 +187,9 @@ void runPresentation(World& world)
             emit(world, ev.entity, ordinal, TransformSwap{ev.entity, Entity{static_cast<uint32_t>(ev.param)}});
             break;
         case CueKind::InkScreen:
+            // 只在携带正资源编号（合上）时发射；解除不产生事件，避免误停播放中的实例。
+            if (ev.id > 0)
+                emit(world, ev.entity, ordinal, InkScreen{ev.id});
             break;
         case CueKind::CastRejected:
             emit(world, ev.entity, ordinal, CastRejected{static_cast<InputKey>(ev.param)});
@@ -223,6 +227,25 @@ void runPresentation(World& world)
             emit(world, ev.entity, ordinal,
                  PvpRoundEnd{ev.payload, static_cast<PvpRoundEndReason>(ev.param), campHpRatios(world)});
             break;
+        case RoomEventKind::PortalDenied:
+        {
+            const auto& portal = conf::Config::instance().get<conf::PortalConfig>(ev.payload);
+            if (portal.closeSystemPx.size() < 2)
+            {
+                MG_LOG_E("PortalDenied portal {} closeSystemPx size {} requires 2 entries",
+                         ev.payload, portal.closeSystemPx.size());
+                MG_ASSERT(portal.closeSystemPx.size() >= 2 && "PortalDenied requires closeSystemPx[1]");
+            }
+            emit(world, ev.entity, ordinal, PortalDenied{ev.reason, portal.closeSystemPx[1], ev.portalEntity});
+            break;
+        }
+        case RoomEventKind::RoomEntered:
+        {
+            const auto& roomCfg = conf::Config::instance().get<conf::RoomConfig>(ev.payload);
+            if (roomCfg.sceneName > 0)
+                emit(world, ev.entity, ordinal, SceneTitle{roomCfg.sceneName});
+            break;
+        }
         }
     }
 }

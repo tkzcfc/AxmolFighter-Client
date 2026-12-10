@@ -8,6 +8,8 @@
 #include "mugen/sim/input/FrameInput.h"
 #include "mugen/sim/view/WorldView.h"
 #include "mugen/core/math/FixedVec3.h"
+#include "ui/town/TownPortalTrigger.h"
+#include "ui/dungeon/DungeonEntry.h"
 
 #include <cstdint>
 #include <map>
@@ -82,8 +84,6 @@ private:
         mugen::Fixed posX;
         mugen::Fixed posZ;
         mugen::Fixed radius;
-        // 触发边沿锁存：进入时初始化，避免出生点落在传送门上立刻触发。
-        bool inside = false;
     };
 
     bool initTown();
@@ -95,12 +95,12 @@ private:
 
     void initPortals();
     void onPortalTriggered(const TownPortal& portal);
-    // 判断本地玩家当前是否落在指定传送门的触发圆内。
-    bool portalContains(const TownPortal& portal) const;
-    // 进入场景时用当前落点初始化各传送门的触发锁存。
-    void initializePortalLatches();
-    // 边沿触发检测：由假变真时调用 onPortalTriggered 一次。
+    // 每帧边沿触发检测；门禁（遮罩/加载盖/非栈顶/非本机操控）期间只跟踪不触发。
     void updatePortalTriggers();
+    // 进入场景时用当前落点初始化逐门触发锁存，出生在门内不制造边沿。
+    void initializePortalLatches();
+    // 推送选关页：捕获返城来源并释放输入（Stage 类别由调用方解码）。
+    void openDungeonSelect(DungeonEntryCategory category);
 
     void addMessagePushReceiver();
     bool initInput();
@@ -163,8 +163,8 @@ private:
 
     // 本地玩家角色半径（来自 RoleDef），用于传送门触发圆判定。
     mugen::Fixed m_roleRadius;
-    // 本次城镇生命周期内是否已触发过传送门（防止重复切城）。
-    bool m_portalTriggered = false;
+    // 逐门边沿触发规则类；门列表与锁存归它管理。
+    TownPortalTrigger m_portalTrigger;
 
     // 本地移动上报：client_seq 与最近一次上报的离散状态（用于即时上报起停/朝向/状态变化）。
     uint32_t m_clientSeq  = 0;

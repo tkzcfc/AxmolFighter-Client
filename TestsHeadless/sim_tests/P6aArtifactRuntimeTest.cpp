@@ -1,0 +1,743 @@
+#include "doctest.h"
+#include "../support/ContentVfs.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/battle/BuffDef.h"
+#include "mugen/conf/tables/ArtifactTables.h"
+#include "mugen/conf/tables/ArmamentTables.h"
+#include "mugen/conf/tables/InputTables.h"
+#include "mugen/core/serialize/BinaryArchive.h"
+#include "mugen/sim/World.h"
+#include "mugen/sim/WorldSetup.h"
+#include "mugen/sim/artifact/ArtifactRules.h"
+#include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/input/FrameInput.h"
+
+#include <algorithm>
+
+using namespace mugen;
+using namespace mugen::sim;
+using namespace mugen::conf;
+using namespace mugen::conf::battle;
+
+namespace
+{
+// 测试用行 id，全部避开源表区间。
+int32_t nextTestBuffId()
+{
+    static int32_t n = 99032000;
+    return n++;
+}
+
+int32_t nextTestArmamentId()
+{
+    static int32_t n = 99033000;
+    return n++;
+}
+
+int32_t nextTestSkillId()
+{
+    static int32_t n = 99031010;
+    return n++;
+}
+
+// 未加载配置时补一行 input_rule，使 world.tick 不依赖 config.bin；已加载时保持原行不动。
+void ensureInputRuleRow()
+{
+    auto& rows = const_cast<std::vector<conf::InputRuleConfig>&>(conf::Config::instance().table<conf::InputRuleConfig>());
+    const auto found = std::find_if(rows.begin(), rows.end(),
+                                    [](const conf::InputRuleConfig& row) { return row.id == conf::kInputRuleId; });
+    if (found == rows.end())
+    {
+        conf::InputRuleConfig row;
+        row.id                 = conf::kInputRuleId;
+        row.attackRepeatFrames = 6;
+        row.commandStepFrames  = 9;
+        rows.push_back(std::move(row));
+    }
+}
+
+// 通用守卫：把自定义行按查找键插入已排序表，析构时撤掉，避免污染其它用例。
+template <class T, class KeyFn>
+struct RowGuard
+{
+    std::vector<int32_t> ids;
+    KeyFn keyFn;
+    explicit RowGuard(KeyFn fn) : keyFn(std::move(fn)) {}
+    RowGuard(const RowGuard&) = delete;
+    RowGuard& operator=(const RowGuard&) = delete;
+    ~RowGuard()
+    {
+        auto& rows = const_cast<std::vector<T>&>(conf::Config::instance().table<T>());
+        for (const int32_t id : ids)
+            std::erase_if(rows, [id](const T& row) { return row.id == id; });
+        ids.clear();
+    }
+    template <class Row>
+    int32_t add(Row&& row)
+    {
+        const int32_t id = row.id;
+        auto& rows        = const_cast<std::vector<T>&>(conf::Config::instance().table<T>());
+        const auto key   = keyFn(row);
+        const auto it    = std::lower_bound(rows.begin(), rows.end(), key,
+                                             [this](const T& lhs, const decltype(key)& rhs) {
+                                                 return keyFn(lhs) < rhs;
+                                             });
+        rows.insert(it, std::forward<Row>(row));
+        ids.push_back(id);
+        return id;
+    }
+};
+
+// 武装表按（id、职业）联合键排序，服务 find<ArmamentConfig> 的二分查找。
+struct ArmamentGuard : RowGuard<conf::ArmamentConfig,
+                                std::pair<int32_t, int32_t> (*)(const conf::ArmamentConfig&)>
+{
+    ArmamentGuard()
+        : RowGuard([](const conf::ArmamentConfig& row) -> std::pair<int32_t, int32_t> {
+              return {row.id, row.occupation};
+          })
+    {
+    }
+    int32_t add(int32_t id, int32_t occupation)
+    {
+        conf::ArmamentConfig row;
+        row.id         = id;
+        row.occupation = occupation;
+        return RowGuard::add(std::move(row));
+    }
+};
+
+// 星级表保持 id 有序；运行时按（武装、职业、星级）线性联合查找。
+struct ArtifactGuard : RowGuard<conf::ArtifactConfig, int32_t (*)(const conf::ArtifactConfig&)>
+{
+    ArtifactGuard()
+        : RowGuard([](const conf::ArtifactConfig& row) -> int32_t { return row.id; })
+    {
+    }
+};
+
+struct BuffGuard : RowGuard<conf::battle::BuffDef, int32_t (*)(const conf::battle::BuffDef&)>
+{
+    BuffGuard()
+        : RowGuard([](const conf::battle::BuffDef& row) -> int32_t { return row.id; })
+    {
+    }
+};
+
+// 立即生效、脉冲执行、等待指定触发点的空 Buff。
+BuffDef makeBuff(int32_t id)
+{
+    BuffDef def;
+    def.id                     = id;
+    def.status                 = LowerStatus::Lowered;
+    def.admission.ruleId       = id;
+    def.admission.maxStacks    = 99;
+    def.admission.probability  = Fixed::fromInt(100);
+    def.lifecycle.executeType  = 3;
+    def.activation.latchOn     = static_cast<int32_t>(BuffHook::Enter);
+    def.activation.releaseOn   = static_cast<int32_t>(BuffHook::Exit);
+    return def;
+}
+
+ValueExpr constVal(Fixed a)
+{
+    ValueExpr expr;
+    expr.kind = ValueKind::Const;
+    expr.a    = a;
+    return expr;
+}
+
+BuffOp angerOp(Fixed delta)
+{
+    BuffOp op;
+    op.kind  = BuffOpKind::Resource;
+    op.res   = ResourceId::Anger;
+    op.value = constVal(delta);
+    return op;
+}
+
+// 以神器触发点为 began 的怒气探针；可选激活条件谓词。
+int32_t addAngerProbe(BuffGuard& guard, TriggerPoint point, Predicate pred = {})
+{
+    BuffDef def  = makeBuff(nextTestBuffId());
+    def.activation.beginOn = point;
+    BuffOp op = angerOp("1"_fx);
+    op.when   = pred;
+    def.onBegin.push_back(op);
+    return guard.add(std::move(def));
+}
+
+// 合成星级行；skillCd/delay/buffIds 为空表示作者未写该字段。
+conf::ArtifactConfig makeStarRow(int32_t armamentId, int32_t occupation, int32_t star, int32_t skillId)
+{
+    conf::ArtifactConfig row;
+    row.armamentId    = armamentId;
+    row.occupation     = occupation;
+    row.star           = star;
+    row.skillIdPresent = true;
+    row.skillId        = skillId;
+    row.skill.metadataFound = true;
+    return row;
+}
+
+// 可控英雄实体：挂上调度遍历所需的全部组件，神器槽由调用方填。
+Entity spawnPlayer(World& world, uint32_t slot = 0)
+{
+    const Entity entity = world.ecs().create();
+    IdentityComponent identity;
+    identity.kind     = SpawnKind::Role;
+    identity.roleType = EntityRoleType::kHero;
+    identity.camp     = EntityCamp::Our;
+    world.ecs().add(entity, identity);
+
+    StatsComponent stats;
+    stats.base[4]  = Fixed::fromInt(10000);
+    stats.base[5]  = Fixed::fromInt(200);
+    stats.base[15] = Fixed::fromInt(50);
+    world.ecs().add(entity, stats);
+
+    HealthComponent health;
+    health.maxHp  = stats.maxHp();
+    health.hp     = health.maxHp;
+    health.prevHp = health.hp;
+    health.maxMp  = Fixed::fromInt(100);
+    health.mp     = health.maxMp;
+    health.maxEp  = Fixed::fromInt(1000);
+    health.ep     = health.maxEp;
+    health.prevEp = health.ep;
+    world.ecs().add(entity, health);
+
+    world.ecs().add(entity, StatusFlagsComponent{});
+    world.ecs().add(entity, PauseComponent{});
+    world.ecs().add(entity, IntentComponent{});
+    world.ecs().add(entity, BuffListComponent{});
+    world.ecs().add(entity, AbilityListComponent{});
+    world.ecs().add(entity, TauntTableComponent{});
+    world.ecs().add(entity, ComboMeterComponent{});
+    world.ecs().add(entity, AngerComponent{});
+    world.ecs().add(entity, SkillBookComponent{});
+    world.ecs().add(entity, SkillCastComponent{});
+    world.ecs().add(entity, ActionTimelineComponent{});
+    RoleStateComponent roleState;
+    world.ecs().add(entity, roleState);
+    world.ecs().add(entity, TransformComponent{});
+    world.ecs().add(entity, DisplacementComponent{});
+    world.ecs().add(entity, MotionStateComponent{});
+
+    PlayerControlComponent control;
+    control.slot = slot;
+    world.ecs().add(entity, control);
+    world.ecs().add(entity, PlayerInputStateComponent{});
+    world.ecs().add(entity, ArtifactSlotsComponent{});
+    world.ecs().singleton<PlayerSlots>().entities[slot] = entity;
+    return entity;
+}
+
+// 空世界：无房间无副本；仅校验形状，不做配置查找。
+void initBareWorld(World& world)
+{
+    ensureInputRuleRow();
+    WorldSetup setup;
+    setup.seed      = 31;
+    setup.mode      = WorldMode::Battle;
+    setup.aiEnabled = false;
+    REQUIRE(world.init(setup));
+}
+
+// 同帧点按（按下又松开，帧末不按住）指定键。
+FrameInput tapFrame(World& world, uint32_t slot, InputKeyMask keys)
+{
+    FrameInput input;
+    input.frame = world.frame() + 1;
+    PlayerInput player;
+    player.slot     = slot;
+    player.pressed  = keys;
+    player.released = keys;
+    input.players.push_back(player);
+    return input;
+}
+
+Fixed angerOf(const World& world, Entity entity)
+{
+    return world.ecs().get<AngerComponent>(entity).value;
+}
+
+BuffInstance* findBuff(World& world, Entity entity, int32_t id)
+{
+    auto& instances = world.ecs().get<BuffListComponent>(entity).instances;
+    const auto found = std::find_if(instances.begin(), instances.end(),
+                                    [id](const BuffInstance& inst) { return inst.id == id && !inst.removing; });
+    return found == instances.end() ? nullptr : &*found;
+}
+
+// 占用两槽的合成世界：槽 1/2 各带一个星级技能。
+struct ArtifactWorld
+{
+    World world;
+    Entity player{};
+    ArmamentGuard armaments;
+    ArtifactGuard artifacts;
+    BuffGuard buffs;
+    int32_t skillOne = 0;
+    int32_t skillTwo = 0;
+    int32_t armamentOne = 0;
+    int32_t armamentTwo = 0;
+
+    ArtifactWorld(std::vector<int64_t> skillCdOne = {}, std::vector<int64_t> delayOne = {},
+                  std::vector<int64_t> skillCdTwo = {}, std::vector<int64_t> delayTwo = {})
+    {
+        initBareWorld(world);
+        player = spawnPlayer(world);
+        armamentOne = nextTestArmamentId();
+        armamentTwo = nextTestArmamentId();
+        armaments.add(armamentOne, 1);
+        armaments.add(armamentTwo, 2);
+        skillOne = nextTestSkillId();
+        skillTwo = nextTestSkillId();
+        conf::ArtifactConfig one = makeStarRow(armamentOne, 1, 3, skillOne);
+        one.skill.skillCd         = std::move(skillCdOne);
+        one.skill.delay           = std::move(delayOne);
+        conf::ArtifactConfig two = makeStarRow(armamentTwo, 2, 5, skillTwo);
+        two.skill.skillCd       = std::move(skillCdTwo);
+        two.skill.delay         = std::move(delayTwo);
+        artifacts.add(std::move(one));
+        artifacts.add(std::move(two));
+
+        PlayerSetup setup;
+        setup.slot = 0;
+        setup.artifactSlots.push_back({armamentOne, 1, 3});
+        setup.artifactSlots.push_back({armamentTwo, 2, 5});
+        world.ecs().get<ArtifactSlotsComponent>(player) = artifact::rules::buildSlots(setup);
+    }
+
+    ArtifactSlotState& slot(int32_t index)
+    {
+        return world.ecs().get<ArtifactSlotsComponent>(player).slots[static_cast<size_t>(index - 1)];
+    }
+};
+}  // namespace
+
+TEST_CASE("P6aArtifact absent slots keep zero identities and artifact keys do nothing")
+{
+    World world;
+    initBareWorld(world);
+    const Entity player = spawnPlayer(world);
+
+    // 新键位属于合法键集，不改变帧输入校验。
+    PlayerInput legal;
+    legal.slot  = 0;
+    legal.held  = InputKey::Artifact1 | InputKey::Artifact2;
+    CHECK(isValidPlayerInput(legal));
+    CHECK(hasAny(InputKey::Any, InputKey::Artifact1));
+    CHECK(hasAny(InputKey::Any, InputKey::Artifact2));
+
+    BuffGuard buffs;
+    const int32_t before = addAngerProbe(buffs, TriggerPoint::BeforeArtifactSkill);
+    const int32_t after  = addAngerProbe(buffs, TriggerPoint::AfterArtifactSkill);
+    BuffContext spawnBuff;
+    spawnBuff.applicator = player;
+    spawnBuff.target     = player;
+    buff::rules::admit(world, player, before, spawnBuff);
+    buff::rules::admit(world, player, after, spawnBuff);
+
+    const auto& slots = world.ecs().get<ArtifactSlotsComponent>(player);
+    CHECK(slots.slots[0].armamentId == 0);
+    CHECK(slots.slots[0].skillId == 0);
+    CHECK(slots.slots[1].armamentId == 0);
+    CHECK(artifact::rules::canCast(world, player, slots.slots[0]) == false);
+
+    world.tick(tapFrame(world, 0, InputKey::Artifact1));
+    world.tick(tapFrame(world, 0, InputKey::Artifact2));
+    CHECK(angerOf(world, player) == Fixed{});
+    CHECK(world.ecs().get<ArtifactSlotsComponent>(player).slots[0].uses == 0);
+    CHECK(world.ecs().get<ArtifactSlotsComponent>(player).slots[1].uses == 0);
+}
+
+TEST_CASE("P6aArtifact one and two authored slots build identities and admit authored buffs")
+{
+    ArmamentGuard armaments;
+    ArtifactGuard artifacts;
+    BuffGuard buffs;
+    const int32_t armamentOne = nextTestArmamentId();
+    const int32_t armamentTwo = nextTestArmamentId();
+    const int32_t skillOne    = nextTestSkillId();
+    const int32_t skillTwo    = nextTestSkillId();
+    armaments.add(armamentOne, 1);
+    armaments.add(armamentTwo, 3);
+
+    conf::ArtifactConfig one = makeStarRow(armamentOne, 1, 3, skillOne);
+    const int32_t authoredBuff = nextTestBuffId();
+    one.skill.buffIds        = {authoredBuff};
+    conf::ArtifactConfig two = makeStarRow(armamentTwo, 3, 5, skillTwo);
+    artifacts.add(std::move(one));
+    artifacts.add(std::move(two));
+
+    // 作者 buff 行存在即被准入；specialAbilityIds 不属于玩法链，不构造也不准入。
+    buffs.add(makeBuff(authoredBuff));
+
+    World world;
+    initBareWorld(world);
+    const Entity player = spawnPlayer(world);
+
+    PlayerSetup setup;
+    setup.slot = 0;
+    setup.artifactSlots.push_back({armamentOne, 1, 3});
+    setup.artifactSlots.push_back({armamentTwo, 3, 5});
+    const auto slots = artifact::rules::buildSlots(setup);
+    CHECK(slots.slots[0].armamentId == armamentOne);
+    CHECK(slots.slots[0].occupation == 1);
+    CHECK(slots.slots[0].star == 3);
+    CHECK(slots.slots[0].skillId == skillOne);
+    CHECK(slots.slots[1].armamentId == armamentTwo);
+    CHECK(slots.slots[1].skillId == skillTwo);
+
+    world.ecs().get<ArtifactSlotsComponent>(player) = slots;
+    artifact::rules::admitSpawnBuffs(world, player, setup);
+    REQUIRE(findBuff(world, player, authoredBuff) != nullptr);
+
+    // 空槽跳过：只有槽 1 带作者 buff 时，第二个占用槽不产生额外准入。
+    PlayerSetup single;
+    single.slot = 0;
+    single.artifactSlots.push_back({armamentOne, 1, 3});
+    CHECK(artifact::rules::buildSlots(single).slots[1].armamentId == 0);
+}
+
+TEST_CASE("P6aArtifact validateWorldSetup rejects invalid, pvp and town artifact slots")
+{
+    ArmamentGuard armaments;
+    ArtifactGuard artifacts;
+    BuffGuard buffs;
+    const int32_t armament = nextTestArmamentId();
+    armaments.add(armament, 1);
+    const int32_t skillId = nextTestSkillId();
+    const int32_t authoredBuff = nextTestBuffId();
+    conf::ArtifactConfig row = makeStarRow(armament, 1, 3, skillId);
+    row.skill.buffIds       = {authoredBuff};
+    artifacts.add(std::move(row));
+    buffs.add(makeBuff(authoredBuff));
+
+    auto localPveSetup = [&]() {
+        WorldSetup setup;
+        setup.mode = WorldMode::Battle;
+        PlayerSetup player;
+        player.slot = 0;
+        player.artifactSlots.push_back({armament, 1, 3});
+        setup.players.push_back(player);
+        return setup;
+    };
+
+    std::string error;
+    CHECK(validateWorldSetup(localPveSetup(), error));
+
+    WorldSetup pvp = localPveSetup();
+    pvp.pvp        = true;
+    CHECK_FALSE(validateWorldSetup(pvp, error));
+
+    WorldSetup town = localPveSetup();
+    town.mode       = WorldMode::Town;
+    CHECK_FALSE(validateWorldSetup(town, error));
+
+    WorldSetup occupation = localPveSetup();
+    occupation.players[0].artifactSlots[0].occupation = 0;
+    CHECK_FALSE(validateWorldSetup(occupation, error));
+    occupation.players[0].artifactSlots[0].occupation = 5;
+    CHECK_FALSE(validateWorldSetup(occupation, error));
+
+    WorldSetup star = localPveSetup();
+    star.players[0].artifactSlots[0].star = 0;
+    CHECK_FALSE(validateWorldSetup(star, error));
+    star.players[0].artifactSlots[0].star = 26;
+    CHECK_FALSE(validateWorldSetup(star, error));
+
+    WorldSetup emptyShape = localPveSetup();
+    emptyShape.players[0].artifactSlots[0].armamentId = 0;
+    emptyShape.players[0].artifactSlots[0].star       = 3;
+    CHECK_FALSE(validateWorldSetup(emptyShape, error));
+
+    WorldSetup missingRow = localPveSetup();
+    missingRow.players[0].artifactSlots[0].star = 4;
+    CHECK_FALSE(validateWorldSetup(missingRow, error));
+
+    WorldSetup missingArmament = localPveSetup();
+    missingArmament.players[0].artifactSlots[0].armamentId = armament + 1;
+    CHECK_FALSE(validateWorldSetup(missingArmament, error));
+
+    WorldSetup overflow = localPveSetup();
+    overflow.players[0].artifactSlots.push_back({armament, 1, 3});
+    CHECK_FALSE(validateWorldSetup(overflow, error));
+
+    // 同职业双占用槽拒绝。
+    WorldSetup duplicate = localPveSetup();
+    const int32_t sameOccupation = nextTestArmamentId();
+    armaments.add(sameOccupation, 1);
+    conf::ArtifactConfig second = makeStarRow(sameOccupation, 1, 5, nextTestSkillId());
+    artifacts.add(std::move(second));
+    duplicate.players[0].artifactSlots.push_back({sameOccupation, 1, 5});
+    CHECK_FALSE(validateWorldSetup(duplicate, error));
+
+    // 元数据缺失与悬空 buff 引用拒绝。
+    const int32_t noMetadataArmament = nextTestArmamentId();
+    armaments.add(noMetadataArmament, 2);
+    conf::ArtifactConfig noMetadata = makeStarRow(noMetadataArmament, 2, 1, nextTestSkillId());
+    noMetadata.skill.metadataFound   = false;
+    artifacts.add(std::move(noMetadata));
+    WorldSetup dangling = localPveSetup();
+    dangling.players[0].artifactSlots[0] = {noMetadataArmament, 2, 1};
+    CHECK_FALSE(validateWorldSetup(dangling, error));
+
+    // 星级行未带正数技能元数据标识时拒绝。
+    const int32_t noSkillArmament = nextTestArmamentId();
+    armaments.add(noSkillArmament, 2);
+    conf::ArtifactConfig noSkill = makeStarRow(noSkillArmament, 2, 2, 0);
+    noSkill.skillIdPresent       = false;
+    artifacts.add(std::move(noSkill));
+    WorldSetup noSkillSetup = localPveSetup();
+    noSkillSetup.players[0].artifactSlots[0] = {noSkillArmament, 2, 2};
+    CHECK_FALSE(validateWorldSetup(noSkillSetup, error));
+
+    const int32_t danglingBuffArmament = nextTestArmamentId();
+    armaments.add(danglingBuffArmament, 4);
+    conf::ArtifactConfig danglingBuff = makeStarRow(danglingBuffArmament, 4, 1, nextTestSkillId());
+    danglingBuff.skill.buffIds        = {999999999};
+    artifacts.add(std::move(danglingBuff));
+    WorldSetup danglingBuffSetup = localPveSetup();
+    danglingBuffSetup.players[0].artifactSlots[0] = {danglingBuffArmament, 4, 1};
+    CHECK_FALSE(validateWorldSetup(danglingBuffSetup, error));
+}
+
+TEST_CASE("P6aArtifact cast fires Before then After carrying artifactId and index")
+{
+    ArtifactWorld h;
+    BuffGuard probes;
+    Predicate byId;
+    byId.kind    = PredKind::Artifact;
+    byId.subKind = static_cast<int32_t>(ArtifactCheck::Id);
+    byId.ids     = {h.skillTwo};
+    byId.effect  = OpEffect::Active;
+    Predicate byIndex;
+    byIndex.kind    = PredKind::Artifact;
+    byIndex.subKind = static_cast<int32_t>(ArtifactCheck::Index);
+    byIndex.ids     = {2};
+    byIndex.effect  = OpEffect::Active;
+    const int32_t before = addAngerProbe(probes, TriggerPoint::BeforeArtifactSkill, byId);
+    const int32_t after  = addAngerProbe(probes, TriggerPoint::AfterArtifactSkill, byIndex);
+
+    BuffContext spawnBuff;
+    spawnBuff.applicator = h.player;
+    spawnBuff.target     = h.player;
+    buff::rules::admit(h.world, h.player, before, spawnBuff);
+    buff::rules::admit(h.world, h.player, after, spawnBuff);
+
+    // 槽 2 施放：Id 谓词按元数据标识匹配，Index 谓词按槽位匹配，两个探针都应命中。
+    artifact::rules::cast(h.world, h.player, h.slot(2), 2);
+    CHECK(angerOf(h.world, h.player) == "2"_fx);
+    const auto* inst = findBuff(h.world, h.player, before);
+    REQUIRE(inst != nullptr);
+    CHECK(inst->artifactId == h.skillTwo);
+    CHECK(inst->artifactIndex == 2);
+    CHECK(inst->skillId == -1);
+
+    // 槽 1 施放：标识与槽位都不匹配槽 2 的探针，怒气不再增加。
+    artifact::rules::cast(h.world, h.player, h.slot(1), 1);
+    CHECK(angerOf(h.world, h.player) == "2"_fx);
+}
+
+TEST_CASE("P6aArtifact empty authored skillCd stays zero while explicit cooldown counts down")
+{
+    // 槽 1 作者未写 skill_cd；槽 2 写了 7 秒。
+    ArtifactWorld h(std::vector<int64_t>{}, std::vector<int64_t>{}, std::vector<int64_t>{7});
+    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+    artifact::rules::cast(h.world, h.player, h.slot(1), 1);
+    // 空作者 skillCd 绝不暗填表级默认 20：施放后冷却仍是 0，可再次施放。
+    CHECK(h.slot(1).cdLeft == Fixed{});
+    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+    artifact::rules::cast(h.world, h.player, h.slot(1), 1);
+    CHECK(h.slot(1).uses == 2);
+
+    artifact::rules::cast(h.world, h.player, h.slot(2), 2);
+    CHECK(h.slot(2).cdLeft == Fixed::fromInt(7));
+    CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(2)));
+    // 无按键空帧推进，避免冷却一归零就被点按重置；7 秒在 210~215 帧内归零。
+    int frames = 0;
+    while (!artifact::rules::canCast(h.world, h.player, h.slot(2)) && frames < 220)
+    {
+        FrameInput empty;
+        empty.frame = h.world.frame() + 1;
+        h.world.tick(empty);
+        ++frames;
+    }
+    CHECK(h.slot(2).cdLeft == Fixed{});
+    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(2)));
+    // 归零后一次点按重新施放并重置冷却。
+    h.world.tick(tapFrame(h.world, 0, InputKey::Artifact2));
+    CHECK(h.slot(2).uses == 2);
+    CHECK(h.slot(2).cdLeft > Fixed{});
+    CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(2)));
+}
+
+TEST_CASE("P6aArtifact authored delay keeps the slot busy and expiry never starts ArtifactButton")
+{
+    ArtifactWorld h(std::vector<int64_t>{}, std::vector<int64_t>{2});
+    BuffGuard probes;
+    const int32_t before = addAngerProbe(probes, TriggerPoint::BeforeArtifactSkill);
+    BuffContext spawnBuff;
+    spawnBuff.applicator = h.player;
+    spawnBuff.target     = h.player;
+    buff::rules::admit(h.world, h.player, before, spawnBuff);
+
+    // Before/After 在施放当帧立即触发；延迟只保持占用，不推迟事件。
+    artifact::rules::cast(h.world, h.player, h.slot(1), 1);
+    CHECK(angerOf(h.world, h.player) == "1"_fx);
+    CHECK(h.slot(1).delayLeft == Fixed::fromInt(2));
+    CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+
+    // 无按键空帧推进到延迟归零；期间点按被门拒绝。
+    int frames = 0;
+    while (!artifact::rules::canCast(h.world, h.player, h.slot(1)) && frames < 70)
+    {
+        FrameInput empty;
+        empty.frame = h.world.frame() + 1;
+        h.world.tick(empty);
+        ++frames;
+    }
+    CHECK(h.slot(1).delayLeft == Fixed{});
+    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+
+    // 延迟到点不启动任何 specialability；能力列表保持为空，点按可再施放。
+    CHECK(h.world.ecs().get<AbilityListComponent>(h.player).instances.empty());
+    h.world.tick(tapFrame(h.world, 0, InputKey::Artifact1));
+    CHECK(h.slot(1).uses == 2);
+}
+
+TEST_CASE("P6aArtifact disable and hit or death states block the cast gate")
+{
+    ArtifactWorld h;
+    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+
+    h.slot(1).disabled = true;
+    CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+    h.slot(1).disabled = false;
+
+    auto& state = h.world.ecs().get<RoleStateComponent>(h.player);
+    for (const RoleStateId blocked : {RoleStateId::Death, RoleStateId::Hit, RoleStateId::HitSwitch,
+                                      RoleStateId::HitUp, RoleStateId::HitDown, RoleStateId::HitFloor,
+                                      RoleStateId::GetUp})
+    {
+        state.state = blocked;
+        CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+    }
+    state.state = RoleStateId::Attack;
+    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+
+    h.world.ecs().get<StatusFlagsComponent>(h.player).addFlag(BuffFlag::Stun);
+    CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+}
+
+TEST_CASE("P6aArtifact input requests are drained by ArtifactSystem and cast via keys")
+{
+    // 两槽均已占用：Artifact1/Artifact2 各驱动一个槽。
+    ArtifactWorld h;
+    BuffGuard probes;
+    const int32_t before = addAngerProbe(probes, TriggerPoint::BeforeArtifactSkill);
+    BuffContext spawnBuff;
+    spawnBuff.applicator = h.player;
+    spawnBuff.target     = h.player;
+    buff::rules::admit(h.world, h.player, before, spawnBuff);
+
+    h.world.tick(tapFrame(h.world, 0, InputKey::Artifact1));
+    CHECK(angerOf(h.world, h.player) == "1"_fx);
+    CHECK(h.slot(1).uses == 1);
+    CHECK(h.slot(2).uses == 0);
+
+    h.world.tick(tapFrame(h.world, 0, InputKey::Artifact2));
+    CHECK(angerOf(h.world, h.player) == "2"_fx);
+    CHECK(h.slot(2).uses == 1);
+
+    // 按下并按住：按下当帧施放一次，按住期间与松开帧只排空请求，不重复施放。
+    FrameInput hold = tapFrame(h.world, 0, InputKey::Artifact1);
+    hold.players[0].released = InputKey::None;
+    hold.players[0].held     = InputKey::Artifact1;
+    h.world.tick(hold);
+    CHECK(h.slot(1).uses == 2);
+    FrameInput stillHeld;
+    stillHeld.frame          = h.world.frame() + 1;
+    stillHeld.players        = hold.players;
+    stillHeld.players[0].pressed = InputKey::None;
+    h.world.tick(stillHeld);
+    FrameInput release;
+    release.frame            = h.world.frame() + 1;
+    release.players          = hold.players;
+    release.players[0].pressed = InputKey::None;
+    release.players[0].held    = InputKey::None;
+    release.players[0].released = InputKey::Artifact1;
+    h.world.tick(release);
+    CHECK(h.slot(1).uses == 2);
+}
+
+TEST_CASE("P6aArtifact slot fields participate in clone, snapshot and hash")
+{
+    ArtifactWorld h;
+    h.slot(1).cdLeft    = "3.5"_fx;
+    h.slot(1).delayLeft = "1.25"_fx;
+    h.slot(1).uses      = 4;
+    h.slot(2).disabled  = true;
+
+    World mirror = h.world.clone();
+    const Entity mirrorPlayer = mirror.ecs().singleton<PlayerSlots>().entities.at(0);
+    const auto& mirrorSlots   = mirror.ecs().get<ArtifactSlotsComponent>(mirrorPlayer);
+    CHECK(mirrorSlots.slots[0].armamentId == h.armamentOne);
+    CHECK(mirrorSlots.slots[0].skillId == h.skillOne);
+    CHECK(mirrorSlots.slots[0].cdLeft == "3.5"_fx);
+    CHECK(mirrorSlots.slots[0].delayLeft == "1.25"_fx);
+    CHECK(mirrorSlots.slots[0].uses == 4);
+    CHECK(mirrorSlots.slots[1].disabled);
+    CHECK(mirror.hash() == h.world.hash());
+
+    mirror.ecs().get<ArtifactSlotsComponent>(mirrorPlayer).slots[0].cdLeft = Fixed{};
+    CHECK(mirror.hash() != h.world.hash());
+
+    ByteBuffer buffer;
+    h.world.serialize(buffer);
+    BinaryReader header(buffer);
+    uint32_t version = 0;
+    REQUIRE(header.read(version));
+    CHECK(version == kWorldSnapshotVersion);
+    buffer.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(buffer));
+    const Entity restoredPlayer = restored.ecs().singleton<PlayerSlots>().entities.at(0);
+    const auto& restoredSlots    = restored.ecs().get<ArtifactSlotsComponent>(restoredPlayer);
+    CHECK(restoredSlots.slots[0].cdLeft == "3.5"_fx);
+    CHECK(restoredSlots.slots[0].uses == 4);
+    CHECK(restoredSlots.slots[1].disabled);
+    CHECK(restored.hash() == h.world.hash());
+}
+
+TEST_CASE("P6aArtifact authored rows on a mounted pack validate the real star chain")
+{
+    // 依赖已加载的作者数据；冻结的正式 config.bin 模式不匹配时本用例按预期失败，
+    // 由父会话挂载临时包运行（armament 141002 / occupation 1 / star 1 -> skill 30010）。
+    REQUIRE(test::ensureContentVfs());
+    REQUIRE(conf::Config::instance().load("/mugen/config/config.bin"));
+
+    const auto* row = artifact::rules::findStarRow(141002, 1, 1);
+    REQUIRE(row != nullptr);
+    CHECK(row->skillId == 30010);
+    CHECK(row->skill.metadataFound);
+    const auto found = std::find(row->skill.buffIds.begin(), row->skill.buffIds.end(), int64_t{12001000});
+    CHECK(found != row->skill.buffIds.end());
+    CHECK(conf::Config::instance().find<conf::battle::BuffDef>(12001000) != nullptr);
+
+    WorldSetup setup;
+    setup.mode = WorldMode::Battle;
+    PlayerSetup player;
+    player.slot = 0;
+    player.artifactSlots.push_back({141002, 1, 1});
+    setup.players.push_back(player);
+    std::string error;
+    CHECK(validateWorldSetup(setup, error));
+
+    WorldSetup pvp = setup;
+    pvp.pvp        = true;
+    CHECK_FALSE(validateWorldSetup(pvp, error));
+}

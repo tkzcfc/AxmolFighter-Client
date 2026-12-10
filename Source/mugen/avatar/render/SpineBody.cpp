@@ -70,6 +70,22 @@ bool SpineBody::materializePending()
     return true;
 }
 
+// 旧节点可在换装期间继续显示，只有请求与实际应用一致才表示当前资源就绪。
+bool SpineBody::currentLookReady() const
+{
+    if (!m_node || !m_node->isValid())
+        return false;
+    if (m_requested.atlases != m_applied.atlases || m_requested.skin != m_applied.skin)
+        return false;
+    // 无效皮肤也会被既有 applySkin 记录，必须核对骨架实际包含该皮肤。
+    if (!m_requested.skin.empty() && !m_node->skeletonData()->hasSkin(m_requested.skin.c_str()))
+        return false;
+    for (const auto& graft : m_grafts)
+        if (graft.desired != graft.applied)
+            return false;
+    return true;
+}
+
 // 接收身体加载结果并初始化骨架状态。
 void SpineBody::onLoaded(MgSkeletonAnimation* node)
 {

@@ -351,7 +351,9 @@ TEST_CASE("room: hero death with no revives triggers failure")
     REQUIRE(hero.value != 0);
     const Fixed hp = world.ecs().get<HealthComponent>(hero).hp;
     health::rules::applyDelta(world, hero, -hp, HpCause::Hit, hero, {});
-    tickN(world, 12);
+    for (int32_t frame = 0; frame < 360 && !room.failure; ++frame)
+        tickN(world, 1);
+    CHECK(world.ecs().get<RoleStateComponent>(hero).deathCompleted);
     CHECK(room.failure);
     CHECK_FALSE(room.victory);
 }
@@ -368,7 +370,8 @@ TEST_CASE("room: hero death with revive budget waits then revives")
     REQUIRE(hero.value != 0);
     const Fixed hp = world.ecs().get<HealthComponent>(hero).hp;
     health::rules::applyDelta(world, hero, -hp, HpCause::Hit, hero, {});
-    tickN(world, 10);
+    for (int32_t frame = 0; frame < 360 && !room.reviving; ++frame)
+        tickN(world, 1);
     CHECK(room.reviving);
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Death);
     // 复活命令经帧输入进入：InputSystem 转成 RoomRequest，导演置复活位，下一帧 FSM 执行转移。

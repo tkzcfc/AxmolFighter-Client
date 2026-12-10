@@ -9,12 +9,14 @@
 #include "rapidjson/document.h"
 #include "rapidjson/error/en.h"
 #include "ui/battle/BattleMode.h"
+#include "ui/battle/BattleTextPresentation.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <set>
 #include <variant>
 
 namespace gameui
@@ -118,6 +120,8 @@ void setTargetProgress(GProgressBar* bar, const mugen::sim::view::TargetBarView&
 
 BattleHudPanel::BattleHudPanel(IBattleMode& battle) : m_battle(battle), m_touchInput(m_battle.touchInput()) {}
 
+BattleHudPanel::~BattleHudPanel() = default;
+
 void BattleHudPanel::onCreate()
 {
     m_playerStatus = getChild<GComponent>("playerStatus");
@@ -137,14 +141,22 @@ void BattleHudPanel::onCreate()
     m_buffList->removeChildrenToPool();
 
     addClickListener(getChild<GButton>("pauseButton"), AX_CALLBACK_1(BattleHudPanel::onClickPause, this));
+    bindAutoButton();
     bindSkillButtons();
+    // 神器槽独立绑定：装配栏为空导致上方提前返回时仍须执行。
+    bindArtifactButtons();
     bindJoystick();
+    // 只在此处绑定一次 battleText；文本表现借用其子节点直到 onDestroy。
+    m_textPresentation = std::make_unique<BattleTextPresentation>(*getChild<GComponent>("battleText"));
+    m_textEpoch        = m_battle.textEpoch();
     m_touchInput.setCancelCallback([this]() { clearTouchOwners(); });
     syncWarningTouch();
 }
 
 void BattleHudPanel::onDestroy()
 {
+    // 借用节点的拥有者必须先于 UIWidget 移除节点/卸载包销毁。
+    m_textPresentation.reset();
     m_touchInput.cancel();
     m_touchInput.setCancelCallback({});
 }
@@ -160,6 +172,8 @@ void BattleHudPanel::clearTouchOwners()
     for (auto& binding : m_fixedButtons)
         binding.touch = {};
     for (auto& binding : m_skillButtons)
+        binding.touch = {};
+    for (auto& binding : m_artifactButtons)
         binding.touch = {};
     m_pager.releaseAllHeld();
 }
@@ -315,6 +329,51 @@ void BattleHudPanel::bindSkillButton(size_t skillIndex)
     });
 }
 
+// 绑定神器活动槽两格按钮：独立数组保存，不进入固定/装配栏容器，也不参与翻页。
+// 发布包尚未包含节点时整体跳过（与摇杆同族的容错），不阻塞其余 HUD。
+void BattleHudPanel::bindArtifactButtons()
+{
+    GObject* const first  = getContent()->getChild("artifact1");
+    GObject* const second = getContent()->getChild("artifact2");
+    if (!first || !second)
+    {
+        static bool s_warnedMissingArtifactButtons = false;
+        if (!s_warnedMissingArtifactButtons)
+        {
+            s_warnedMissingArtifactButtons = true;
+            AXLOGW("BattleHudPanel: artifact buttons are missing in published Screen_Battle.fui; skipping artifact slots");
+        }
+        return;
+    }
+
+    const std::array<std::pair<GObject*, InputKey>, 2> layout = {
+        std::pair{first, InputKey::Artifact1}, std::pair{second, InputKey::Artifact2}};
+    for (size_t i = 0; i < m_artifactButtons.size(); ++i)
+    {
+        auto& binding = m_artifactButtons[i];
+        binding.button = layout[i].first->as<GButton>();
+        // 图标走 GButton::setIcon 驱动模板内的 icon(GLoader) 子节点，与技能按钮槽一致；标题恒为空。
+        binding.cdMask = binding.button->getChild("cdMask")->as<GLoader>();
+        binding.cdText = binding.button->getChild("cd")->as<GTextField>();
+        binding.key    = layout[i].second;
+        binding.cdMask->setVisible(false);
+        binding.cdMask->setFillAmount(1.0f);
+        binding.cdText->setText("");
+        binding.button->setTitle("");
+        binding.button->setAlpha(1.0f);
+        binding.button->addEventListener(UIEventType::TouchBegin, [this, i](EventContext* context) {
+            syncWarningTouch();
+            auto& binding = m_artifactButtons[i];
+            if (m_touchInput.beginButton(binding.touch, binding.key, context->getInput()->getTouchId()))
+                context->captureTouch();
+        });
+        binding.button->addEventListener(UIEventType::TouchEnd, [this, i](EventContext* context) {
+            auto& binding = m_artifactButtons[i];
+            m_touchInput.endButton(binding.touch, context->getInput()->getTouchId());
+        });
+    }
+}
+
 void BattleHudPanel::applyCurrentHotbarPage()
 {
     const auto& entries = m_pager.currentEntries();
@@ -415,15 +474,80 @@ void BattleHudPanel::onClickPause(EventContext* /*context*/)
     MessageDialog::show("游戏已暂停", [this]() { m_battle.setPaused(false); });
 }
 
-void BattleHudPanel::onUpdate(float /*dt*/)
+// 绑定自动战斗开关：发布包尚未包含节点时警告一次并整体跳过，不阻塞其余 HUD。
+void BattleHudPanel::bindAutoButton()
 {
+    GObject* const node = getContent()->getChild("autoButton");
+    if (!node)
+    {
+        static bool s_warnedMissingAutoButton = false;
+        if (!s_warnedMissingAutoButton)
+        {
+            s_warnedMissingAutoButton = true;
+            AXLOGW("BattleHudPanel: autoButton is missing in published Screen_Battle.fui; skipping auto-fight switch");
+        }
+        return;
+    }
+    m_autoButton = node->as<GButton>();
+    // 不是模拟输入：普通点击回调即可，不走 BattleTouchInput / InputKey 发射。
+    addClickListener(m_autoButton, AX_CALLBACK_1(BattleHudPanel::onClickAutoFight, this));
+}
+
+void BattleHudPanel::onClickAutoFight(EventContext* /*context*/)
+{
+    m_battle.setAutoFightEnabled(!m_battle.isAutoFightEnabled());
+}
+
+// 逐帧同步自动开关显示。设计冻结的机制是标题互换：
+// autoButton 为普通标题按钮（无选中态皮肤、无 selectedTitle），以标题文本表达开关。
+void BattleHudPanel::updateAutoButton()
+{
+    if (!m_autoButton)
+        return;
+    if (!m_battle.isAutoFightSupported())
+    {
+        // 联网战斗不支持自动战斗：隐藏并禁触控。
+        m_autoButton->setVisible(false);
+        m_autoButton->setTouchable(false);
+        return;
+    }
+    m_autoButton->setVisible(true);
+    m_autoButton->setTouchable(true);
+    // 自动可能被物理输入或终态悄悄解除，每帧投影事实，不缓存。
+    // XML 默认标题即「自动：关」，与默认关闭一致，无需初始改写。
+    m_autoButton->setTitle(m_battle.isAutoFightEnabled() ? "自动：开" : "自动：关");
+}
+
+void BattleHudPanel::onUpdate(float dt)
+{
+    // 纪元与文本交付先于玩家视图有效性判断：缺数据时仍须清空或推进已接受的文本。
+    if (m_battle.textPresentationRevealed())
+    {
+        const auto epoch = m_battle.textEpoch();
+        if (epoch != m_textEpoch)
+        {
+            m_textEpoch = epoch;
+            m_textPresentation->clear();
+        }
+        auto textBatch = m_battle.takeTextBatch();
+        if (!textBatch.empty())
+            m_textPresentation->accept(textBatch, m_battle.localPlayer());
+        m_textPresentation->update(static_cast<double>(dt));
+    }
+
     syncWarningTouch();
+    updateAutoButton();
     const auto player = m_battle.localPlayer();
     updateCombo(player);
     if (!mugen::sim::view::readPlayerHud(m_battle.world(), player).valid)
+    {
+        // 玩家视图无效时收起神器槽，避免保留上一帧的占用显示，也释放残留的神器触屏按下。
+        hideArtifactSlots();
         return;
+    }
     updatePlayer(player);
     updateSkills(player);
+    updateArtifacts(player);
     updateBuffs(player);
     updateTarget(player);
 }
@@ -466,6 +590,98 @@ void BattleHudPanel::updateSkillSlot(const SkillButtonBinding& binding, mugen::E
     binding.cdMask->setFillAmount(std::clamp(remainMs / maxMs, 0.0f, 1.0f));
     binding.cdText->setText(remainMs >= 1000.0f ? fmt::format("{}", static_cast<int>(std::ceil(remainMs / 1000.0f)))
                                                   : fmt::format("{:.1f}", remainMs / 1000.0f));
+}
+
+// 收起并复位两个神器槽：隐藏、清空图标/标题/冷却、复位灰度/透明度/遮罩，并取消未结束的神器触屏按下。
+void BattleHudPanel::hideArtifactSlots()
+{
+    for (auto& binding : m_artifactButtons)
+    {
+        m_touchInput.cancelButton(binding.touch);
+        if (!binding.button)
+            continue;
+        binding.button->setVisible(false);
+        binding.button->setIcon("");
+        binding.button->setTitle("");
+        binding.button->setGrayed(false);
+        binding.button->setAlpha(1.0f);
+        binding.button->setTouchable(false);
+        binding.cdMask->setVisible(false);
+        binding.cdMask->setFillAmount(1.0f);
+        binding.cdText->setText("");
+    }
+}
+
+// 刷新神器活动槽两格显示；只读取 HudView 投影的事实，不重算占用、禁用或冷却规则。
+void BattleHudPanel::updateArtifacts(mugen::Entity player)
+{
+    const auto rows = mugen::sim::view::artifactRows(m_battle.world(), player);
+    bool anyOccupied = false;
+    for (const auto& row : rows)
+        anyOccupied = anyOccupied || row.occupied;
+    // 无神器槽组件或两行都未占用：整体收起。
+    if (rows.empty() || !anyOccupied)
+    {
+        hideArtifactSlots();
+        return;
+    }
+
+    // 有任一占用时两格都保留位置；按行序对应 slot0=Artifact1、slot1=Artifact2。
+    for (size_t i = 0; i < m_artifactButtons.size(); ++i)
+    {
+        auto& binding = m_artifactButtons[i];
+        if (!binding.button)
+            continue;
+        const auto& row = rows[i];
+        binding.button->setVisible(true);
+        binding.button->setTitle("");
+        if (!row.occupied)
+        {
+            // 空槽：灰显占位，不可点击，无图标无冷却文本。取消按住的触屏，避免卸装后神器键仍持下。
+            m_touchInput.cancelButton(binding.touch);
+            binding.button->setIcon("");
+            binding.button->setGrayed(true);
+            binding.button->setTouchable(false);
+            binding.cdMask->setVisible(false);
+            binding.cdText->setText("");
+            continue;
+        }
+
+        // 占用槽图标直接取武装配置的 icon 字符串；配置行或图标缺失时保持占用、留空图标并告警一次。
+        std::string icon;
+        if (const auto* cfg = mugen::conf::Config::instance().find<mugen::conf::ArmamentConfig>(
+                {row.armamentId, row.occupation}))
+            icon = cfg->icon;
+        if (icon.empty())
+        {
+            static std::set<std::pair<int32_t, int32_t>> warnedMissingIcon;
+            if (warnedMissingIcon.insert({row.armamentId, row.occupation}).second)
+                AXLOGW("BattleHudPanel: armament id={} occupation={} has no icon in config; keeping the slot with a "
+                       "blank icon",
+                       row.armamentId, row.occupation);
+        }
+        binding.button->setIcon(icon);
+        // 只有禁用才灰显；冷却/延迟不作为灰显理由，点击仍上送、由 sim 丢弃。禁用时取消按住的触屏，避免沉默/眩晕仍持神器键。
+        if (row.disabled)
+            m_touchInput.cancelButton(binding.touch);
+        binding.button->setGrayed(row.disabled);
+        binding.button->setTouchable(!row.disabled);
+        if (row.displayActive)
+        {
+            // displayRemain 单位是秒（延迟优先于冷却）；HudView 无总量事实，遮罩恒满、只走数字。
+            binding.cdMask->setVisible(true);
+            binding.cdMask->setFillAmount(1.0f);
+            const float remainSeconds = row.displayRemain.toFloatForRender();
+            binding.cdText->setText(remainSeconds >= 1.0f
+                                        ? fmt::format("{}", static_cast<int>(std::ceil(remainSeconds)))
+                                        : fmt::format("{:.1f}", remainSeconds));
+        }
+        else
+        {
+            binding.cdMask->setVisible(false);
+            binding.cdText->setText("");
+        }
+    }
 }
 
 void BattleHudPanel::updateBuffs(mugen::Entity player)

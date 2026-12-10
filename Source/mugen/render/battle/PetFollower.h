@@ -30,6 +30,8 @@ public:
 
     // 绑定宠物骨架；同 id 重入直接复用。
     void setPet(int32_t petId, int32_t spineId);
+    // 保留独立显示意图，当前与后续创建/替换节点均在附着前采用。
+    void setPresentation(bool visible, uint8_t opacity);
     // 清理当前宠物节点。
     void clear();
     // 每帧按主角姿态推进跟随与动作状态。
@@ -51,6 +53,9 @@ private:
     ax::Node& m_root;
     // 仅城镇远端改由预算驱动骨骼，其他宠物沿用场景调度。
     bool m_manualAnimation = false;
+    // 显示意图不属于某个骨架发生，clear 或同资源复用不能把它丢弃。
+    bool m_visible = true;
+    uint8_t m_opacity = 255;
     MgSkeletonAnimation* m_skeleton = nullptr;
     int32_t m_petId                 = 0;
     int32_t m_spineId               = 0;

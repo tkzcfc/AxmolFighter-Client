@@ -208,10 +208,12 @@ TEST_CASE("obstacle lifecycle: End and unavailable sources cannot consume durabi
         health.dead = true;
         f.world.ecs().add(f.effect, health);
     }
-    SUBCASE("effect health exhausted")
+    SUBCASE("dead effect with positive HP")
     {
         HealthComponent health;
         health.maxHp = "1"_fx;
+        health.hp = "1"_fx;
+        health.dead = true;
         f.world.ecs().add(f.effect, health);
     }
     SUBCASE("despawning effect") { f.world.ecs().add(f.effect, DespawningComponent{}); }
@@ -230,6 +232,36 @@ TEST_CASE("obstacle lifecycle: End and unavailable sources cannot consume durabi
         runObstacle(f.world);
         CHECK(f.world.ecs().get<ObstacleStateComponent>(obstacle).hits == 3);
     }
+}
+
+TEST_CASE("obstacle lifecycle: living zero HP effect consumes durability once")
+{
+    int32_t interval = -1;
+    SUBCASE("deduplicated target") {}
+    SUBCASE("positive interval and single-hit quota") { interval = 100; }
+    ObstacleFixture f;
+    const Entity obstacle = f.obstacle();
+    f.hit().hitCounts = 1;
+    f.hit().hitInterval = interval;
+    HealthComponent health;
+    health.maxHp = "1"_fx;
+    f.world.ecs().add(f.effect, health);
+    contact(f.world, f.effect, obstacle);
+    contact(f.world, f.effect, obstacle, ContactPhase::Continue);
+    runObstacle(f.world);
+    CHECK(f.world.ecs().get<ObstacleStateComponent>(obstacle).hits == 2);
+    CHECK_FALSE(f.world.ecs().get<ObstacleStateComponent>(obstacle).deathStarted);
+    const auto& tracker = f.world.ecs().get<HitTrackerComponent>(f.effect);
+    CHECK(tracker.hitCount == 1);
+    CHECK(tracker.hitTargets == (interval == -1 ? std::vector<Entity>{obstacle} : std::vector<Entity>{}));
+    CHECK(tracker.hitInterval == (interval == -1 ? Fixed{} : "100"_fx));
+    CHECK(f.world.ecs().get<HealthComponent>(f.effect).hp == Fixed{});
+    CHECK_FALSE(f.world.ecs().get<HealthComponent>(f.effect).dead);
+    runObstacle(f.world);
+    CHECK(f.world.ecs().get<ObstacleStateComponent>(obstacle).hits == 2);
+    CHECK(tracker.hitCount == 1);
+    CHECK(f.world.ecs().get<HealthComponent>(f.effect).hp == Fixed{});
+    CHECK_FALSE(f.world.ecs().get<HealthComponent>(f.effect).dead);
 }
 
 TEST_CASE("obstacle lifecycle: stale and unavailable obstacles do not register hits")
@@ -434,6 +466,7 @@ TEST_CASE("obstacle lifecycle: role and obstacle hits use the same tracker budge
     const Entity enemy = buff_test::spawnActor(f.world, static_cast<int32_t>(EntityRoleType::kMonster),
                                               static_cast<int32_t>(EntityCamp::Enemy),
                                               static_cast<int32_t>(EntityCamp::Our), 1);
+    f.world.ecs().add(enemy, HitStateComponent{});
     const Entity first = f.obstacle();
     const Entity second = f.obstacle();
     contact(f.world, f.effect, enemy);

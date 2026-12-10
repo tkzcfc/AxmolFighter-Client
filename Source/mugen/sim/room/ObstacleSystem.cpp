@@ -7,6 +7,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/anim/HitboxRules.h"
 #include "mugen/sim/combat/CombatRules.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/room/RoomRules.h"
@@ -166,7 +167,7 @@ void runObstacle(World& world)
             if (state.hits == 0 || state.deathStarted)
                 continue;
             const auto* health = world.ecs().tryGet<HealthComponent>(other);
-            if (health && (health->dead || health->isDead()))
+            if (health && health::rules::isDead(*health))
                 continue;
             combat::rules::HitContext ctx;
             if (!obstacleHit(world, obstacle, other, ctx))

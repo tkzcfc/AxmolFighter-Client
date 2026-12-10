@@ -19,6 +19,7 @@
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "fairygui/GLoader3D.h"
 #include "ui/widgets/common/MessageDialog.h"
+#include "ui/widgets/settings/ClickRunModePanel.h"
 #include "ui/town/TownFixed.h"
 #include "ui/town/TownSync.h"
 #include "ui/town/TownNpcInteraction.h"
@@ -61,27 +62,6 @@ int64_t monotonicNowMs()
 {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-}
-
-// 功能门统一打开副本选择，热点只登记该界面确有有效副本入口的门。
-bool hasAvailableDungeonTarget()
-{
-    const auto& config = conf::Config::instance();
-    for (const auto& chapter : config.table<conf::ChapterConfig>())
-    {
-        if (chapter.isHide != 0)
-            continue;
-        for (const int32_t copyId : chapter.mainCopys)
-        {
-            const auto* copy = config.find<conf::CopyConfig>(copyId);
-            if (!copy)
-                continue;
-            const auto* stage = config.find<conf::StageConfig>(copy->stageId);
-            if (stage && stage->roomId > 0 && config.find<conf::RoomConfig>(stage->roomId))
-                return true;
-        }
-    }
-    return false;
 }
 }  // namespace
 
@@ -331,6 +311,43 @@ void TownScreen::bindMainMenuFeatureButtons()
     bind("skillButton", FeatureId::Skill);
     bind("petButton", FeatureId::Pet);
     bind("professionButton", FeatureId::Profession);
+
+    // 主菜单副本入口：节点名冻结为 dungeonButton；发布包尚未包含该节点时整体跳过并只告警一次。
+    if (auto* dungeonButton = m_mainMenu->getChild("dungeonButton"))
+    {
+        auto* menu = m_mainMenu;
+        addClickListener(dungeonButton, [this, menu](EventContext*) {
+            if (m_mainMenuAnimating || m_mainMenu != menu || getScreenManager()->getCurrentScreen() != this ||
+                !getContent()->isVisible())
+                return;
+            // 菜单入口不带门上下文：Stage 全量可见目录；返城来源取当前站位。
+            openDungeonSelect(DungeonEntryCategory::Stage);
+            closeMainMenu();
+        });
+    }
+    else
+    {
+        static bool s_warnedMissingDungeonButton = false;
+        if (!s_warnedMissingDungeonButton)
+        {
+            s_warnedMissingDungeonButton = true;
+            AXLOGW("TownScreen: dungeonButton is missing in published Screen_Town.fui; skipping dungeon menu entry");
+        }
+    }
+
+    auto* setupButton = m_mainMenu->getChild("setupButton")->as<GButton>();
+    AXASSERT(setupButton, "MainMenu setupButton is required");
+    auto* menu = m_mainMenu;
+    addClickListener(setupButton, [this, menu](EventContext*) {
+        if (m_mainMenuAnimating || m_mainMenu != menu || getScreenManager()->getCurrentScreen() != this ||
+            !getContent()->isVisible())
+            return;
+        cancelNpcInteraction();
+        m_joystick.release();
+        InputFocus::releaseHeld();
+        ClickRunModePanel::show();
+        closeMainMenu();
+    });
 }
 
 void TownScreen::refreshMainMenuPlayerInfo()
@@ -435,6 +452,18 @@ bool TownScreen::initTown()
     setup.seed   = 1;
     setup.mode   = mugen::sim::WorldMode::Town;
     setup.roomId = m_boot.townId;
+    const auto clickRunMode = resolveSessionClickRunMode();
+    if (!clickRunMode)
+    {
+        AXLOGE("TownScreen: cannot resolve selected character click run mode");
+        return false;
+    }
+    mugen::sim::PlayerSetup player;
+    player.slot         = 0;
+    player.roleId       = *localRoleId;
+    player.level        = 1;
+    player.clickRunMode = *clickRunMode;
+    setup.players.push_back(player);
     if (!m_world.init(setup))
         return false;
     const mugen::FixedVec3 spawnPos{Fixed::fromInt(spawnX), {}, Fixed::fromInt(spawnZ)};
@@ -717,6 +746,10 @@ void TownScreen::applyLocalCorrection()
     // 校正已吸附到权威位置：确认该校正序号，并强制下一帧立即上报 ack。
     m_ackCorrectionSeq = m_lastCorrectionSeq;
     m_forceReport      = true;
+    // 校正后重置逐门锁存：吸附本身不制造触发边沿（决策 5）。
+    mugen::FixedVec3 position;
+    if (mugen::sim::view::readEntityPosition(m_world, m_localEntity, position))
+        m_portalTrigger.reinitializeAfterCorrection(position.x, position.z);
 }
 
 void TownScreen::addMessagePushReceiver()
@@ -787,14 +820,15 @@ void TownScreen::initPortals()
 {
     m_portals.clear();
     std::vector<mugen::Entity> hotspots;
+    std::vector<TownPortalGate> gates;
     const auto* town = conf::Config::instance().find<conf::TownConfig>(m_boot.townId);
     if (!town || town->portalIds.empty())
     {
         m_presenter->presenter->setTownHotspots(hotspots);
+        m_portalTrigger.resetGates(std::move(gates));
         AXLOGI("TownScreen: town {} has no portals", m_boot.townId);
         return;
     }
-    const bool hasDungeonTarget = hasAvailableDungeonTarget();
 
     const auto valueAt = [](const std::vector<int32_t>& values, size_t index) {
         return index < values.size() ? values[index] : 0;
@@ -827,15 +861,22 @@ void TownScreen::initPortals()
             portal.destFacing     = facing != 0 ? facing : 1;
         }
         portal.entity = mugen::sim::view::spawnTownPortal(m_world, id, {portal.posX, Fixed{}, portal.posZ});
+        // Function 门热点登记条件：源功能码能解码出入口类别（Stage/Nest 进门都有反馈）。
+        const auto category =
+            portal.destType == kDestTypeFunction ? dungeonCategoryFromFunctionCode(portal.destTownId)
+                                                  : std::optional<DungeonEntryCategory>{};
         const bool supportedDestination =
-            (portal.destType == kDestTypeFunction && hasDungeonTarget) ||
+            category.has_value() ||
             (portal.destType == kDestTypeCity && portal.destTownId > 0 &&
              conf::Config::instance().find<conf::TownConfig>(portal.destTownId));
         if (portal.entity.value != 0 && supportedDestination)
             hotspots.push_back(portal.entity);
         m_portals.push_back(portal);
+        // 触发圆沿用既有展开半径：门配置半径 + 角色半径。
+        gates.push_back(TownPortalGate{portal.portalId, portal.posX, portal.posZ, portal.radius + m_roleRadius});
     }
     m_presenter->presenter->setTownHotspots(hotspots);
+    m_portalTrigger.resetGates(std::move(gates));
 }
 
 bool TownScreen::initInput()
@@ -897,52 +938,33 @@ void TownScreen::bindJoystick()
     }
 }
 
-bool TownScreen::portalContains(const TownPortal& portal) const
-{
-    mugen::FixedVec3 position;
-    if (!mugen::sim::view::readEntityPosition(m_world, m_localEntity, position))
-        return false;
-    const Fixed dx = position.x - portal.posX;
-    const Fixed dz = position.z - portal.posZ;
-    const Fixed sum = portal.radius + m_roleRadius;
-    return dx * dx + dz * dz <= sum * sum;
-}
-
 void TownScreen::initializePortalLatches()
 {
-    for (auto& portal : m_portals)
-        portal.inside = portalContains(portal);
+    // 进场/出生初始化：按当前落点同步逐门锁存，出生在门内不制造触发边沿。
+    mugen::FixedVec3 position;
+    if (mugen::sim::view::readEntityPosition(m_world, m_localEntity, position))
+        m_portalTrigger.initializeAt(position.x, position.z);
 }
 
 void TownScreen::updatePortalTriggers()
 {
-    if (m_portalTriggered)
+    // 门禁：任意遮罩/加载盖、非栈顶或输入焦点不在本机操控采样器期间，只跟踪圈内状态。
+    const bool gated = npcOverlayPresent() || getScreenManager()->getCurrentScreen() != this ||
+                       InputFocus::sampler() != &m_sampler;
+    m_portalTrigger.setGated(gated);
+    mugen::FixedVec3 position;
+    if (!mugen::sim::view::readEntityPosition(m_world, m_localEntity, position))
         return;
-    for (auto& portal : m_portals)
-    {
-        const bool inside = portalContains(portal);
-        if (inside && !portal.inside)
-        {
-            portal.inside      = true;
-            m_portalTriggered  = true;
-            onPortalTriggered(portal);
-            return;
-        }
-        portal.inside = inside;
-    }
+    // 至多触发一扇门；门下标与 m_portals 顺序一一对应。
+    if (const auto fired = m_portalTrigger.update(position.x, position.z))
+        onPortalTriggered(m_portals[*fired]);
 }
 
 void TownScreen::onPortalTriggered(const TownPortal& portal)
 {
     cancelNpcInteraction();
-    AXLOGI("TownScreen: portal triggered id={} slot={} destType={} destTown={}", portal.portalId, portal.slot,
+    AXLOGI("TownScreen: portal triggered id={} slot={} destType={} dest={}", portal.portalId, portal.slot,
            portal.destType, portal.destTownId);
-
-    if (portal.destType == kDestTypeFunction)
-    {
-        getScreenManager()->pushScreen<DungeonSelectScreen>();
-        return;
-    }
 
     if (portal.destType == kDestTypeCity)
     {
@@ -961,7 +983,47 @@ void TownScreen::onPortalTriggered(const TownPortal& portal)
         return;
     }
 
+    if (portal.destType == kDestTypeFunction)
+    {
+        // 源功能码解码只有 dungeonCategoryFromFunctionCode 一个入口（14=Stage、19=Nest）。
+        const auto category = dungeonCategoryFromFunctionCode(portal.destTownId);
+        if (!category)
+        {
+            AXLOGI("TownScreen: unsupported portal function code {}", portal.destTownId);
+            return;
+        }
+        switch (*category)
+        {
+        case DungeonEntryCategory::Stage:
+            openDungeonSelect(DungeonEntryCategory::Stage);
+            return;
+        case DungeonEntryCategory::Nest:
+            // 巢穴未接通：固定文案反馈，不开页面、不回退 Stage。
+            AXLOGI("TownScreen: nest portal is not open, portal={}", portal.portalId);
+            m_joystick.release();
+            InputFocus::releaseHeld();
+            MessageDialog::show("巢穴暂未开放");
+            return;
+        }
+    }
+
     AXLOGI("TownScreen: unsupported portal destType={}", portal.destType);
+}
+
+void TownScreen::openDungeonSelect(DungeonEntryCategory category)
+{
+    // 捕获返城来源：战后回到本城镇、触发时刻的站位附近；来源只属于客户端启动上下文。
+    const auto move = mugen::sim::view::readTownMovement(m_world, m_localEntity);
+    DungeonSelectParams params;
+    params.category     = category;
+    params.returnSource = TownReturnSource{move.position.x, move.position.z, move.towardX < 0 ? -1 : 1,
+                                           m_boot.townId};
+    // 推送页面前释放输入，避免遗留按键继续驱动角色。
+    cancelNpcInteraction();
+    m_joystick.release();
+    InputFocus::releaseHeld();
+    AXLOGI("TownScreen: open dungeon select, category={} town={}", static_cast<int>(category), m_boot.townId);
+    getScreenManager()->pushScreen<DungeonSelectScreen>(params);
 }
 
 void TownScreen::sendDuelInvite(int64_t targetPlayerId)
@@ -1034,24 +1096,6 @@ void TownScreen::onImGUIRender()
         const auto& portal = m_portals[i];
         ImGui::Text("  slot=%d id=%d dest=%d -> town %d", portal.slot, portal.portalId, portal.destType,
                     portal.destTownId);
-        if (portal.destType == 5 && portal.destTownId > 0)
-        {
-            const std::string btn = fmt::format("传送到城镇 {}##portal_{}", portal.destTownId, i);
-            if (ImGui::Button(btn.c_str(), ImVec2(-1, 0)))
-                onPortalTriggered(portal);
-        }
-        else if (portal.destType == 1)
-        {
-            const std::string btn = fmt::format("打开副本选择##portal_{}", i);
-            if (ImGui::Button(btn.c_str(), ImVec2(-1, 0)))
-                onPortalTriggered(portal);
-        }
-    }
-
-    if (ImGui::Button("打开副本选择", ImVec2(-1, 0)))
-    {
-        cancelNpcInteraction();
-        getScreenManager()->pushScreen<DungeonSelectScreen>();
     }
 
     if (ImGui::Button(m_mainMenu ? "关闭主菜单" : "打开主菜单", ImVec2(-1, 0)))

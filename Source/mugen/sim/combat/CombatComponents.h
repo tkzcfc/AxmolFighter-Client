@@ -33,10 +33,10 @@ struct HealthComponent
     // 上一帧采样的资源（供事件条件读取）。
     Fixed prevHp;
     Fixed prevEp;
-    // 判断生命耗尽且具备有效上限。
-    bool isDead() const { return hp <= Fixed{} && maxHp > Fixed{}; }
+    // 机械单位剩余受击次数；-1 不耗尽，非机械单位的 0 不参与规则。
+    int32_t machineHitsRemaining = 0;
     MG_REFLECT(HealthComponent, hp, mp, ep, maxHp, maxMp, maxEp, shield, shieldConsumeScale, hpLock,
-               beHitEnabled, dead, prevHp, prevEp)
+               beHitEnabled, dead, prevHp, prevEp, machineHitsRemaining)
 };
 // 顿帧 / 定身计时（暂停期间推进类系统跳过）。
 struct PauseComponent

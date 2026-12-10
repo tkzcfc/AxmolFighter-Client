@@ -21,15 +21,33 @@
 #    include <map>
 #    include <memory>
 #    include <optional>
+#    include <span>
 #    include <string>
 #    include <vector>
 
 NS_MG_BEGIN
 
+// 本次呈现中可立即借用的头顶生命事实，不持有模拟或显示节点。
+struct OverheadHpRow
+{
+    // 完整代际角色句柄。
+    Entity entity{};
+    // 当前角色配置身份。
+    int32_t configId = 0;
+    // 已纠正并插值的身体坐标加配置顶点偏移。
+    ax::Vec2 anchor{};
+    // 公开视图给出的规范生命比例。
+    float hpRatio = 0.0f;
+};
+
 class AvatarPresenter
 {
 public:
     void present(sim::World& world, float alpha, float renderDelta);
+    // 仅控制公开视图的观察者投影，与镜头跟随和装备拥有者独立。
+    void setViewerContext(sim::view::ViewerContext viewer);
+    // 借用至下一次呈现、修改、释放或生命周期消费；消费事件后必须重新取得。
+    std::span<const OverheadHpRow> overheadHpRows() const noexcept { return m_overheadHpRows; }
     // 检查主角与普通 Role 的初始资源；登记的城镇远端不阻塞入场加载。
     bool presentationReady() const;
     void setFollowEntity(Entity entity) { m_followEntity = entity; }
@@ -70,6 +88,10 @@ public:
     bool setEntityIntensity(uint32_t entityValue, float intensity);
     // 消费瞬态外观事件；持续残影和描边只由当前公开事实决定。
     void consumeVisualEffect(const sim::PresentationEvent& event);
+    // 在当前筛选出的同一代传送门上触发一次作者动作；重复事件不重播。
+    void presentPortalDenied(Entity portalEntity);
+    // 清除传送门拒绝的渲染覆盖，下一次呈现重新采用当前基础动作。
+    void clearPortalDeniedOverrides();
     // 在消费完本帧事件后推进 Buff Spine 阶段动画。
     void presentBuffSpines(float renderDelta) { m_buffSpines.present(renderDelta); }
     // 显示位置相对最新逻辑位置的偏移。调试框加上它后与插值后的角色一起移动。
@@ -92,6 +114,16 @@ private:
     // 单个实体的渲染状态：外观在首次出现时解析，身份变化（回滚后句柄复用）时重新解析。
     struct AvatarState
     {
+        // 传送门基础动作三元组，拒绝覆盖只绑定到这次观察到的三元组。
+        struct MotionTriple
+        {
+            std::string motionName;
+            std::string entryId;
+            bool loop = true;
+
+            bool operator==(const MotionTriple&) const = default;
+        };
+
         // 绑定动作文件的实体由 Avatar 按渲染帧推进、必要时 seek。
         Avatar* avatar = nullptr;
         // 逻辑侧未绑定动作文件的实体直接按动作名播放 Spine 动画。
@@ -142,6 +174,12 @@ private:
         std::optional<ax::Color3B> overrideGhostColor;
         // 隐藏和排队期间只记录最新完整外观，唤醒后再提交资源更新。
         bool appearanceDirty = false;
+        // 最近一次外观提交失败；新请求或身份重置前不能把旧身体视为当前资源。
+        bool appearanceRejected = false;
+        // 本次投影中的当前根已附着、可见、活动且资源就绪，不能由旧轨迹推断。
+        bool currentEligible = false;
+        // 公开视图决定的可见非敌对隐身，只在根节点合成一次透明度。
+        bool translucent = false;
         // 是否正在呈现，以及下次求姿态是否必须直接定位到最新模拟时间。
         bool presentationActive = false;
         bool needsResync = true;
@@ -190,6 +228,10 @@ private:
         // Buff Spine 的前后附着锚点，与身体节点保持同一世界变换。
         ax::Node* buffFront = nullptr;
         ax::Node* buffBack = nullptr;
+        // 当前传送门基础动作；基础三元组变化会撤销拒绝覆盖。
+        std::optional<MotionTriple> portalBaseMotion;
+        // 非空表示当前节点仍处于一次拒绝动作覆盖中。
+        std::optional<MotionTriple> portalDeniedBaseMotion;
     };
 
     // 池中等待复用的显示节点，avatar 与 skeleton 恰有其一非空。
@@ -210,6 +252,14 @@ private:
 
     // 未登记实体保留原有完整表现。
     TownRemotePresentation presentationFor(uint32_t entityValue) const;
+    // 撤销当前资格及其附属资源，但不修改显式装备意图或身体加载策略。
+    void invalidateEligibility(uint32_t entityValue, AvatarState& state);
+    // 过滤遗漏只停止并释放本轮显示，保留身份绑定的外观和宠物意图。
+    void deactivateFiltered(uint32_t entityValue, AvatarState& state);
+    // 精确生命周期退休同时清除无显示状态的装备意图。
+    void retireEntity(Entity entity);
+    // 局部修改或生命周期使借用行立即失效。
+    void eraseOverheadHpRow(Entity entity);
     // 停止身体及独立父层装饰；保留完整外观与宠物意图。
     void suspendTownRemote(uint32_t entityValue, AvatarState& state);
     // 仅释放显示资源，保留休眠身份和外观意图。
@@ -225,6 +275,8 @@ private:
 
     // 返回实体当前的显示节点；未创建时为空。
     static ax::Node* displayNode(const AvatarState& state);
+    // Town 基础透明度与隐身投影只在身体根合成，不反读已合成结果。
+    static void applyComposedOpacity(AvatarState& state);
     // 状态亮度沿用现有部件策略，命中包络仅合成到身体及其嫁接内容。
     static void applyStateIntensity(AvatarState& state);
     // 立即归还原材质并清理瞬态，隐藏、销毁及恢复时共用。
@@ -285,6 +337,10 @@ private:
     std::map<uint32_t, AvatarState> m_avatars;
     // 本帧可视实体快照，避免每帧重新分配。
     std::vector<sim::VisualEntityView> m_visuals;
+    // 与跟随句柄独立；空值保持原有不按观察者过滤的行为。
+    sim::view::ViewerContext m_viewer;
+    // 每次呈现重新建立，生命周期消费可立即删除其中的行。
+    std::vector<OverheadHpRow> m_overheadHpRows;
     // 帧号回退时丢弃旧命中瞬态；同帧空事件仍按渲染 delta 衰减。
     std::optional<uint64_t> m_hitFlashFrame;
     // 当前角色 Buff 的公开只读事实及其 Spine 表现映射。

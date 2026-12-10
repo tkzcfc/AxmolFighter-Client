@@ -134,22 +134,26 @@ TEST_CASE("presentation ordinal resets each frame and seq is monotonic")
     CHECK(hasPayload<SuperArmorBorder>(queue));
 }
 
-TEST_CASE("presentation room startup emits RoomStateChanged and Tips")
+TEST_CASE("presentation room startup emits RoomStateChanged, FightTip and SceneTitle")
 {
     World world = makeWorld(2010101);
     auto& room  = world.ecs().singleton<sim::RoomState>();
     bool sawState = false;
-    bool sawTips  = false;
+    bool sawFightTip = false;
+    bool sawSceneTitle = false;
     for (int i = 0; i < 16; ++i)
     {
         tickOnce(world);
         const auto& queue = world.ecs().singleton<PresentationEvents>();
         sawState |= hasPayload<RoomStateChanged>(queue);
-        sawTips |= hasPayload<Tips>(queue);
+        sawFightTip |= hasPayload<FightTip>(queue);
+        sawSceneTitle |= hasPayload<SceneTitle>(queue);
     }
     CHECK(sawState);
-    if (room.config.openTips != -1 || room.config.sceneName > 0)
-        CHECK(sawTips);
+    if (room.config.openTips != -1)
+        CHECK(sawFightTip);
+    if (room.config.sceneName > 0)
+        CHECK(sawSceneTitle);
 }
 
 TEST_CASE("presentation hit emits HitImpact, HurtNumber and RoleIntensity")
@@ -251,10 +255,10 @@ TEST_CASE("presentation only confirmed direct hits emit HitImpact including zero
             CHECK(hurt->hasContact);
         }
     }
-    CHECK(countPayloads<Tips>(queue.events) == (expectedTip.empty() ? 0 : 1));
+    CHECK(countPayloads<HurtNumberTips>(queue.events) == (expectedTip.empty() ? 0 : 1));
     if (!expectedTip.empty())
     {
-        const auto* tip = findPayload<Tips>(queue);
+        const auto* tip = findPayload<HurtNumberTips>(queue);
         REQUIRE(tip != nullptr);
         CHECK(tip->text == expectedTip);
     }
@@ -387,7 +391,7 @@ TEST_CASE("presentation buff spine and visual cues")
 
 TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current snapshot version")
 {
-    CHECK(kWorldSnapshotVersion == 24);
+    CHECK(kWorldSnapshotVersion == 29);
     Harness h;
     HitEvent hit;
     hit.attacker = h.other;
@@ -417,7 +421,7 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
     BinaryReader header(buffer);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 24);
+    CHECK(version == 29);
     buffer.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(buffer));
@@ -459,7 +463,7 @@ TEST_CASE("presentation snapshot roundtrips PresentationEvents at the current sn
 
     const uint64_t restoredHash = restored.hash();
     buffer.resetPosition();
-    buffer.writeUint32(23);
+    buffer.writeUint32(24);
     buffer.resetPosition();
     CHECK_FALSE(restored.deserialize(buffer));
     CHECK(restored.hash() == restoredHash);

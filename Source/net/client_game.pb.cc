@@ -609,6 +609,64 @@ struct SkillUpgradeRespDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 SkillUpgradeRespDefaultTypeInternal _SkillUpgradeResp_default_instance_;
+PROTOBUF_CONSTEXPR StoryCompleteReq::StoryCompleteReq(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.story_id_)*/int64_t{0}
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct StoryCompleteReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR StoryCompleteReqDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~StoryCompleteReqDefaultTypeInternal() {}
+  union {
+    StoryCompleteReq _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 StoryCompleteReqDefaultTypeInternal _StoryCompleteReq_default_instance_;
+PROTOBUF_CONSTEXPR StoryCompleteResp::StoryCompleteResp(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.message_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.story_id_)*/int64_t{0}
+  , /*decltype(_impl_.character_id_)*/int64_t{0}
+  , /*decltype(_impl_.code_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct StoryCompleteRespDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR StoryCompleteRespDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~StoryCompleteRespDefaultTypeInternal() {}
+  union {
+    StoryCompleteResp _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 StoryCompleteRespDefaultTypeInternal _StoryCompleteResp_default_instance_;
+PROTOBUF_CONSTEXPR ArtifactSlotSyncReq::ArtifactSlotSyncReq(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.slots_)*/{}
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct ArtifactSlotSyncReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR ArtifactSlotSyncReqDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~ArtifactSlotSyncReqDefaultTypeInternal() {}
+  union {
+    ArtifactSlotSyncReq _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ArtifactSlotSyncReqDefaultTypeInternal _ArtifactSlotSyncReq_default_instance_;
+PROTOBUF_CONSTEXPR ArtifactSlotSyncResp::ArtifactSlotSyncResp(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.confirmed_slots_)*/{}
+  , /*decltype(_impl_.message_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
+  , /*decltype(_impl_.character_id_)*/int64_t{0}
+  , /*decltype(_impl_.code_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct ArtifactSlotSyncRespDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR ArtifactSlotSyncRespDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~ArtifactSlotSyncRespDefaultTypeInternal() {}
+  union {
+    ArtifactSlotSyncResp _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ArtifactSlotSyncRespDefaultTypeInternal _ArtifactSlotSyncResp_default_instance_;
 }  // namespace Game
 }  // namespace PB
 namespace PB {
@@ -2874,6 +2932,238 @@ constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::Id;
 constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::MsgId_MIN;
 constexpr SkillUpgradeResp_MsgId SkillUpgradeResp::MsgId_MAX;
 constexpr int SkillUpgradeResp::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool StoryCompleteReq_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1512:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> StoryCompleteReq_MsgId_strings[2] = {};
+
+static const char StoryCompleteReq_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry StoryCompleteReq_MsgId_entries[] = {
+  { {StoryCompleteReq_MsgId_names + 0, 2}, 1512 },
+  { {StoryCompleteReq_MsgId_names + 2, 4}, 0 },
+};
+
+static const int StoryCompleteReq_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1512 -> Id
+};
+
+const std::string& StoryCompleteReq_MsgId_Name(
+    StoryCompleteReq_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          StoryCompleteReq_MsgId_entries,
+          StoryCompleteReq_MsgId_entries_by_number,
+          2, StoryCompleteReq_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      StoryCompleteReq_MsgId_entries,
+      StoryCompleteReq_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     StoryCompleteReq_MsgId_strings[idx].get();
+}
+bool StoryCompleteReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, StoryCompleteReq_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      StoryCompleteReq_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<StoryCompleteReq_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr StoryCompleteReq_MsgId StoryCompleteReq::None;
+constexpr StoryCompleteReq_MsgId StoryCompleteReq::Id;
+constexpr StoryCompleteReq_MsgId StoryCompleteReq::MsgId_MIN;
+constexpr StoryCompleteReq_MsgId StoryCompleteReq::MsgId_MAX;
+constexpr int StoryCompleteReq::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool StoryCompleteResp_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1513:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> StoryCompleteResp_MsgId_strings[2] = {};
+
+static const char StoryCompleteResp_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry StoryCompleteResp_MsgId_entries[] = {
+  { {StoryCompleteResp_MsgId_names + 0, 2}, 1513 },
+  { {StoryCompleteResp_MsgId_names + 2, 4}, 0 },
+};
+
+static const int StoryCompleteResp_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1513 -> Id
+};
+
+const std::string& StoryCompleteResp_MsgId_Name(
+    StoryCompleteResp_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          StoryCompleteResp_MsgId_entries,
+          StoryCompleteResp_MsgId_entries_by_number,
+          2, StoryCompleteResp_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      StoryCompleteResp_MsgId_entries,
+      StoryCompleteResp_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     StoryCompleteResp_MsgId_strings[idx].get();
+}
+bool StoryCompleteResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, StoryCompleteResp_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      StoryCompleteResp_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<StoryCompleteResp_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr StoryCompleteResp_MsgId StoryCompleteResp::None;
+constexpr StoryCompleteResp_MsgId StoryCompleteResp::Id;
+constexpr StoryCompleteResp_MsgId StoryCompleteResp::MsgId_MIN;
+constexpr StoryCompleteResp_MsgId StoryCompleteResp::MsgId_MAX;
+constexpr int StoryCompleteResp::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool ArtifactSlotSyncReq_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1514:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> ArtifactSlotSyncReq_MsgId_strings[2] = {};
+
+static const char ArtifactSlotSyncReq_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry ArtifactSlotSyncReq_MsgId_entries[] = {
+  { {ArtifactSlotSyncReq_MsgId_names + 0, 2}, 1514 },
+  { {ArtifactSlotSyncReq_MsgId_names + 2, 4}, 0 },
+};
+
+static const int ArtifactSlotSyncReq_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1514 -> Id
+};
+
+const std::string& ArtifactSlotSyncReq_MsgId_Name(
+    ArtifactSlotSyncReq_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          ArtifactSlotSyncReq_MsgId_entries,
+          ArtifactSlotSyncReq_MsgId_entries_by_number,
+          2, ArtifactSlotSyncReq_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      ArtifactSlotSyncReq_MsgId_entries,
+      ArtifactSlotSyncReq_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     ArtifactSlotSyncReq_MsgId_strings[idx].get();
+}
+bool ArtifactSlotSyncReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, ArtifactSlotSyncReq_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      ArtifactSlotSyncReq_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<ArtifactSlotSyncReq_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr ArtifactSlotSyncReq_MsgId ArtifactSlotSyncReq::None;
+constexpr ArtifactSlotSyncReq_MsgId ArtifactSlotSyncReq::Id;
+constexpr ArtifactSlotSyncReq_MsgId ArtifactSlotSyncReq::MsgId_MIN;
+constexpr ArtifactSlotSyncReq_MsgId ArtifactSlotSyncReq::MsgId_MAX;
+constexpr int ArtifactSlotSyncReq::MsgId_ARRAYSIZE;
+#endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+bool ArtifactSlotSyncResp_MsgId_IsValid(int value) {
+  switch (value) {
+    case 0:
+    case 1515:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static ::PROTOBUF_NAMESPACE_ID::internal::ExplicitlyConstructed<std::string> ArtifactSlotSyncResp_MsgId_strings[2] = {};
+
+static const char ArtifactSlotSyncResp_MsgId_names[] =
+  "Id"
+  "None";
+
+static const ::PROTOBUF_NAMESPACE_ID::internal::EnumEntry ArtifactSlotSyncResp_MsgId_entries[] = {
+  { {ArtifactSlotSyncResp_MsgId_names + 0, 2}, 1515 },
+  { {ArtifactSlotSyncResp_MsgId_names + 2, 4}, 0 },
+};
+
+static const int ArtifactSlotSyncResp_MsgId_entries_by_number[] = {
+  1, // 0 -> None
+  0, // 1515 -> Id
+};
+
+const std::string& ArtifactSlotSyncResp_MsgId_Name(
+    ArtifactSlotSyncResp_MsgId value) {
+  static const bool dummy =
+      ::PROTOBUF_NAMESPACE_ID::internal::InitializeEnumStrings(
+          ArtifactSlotSyncResp_MsgId_entries,
+          ArtifactSlotSyncResp_MsgId_entries_by_number,
+          2, ArtifactSlotSyncResp_MsgId_strings);
+  (void) dummy;
+  int idx = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumName(
+      ArtifactSlotSyncResp_MsgId_entries,
+      ArtifactSlotSyncResp_MsgId_entries_by_number,
+      2, value);
+  return idx == -1 ? ::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString() :
+                     ArtifactSlotSyncResp_MsgId_strings[idx].get();
+}
+bool ArtifactSlotSyncResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, ArtifactSlotSyncResp_MsgId* value) {
+  int int_value;
+  bool success = ::PROTOBUF_NAMESPACE_ID::internal::LookUpEnumValue(
+      ArtifactSlotSyncResp_MsgId_entries, 2, name, &int_value);
+  if (success) {
+    *value = static_cast<ArtifactSlotSyncResp_MsgId>(int_value);
+  }
+  return success;
+}
+#if (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
+constexpr ArtifactSlotSyncResp_MsgId ArtifactSlotSyncResp::None;
+constexpr ArtifactSlotSyncResp_MsgId ArtifactSlotSyncResp::Id;
+constexpr ArtifactSlotSyncResp_MsgId ArtifactSlotSyncResp::MsgId_MIN;
+constexpr ArtifactSlotSyncResp_MsgId ArtifactSlotSyncResp::MsgId_MAX;
+constexpr int ArtifactSlotSyncResp::MsgId_ARRAYSIZE;
 #endif  // (__cplusplus < 201703) && (!defined(_MSC_VER) || (_MSC_VER >= 1900 && _MSC_VER < 1912))
 
 // ===================================================================
@@ -12987,6 +13277,967 @@ std::string SkillUpgradeResp::GetTypeName() const {
 }
 
 
+// ===================================================================
+
+class StoryCompleteReq::_Internal {
+ public:
+};
+
+StoryCompleteReq::StoryCompleteReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.StoryCompleteReq)
+}
+StoryCompleteReq::StoryCompleteReq(const StoryCompleteReq& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  StoryCompleteReq* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.story_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _this->_impl_.story_id_ = from._impl_.story_id_;
+  // @@protoc_insertion_point(copy_constructor:PB.Game.StoryCompleteReq)
+}
+
+inline void StoryCompleteReq::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.story_id_){int64_t{0}}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+StoryCompleteReq::~StoryCompleteReq() {
+  // @@protoc_insertion_point(destructor:PB.Game.StoryCompleteReq)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void StoryCompleteReq::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void StoryCompleteReq::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void StoryCompleteReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.StoryCompleteReq)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.story_id_ = int64_t{0};
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* StoryCompleteReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int64 story_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.story_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* StoryCompleteReq::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.StoryCompleteReq)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int64 story_id = 1;
+  if (this->_internal_story_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(1, this->_internal_story_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.StoryCompleteReq)
+  return target;
+}
+
+size_t StoryCompleteReq::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.StoryCompleteReq)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // int64 story_id = 1;
+  if (this->_internal_story_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_story_id());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void StoryCompleteReq::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const StoryCompleteReq*>(
+      &from));
+}
+
+void StoryCompleteReq::MergeFrom(const StoryCompleteReq& from) {
+  StoryCompleteReq* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.StoryCompleteReq)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_story_id() != 0) {
+    _this->_internal_set_story_id(from._internal_story_id());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void StoryCompleteReq::CopyFrom(const StoryCompleteReq& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.StoryCompleteReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool StoryCompleteReq::IsInitialized() const {
+  return true;
+}
+
+void StoryCompleteReq::InternalSwap(StoryCompleteReq* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_.story_id_, other->_impl_.story_id_);
+}
+
+std::string StoryCompleteReq::GetTypeName() const {
+  return "PB.Game.StoryCompleteReq";
+}
+
+
+// ===================================================================
+
+class StoryCompleteResp::_Internal {
+ public:
+};
+
+StoryCompleteResp::StoryCompleteResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.StoryCompleteResp)
+}
+StoryCompleteResp::StoryCompleteResp(const StoryCompleteResp& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  StoryCompleteResp* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.message_){}
+    , decltype(_impl_.story_id_){}
+    , decltype(_impl_.character_id_){}
+    , decltype(_impl_.code_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (!from._internal_message().empty()) {
+    _this->_impl_.message_.Set(from._internal_message(), 
+      _this->GetArenaForAllocation());
+  }
+  ::memcpy(&_impl_.story_id_, &from._impl_.story_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.code_) -
+    reinterpret_cast<char*>(&_impl_.story_id_)) + sizeof(_impl_.code_));
+  // @@protoc_insertion_point(copy_constructor:PB.Game.StoryCompleteResp)
+}
+
+inline void StoryCompleteResp::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.message_){}
+    , decltype(_impl_.story_id_){int64_t{0}}
+    , decltype(_impl_.character_id_){int64_t{0}}
+    , decltype(_impl_.code_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+}
+
+StoryCompleteResp::~StoryCompleteResp() {
+  // @@protoc_insertion_point(destructor:PB.Game.StoryCompleteResp)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void StoryCompleteResp::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.message_.Destroy();
+}
+
+void StoryCompleteResp::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void StoryCompleteResp::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.StoryCompleteResp)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.message_.ClearToEmpty();
+  ::memset(&_impl_.story_id_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.code_) -
+      reinterpret_cast<char*>(&_impl_.story_id_)) + sizeof(_impl_.code_));
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* StoryCompleteResp::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 code = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.code_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // string message = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          auto str = _internal_mutable_message();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+          CHK_(::_pbi::VerifyUTF8(str, nullptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // int64 story_id = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _impl_.story_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // int64 character_id = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _impl_.character_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* StoryCompleteResp::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.StoryCompleteResp)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_code(), target);
+  }
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
+      this->_internal_message().data(), static_cast<int>(this->_internal_message().length()),
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
+      "PB.Game.StoryCompleteResp.message");
+    target = stream->WriteStringMaybeAliased(
+        2, this->_internal_message(), target);
+  }
+
+  // int64 story_id = 3;
+  if (this->_internal_story_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(3, this->_internal_story_id(), target);
+  }
+
+  // int64 character_id = 4;
+  if (this->_internal_character_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(4, this->_internal_character_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.StoryCompleteResp)
+  return target;
+}
+
+size_t StoryCompleteResp::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.StoryCompleteResp)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
+        this->_internal_message());
+  }
+
+  // int64 story_id = 3;
+  if (this->_internal_story_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_story_id());
+  }
+
+  // int64 character_id = 4;
+  if (this->_internal_character_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_character_id());
+  }
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_code());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void StoryCompleteResp::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const StoryCompleteResp*>(
+      &from));
+}
+
+void StoryCompleteResp::MergeFrom(const StoryCompleteResp& from) {
+  StoryCompleteResp* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.StoryCompleteResp)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (!from._internal_message().empty()) {
+    _this->_internal_set_message(from._internal_message());
+  }
+  if (from._internal_story_id() != 0) {
+    _this->_internal_set_story_id(from._internal_story_id());
+  }
+  if (from._internal_character_id() != 0) {
+    _this->_internal_set_character_id(from._internal_character_id());
+  }
+  if (from._internal_code() != 0) {
+    _this->_internal_set_code(from._internal_code());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void StoryCompleteResp::CopyFrom(const StoryCompleteResp& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.StoryCompleteResp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool StoryCompleteResp::IsInitialized() const {
+  return true;
+}
+
+void StoryCompleteResp::InternalSwap(StoryCompleteResp* other) {
+  using std::swap;
+  auto* lhs_arena = GetArenaForAllocation();
+  auto* rhs_arena = other->GetArenaForAllocation();
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.message_, lhs_arena,
+      &other->_impl_.message_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(StoryCompleteResp, _impl_.code_)
+      + sizeof(StoryCompleteResp::_impl_.code_)
+      - PROTOBUF_FIELD_OFFSET(StoryCompleteResp, _impl_.story_id_)>(
+          reinterpret_cast<char*>(&_impl_.story_id_),
+          reinterpret_cast<char*>(&other->_impl_.story_id_));
+}
+
+std::string StoryCompleteResp::GetTypeName() const {
+  return "PB.Game.StoryCompleteResp";
+}
+
+
+// ===================================================================
+
+class ArtifactSlotSyncReq::_Internal {
+ public:
+};
+
+void ArtifactSlotSyncReq::clear_slots() {
+  _impl_.slots_.Clear();
+}
+ArtifactSlotSyncReq::ArtifactSlotSyncReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.ArtifactSlotSyncReq)
+}
+ArtifactSlotSyncReq::ArtifactSlotSyncReq(const ArtifactSlotSyncReq& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  ArtifactSlotSyncReq* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.slots_){from._impl_.slots_}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  // @@protoc_insertion_point(copy_constructor:PB.Game.ArtifactSlotSyncReq)
+}
+
+inline void ArtifactSlotSyncReq::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.slots_){arena}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+ArtifactSlotSyncReq::~ArtifactSlotSyncReq() {
+  // @@protoc_insertion_point(destructor:PB.Game.ArtifactSlotSyncReq)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void ArtifactSlotSyncReq::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.slots_.~RepeatedPtrField();
+}
+
+void ArtifactSlotSyncReq::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void ArtifactSlotSyncReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.ArtifactSlotSyncReq)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.slots_.Clear();
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* ArtifactSlotSyncReq::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // repeated .PB.Types.ArtifactSlotInfo slots = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 10)) {
+          ptr -= 1;
+          do {
+            ptr += 1;
+            ptr = ctx->ParseMessage(_internal_add_slots(), ptr);
+            CHK_(ptr);
+            if (!ctx->DataAvailable(ptr)) break;
+          } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<10>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* ArtifactSlotSyncReq::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.ArtifactSlotSyncReq)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // repeated .PB.Types.ArtifactSlotInfo slots = 1;
+  for (unsigned i = 0,
+      n = static_cast<unsigned>(this->_internal_slots_size()); i < n; i++) {
+    const auto& repfield = this->_internal_slots(i);
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+        InternalWriteMessage(1, repfield, repfield.GetCachedSize(), target, stream);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.ArtifactSlotSyncReq)
+  return target;
+}
+
+size_t ArtifactSlotSyncReq::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.ArtifactSlotSyncReq)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // repeated .PB.Types.ArtifactSlotInfo slots = 1;
+  total_size += 1UL * this->_internal_slots_size();
+  for (const auto& msg : this->_impl_.slots_) {
+    total_size +=
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(msg);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void ArtifactSlotSyncReq::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const ArtifactSlotSyncReq*>(
+      &from));
+}
+
+void ArtifactSlotSyncReq::MergeFrom(const ArtifactSlotSyncReq& from) {
+  ArtifactSlotSyncReq* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.ArtifactSlotSyncReq)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_impl_.slots_.MergeFrom(from._impl_.slots_);
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void ArtifactSlotSyncReq::CopyFrom(const ArtifactSlotSyncReq& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.ArtifactSlotSyncReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool ArtifactSlotSyncReq::IsInitialized() const {
+  return true;
+}
+
+void ArtifactSlotSyncReq::InternalSwap(ArtifactSlotSyncReq* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  _impl_.slots_.InternalSwap(&other->_impl_.slots_);
+}
+
+std::string ArtifactSlotSyncReq::GetTypeName() const {
+  return "PB.Game.ArtifactSlotSyncReq";
+}
+
+
+// ===================================================================
+
+class ArtifactSlotSyncResp::_Internal {
+ public:
+};
+
+void ArtifactSlotSyncResp::clear_confirmed_slots() {
+  _impl_.confirmed_slots_.Clear();
+}
+ArtifactSlotSyncResp::ArtifactSlotSyncResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:PB.Game.ArtifactSlotSyncResp)
+}
+ArtifactSlotSyncResp::ArtifactSlotSyncResp(const ArtifactSlotSyncResp& from)
+  : ::PROTOBUF_NAMESPACE_ID::MessageLite() {
+  ArtifactSlotSyncResp* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.confirmed_slots_){from._impl_.confirmed_slots_}
+    , decltype(_impl_.message_){}
+    , decltype(_impl_.character_id_){}
+    , decltype(_impl_.code_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (!from._internal_message().empty()) {
+    _this->_impl_.message_.Set(from._internal_message(), 
+      _this->GetArenaForAllocation());
+  }
+  ::memcpy(&_impl_.character_id_, &from._impl_.character_id_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.code_) -
+    reinterpret_cast<char*>(&_impl_.character_id_)) + sizeof(_impl_.code_));
+  // @@protoc_insertion_point(copy_constructor:PB.Game.ArtifactSlotSyncResp)
+}
+
+inline void ArtifactSlotSyncResp::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.confirmed_slots_){arena}
+    , decltype(_impl_.message_){}
+    , decltype(_impl_.character_id_){int64_t{0}}
+    , decltype(_impl_.code_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+  _impl_.message_.InitDefault();
+  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+    _impl_.message_.Set("", GetArenaForAllocation());
+  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+}
+
+ArtifactSlotSyncResp::~ArtifactSlotSyncResp() {
+  // @@protoc_insertion_point(destructor:PB.Game.ArtifactSlotSyncResp)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<std::string>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void ArtifactSlotSyncResp::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+  _impl_.confirmed_slots_.~RepeatedPtrField();
+  _impl_.message_.Destroy();
+}
+
+void ArtifactSlotSyncResp::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void ArtifactSlotSyncResp::Clear() {
+// @@protoc_insertion_point(message_clear_start:PB.Game.ArtifactSlotSyncResp)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  _impl_.confirmed_slots_.Clear();
+  _impl_.message_.ClearToEmpty();
+  ::memset(&_impl_.character_id_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.code_) -
+      reinterpret_cast<char*>(&_impl_.character_id_)) + sizeof(_impl_.code_));
+  _internal_metadata_.Clear<std::string>();
+}
+
+const char* ArtifactSlotSyncResp::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 code = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.code_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // string message = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 18)) {
+          auto str = _internal_mutable_message();
+          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
+          CHK_(ptr);
+          CHK_(::_pbi::VerifyUTF8(str, nullptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // repeated .PB.Types.ArtifactSlotInfo confirmed_slots = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 26)) {
+          ptr -= 1;
+          do {
+            ptr += 1;
+            ptr = ctx->ParseMessage(_internal_add_confirmed_slots(), ptr);
+            CHK_(ptr);
+            if (!ctx->DataAvailable(ptr)) break;
+          } while (::PROTOBUF_NAMESPACE_ID::internal::ExpectTag<26>(ptr));
+        } else
+          goto handle_unusual;
+        continue;
+      // int64 character_id = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _impl_.character_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* ArtifactSlotSyncResp::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:PB.Game.ArtifactSlotSyncResp)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_code(), target);
+  }
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
+      this->_internal_message().data(), static_cast<int>(this->_internal_message().length()),
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
+      "PB.Game.ArtifactSlotSyncResp.message");
+    target = stream->WriteStringMaybeAliased(
+        2, this->_internal_message(), target);
+  }
+
+  // repeated .PB.Types.ArtifactSlotInfo confirmed_slots = 3;
+  for (unsigned i = 0,
+      n = static_cast<unsigned>(this->_internal_confirmed_slots_size()); i < n; i++) {
+    const auto& repfield = this->_internal_confirmed_slots(i);
+    target = ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::
+        InternalWriteMessage(3, repfield, repfield.GetCachedSize(), target, stream);
+  }
+
+  // int64 character_id = 4;
+  if (this->_internal_character_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt64ToArray(4, this->_internal_character_id(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = stream->WriteRaw(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).data(),
+        static_cast<int>(_internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size()), target);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:PB.Game.ArtifactSlotSyncResp)
+  return target;
+}
+
+size_t ArtifactSlotSyncResp::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:PB.Game.ArtifactSlotSyncResp)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // repeated .PB.Types.ArtifactSlotInfo confirmed_slots = 3;
+  total_size += 1UL * this->_internal_confirmed_slots_size();
+  for (const auto& msg : this->_impl_.confirmed_slots_) {
+    total_size +=
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::MessageSize(msg);
+  }
+
+  // string message = 2;
+  if (!this->_internal_message().empty()) {
+    total_size += 1 +
+      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
+        this->_internal_message());
+  }
+
+  // int64 character_id = 4;
+  if (this->_internal_character_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_character_id());
+  }
+
+  // int32 code = 1;
+  if (this->_internal_code() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_code());
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    total_size += _internal_metadata_.unknown_fields<std::string>(::PROTOBUF_NAMESPACE_ID::internal::GetEmptyString).size();
+  }
+  int cached_size = ::_pbi::ToCachedSize(total_size);
+  SetCachedSize(cached_size);
+  return total_size;
+}
+
+void ArtifactSlotSyncResp::CheckTypeAndMergeFrom(
+    const ::PROTOBUF_NAMESPACE_ID::MessageLite& from) {
+  MergeFrom(*::_pbi::DownCast<const ArtifactSlotSyncResp*>(
+      &from));
+}
+
+void ArtifactSlotSyncResp::MergeFrom(const ArtifactSlotSyncResp& from) {
+  ArtifactSlotSyncResp* const _this = this;
+  // @@protoc_insertion_point(class_specific_merge_from_start:PB.Game.ArtifactSlotSyncResp)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  _this->_impl_.confirmed_slots_.MergeFrom(from._impl_.confirmed_slots_);
+  if (!from._internal_message().empty()) {
+    _this->_internal_set_message(from._internal_message());
+  }
+  if (from._internal_character_id() != 0) {
+    _this->_internal_set_character_id(from._internal_character_id());
+  }
+  if (from._internal_code() != 0) {
+    _this->_internal_set_code(from._internal_code());
+  }
+  _this->_internal_metadata_.MergeFrom<std::string>(from._internal_metadata_);
+}
+
+void ArtifactSlotSyncResp::CopyFrom(const ArtifactSlotSyncResp& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:PB.Game.ArtifactSlotSyncResp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool ArtifactSlotSyncResp::IsInitialized() const {
+  return true;
+}
+
+void ArtifactSlotSyncResp::InternalSwap(ArtifactSlotSyncResp* other) {
+  using std::swap;
+  auto* lhs_arena = GetArenaForAllocation();
+  auto* rhs_arena = other->GetArenaForAllocation();
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  _impl_.confirmed_slots_.InternalSwap(&other->_impl_.confirmed_slots_);
+  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
+      &_impl_.message_, lhs_arena,
+      &other->_impl_.message_, rhs_arena
+  );
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(ArtifactSlotSyncResp, _impl_.code_)
+      + sizeof(ArtifactSlotSyncResp::_impl_.code_)
+      - PROTOBUF_FIELD_OFFSET(ArtifactSlotSyncResp, _impl_.character_id_)>(
+          reinterpret_cast<char*>(&_impl_.character_id_),
+          reinterpret_cast<char*>(&other->_impl_.character_id_));
+}
+
+std::string ArtifactSlotSyncResp::GetTypeName() const {
+  return "PB.Game.ArtifactSlotSyncResp";
+}
+
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace Game
 }  // namespace PB
@@ -13150,6 +14401,22 @@ Arena::CreateMaybeMessage< ::PB::Game::SkillUpgradeReq >(Arena* arena) {
 template<> PROTOBUF_NOINLINE ::PB::Game::SkillUpgradeResp*
 Arena::CreateMaybeMessage< ::PB::Game::SkillUpgradeResp >(Arena* arena) {
   return Arena::CreateMessageInternal< ::PB::Game::SkillUpgradeResp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::StoryCompleteReq*
+Arena::CreateMaybeMessage< ::PB::Game::StoryCompleteReq >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::StoryCompleteReq >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::StoryCompleteResp*
+Arena::CreateMaybeMessage< ::PB::Game::StoryCompleteResp >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::StoryCompleteResp >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::ArtifactSlotSyncReq*
+Arena::CreateMaybeMessage< ::PB::Game::ArtifactSlotSyncReq >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::ArtifactSlotSyncReq >(arena);
+}
+template<> PROTOBUF_NOINLINE ::PB::Game::ArtifactSlotSyncResp*
+Arena::CreateMaybeMessage< ::PB::Game::ArtifactSlotSyncResp >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::PB::Game::ArtifactSlotSyncResp >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

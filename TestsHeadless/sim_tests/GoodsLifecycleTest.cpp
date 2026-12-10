@@ -227,7 +227,11 @@ TEST_CASE("goods: admission rejects nonHero inactive dead and unavailable entiti
     SUBCASE("inactive Hero") { ecs.add(hero, InactiveComponent{}); }
     SUBCASE("despawning Hero") { ecs.add(hero, DespawningComponent{}); }
     SUBCASE("dead Hero health flag") { ecs.get<HealthComponent>(hero).dead = true; }
-    SUBCASE("Hero with exhausted HP before death transition") { ecs.get<HealthComponent>(hero).hp = {}; }
+    SUBCASE("zero HP Hero with an explicit death fact")
+    {
+        ecs.get<HealthComponent>(hero).hp = {};
+        ecs.get<HealthComponent>(hero).dead = true;
+    }
     SUBCASE("Hero death state") { ecs.get<RoleStateComponent>(hero).state = RoleStateId::Death; }
     SUBCASE("Hero pending death") { ecs.get<RoleStateComponent>(hero).deathRequested = true; }
     SUBCASE("inactive goods") { ecs.add(goods, InactiveComponent{}); }
@@ -245,6 +249,33 @@ TEST_CASE("goods: admission rejects nonHero inactive dead and unavailable entiti
     CHECK(state.collector.value == 0);
     CHECK(soundCount(world, goods, goodsConfig().soundPick) == 0);
     CHECK(ecs.singleton<EventQueue<DespawnRequest>>().empty());
+}
+
+TEST_CASE("S5a death facts: goods admit living zero HP and reject dead positive HP")
+{
+    bool dead = false;
+    bool zeroHp = true;
+    SUBCASE("zero HP living collector") {}
+    SUBCASE("positive HP dead collector") { dead = true; zeroHp = false; }
+    SUBCASE("healthy collector control") { zeroHp = false; }
+    World world = makeGoodsWorld();
+    test::ScopedConfigOverride goodsOverride(goodsConfig());
+    disableEffects(goodsOverride.value());
+    goodsOverride.value().soundPick = 77;
+    const Entity hero = heroIn(world);
+    auto& health = world.ecs().get<HealthComponent>(hero);
+    health.hp = zeroHp ? Fixed{} : health.maxHp;
+    health.dead = dead;
+    const Entity goods = spawnIdleGoods(world, world.ecs().get<TransformComponent>(hero).position);
+    runInteract(world);
+    const auto& state = world.ecs().get<GoodsStateComponent>(goods);
+    CHECK(state.phase == (dead ? GoodsPhase::Idle : GoodsPhase::Collect));
+    CHECK(state.collector == (dead ? Entity{} : hero));
+    CHECK(soundCount(world, goods, goodsConfig().soundPick) == (dead ? 0u : 1u));
+    CHECK(world.ecs().singleton<EventQueue<DespawnRequest>>().empty());
+    runInteract(world);
+    CHECK(state.phase == (dead ? GoodsPhase::Idle : GoodsPhase::Collect));
+    CHECK(soundCount(world, goods, goodsConfig().soundPick) == (dead ? 0u : 1u));
 }
 
 TEST_CASE("goods: destroyed handles cannot collect through stale contacts")

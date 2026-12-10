@@ -2,6 +2,7 @@
 
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffComponents.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/room/RoomWarning.h"
@@ -436,13 +437,32 @@ const std::vector<PresentationEvent>& worldEvents(const World& world)
     return world.ecs().singleton<PresentationEvents>().events;
 }
 
-// 收集当前可视实体，跳过待回收与休眠实体。
-void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out)
+// 观察者只影响本次投影，不改变实体状态或死亡表现的收集范围。
+void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out, ViewerContext viewer)
 {
     size_t count = 0;
     const auto& ecs = world.ecs();
+    const IdentityComponent* viewerIdentity = nullptr;
+    if (viewer.has_value())
+    {
+        const bool validViewer = ecs.alive(*viewer) && ecs.has<IdentityComponent>(*viewer);
+        if (!validViewer)
+        {
+            MG_LOG_E("Visual entity viewer {} must be alive and have IdentityComponent", viewer->value);
+            MG_ASSERT(validViewer && "Visual entity viewer must be alive and have IdentityComponent");
+            return;
+        }
+        viewerIdentity = &ecs.get<IdentityComponent>(*viewer);
+    }
     ecs.each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
         if (hidden(ecs, entity))
+            return;
+        const auto* flags = ecs.tryGet<StatusFlagsComponent>(entity);
+        const bool stealthActive = flags && flags->active(ExtraState::Stealth);
+        std::optional<bool> hostileToViewer;
+        if (viewerIdentity)
+            hostileToViewer = hasAny(viewerIdentity->hostileMask, identity.camp);
+        if (stealthActive && hostileToViewer && *hostileToViewer)
             return;
         // 复用调用方快照槽位和字符串容量；动作未变化时不重写字符串。
         if (count == out.size())
@@ -458,8 +478,14 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
         view.timeMs = {};
         view.actionScale = Fixed::fromInt(1);
         view.roleActivity = VisualRoleActivity::Other;
+        view.stealthActive = stealthActive;
+        view.hostileToViewer = hostileToViewer;
+        view.vertexPos = {};
+        view.hpRatio = {};
+        view.showOverheadHp = false;
         if (view.kind == VisualEntityKind::Role)
         {
+            view.vertexPos = conf::Config::instance().get<conf::battle::RoleDef>(identity.configId).vertexPos;
             if (const auto* state = ecs.tryGet<RoleStateComponent>(entity))
             {
                 if (state->state == RoleStateId::Idle)
@@ -467,6 +493,18 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
                 else if (state->state == RoleStateId::Walk || state->state == RoleStateId::Run)
                     view.roleActivity = VisualRoleActivity::Moving;
             }
+        }
+        if (const auto* health = ecs.tryGet<HealthComponent>(entity))
+        {
+            if (health->maxHp > Fixed{})
+            {
+                // 先限制分子，与比例截断等价，并避免越界生命值导致定点除法溢出。
+                view.hpRatio = std::clamp(health->hp, Fixed{}, health->maxHp) / health->maxHp;
+            }
+            view.showOverheadHp = view.kind == VisualEntityKind::Role &&
+                                  (identity.roleType == EntityRoleType::kMonster ||
+                                   identity.roleType == EntityRoleType::kMonsterMachine) &&
+                                  !health::rules::isDead(*health);
         }
         if (const auto* transform = ecs.tryGet<TransformComponent>(entity))
         {

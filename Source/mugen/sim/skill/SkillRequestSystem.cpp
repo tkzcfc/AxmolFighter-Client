@@ -5,6 +5,7 @@
 // 产生：`CastEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/skill/SkillRules.h"
 
@@ -23,6 +24,7 @@ void logRequestGate(World& world, Entity entity, const IntentComponent& intent, 
         return;
     }
 }
+
 }  // namespace
 
 // 系统 SkillRequestSystem：4.1 行，见 DESIGN.md §3.2。把按键意图转换为施法请求。
@@ -62,9 +64,9 @@ void runSkillRequest(World& world)
             if (world.ecs().has<HealthComponent>(entity))
             {
                 const auto& health = world.ecs().get<HealthComponent>(entity);
-                if (health.dead || health.hp <= Fixed{})
+                if (health::rules::isDead(health))
                 {
-                    logRequestGate(world, entity, intent, health.dead ? "Dead" : "EmptyHp");
+                    logRequestGate(world, entity, intent, "Dead");
                     return;
                 }
             }
@@ -88,6 +90,8 @@ void runSkillRequest(World& world)
                                                  button.historySerial);
                 else if (button.edge == KeyEdge::Pressed)
                     skill::rules::logPlayerCastReject(world, entity, button.key, "CannotControl");
+            if (state.state == RoleStateId::Attack)
+                skill::rules::acceptRun(world, entity);
         });
 }
 }  // namespace mugen::sim

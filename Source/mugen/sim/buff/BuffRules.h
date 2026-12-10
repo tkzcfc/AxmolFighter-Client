@@ -1,7 +1,9 @@
 #pragma once
 #include "mugen/sim/buff/BuffComponents.h"
+#include "mugen/sim/role/RoleState.h"
 #include "mugen/sim/skill/SkillComponents.h"
 #include "mugen/conf/battle/BuffDef.h"
+#include <optional>
 
 namespace mugen::sim
 {
@@ -15,7 +17,8 @@ bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, con
 // 准入。context 默认时施加者就是接收者，没有事件目标。
 void admit(World& world, Entity entity, int32_t buffId, const BuffContext& context = {});
 // 准入一条特殊能力，并在配置要求时触发 InitAbility。
-void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator = {});
+void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator = {},
+                  std::optional<int32_t> boundSkill = std::nullopt);
 // 只触发指定特殊能力的事件，不分派同列表内的其它能力。
 void fireAbility(World& world, Entity entity, int32_t abilityId, conf::battle::TriggerPoint point);
 // 受击保护唯一入口。AirJuggle / PvpHit：英雄且未持有浮空或 PVP 保护标记时挂该标记，再挂白框；
@@ -27,8 +30,12 @@ void remove(World& world, Entity entity, int32_t buffId);
 void removeRule(World& world, Entity entity, int32_t ruleId, bool all);
 // 同步触发。新实例不接收正在进行的这一次分派。
 void fire(World& world, Entity entity, conf::battle::TriggerPoint point, const BuffContext& context = {});
-// 召唤物死亡：主人身上的链接提前失效。
-void notifySummonDeath(World& world, Entity owner);
+// 类型化状态通知只更新现存计时器；Start 保留同类进度，重置无关类别。
+void stateStarted(World& world, Entity entity, RoleStateId state);
+// 匹配类别的 End 停表并保留进度，不触发 Buff 钩子或写入事件历史。
+void stateEnded(World& world, Entity entity, RoleStateId state);
+// 逻辑死亡只通知该实体当前安装的链接；保留链接与绑定身份。
+void notifySummonDeath(World& world, Entity dying);
 // P2：周期、冷却、监视、特殊能力计时。
 void tick(World& world);
 }  // namespace buff::rules

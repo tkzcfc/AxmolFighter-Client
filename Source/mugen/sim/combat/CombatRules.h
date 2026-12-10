@@ -39,11 +39,17 @@ struct HitContext
     Fixed damage;
     // 是否暴击。
     bool critical = false;
+    // 本次伤害造成的存活到死亡转变，不受后续同步回调的生命变化影响。
+    bool killed = false;
     // 目标是否与释放者同阵营。
     bool friendly = false;
 };
 
-// 步骤 1：门控。通过时填好上下文。
+// 接触路由只校验结构、逻辑可用性和阵营；缺少命中行仍可走配置的接触 Buff。
+bool routeContact(World& world, const ContactEvent& contact, HitContext& ctx);
+// 命中预算与初始受击许可；不处理接收方状态或条件，也不修改世界。
+bool canHit(const World& world, const HitContext& ctx);
+// 步骤 1：接触路由和初始命中门控。通过时填好上下文。
 bool gate(World& world, const ContactEvent& contact, HitContext& ctx);
 // 步骤 2：更新 HitTrackerComponent（本帧次数、目标去重；间隔由 commitHitInterval 提交）。
 void recordHit(World& world, const HitContext& ctx);
@@ -53,8 +59,8 @@ void commitHitInterval(World& world, Entity effect);
 bool resolveDodge(World& world, const HitContext& ctx);
 // 步骤 8：伤害公式。抽样顺序为 Crit 再 Float。
 void computeDamage(World& world, HitContext& ctx);
-// 步骤 9：经 health::rules 扣血。
-void applyDamage(World& world, const HitContext& ctx);
+// 步骤 9：经 health::rules 扣血并捕获本次伤害的死亡转变。
+void applyDamage(World& world, HitContext& ctx);
 // 步骤 10：写攻击者与特效顿帧，受击者顿帧进入延迟表。
 void applyHitStop(World& world, const HitContext& ctx);
 // 步骤 10：朝向、硬直、受击请求；非受击族则强制打断施法。

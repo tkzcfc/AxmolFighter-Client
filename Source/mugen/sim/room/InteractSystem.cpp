@@ -7,6 +7,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleSpawn.h"
 #include "mugen/sim/buff/BuffRules.h"
+#include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/motion/DisplacementRules.h"
 #include "mugen/sim/anim/HitboxRules.h"
@@ -14,13 +15,14 @@
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/BattleConst.h"
+#include <algorithm>
 #include <string>
 
 namespace mugen::sim
 {
 namespace
 {
-// 阶段动作从头播放，不能继承上一个循环动作的完成状态。
+// 阶段动作从头播放，不能继承上一轮循环动作的完成状态。
 void playGoodsMotion(MotionStateComponent& motion, const char* name, bool loop)
 {
     motion.motionName         = name;
@@ -66,17 +68,8 @@ bool boxIntersects(const WorldBox& first, const WorldBox& second)
 void collectGoods(World& world, Entity goods, GoodsStateComponent& state, Entity hero)
 {
     const auto& row = conf::Config::instance().get<conf::GoodsConfig>(state.configId);
-    if (!room::rules::acceptGoodsCollect(world, goods, hero, row))
+    if (!room::rules::acceptGoodsCollect(world, goods, hero, row, room::rules::GoodsCollectMode::Physical))
         return;
-    playGoodsMotion(world.ecs().get<MotionStateComponent>(goods), "death", false);
-    if (row.soundPick > 0)
-    {
-        CueEvent event;
-        event.entity = goods;
-        event.kind   = CueKind::Sound;
-        event.id     = row.soundPick;
-        world.ecs().singleton<EventQueue<CueEvent>>().push(event);
-    }
     if (row.buffId > 0)
         buff::rules::admit(world, hero, row.buffId);
     if (row.specialabilityId > 0)
@@ -126,8 +119,8 @@ void runInteract(World& world)
                 [&](Entity hero, const IdentityComponent& identity, const RoleStateComponent& roleState,
                     const HealthComponent& health, const HitboxesComponent& bodyBoxes) {
                     if (identity.kind != SpawnKind::Role || identity.roleType != EntityRoleType::kHero ||
-                        roleState.state == RoleStateId::Death || roleState.deathRequested || health.dead ||
-                        health.isDead() || world.ecs().has<DespawningComponent>(hero) ||
+                        roleState.state == RoleStateId::Death || roleState.deathRequested || health::rules::isDead(health) ||
+                        world.ecs().has<DespawningComponent>(hero) ||
                         world.ecs().has<InactiveComponent>(hero))
                         return;
                     for (const WorldBox& body : bodyBoxes.damage)
@@ -146,8 +139,8 @@ void runInteract(World& world)
             const HitboxesComponent& portalHitboxes) {
             if (world.ecs().has<DespawningComponent>(portal) || world.ecs().has<InactiveComponent>(portal))
                 return;
-            if (!room::rules::queryPortalTransferCost(world, state, PortalPhase::Active))
-                return;
+            auto& contacts = world.ecs().get<ContactMemoryComponent>(portal).contacts;
+            std::vector<Entity> active;
             // 传送门体积：半径铺横向和纵深，高度取直径。不读命中深度字段。
             const Fixed radius = portalHitboxes.radius;
             const Fixed span   = radius * Fixed::fromInt(2);
@@ -162,32 +155,52 @@ void runInteract(World& world)
                         return;
                     if (identity.roleType != EntityRoleType::kHero && !identity.playerSlot.has_value())
                         return;
-                    if (roleState.state == RoleStateId::Death || roleState.deathRequested || health.dead || health.isDead())
+                    if (roleState.state == RoleStateId::Death || roleState.deathRequested || health::rules::isDead(health))
                         return;
-                    if (state.phase != PortalPhase::Active)
+                    const bool overlaps = std::any_of(roleHitboxes.damage.begin(), roleHitboxes.damage.end(),
+                                                      [&](const WorldBox& body) { return boxIntersects(portalBox, body); });
+                    if (!overlaps || std::find(active.begin(), active.end(), role) != active.end())
                         return;
-                    for (const WorldBox& body : roleHitboxes.damage)
-                        if (boxIntersects(portalBox, body))
-                        {
-                            // 只切阶段，换房请求由 RoomTransferSystem 下一帧读取（对齐旧实现延迟一帧）。
-                            state.phase = PortalPhase::Transfer;
-                            const auto* row = conf::Config::instance().find<conf::PortalConfig>(state.configId);
-                            if (row && world.ecs().has<MotionStateComponent>(portal))
-                            {
-                                auto& motion      = world.ecs().get<MotionStateComponent>(portal);
-                                motion.motionName = room::rules::portalMotion(*row, PortalPhase::Transfer);
-                                motion.loop       = room::rules::portalLoop(*row, PortalPhase::Transfer, false);
-                                motion.playing    = true;
-                                motion.timeMs     = {};
-                                int32_t id        = 0;
-                                for (const char c : motion.entryId)
-                                    if (c >= '0' && c <= '9')
-                                        id = id * 10 + (c - '0');
-                                motion.entryId = std::to_string(id + 1);
-                            }
-                            return;
-                        }
+                    active.push_back(role);
+                    if (std::find(contacts.begin(), contacts.end(), role) != contacts.end())
+                        return;
+
+                    const auto admission = room::rules::queryPortalAdmission(world, state, PortalPhase::Active);
+                    if (admission.denial)
+                    {
+                        if (const auto* row = conf::Config::instance().find<conf::PortalConfig>(state.configId);
+                            row && !row->closeSystemPx.empty())
+                            world.ecs().get<RoleStateComponent>(role).jostleDisplacementId = row->closeSystemPx[0];
+                        RoomEvent event;
+                        event.kind = RoomEventKind::PortalDenied;
+                        event.payload = state.configId;
+                        event.entity = role;
+                        event.reason = *admission.denial;
+                        event.portalEntity = portal;
+                        world.ecs().singleton<EventQueue<RoomEvent>>().push(event);
+                        return;
+                    }
+                    if (!admission.keyCost)
+                        return;
+
+                    // 只切阶段，换房请求由 RoomTransferSystem 下一帧读取（对齐旧实现延迟一帧）。
+                    state.phase = PortalPhase::Transfer;
+                    const auto* row = conf::Config::instance().find<conf::PortalConfig>(state.configId);
+                    if (row && world.ecs().has<MotionStateComponent>(portal))
+                    {
+                        auto& motion      = world.ecs().get<MotionStateComponent>(portal);
+                        motion.motionName = room::rules::portalMotion(*row, PortalPhase::Transfer);
+                        motion.loop       = room::rules::portalLoop(*row, PortalPhase::Transfer, false);
+                        motion.playing    = true;
+                        motion.timeMs     = {};
+                        int32_t id        = 0;
+                        for (const char c : motion.entryId)
+                            if (c >= '0' && c <= '9')
+                                id = id * 10 + (c - '0');
+                        motion.entryId = std::to_string(id + 1);
+                    }
                 });
+            contacts = std::move(active);
         });
 }
 }  // namespace mugen::sim

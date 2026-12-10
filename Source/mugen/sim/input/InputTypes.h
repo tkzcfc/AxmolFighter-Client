@@ -35,6 +35,8 @@ enum class InputKey : uint32_t
     Dodge     = 1u << 3,    // 闪避。
     Crazy     = 1u << 4,    // 爆气。
     Awaken    = 1u << 5,    // 觉醒，预留，sim 暂不处理。
+    Artifact1 = 1u << 6,    // 神器活动槽 1。
+    Artifact2 = 1u << 7,    // 神器活动槽 2。
     Hotbar1   = 1u << 8,    // 装配栏 1。
     Hotbar2   = 1u << 9,    // 装配栏 2。
     Hotbar3   = 1u << 10,   // 装配栏 3。
@@ -48,7 +50,7 @@ enum class InputKey : uint32_t
     Hotbar11  = 1u << 18,   // 装配栏 11。
     Hotbar12  = 1u << 19,   // 装配栏 12。
     HotbarAll = 0x000FFF00u,  // 全部装配栏键。
-    Any       = 0x000FFF3Fu,  // 全部合法键；其余位一律非法。
+    Any       = 0x000FFFFFu,  // 全部合法键（位 0–19）；其余位一律非法。
 };
 MG_ENUM_FLAGS(InputKey)
 // 按键位集；与单个 InputKey 同一类型，命名上区分“集合”。

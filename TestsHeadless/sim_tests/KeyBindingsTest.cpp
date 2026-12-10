@@ -33,7 +33,7 @@ TEST_CASE("KeyBindingsTest: defaults retain all movement, action and hotbar bind
     std::string error;
     CHECK(validateKeyBindings(defaults, error));
     CHECK(error.empty());
-    REQUIRE(defaults.size() == 22);
+    REQUIRE(defaults.size() == 24);
     CHECK(defaults.at("KEY_LEFT_ARROW").isDirection);
     CHECK(defaults.at("KEY_LEFT_ARROW").direction == DirectionKey::Left);
     CHECK(defaults.at("KEY_RIGHT_ARROW").direction == DirectionKey::Right);
@@ -54,6 +54,8 @@ TEST_CASE("KeyBindingsTest: defaults retain all movement, action and hotbar bind
         CHECK_FALSE(it->second.isDirection);
         CHECK(it->second.key == mugen::sim::hotbarKey(index));
     }
+    CHECK(defaults.at("KEY_N").key == InputKey::Artifact1);
+    CHECK(defaults.at("KEY_M").key == InputKey::Artifact2);
 }
 
 TEST_CASE("KeyBindingsTest: named bindings round-trip without merging defaults")

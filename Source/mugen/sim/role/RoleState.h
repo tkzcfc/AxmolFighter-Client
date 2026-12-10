@@ -95,6 +95,7 @@ inline const char* motionName(RoleStateId state)
     case RoleStateId::Run:
         return "walk";
     case RoleStateId::Walk:
+    case RoleStateId::Jostled:
         return "running";
     case RoleStateId::Idle:
     case RoleStateId::Wake:
@@ -120,7 +121,6 @@ inline const char* motionName(RoleStateId state)
     case RoleStateId::Hit:
         return "hit";
     case RoleStateId::Attack:
-    case RoleStateId::Jostled:
     case RoleStateId::Puppet:
     default:
         return "stand";

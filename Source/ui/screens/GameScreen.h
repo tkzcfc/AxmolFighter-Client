@@ -14,6 +14,7 @@ namespace gameui
 
 class LocalBattleMode;
 class BattleRecoveryPanel;
+class StoryController;
 
 class GameScreen : public Screen
 {
@@ -53,6 +54,8 @@ private:
     std::optional<LocalBattleParams> m_local;
     std::optional<NetBattleParams> m_net;
     std::unique_ptr<IBattleMode> m_battleMode;
+    // 本地剧情门控与播放边界；联网与离线练习不创建。
+    std::unique_ptr<StoryController> m_story;
     // 物理键 → 逻辑输入。
     KeyBindings m_keyBindings;
     ax::EventListenerKeyboard* m_keyboardListener = nullptr;

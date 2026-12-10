@@ -393,6 +393,7 @@ enum class CdMode : int32_t
     Add = 3,
     Reduce = 4,
     PerSlot = 5,
+    AddBaseRatio = 6,  // 剩余冷却增加原始技能冷却（PVP 使用 PVP 冷却）乘以配置比例。
 };
 
 // 监视器动作方式。
@@ -626,6 +627,8 @@ struct BuffOp
     StateKind state = StateKind::None;
     // 表现种类。
     VisualKind visual = VisualKind::None;
+    // 全屏墨渍表现声明的资源编号；0 表示未声明。
+    int32_t inkSpineId = 0;
     // 计数键种类。
     CountBy countBy = CountBy::None;
     // 层数比较。
@@ -638,6 +641,8 @@ struct BuffOp
     int32_t i1 = 0;
     // 第三整数参数。
     int32_t i2 = 0;
+    // 召唤角色 id；0 表示尚未填写。
+    int32_t summonRoleId = 0;
     // Choice 分支在 choicePool 中的起点；−1 表示没有。
     int32_t choiceBegin = -1;
     // 定点参数（区域 rx）。
@@ -684,12 +689,14 @@ struct BuffOp
                watch,
                state,
                visual,
+               inkSpineId,
                countBy,
                stackCmp,
                res,
                i0,
                i1,
                i2,
+               summonRoleId,
                choiceBegin,
                f0,
                f1,

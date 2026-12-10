@@ -213,6 +213,26 @@ bool Avatar::materializePendingBody()
     return m_body->materializePending();
 }
 
+// 初次浮现不代表后续换装成功；只观察当前身体和必需挂件的实际资源。
+bool Avatar::currentAppearanceReady() const
+{
+    if (!m_revealed || !m_body->currentLookReady())
+        return false;
+    for (size_t i = 0; i < m_accessories.size(); ++i)
+    {
+        const int32_t id = accessoryId(static_cast<AvatarAccessorySlot>(i));
+        if (id == 0)
+            continue;
+        const auto& accessory = m_accessories[i];
+        if (!accessory || accessory->resSpineId() != id)
+            return false;
+        const auto* node = accessory->node();
+        if (!node || !node->isValid())
+            return false;
+    }
+    return true;
+}
+
 // 在身体加载完成后同步挂件和嫁接。
 void Avatar::onBodyLoaded()
 {
