@@ -1,11 +1,18 @@
 param(
-    [string]$Paths = ''
+    [string]$Paths = '',
+    [string]$RepoRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$clientRoot = Split-Path -Parent $scriptRoot
-$repoRoot = Split-Path -Parent $clientRoot
+if ($RepoRoot) {
+    $repoRoot = [System.IO.Path]::GetFullPath($RepoRoot)
+    $clientRoot = Join-Path $repoRoot 'AxmolFighter-Client'
+}
+else {
+    $clientRoot = Split-Path -Parent $scriptRoot
+    $repoRoot = Split-Path -Parent $clientRoot
+}
 $serverRoot = Join-Path $repoRoot 'AxmolFighter-Server'
 $sourceRoot = Join-Path $clientRoot 'Source'
 $mugenRoot = Join-Path $sourceRoot 'mugen'
@@ -145,19 +152,7 @@ function Test-SimInScope {
     return ($parts -contains 'sim') -or ($parts -contains 'render') -or ($parts -contains 'ui')
 }
 
-function Strip-Comments {
-    param([string]$Text)
-    $normalized = $Text.Replace("`r`n", "`n").Replace("`r", "`n")
-    $withoutBlock = [regex]::Replace($normalized, '(?s)/\*.*?\*/', {
-            param($match)
-            return (' ' * $match.Value.Length)
-        })
-    $lines = $withoutBlock.Split([char]10)
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        $lines[$i] = [regex]::Replace($lines[$i], '//.*$', '')
-    }
-    return ,$lines
-}
+. (Join-Path $scriptRoot 'RuleLexer.ps1')
 
 function Get-ActiveLines {
     param([string[]]$Lines)
@@ -269,11 +264,11 @@ function Get-SimEntrypoints {
 function Test-CommentCitations {
     param(
         [System.IO.FileInfo]$File,
-        [string[]]$RawLines
+        [string[]]$CommentLines
     )
     $full = $File.FullName.Replace('\', '/')
-    for ($i = 0; $i -lt $RawLines.Count; $i++) {
-        $line = $RawLines[$i]
+    for ($i = 0; $i -lt $CommentLines.Count; $i++) {
+        $line = $CommentLines[$i]
         $lineNo = $i + 1
         if ($line -match $script:ProductNamePattern) {
             Add-Violation $File.FullName $lineNo 'product name'
@@ -462,9 +457,9 @@ if (Test-SimInScope) {
 $entrypoints = Get-SimEntrypoints
 foreach ($file in $fileList) {
     $text = [System.IO.File]::ReadAllText($file.FullName)
-    $rawLines = $text.Replace("`r`n", "`n").Replace("`r", "`n").Split([char]10)
-    Test-CommentCitations $file $rawLines
-    $lines = Strip-Comments $text
+    $lexed = Get-RuleLexedSource $text
+    Test-CommentCitations $file $lexed.CommentLines
+    $lines = $lexed.CodeLines
     $active = Get-ActiveLines $lines
     $checked = for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($active[$i]) { $lines[$i] } else { '' }
@@ -477,8 +472,8 @@ foreach ($file in $fileList) {
 if ((Get-ScopeParts).Count -eq 0) {
     foreach ($file in (Get-ServerSourceFiles)) {
         $text = [System.IO.File]::ReadAllText($file.FullName)
-        $rawLines = $text.Replace("`r`n", "`n").Replace("`r", "`n").Split([char]10)
-        Test-CommentCitations $file $rawLines
+        $lexed = Get-RuleLexedSource $text -Rust:($file.Extension -eq '.rs')
+        Test-CommentCitations $file $lexed.CommentLines
     }
 }
 
