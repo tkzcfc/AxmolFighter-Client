@@ -33,6 +33,7 @@ PB::Game::PartyDungeonStartPush validStart()
         member->set_player_id(1001 + slot);
         member->set_name("member");
         member->set_class_id(slot + 1);
+        member->set_online(true);
         member->set_slot(slot);
         push.add_class_ids(slot + 1);
     }

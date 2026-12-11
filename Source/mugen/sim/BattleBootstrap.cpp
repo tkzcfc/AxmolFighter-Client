@@ -71,6 +71,18 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
     }
     life::rules::spawnFlush(world, SpawnStage::Room);
 
+    // 首次进入在修改房间状态前完成准入，随后直接提交同一份放置结果。
+    std::vector<room::rules::PlayerRoomSpawn> spawns;
+    if (!setup.pvp)
+    {
+        std::string error;
+        if (!room::rules::queryPvePlayerSpawns(world, *room, spawns, error))
+        {
+            MG_LOG_E("Invalid player entry for room {}: {}", room->id, error);
+            return {};
+        }
+    }
+
     // PVP 决斗按出生生命倍率统一缩放玩家生命与上限。
     if (setup.pvp)
     {
@@ -86,7 +98,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         }
     }
 
-    room::rules::enter(world, *room);
+    room::rules::enter(world, *room, spawns);
     life::rules::spawnFlush(world, SpawnStage::Room);
 
     // 按出生顺序收集玩家实体。

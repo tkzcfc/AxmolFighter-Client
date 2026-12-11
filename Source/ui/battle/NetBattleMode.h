@@ -9,6 +9,7 @@
 #include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/net/NetBattleSync.h"
 #include "mugen/sim/present/PresentationEvent.h"
+#include "ui/party/PartyState.h"
 
 #include <net/client_battle.pb.h>
 
@@ -73,13 +74,7 @@ struct SimulatedLatency
 };
 
 // 联网按槽位的参战者公开信息；队友 HUD 只读投影用。
-struct NetBattleRosterPlayer
-{
-    std::uint32_t slot = 0;
-    std::int64_t playerId = 0;
-    std::string name;
-    bool operator==(const NetBattleRosterPlayer&) const = default;
-};
+using NetBattleRosterPlayer = PartyBattleParticipant;
 
 // 联网 1v1 决斗战斗模式：服务器权威 lockstep + 客户端回滚（NetBattleSync）。
 // 进入后先发 BattleReadyReq；收到 BattleStartPush 引导世界并启动本地预测，
@@ -131,7 +126,7 @@ public:
 
     // 战斗种类与公开参战者名单；队友 HUD 只读投影，不参与模拟。
     NetBattleKind kind() const noexcept { return m_params.kind; }
-    std::int64_t captainPlayerId() const noexcept { return m_params.captainPlayerId; }
+    std::int64_t captainPlayerId() const noexcept;
     std::uint32_t localSlot() const noexcept { return m_localSlot; }
     const std::vector<NetBattleRosterPlayer>& roster() const noexcept { return m_roster; }
     // 启动参数只读回放（含组队副本运行标识），返城对账用。
@@ -148,6 +143,8 @@ private:
     void onSnapshot(const PB::Battle::BattleSnapshotPush& push);
     void onEnd(const PB::Battle::BattleEndPush& push);
     void showResult(bool win, bool draw);
+    // 由已确认/快照中的 PlayerSlots 收敛公开战场名单，绝不本地删除模拟实体。
+    void refreshActiveRoster();
     void subscribeAppearanceEvents();
     void refreshLocalAppearance();
     int32_t resolveFollowPetId() const;
@@ -178,6 +175,7 @@ private:
     ax::Node* m_screenRoot = nullptr;
 
     NetBattleParams m_params;
+    PartySessionIdentity m_partyIdentity;
     net::NetAgent& m_agent;
     // 本地按键采样器。
     mugen::sim::InputSampler m_sampler;

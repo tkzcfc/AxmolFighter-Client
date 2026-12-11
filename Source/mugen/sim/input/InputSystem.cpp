@@ -1,9 +1,10 @@
 // [1.1] InputSystem
 // 读：`FrameInput`、`PlayerSlots`、`TransformComponent`(towardX)、`input_rule`、房间 Boss 警告
-// 写：`PlayerInputStateComponent`（方向、按住、连发相位、历史）、`PlayerControlComponent.requests`；木偶的 `TransformComponent`/`MotionStateComponent`/`RoleStateComponent` 请求位
+// 写：`PlayerInputStateComponent`、`PlayerControlComponent.requests`、木偶请求位；退场规则拥有的活动槽位与回收标签
 // 消费：—
-// 产生：`RoomRequest`（把系统命令转成房间请求入队）
+// 产生：`RoomRequest`、`DespawnRequest`（权威成员退场）
 #include "mugen/sim/Systems.h"
+#include "mugen/sim/room/ParticipantRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/InputTables.h"
@@ -182,6 +183,10 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
 void runInput(World& world)
 {
     const auto& input = world.input();
+    // 权威退场先于本帧输入及战斗，缺席槽位随后自然忽略迟到输入。
+    for (const auto& command : input.systemCommands)
+        if (const auto* removal = std::get_if<RemoveParticipantCommand>(&command))
+            room::rules::removeParticipant(world, removal->slot);
     auto& slots       = world.ecs().singleton<PlayerSlots>().entities;
     const Fixed dtMs   = world.ecs().singleton<WorldClock>().dtMs;
     world.ecs().each<PlayerInputStateComponent>([&](Entity, PlayerInputStateComponent& state) {

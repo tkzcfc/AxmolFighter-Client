@@ -20,6 +20,7 @@ PB::Game::PartyDungeonStartPush launchPush()
         member->set_slot(slot);
         member->set_name("Member");
         member->set_class_id(slot + 1);
+        member->set_online(true);
         push.add_class_ids(slot + 1);
     }
     return push;
@@ -170,6 +171,121 @@ TEST_CASE("Party pre-start rollback closes its run without admitting a delayed l
     CHECK_FALSE(ledger.tryStart(launch->battleId, launch->partyDungeonId, launch->copyId));
 }
 
+TEST_CASE("Party active battle projection hides removed slots without changing town party membership")
+{
+    const PartyState town = PartyState{PartyId{42}, PartyPlayerId{1001},
+        {{PartyPlayerId{1001}, "Leader", 1, 60, 0}, {PartyPlayerId{1002}, "Offline", 2, 55, 1},
+         {PartyPlayerId{1003}, "Member", 4, 50, 2}}, "Team", 7, true};
+    const std::vector<PartyBattleParticipant> roster{{0, 1001, "Leader"}, {1, 1002, "Offline"},
+                                                      {2, 1003, "Member"}};
+    const auto battleRoster = projectPartyBattleRoster(roster, {0, 2});
+    REQUIRE(battleRoster.size() == 2);
+    CHECK(battleRoster[0].slot == 0);
+    CHECK(battleRoster[1].slot == 2);
+    CHECK(town.members.size() == 3);
+    CHECK(town.members[1].playerId == PartyPlayerId{1002});
+    CHECK(town.members[1].displayName == "Offline");
+    CHECK(town.members[1].classId == 2);
+}
+
+TEST_CASE("Party wire offline captain handoff retains stable profile and reconnect accepts current leader")
+{
+    PB::Game::PartyStatePush push;
+    push.set_party_id(42);
+    push.set_name("Team");
+    push.set_revision(8);
+    push.set_leader_player_id(1002);
+    push.set_in_dungeon(true);
+    auto* offline = push.add_members();
+    offline->set_player_id(1001);
+    offline->set_name("Original captain");
+    offline->set_class_id(1);
+    offline->set_profession_id(13);
+    offline->set_level(60);
+    offline->set_slot(0);
+    offline->set_online(false);
+    auto* leader = push.add_members();
+    leader->set_player_id(1002);
+    leader->set_name("Online captain");
+    leader->set_class_id(2);
+    leader->set_profession_id(24);
+    leader->set_level(55);
+    leader->set_slot(3);
+    leader->set_online(true);
+    PB::Game::PartyStatePush decoded;
+    REQUIRE(decoded.ParseFromString(push.SerializeAsString()));
+    const auto state = partyStateFromPush(decoded);
+    REQUIRE(state);
+    REQUIRE(state->members.size() == 2);
+    CHECK(state->members[0].playerId == PartyPlayerId{1001});
+    CHECK(state->members[0].displayName == "Original captain");
+    CHECK(state->members[0].classId == 1);
+    CHECK(state->members[0].professionId == 13);
+    CHECK_FALSE(state->members[0].online);
+    CHECK(state->members[1].slot == 3);
+    CHECK(state->members[1].professionId == 24);
+    PartySession session;
+    const auto identity = session.begin(PartyPlayerId{1001}, 91);
+    PartyStateError error;
+    REQUIRE(session.receiveState(identity, *state, error));
+    CHECK_FALSE(partyCanStartDungeon(session.state(), PartyPlayerId{1002}));
+    CHECK_FALSE(partyCanRecruit(session.state(), PartyPlayerId{1002}));
+    CHECK(partyCanKickOffline(session.state(), PartyPlayerId{1002}, PartyPlayerId{1001}));
+    CHECK_FALSE(partyCanKickOffline(session.state(), PartyPlayerId{1001}, PartyPlayerId{1002}));
+    push.set_revision(9);
+    push.mutable_members(0)->set_online(true);
+    const auto reconnected = partyStateFromPush(push);
+    REQUIRE(reconnected);
+    REQUIRE(session.receiveState(identity, *reconnected, error));
+    CHECK(session.state().leaderPlayerId == PartyPlayerId{1002});
+    CHECK(session.state().members[0].slot == 0);
+    CHECK(session.state().members[0].professionId == 13);
+    CHECK_FALSE(session.receiveState(identity, *state, error));
+    CHECK(session.state().members[0].online);
+    CHECK_FALSE(session.receiveState({}, *reconnected, error));
+}
+
+TEST_CASE("Party wire personal return remains one-shot after voluntary leave snapshot")
+{
+    PartySession session;
+    const auto identity = session.begin(PartyPlayerId{1001}, 91);
+    REQUIRE(session.startDungeon(identity, 17, 800, 101));
+    REQUIRE(session.requestDungeonLeave(identity, 17));
+    PB::Game::PartyStatePush left;
+    left.set_party_id(42);
+    left.set_revision(9);
+    const auto tombstone = partyStateFromPush(left);
+    REQUIRE(tombstone);
+    PartyStateError error;
+    REQUIRE(session.receiveState(identity, *tombstone, error));
+    CHECK_FALSE(partyActive(session.state()));
+    REQUIRE(session.dungeonParticipation());
+    PB::Game::PartyDungeonReturnPush decoded;
+    REQUIRE(decoded.ParseFromString(returnPush().SerializeAsString()));
+    REQUIRE(validDungeonReturn(decoded, identity.playerId));
+    CHECK_FALSE(session.acceptDungeonReturn(identity, decoded.battle_id(), decoded.party_dungeon_id(), 102));
+    CHECK_FALSE(session.acceptDungeonReturn({}, decoded.battle_id(), decoded.party_dungeon_id(), decoded.copy_id()));
+    CHECK(session.acceptDungeonReturn(identity, decoded.battle_id(), decoded.party_dungeon_id(), decoded.copy_id()));
+    CHECK_FALSE(session.acceptDungeonReturn(identity, decoded.battle_id(), decoded.party_dungeon_id(), decoded.copy_id()));
+    CHECK_FALSE(session.dungeonParticipation());
+}
+
+TEST_CASE("Party wire offline placeholders prevent a new dungeon launch")
+{
+    auto push = launchPush();
+    auto launch = dungeonLaunchFromPush(push);
+    REQUIRE(launch);
+    PartyState state{PartyId{42}, PartyPlayerId{1001}, launch->roster, "Team", 7, false};
+    REQUIRE(dungeonLaunchMatchesSession(*launch, PartyPlayerId{1001}, state));
+    state.members[1].online = false;
+    CHECK_FALSE(dungeonLaunchMatchesSession(*launch, PartyPlayerId{1001}, state));
+    CHECK_FALSE(partyCanStartDungeon(state, PartyPlayerId{1001}));
+    CHECK_FALSE(partyCanRequestJoin(state));
+    CHECK(partyCanKickOffline(state, PartyPlayerId{1001}, PartyPlayerId{1002}));
+    push.mutable_roster(1)->set_online(false);
+    CHECK_FALSE(dungeonLaunchFromPush(push));
+}
+
 TEST_CASE("Party server negative errors never surface English as local text")
 {
     CHECK(partyUserText({-1, "internal error"}, "操作失败") == "操作失败");
@@ -216,10 +332,98 @@ TEST_CASE("Party wire typed rejection notifies only its originating inviter or r
         if (early)
             deliver(*result);
         CHECK(notices == 0);
-        const auto buffered = session.acknowledgeAction(identity, token, 88);
+        const auto buffered = session.acknowledgeAction(identity, token, 88, 30000);
         deliver(buffered ? *buffered : *result);
         deliver(*result);
         CHECK(notices == 1);
         CHECK_FALSE(session.pendingJoin());
     }
+}
+
+TEST_CASE("Party wire authoritative remaining milliseconds survive protobuf decode and drive expiry")
+{
+    PartySession invited;
+    const auto identity = invited.begin(PartyPlayerId{2001}, 91);
+    PB::Game::PartyInvitePush push;
+    push.set_party_id(42);
+    push.set_invitation_id(88);
+    push.set_from_player_id(1001);
+    push.set_from_name("Leader");
+    push.set_from_class_id(1);
+    CHECK_FALSE(invitationFromPush(push));
+    push.set_remaining_ms(55);
+    PB::Game::PartyInvitePush decoded;
+    REQUIRE(decoded.ParseFromString(push.SerializeAsString()));
+    const auto invitation = invitationFromPush(decoded);
+    REQUIRE(invitation);
+    CHECK(invitation->remainingMs == 55);
+    REQUIRE(invited.receiveInvitation(identity, *invitation));
+    invited.advanceTime(54);
+    REQUIRE(invited.invitation());
+    CHECK(invited.invitation()->remainingMs == 1);
+    invited.advanceTime(1);
+    CHECK_FALSE(invited.invitation());
+    CHECK_FALSE(invited.receiveInvitation(identity, *invitation));
+
+    PartySession captain;
+    const auto captainIdentity = captain.begin(PartyPlayerId{1001}, 91);
+    PartyStateError error;
+    REQUIRE(captain.receiveState(captainIdentity, PartyState{PartyId{42}, PartyPlayerId{1001},
+        {{PartyPlayerId{1001}, "Leader", 1, 60, 0}}, "Team", 1}, error));
+    PB::Game::PartyJoinRequestPush join;
+    join.set_party_id(42);
+    join.set_request_id(89);
+    join.set_requester_player_id(2001);
+    join.set_requester_name("Applicant");
+    CHECK_FALSE(joinRequestFromPush(join));
+    join.set_remaining_ms(37);
+    PB::Game::PartyJoinRequestPush decodedJoin;
+    REQUIRE(decodedJoin.ParseFromString(join.SerializeAsString()));
+    const auto request = joinRequestFromPush(decodedJoin);
+    REQUIRE(request);
+    CHECK(request->remainingMs == 37);
+    REQUIRE(captain.receiveJoinRequest(captainIdentity, *request));
+    captain.advanceTime(37);
+    CHECK(captain.joinRequests().empty());
+    CHECK_FALSE(captain.receiveJoinRequest(captainIdentity, *request));
+}
+
+TEST_CASE("Party response lifetime is required for live outgoing actions")
+{
+    PartySession inviter;
+    const auto identity = inviter.begin(PartyPlayerId{1001}, 91);
+    PartyStateError error;
+    REQUIRE(inviter.receiveState(identity, PartyState{PartyId{42}, PartyPlayerId{1001},
+        {{PartyPlayerId{1001}, "Leader", 1, 60, 0}}, "Team", 1}, error));
+    PB::Game::PartyInviteResp response;
+    response.set_invitation_id(88);
+    response.set_remaining_ms(99);
+    PB::Game::PartyInviteResp decoded;
+    REQUIRE(decoded.ParseFromString(response.SerializeAsString()));
+    const auto token = inviter.beginInvitation(identity, PartyPlayerId{2001});
+    REQUIRE(token != 0);
+    CHECK_FALSE(inviter.acknowledgeAction(identity, token, decoded.invitation_id(), decoded.remaining_ms()));
+    CHECK(inviter.invitationStatus(PartyPlayerId{2001}) == PartyInvitationStatus::Pending);
+    inviter.advanceTime(99);
+    CHECK(inviter.invitationStatus(PartyPlayerId{2001}) == PartyInvitationStatus::Available);
+
+    PartySession applicant;
+    const auto applicantIdentity = applicant.begin(PartyPlayerId{2001}, 91);
+    applicant.rememberLeader(applicantIdentity, PartyId{42}, PartyPlayerId{1001});
+    PB::Game::PartyJoinResp join;
+    join.set_request_id(89);
+    join.set_remaining_ms(47);
+    PB::Game::PartyJoinResp decodedJoin;
+    REQUIRE(decodedJoin.ParseFromString(join.SerializeAsString()));
+    const auto action = applicant.beginJoin(applicantIdentity, PartyId{42});
+    REQUIRE(action != 0);
+    CHECK_FALSE(applicant.acknowledgeAction(applicantIdentity, action, decodedJoin.request_id(), decodedJoin.remaining_ms()));
+    REQUIRE(applicant.pendingJoin());
+    CHECK(applicant.pendingJoin()->remainingMs == 47);
+    applicant.advanceTime(47);
+    CHECK_FALSE(applicant.pendingJoin());
+    const auto retry = applicant.beginJoin(applicantIdentity, PartyId{42});
+    REQUIRE(retry != 0);
+    CHECK_FALSE(applicant.acknowledgeAction(applicantIdentity, retry, 90, 0));
+    CHECK_FALSE(applicant.pendingJoin());
 }

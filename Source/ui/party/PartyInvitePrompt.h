@@ -23,6 +23,7 @@ protected:
     std::vector<std::string> getPackages() const override { return {"UI/Common_Base", "UI/Screen_Town"}; }
     GComponent* onCreateContent() override { return createCenteredComponent("Screen_Town", "TeamInvitePrompt"); }
     void onCreate() override;
+    void onUpdate(float dt) override;
 
 private:
     // accept=true 接受邀请，false 拒绝；两者都等服务端回执。
@@ -32,6 +33,7 @@ private:
 
     PartyInvitation m_invitation;
     fairygui::GController* m_stateController = nullptr;
+    bool m_dismissed = false;
 };
 
 }  // namespace gameui

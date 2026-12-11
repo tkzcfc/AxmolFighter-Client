@@ -194,10 +194,10 @@ const conf::PortalConfig* portalWithContentText()
 }
 }  // namespace
 
-TEST_CASE("Portal denial foundation versions are snapshot29 replay23 with setup envelope 3")
+TEST_CASE("Portal denial foundation versions are snapshot29 replay24 with setup envelope 3")
 {
     CHECK(kWorldSnapshotVersion == 29);
-    CHECK(kReplayVersion == 23);
+    CHECK(kReplayVersion == 24);
     CHECK(net::kWorldSetupCodecVersion == 3);
 }
 

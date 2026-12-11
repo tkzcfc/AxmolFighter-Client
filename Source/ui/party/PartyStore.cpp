@@ -40,7 +40,7 @@ PartyStateError PartyStore::validate(const PartyState& state) noexcept
     const auto leader = std::find_if(state.members.begin(), state.members.end(), [&state](const PartyMemberState& member) {
         return member.playerId == state.leaderPlayerId;
     });
-    if (state.leaderPlayerId.value <= 0 || leader == state.members.end())
+    if (state.leaderPlayerId.value <= 0 || leader == state.members.end() || !leader->online)
         return PartyStateError::MissingLeader;
 
     return PartyStateError::None;

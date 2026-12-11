@@ -7,6 +7,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace gameui
@@ -22,6 +23,7 @@ struct MemberRow
     GTextField* statusText = nullptr;
     GTextField* leaderMark = nullptr;
     GButton* transferButton = nullptr;
+    GButton* kickOfflineButton = nullptr;
 };
 
 // 从成员列表池取一行并绑定子节点契约。
@@ -33,7 +35,11 @@ MemberRow takeMemberRow(GList* list)
     row.statusText = row.item->getChild("memberStatusText")->as<GTextField>();
     row.leaderMark = row.item->getChild("leaderMark")->as<GTextField>();
     row.transferButton = row.item->getChild("transferCaptainButton")->as<GButton>();
+    row.kickOfflineButton = row.item->getChild("kickOfflineButton")->as<GButton>();
+    row.transferButton->setTitle("转让队长");
     row.transferButton->setVisible(false);
+    row.kickOfflineButton->setTitle("移除队员");
+    row.kickOfflineButton->setVisible(false);
     row.leaderMark->setVisible(false);
     return row;
 }
@@ -62,6 +68,12 @@ void InvitePlayerDialog::onCreate()
     refreshPlayers();
 }
 
+void InvitePlayerDialog::onUpdate(float)
+{
+    if (AppContext::get().gameSession()->party.changeSequence() != m_lastSessionSequence)
+        refreshInviteRows();
+}
+
 void InvitePlayerDialog::refreshPlayers()
 {
     m_loadController->setSelectedPage("loading");
@@ -69,85 +81,96 @@ void InvitePlayerDialog::refreshPlayers()
     AppContext::get().partyClient()->listEligiblePlayers(
         [weak](bool ok, std::vector<PartyEligiblePlayer> players) {
             auto self = weak.lock();
-            if (!self)
+            if (!self || !self->getContent())
                 return;
             if (!ok)
             {
                 self->m_loadController->setSelectedPage("error");
                 return;
             }
-            self->m_players = std::move(players);
-            self->m_loadController->setSelectedPage(self->m_players.empty() ? "empty" : "ready");
-            self->m_playerList->removeChildrenToPool();
-            self->m_playerList->getItemPool()->clear();
-            self->m_inviteRows.clear();
-            // 行代随重建推进：RPC 回执只作用于仍在本代列表上的行。
-            ++self->m_inviteListGeneration;
-            for (const auto& player : self->m_players)
-            {
-                auto* item = self->m_playerList->addItemFromPool()->as<GComponent>();
-                item->getChild("playerNameText")->as<GTextField>()->setText(player.displayName);
-                item->getChild("playerStatusText")->as<GTextField>()->setText(fmt::format("Lv.{}", player.level));
-                auto* inviteController = item->getController("invite");
-                inviteController->setSelectedPage(self->m_invitedTargets.contains(player.playerId) ? "invited"
-                                                                                                   : "available");
-                self->m_inviteRows.push_back(InviteRowBinding{player.playerId, item, inviteController});
-                const PartyPlayerId target = player.playerId;
-                std::weak_ptr<InvitePlayerDialog> rowWeak = weak;
-                self->addClickListener(item->getChild("invitePlayerButton")->as<GButton>(),
-                                       [rowWeak, target](EventContext*) {
-                                           auto rowSelf = rowWeak.lock();
-                                           if (!rowSelf)
-                                               return;
-                                           // 点击时按目标重解当代行，绝不沿用捕获的行指针。
-                                           if (auto* row = rowSelf->findInviteRow(target))
-                                               row->inviteController->setSelectedPage("sending");
-                                           rowSelf->invite(target);
-                                       });
-            }
+            self->rebuildPlayerRows(std::move(players));
         });
 }
 
-// 按目标找当前代的邀请行；行只在两次重建之间有效。
-InvitePlayerDialog::InviteRowBinding* InvitePlayerDialog::findInviteRow(PartyPlayerId target)
+void InvitePlayerDialog::rebuildPlayerRows(std::vector<PartyEligiblePlayer> players)
 {
-    for (auto& row : m_inviteRows)
-        if (row.target == target)
-            return &row;
-    return nullptr;
+    m_players = std::move(players);
+    m_loadController->setSelectedPage(m_players.empty() ? "empty" : "ready");
+    m_inviteRows.clear();
+    ++m_inviteListGeneration;
+    m_playerList->removeChildrenToPool();
+    m_playerList->getItemPool()->clear();
+    for (const auto& player : m_players)
+    {
+        auto* item = m_playerList->addItemFromPool()->as<GComponent>();
+        item->getChild("playerNameText")->as<GTextField>()->setText(player.displayName);
+        item->getChild("playerStatusText")->as<GTextField>()->setText(
+            fmt::format("职业{} · 转职{} · Lv.{} · 在线", player.classId, player.professionId, player.level));
+        auto* inviteController = item->getController("invite");
+        m_inviteRows.push_back(InviteRowBinding{player.playerId, inviteController});
+        const PartyPlayerId target = player.playerId;
+        const std::uint64_t generation = m_inviteListGeneration;
+        std::weak_ptr<InvitePlayerDialog> rowWeak = weakSelf<InvitePlayerDialog>(this);
+        addClickListener(item->getChild("invitePlayerButton")->as<GButton>(),
+                         [rowWeak, target, generation](EventContext*) {
+                             auto self = rowWeak.lock();
+                             if (!self || generation != self->m_inviteListGeneration)
+                                 return;
+                             self->invite(target);
+                         });
+    }
+    refreshInviteRows();
+}
+
+void InvitePlayerDialog::refreshInviteRows()
+{
+    const auto& party = AppContext::get().gameSession()->party;
+    for (const auto& row : m_inviteRows)
+    {
+        switch (party.invitationStatus(row.target))
+        {
+        case PartyInvitationStatus::Available:
+            row.inviteController->setSelectedPage(
+                partyCanRecruit(party.state(), party.identity().playerId) && !party.dungeonParticipation()
+                    ? "available" : "unavailable");
+            break;
+        case PartyInvitationStatus::Sending:
+            row.inviteController->setSelectedPage("sending");
+            break;
+        case PartyInvitationStatus::Pending:
+            row.inviteController->setSelectedPage("invited");
+            break;
+        }
+    }
+    m_lastSessionSequence = party.changeSequence();
 }
 
 void InvitePlayerDialog::invite(PartyPlayerId target)
 {
-    // 同一目标只保留一条在途邀请。
-    if (!m_pendingInvites.insert(target).second)
-        return;
     auto* client = AppContext::get().partyClient();
     if (!client)
+        return;
+    if (client->session().invitationStatus(target) != PartyInvitationStatus::Available)
     {
-        m_pendingInvites.erase(target);
+        refreshInviteRows();
         return;
     }
-    const std::uint64_t generation = m_inviteListGeneration;
     std::weak_ptr<InvitePlayerDialog> weak = weakSelf<InvitePlayerDialog>(this);
-    client->invitePlayer(target, [weak, target, generation](const PartyOpResult& result) {
+    client->invitePlayer(target, [weak](const PartyOpResult& result) {
         auto self = weak.lock();
-        if (!self)
+        if (!self || !self->getContent())
             return;
-        self->m_pendingInvites.erase(target);
-        // 行状态按目标重解当代行；列表已重建时不碰旧行。
-        if (generation == self->m_inviteListGeneration)
-            if (auto* row = self->findInviteRow(target))
-                row->inviteController->setSelectedPage(result.accepted() ? "invited" : "available");
+        // 回执只重新投影当前绑定；刷新列表不会阻断在途邀请的状态收敛。
+        self->refreshInviteRows();
         if (result.accepted())
         {
-            self->m_invitedTargets.insert(target);
             self->m_statusText->setText("已发出邀请");
             return;
         }
         AXLOGW("InvitePlayerDialog: invite rejected (code={}, message={})", result.code, result.message);
         self->m_statusText->setText(partyUserText(result, "邀请发送失败"));
     });
+    refreshInviteRows();
 }
 
 TeamPanel::TeamPanel() = default;
@@ -245,11 +268,13 @@ void TeamPanel::onUpdate(float)
     refreshCreateState();
     refreshManageFromSession();
     // 未决申请（受理/被拒）变化时同步详情页按钮状态。
-    updateJoinPage();
+    refreshDetail();
 }
 
 void TeamPanel::setMode(const char* page)
 {
+    if (m_modeController->getSelectedPage() != page)
+        ++m_modeSequence;
     m_modeController->setSelectedPage(page);
     if (m_modeController->getSelectedPage() == "manage")
         refreshManageFromSession();
@@ -262,13 +287,19 @@ void TeamPanel::showStatus(std::string text)
 
 void TeamPanel::refreshBrowse()
 {
+    const std::uint64_t sequence = ++m_browseRequestSequence;
+    const auto identity = AppContext::get().partyClient()->session().identity();
     m_browseLoadController->setSelectedPage("loading");
     m_selectedBrowse = -1;
+    m_browseEntries.clear();
+    ++m_inspectRequestSequence;
+    m_inspected.reset();
     m_selectionController->setSelectedPage("empty");
     std::weak_ptr<TeamPanel> weak = weakSelf<TeamPanel>(this);
-    AppContext::get().partyClient()->listParties([weak](bool ok, std::vector<PartySummary> entries) {
+    AppContext::get().partyClient()->listParties([weak, sequence, identity](bool ok, std::vector<PartySummary> entries) {
         auto self = weak.lock();
-        if (!self)
+        if (!self || !self->getContent() || sequence != self->m_browseRequestSequence ||
+            !AppContext::get().partyClient()->session().matches(identity))
             return;
         if (!ok)
         {
@@ -289,9 +320,9 @@ void TeamPanel::refreshBrowse()
             item->getChild("leaderNameText")->as<GTextField>()->setText(fmt::format("队长：{}", summary.leaderName));
             const size_t selected = index;
             std::weak_ptr<TeamPanel> rowWeak = weak;
-            self->addClickListener(item, [rowWeak, selected](EventContext*) {
+            self->addClickListener(item, [rowWeak, selected, sequence](EventContext*) {
                 // 弱引用捕获：监听器挂在面板自己的控件树上，强引用会造成自保活泄漏。
-                if (auto locked = rowWeak.lock())
+                if (auto locked = rowWeak.lock(); locked && sequence == locked->m_browseRequestSequence)
                     locked->selectBrowseEntry(static_cast<int>(selected));
             });
         }
@@ -303,39 +334,53 @@ void TeamPanel::selectBrowseEntry(int index)
     if (index < 0 || index >= static_cast<int>(m_browseEntries.size()))
         return;
     m_selectedBrowse = index;
-    m_inspected.reset();
-    refreshDetail();
     // 摘要只有人数；成员列表向 game 服查详情。
     requestInspect(m_browseEntries[static_cast<size_t>(index)].partyId);
 }
 
 void TeamPanel::requestInspect(PartyId partyId)
 {
+    AppContext::get().partyClient()->inspectParty(partyId, beginInspect(partyId));
+}
+
+PartyClient::InspectCallback TeamPanel::beginInspect(PartyId partyId)
+{
     m_inspectedPartyId = partyId;
+    m_inspected.reset();
+    m_inspectIdentity = AppContext::get().partyClient()->session().identity();
+    const auto identity = m_inspectIdentity;
+    const std::uint64_t sequence = ++m_inspectRequestSequence;
+    showStatus("");
+    refreshDetail();
     std::weak_ptr<TeamPanel> weak = weakSelf<TeamPanel>(this);
-    AppContext::get().partyClient()->inspectParty(
-        partyId, [weak, partyId](bool ok, std::optional<PartyState> party) {
-            auto self = weak.lock();
-            if (!self)
-                return;
-            // 迟到回执：选中项已切换时丢弃。
-            if (self->m_selectedBrowse < 0 || self->m_selectedBrowse >= static_cast<int>(self->m_browseEntries.size()) ||
-                self->m_browseEntries[static_cast<size_t>(self->m_selectedBrowse)].partyId != partyId)
-                return;
-            if (ok && party)
-            {
-                self->m_inspected = std::move(party);
-                self->refreshDetail();
-            }
-            else
-            {
-                // 详情不可用：保留摘要信息，清空成员列表并锁定申请按钮。
-                self->m_joinController->setSelectedPage("unavailable");
-                self->m_detailMemberList->removeChildrenToPool();
-                self->m_detailMemberList->getItemPool()->clear();
-                self->showStatus("队伍详情暂时无法获取");
-            }
-        });
+    return [weak, partyId, identity, sequence](bool ok, std::optional<PartyState> party) {
+        auto self = weak.lock();
+        if (!self || !self->getContent() || sequence != self->m_inspectRequestSequence ||
+            !AppContext::get().partyClient()->session().matches(identity))
+            return;
+        // 同队重复查询与切走后返回也必须匹配本次选择，不能只比较队伍编号。
+        if (self->m_selectedBrowse < 0 || self->m_selectedBrowse >= static_cast<int>(self->m_browseEntries.size()) ||
+            self->m_browseEntries[static_cast<size_t>(self->m_selectedBrowse)].partyId != partyId)
+            return;
+        if (ok && party && party->partyId == partyId)
+            self->m_inspected = std::move(party);
+        else
+        {
+            // 详情不可用：保留摘要信息，清空成员列表并锁定申请按钮。
+            self->m_inspected.reset();
+            self->showStatus("队伍详情暂时无法获取");
+        }
+        self->refreshDetail();
+    };
+}
+
+const PartyState* TeamPanel::selectedDetail() const
+{
+    if (m_selectedBrowse < 0 || m_selectedBrowse >= static_cast<int>(m_browseEntries.size()) || !m_inspected ||
+        !AppContext::get().partyClient()->session().matches(m_inspectIdentity))
+        return nullptr;
+    const auto partyId = m_browseEntries[static_cast<size_t>(m_selectedBrowse)].partyId;
+    return m_inspectedPartyId == partyId && m_inspected->partyId == partyId ? &*m_inspected : nullptr;
 }
 
 void TeamPanel::refreshDetail()
@@ -346,14 +391,24 @@ void TeamPanel::refreshDetail()
         return;
     }
     const PartySummary& summary = m_browseEntries[static_cast<size_t>(m_selectedBrowse)];
+    const PartyState* detail = selectedDetail();
     m_selectionController->setSelectedPage("selected");
-    m_detailNameText->setText(summary.name);
-    m_detailCountText->setText(fmt::format("{}/{}", summary.memberCount, kPartyCapacity));
-    m_detailLeaderText->setText(fmt::format("队长：{}", summary.leaderName));
-    if (m_inspected)
-        rebuildDetailMembers(*m_inspected);
+    m_detailNameText->setText(detail ? detail->name : summary.name);
+    m_detailCountText->setText(fmt::format("{}/{}", detail ? detail->members.size() : summary.memberCount,
+                                         kPartyCapacity));
+    if (detail)
+    {
+        const auto leader = std::find_if(detail->members.begin(), detail->members.end(),
+                                        [leaderId = detail->leaderPlayerId](const PartyMemberState& member) {
+                                            return member.playerId == leaderId;
+                                        });
+        m_detailLeaderText->setText(leader != detail->members.end() ? fmt::format("队长：{}", leader->displayName)
+                                                                 : "队长信息不可用");
+        rebuildDetailMembers(*detail);
+    }
     else
     {
+        m_detailLeaderText->setText("队长信息待确认");
         m_detailMemberList->removeChildrenToPool();
         m_detailMemberList->getItemPool()->clear();
     }
@@ -364,17 +419,21 @@ void TeamPanel::updateJoinPage()
 {
     if (m_selectedBrowse < 0 || m_selectedBrowse >= static_cast<int>(m_browseEntries.size()))
         return;
-    const PartySummary& summary = m_browseEntries[static_cast<size_t>(m_selectedBrowse)];
-    // 在副本或满员的队伍不可申请；本会话已有未决申请时停在 pending 页。
-    if (summary.inDungeon || summary.memberCount >= static_cast<std::int32_t>(kPartyCapacity))
+    const auto& session = AppContext::get().partyClient()->session();
+    const PartyState* detail = selectedDetail();
+    // 摘要不能开放申请；详情未就绪、已失效或本机已入队时都保持不可用。
+    if (!session.matches(session.identity()) || session.dungeonParticipation() || partyActive(session.state()) ||
+        !detail || !partyCanRequestJoin(*detail))
     {
         m_joinController->setSelectedPage("unavailable");
         return;
     }
-    const auto& pendingJoin = AppContext::get().gameSession()->party.pendingJoin();
-    if (pendingJoin && pendingJoin->partyId == summary.partyId)
+    const auto& pendingJoin = session.pendingJoin();
+    if (pendingJoin && pendingJoin->partyId == detail->partyId)
         m_joinController->setSelectedPage("pending");
-    else if (m_joinController->getSelectedPage() != "submitting")
+    else if (m_joinSubmitting && session.matches(m_joinIdentity) && m_joinPartyId == detail->partyId)
+        m_joinController->setSelectedPage("submitting");
+    else
         m_joinController->setSelectedPage("available");
 }
 
@@ -386,64 +445,100 @@ void TeamPanel::rebuildDetailMembers(const PartyState& party)
     {
         MemberRow row = takeMemberRow(m_detailMemberList);
         row.nameText->setText(member.displayName);
-        row.statusText->setText(fmt::format("Lv.{}", member.level));
+        row.statusText->setText(fmt::format("职业{} · 转职{} · Lv.{} · {}", member.classId, member.professionId,
+                                           member.level, member.online ? "在线" : "离线"));
         row.leaderMark->setVisible(member.playerId == party.leaderPlayerId);
     }
 }
 
 void TeamPanel::onClickRequestJoin()
 {
-    if (m_selectedBrowse < 0 || m_selectedBrowse >= static_cast<int>(m_browseEntries.size()))
+    if (getState() != UIState::Visible || m_modeController->getSelectedPage() != "browse" ||
+        m_selectedBrowse < 0 || m_selectedBrowse >= static_cast<int>(m_browseEntries.size()))
         return;
     const PartyId partyId = m_browseEntries[static_cast<size_t>(m_selectedBrowse)].partyId;
+    updateJoinPage();
     if (m_joinController->getSelectedPage() != "available")
         return;
-    m_joinController->setSelectedPage("submitting");
+    AppContext::get().partyClient()->requestJoin(partyId, beginJoinRequest(partyId));
+}
+
+PartyClient::OpCallback TeamPanel::beginJoinRequest(PartyId partyId)
+{
+    m_joinPartyId = partyId;
+    m_joinIdentity = AppContext::get().partyClient()->session().identity();
+    m_joinSubmitting = true;
+    const auto identity = m_joinIdentity;
+    const std::uint64_t sequence = ++m_joinRequestSequence;
+    const std::uint64_t selection = m_inspectRequestSequence;
+    updateJoinPage();
     std::weak_ptr<TeamPanel> weak = weakSelf<TeamPanel>(this);
-    AppContext::get().partyClient()->requestJoin(
-        partyId, [weak](const PartyOpResult& result) {
-            auto self = weak.lock();
-            if (!self)
-                return;
-            if (result.accepted())
-            {
-                // 受理后停在 pending 页，入队与否由队长审批与状态推送决定。
-                self->m_joinController->setSelectedPage("pending");
-                return;
-            }
-            AXLOGW("TeamPanel: requestJoin rejected (code={}, message={})", result.code, result.message);
-            self->m_joinController->setSelectedPage("available");
+    return [weak, partyId, identity, sequence, selection](const PartyOpResult& result) {
+        auto self = weak.lock();
+        if (!self || !self->getContent() || sequence != self->m_joinRequestSequence ||
+            !AppContext::get().partyClient()->session().matches(identity))
+            return;
+        self->m_joinSubmitting = false;
+        // 回执只结束在途状态；入队、审批待决和过期均以此刻模型为准。
+        self->updateJoinPage();
+        if (result.accepted())
+            return;
+        AXLOGW("TeamPanel: requestJoin rejected (code={}, message={})", result.code, result.message);
+        const auto* detail = self->selectedDetail();
+        if (selection == self->m_inspectRequestSequence && self->m_modeController->getSelectedPage() == "browse" &&
+            detail && detail->partyId == partyId)
             MessageDialog::show(partyUserText(result, "申请加入失败"));
-        });
+    };
 }
 
 void TeamPanel::onClickCreate()
 {
+    if (getState() != UIState::Visible || m_modeController->getSelectedPage() != "create")
+        return;
+    refreshCreateState();
+    if (m_createStateController->getSelectedPage() == "submitting" ||
+        m_createStateController->getSelectedPage() == "unavailable")
+        return;
     const std::string name = m_nameInput->getText();
     if (name.empty())
     {
         MessageDialog::show("请输入队伍名称");
         return;
     }
-    if (m_createStateController->getSelectedPage() == "submitting")
-        return;
-    m_createStateController->setSelectedPage("submitting");
+    AppContext::get().partyClient()->createParty(name, beginCreateRequest());
+}
+
+PartyClient::OpCallback TeamPanel::beginCreateRequest()
+{
+    m_createIdentity = AppContext::get().partyClient()->session().identity();
+    m_createSubmitting = true;
+    const auto identity = m_createIdentity;
+    const std::uint64_t sequence = ++m_createRequestSequence;
+    const std::uint64_t navigation = m_modeSequence;
+    const std::string name = m_nameInput->getText();
+    refreshCreateState();
     std::weak_ptr<TeamPanel> weak = weakSelf<TeamPanel>(this);
-    AppContext::get().partyClient()->createParty(name, [weak, name](const PartyOpResult& result) {
+    return [weak, identity, sequence, navigation, name](const PartyOpResult& result) {
         auto self = weak.lock();
-        if (!self)
+        if (!self || !self->getContent() || sequence != self->m_createRequestSequence ||
+            !AppContext::get().partyClient()->session().matches(identity))
             return;
+        self->m_createSubmitting = false;
+        self->refreshCreateState();
         if (result.accepted())
         {
-            // 受理即回 idle；队伍快照由状态推送落地后经 onUpdate 自动进管理页。
-            self->m_createStateController->setSelectedPage("idle");
-            self->m_nameInput->setText("");
+            if (self->m_nameInput->getText() == name)
+                self->m_nameInput->setText("");
+            if (navigation == self->m_modeSequence && self->m_modeController->getSelectedPage() == "create" &&
+                partyActive(AppContext::get().partyClient()->session().state()))
+                self->setMode("manage");
             return;
         }
         AXLOGW("TeamPanel: createParty rejected (code={}, message={})", result.code, result.message);
-        self->m_createStateController->setSelectedPage("error");
+        if (!partyActive(AppContext::get().partyClient()->session().state()))
+            self->m_createStateController->setSelectedPage("error");
         self->showStatus(partyUserText(result, "创建队伍失败"));
-    });
+    };
 }
 
 void TeamPanel::refreshCreateState()
@@ -452,9 +547,11 @@ void TeamPanel::refreshCreateState()
     if (!model)
         return;
     // 有效成员关系（墓碑不算）时创建页固定在 unavailable（文案「你已加入队伍」）。
-    if (partyActive(model->party.state()))
+    if (!model->party.matches(model->party.identity()) || partyActive(model->party.state()))
         m_createStateController->setSelectedPage("unavailable");
-    else if (m_createStateController->getSelectedPage() != "submitting")
+    else if (m_createSubmitting && model->party.matches(m_createIdentity))
+        m_createStateController->setSelectedPage("submitting");
+    else
         m_createStateController->setSelectedPage("idle");
 }
 
@@ -474,10 +571,15 @@ void TeamPanel::refreshManageFromSession()
     const bool captain = state.leaderPlayerId == local;
     m_membershipController->setSelectedPage(captain ? "captain" : "member");
     m_manageNameText->setText(state.name);
-    m_manageCountText->setText(fmt::format("{}/{}", state.members.size(), kPartyCapacity));
+    m_manageCountText->setText(fmt::format("{}/{} · 在线{}", state.members.size(), kPartyCapacity, partyOnlineCount(state)));
     rebuildManageMembers();
+    auto* manage = getContent()->getChild("manageView")->as<GComponent>();
+    manage->getChild("invitePlayersButton")->setTouchable(
+        partyCanRecruit(state, local) && !model->party.dungeonParticipation());
+    m_joinRequestPanel->setVisible(partyCanRecruit(state, local) && !model->party.dungeonParticipation());
     if (captain)
         refreshJoinRequests();
+    showStatus(partyOnlineCount(state) != state.members.size() ? "有离线队员，无法开始新副本" : "");
 }
 
 void TeamPanel::rebuildManageMembers()
@@ -491,32 +593,70 @@ void TeamPanel::rebuildManageMembers()
     {
         MemberRow row = takeMemberRow(m_manageMemberList);
         row.nameText->setText(member.displayName);
-        row.statusText->setText(fmt::format("Lv.{}", member.level));
+        row.statusText->setText(fmt::format("职业{} · 转职{} · Lv.{} · {}", member.classId, member.professionId,
+                                           member.level, member.online ? "在线" : "离线"));
         row.leaderMark->setVisible(member.playerId == state.leaderPlayerId);
-        if (canTransferPartyLeadership(state, local, member.playerId))
+        const bool kick = partyCanKickOffline(state, local, member.playerId);
+        const bool transfer = member.online && partyOnlineCaptain(state, local) &&
+                              canTransferPartyLeadership(state, local, member.playerId);
+        if (transfer)
         {
             row.transferButton->setVisible(true);
             std::weak_ptr<TeamPanel> weak = weakSelf<TeamPanel>(this);
             const PartyPlayerId target = member.playerId;
-            addClickListener(row.transferButton, [weak, target](EventContext*) {
+            const auto identity = model->party.identity();
+            const auto partyId = state.partyId;
+            addClickListener(row.transferButton, [weak, target, identity, partyId](EventContext*) {
                 auto self = weak.lock();
                 if (!self)
                     return;
-                AppContext::get().partyClient()->transferCaptain(
-                    target, [weak, target](const PartyOpResult& result) {
+                auto* client = AppContext::get().partyClient();
+                if (!client->session().matches(identity) || client->session().state().partyId != partyId)
+                    return;
+                auto callback = [weak, target](const PartyOpResult& result) {
                         auto inner = weak.lock();
                         if (!inner)
                             return;
                         if (result.accepted())
                         {
-                            // 新队长身份由回执快照权威下发，本地不改写。
-                            AXLOGI("TeamPanel: captain transferred to {}", target.value);
+                            // 成员和队长变更只通过权威快照落地。
+                            AXLOGI("TeamPanel: captain transfer accepted target={}", target.value);
                             return;
                         }
-                        AXLOGW("TeamPanel: transferCaptain rejected (code={}, message={})", result.code,
+                        AXLOGW("TeamPanel: member operation rejected (code={}, message={})", result.code,
                                result.message);
                         inner->showStatus(partyUserText(result, "转让队长失败"));
-                    });
+                    };
+                client->transferCaptain(target, std::move(callback));
+            });
+        }
+        if (kick)
+        {
+            row.kickOfflineButton->setVisible(true);
+            std::weak_ptr<TeamPanel> weak = weakSelf<TeamPanel>(this);
+            const PartyPlayerId target = member.playerId;
+            const auto identity = model->party.identity();
+            const auto partyId = state.partyId;
+            addClickListener(row.kickOfflineButton, [weak, target, identity, partyId](EventContext*) {
+                auto self = weak.lock();
+                if (!self)
+                    return;
+                auto* client = AppContext::get().partyClient();
+                if (!client->session().matches(identity) || client->session().state().partyId != partyId)
+                    return;
+                client->kickOfflineMember(target, [weak](const PartyOpResult& result) {
+                    auto inner = weak.lock();
+                    if (!inner)
+                        return;
+                    if (result.accepted())
+                    {
+                        AXLOGI("TeamPanel: offline member kick accepted");
+                        return;
+                    }
+                    AXLOGW("TeamPanel: offline member kick rejected (code={}, message={})", result.code,
+                           result.message);
+                    inner->showStatus(partyUserText(result, "移除离线队员失败"));
+                });
             });
         }
     }

@@ -189,6 +189,12 @@ extern PartyJoinRespondReqDefaultTypeInternal _PartyJoinRespondReq_default_insta
 class PartyJoinRespondResp;
 struct PartyJoinRespondRespDefaultTypeInternal;
 extern PartyJoinRespondRespDefaultTypeInternal _PartyJoinRespondResp_default_instance_;
+class PartyKickReq;
+struct PartyKickReqDefaultTypeInternal;
+extern PartyKickReqDefaultTypeInternal _PartyKickReq_default_instance_;
+class PartyKickResp;
+struct PartyKickRespDefaultTypeInternal;
+extern PartyKickRespDefaultTypeInternal _PartyKickResp_default_instance_;
 class PartyLeaveReq;
 struct PartyLeaveReqDefaultTypeInternal;
 extern PartyLeaveReqDefaultTypeInternal _PartyLeaveReq_default_instance_;
@@ -321,6 +327,8 @@ template<> ::PB::Game::PartyJoinRequestPush* Arena::CreateMaybeMessage<::PB::Gam
 template<> ::PB::Game::PartyJoinResp* Arena::CreateMaybeMessage<::PB::Game::PartyJoinResp>(Arena*);
 template<> ::PB::Game::PartyJoinRespondReq* Arena::CreateMaybeMessage<::PB::Game::PartyJoinRespondReq>(Arena*);
 template<> ::PB::Game::PartyJoinRespondResp* Arena::CreateMaybeMessage<::PB::Game::PartyJoinRespondResp>(Arena*);
+template<> ::PB::Game::PartyKickReq* Arena::CreateMaybeMessage<::PB::Game::PartyKickReq>(Arena*);
+template<> ::PB::Game::PartyKickResp* Arena::CreateMaybeMessage<::PB::Game::PartyKickResp>(Arena*);
 template<> ::PB::Game::PartyLeaveReq* Arena::CreateMaybeMessage<::PB::Game::PartyLeaveReq>(Arena*);
 template<> ::PB::Game::PartyLeaveResp* Arena::CreateMaybeMessage<::PB::Game::PartyLeaveResp>(Arena*);
 template<> ::PB::Game::PartyMemberInfo* Arena::CreateMaybeMessage<::PB::Game::PartyMemberInfo>(Arena*);
@@ -877,6 +885,48 @@ inline const std::string& PartyLeaveResp_MsgId_Name(T enum_t_value) {
 }
 bool PartyLeaveResp_MsgId_Parse(
     ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PartyLeaveResp_MsgId* value);
+enum PartyKickReq_MsgId : int {
+  PartyKickReq_MsgId_None = 0,
+  PartyKickReq_MsgId_Id = 1328,
+  PartyKickReq_MsgId_PartyKickReq_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  PartyKickReq_MsgId_PartyKickReq_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool PartyKickReq_MsgId_IsValid(int value);
+constexpr PartyKickReq_MsgId PartyKickReq_MsgId_MsgId_MIN = PartyKickReq_MsgId_None;
+constexpr PartyKickReq_MsgId PartyKickReq_MsgId_MsgId_MAX = PartyKickReq_MsgId_Id;
+constexpr int PartyKickReq_MsgId_MsgId_ARRAYSIZE = PartyKickReq_MsgId_MsgId_MAX + 1;
+
+const std::string& PartyKickReq_MsgId_Name(PartyKickReq_MsgId value);
+template<typename T>
+inline const std::string& PartyKickReq_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, PartyKickReq_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function PartyKickReq_MsgId_Name.");
+  return PartyKickReq_MsgId_Name(static_cast<PartyKickReq_MsgId>(enum_t_value));
+}
+bool PartyKickReq_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PartyKickReq_MsgId* value);
+enum PartyKickResp_MsgId : int {
+  PartyKickResp_MsgId_None = 0,
+  PartyKickResp_MsgId_Id = 1329,
+  PartyKickResp_MsgId_PartyKickResp_MsgId_INT_MIN_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::min(),
+  PartyKickResp_MsgId_PartyKickResp_MsgId_INT_MAX_SENTINEL_DO_NOT_USE_ = std::numeric_limits<int32_t>::max()
+};
+bool PartyKickResp_MsgId_IsValid(int value);
+constexpr PartyKickResp_MsgId PartyKickResp_MsgId_MsgId_MIN = PartyKickResp_MsgId_None;
+constexpr PartyKickResp_MsgId PartyKickResp_MsgId_MsgId_MAX = PartyKickResp_MsgId_Id;
+constexpr int PartyKickResp_MsgId_MsgId_ARRAYSIZE = PartyKickResp_MsgId_MsgId_MAX + 1;
+
+const std::string& PartyKickResp_MsgId_Name(PartyKickResp_MsgId value);
+template<typename T>
+inline const std::string& PartyKickResp_MsgId_Name(T enum_t_value) {
+  static_assert(::std::is_same<T, PartyKickResp_MsgId>::value ||
+    ::std::is_integral<T>::value,
+    "Incorrect type passed to function PartyKickResp_MsgId_Name.");
+  return PartyKickResp_MsgId_Name(static_cast<PartyKickResp_MsgId>(enum_t_value));
+}
+bool PartyKickResp_MsgId_Parse(
+    ::PROTOBUF_NAMESPACE_ID::ConstStringParam name, PartyKickResp_MsgId* value);
 enum PartyBrowseReq_MsgId : int {
   PartyBrowseReq_MsgId_None = 0,
   PartyBrowseReq_MsgId_Id = 1330,
@@ -4217,6 +4267,7 @@ class SelectCharacterResp final :
     kCharacterFieldNumber = 3,
     kInventoryFieldNumber = 4,
     kRejoinFieldNumber = 5,
+    kPartyFieldNumber = 6,
     kCodeFieldNumber = 1,
   };
   // string message = 2;
@@ -4287,6 +4338,24 @@ class SelectCharacterResp final :
       ::PB::Game::BattleRejoinInfo* rejoin);
   ::PB::Game::BattleRejoinInfo* unsafe_arena_release_rejoin();
 
+  // .PB.Game.PartyInfo party = 6;
+  bool has_party() const;
+  private:
+  bool _internal_has_party() const;
+  public:
+  void clear_party();
+  const ::PB::Game::PartyInfo& party() const;
+  PROTOBUF_NODISCARD ::PB::Game::PartyInfo* release_party();
+  ::PB::Game::PartyInfo* mutable_party();
+  void set_allocated_party(::PB::Game::PartyInfo* party);
+  private:
+  const ::PB::Game::PartyInfo& _internal_party() const;
+  ::PB::Game::PartyInfo* _internal_mutable_party();
+  public:
+  void unsafe_arena_set_allocated_party(
+      ::PB::Game::PartyInfo* party);
+  ::PB::Game::PartyInfo* unsafe_arena_release_party();
+
   // int32 code = 1;
   void clear_code();
   int32_t code() const;
@@ -4308,6 +4377,7 @@ class SelectCharacterResp final :
     ::PB::Types::CharacterInfo* character_;
     ::PB::Types::InventoryInfo* inventory_;
     ::PB::Game::BattleRejoinInfo* rejoin_;
+    ::PB::Game::PartyInfo* party_;
     int32_t code_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
@@ -5246,7 +5316,9 @@ class PartyMemberInfo final :
     kClassIdFieldNumber = 3,
     kLevelFieldNumber = 4,
     kSlotFieldNumber = 5,
+    kProfessionIdFieldNumber = 7,
     kCaptainFieldNumber = 6,
+    kOnlineFieldNumber = 8,
   };
   // string name = 2;
   void clear_name();
@@ -5298,6 +5370,15 @@ class PartyMemberInfo final :
   void _internal_set_slot(int32_t value);
   public:
 
+  // int32 profession_id = 7;
+  void clear_profession_id();
+  int32_t profession_id() const;
+  void set_profession_id(int32_t value);
+  private:
+  int32_t _internal_profession_id() const;
+  void _internal_set_profession_id(int32_t value);
+  public:
+
   // bool captain = 6;
   void clear_captain();
   bool captain() const;
@@ -5305,6 +5386,15 @@ class PartyMemberInfo final :
   private:
   bool _internal_captain() const;
   void _internal_set_captain(bool value);
+  public:
+
+  // bool online = 8;
+  void clear_online();
+  bool online() const;
+  void set_online(bool value);
+  private:
+  bool _internal_online() const;
+  void _internal_set_online(bool value);
   public:
 
   // @@protoc_insertion_point(class_scope:PB.Game.PartyMemberInfo)
@@ -5320,7 +5410,9 @@ class PartyMemberInfo final :
     int32_t class_id_;
     int32_t level_;
     int32_t slot_;
+    int32_t profession_id_;
     bool captain_;
+    bool online_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -6027,8 +6119,9 @@ class PartyInviteResp final :
 
   enum : int {
     kMessageFieldNumber = 2,
-    kInvitationIdFieldNumber = 3,
     kCodeFieldNumber = 1,
+    kRemainingMsFieldNumber = 4,
+    kInvitationIdFieldNumber = 3,
   };
   // string message = 2;
   void clear_message();
@@ -6044,15 +6137,6 @@ class PartyInviteResp final :
   std::string* _internal_mutable_message();
   public:
 
-  // uint64 invitation_id = 3;
-  void clear_invitation_id();
-  uint64_t invitation_id() const;
-  void set_invitation_id(uint64_t value);
-  private:
-  uint64_t _internal_invitation_id() const;
-  void _internal_set_invitation_id(uint64_t value);
-  public:
-
   // int32 code = 1;
   void clear_code();
   int32_t code() const;
@@ -6060,6 +6144,24 @@ class PartyInviteResp final :
   private:
   int32_t _internal_code() const;
   void _internal_set_code(int32_t value);
+  public:
+
+  // uint32 remaining_ms = 4;
+  void clear_remaining_ms();
+  uint32_t remaining_ms() const;
+  void set_remaining_ms(uint32_t value);
+  private:
+  uint32_t _internal_remaining_ms() const;
+  void _internal_set_remaining_ms(uint32_t value);
+  public:
+
+  // uint64 invitation_id = 3;
+  void clear_invitation_id();
+  uint64_t invitation_id() const;
+  void set_invitation_id(uint64_t value);
+  private:
+  uint64_t _internal_invitation_id() const;
+  void _internal_set_invitation_id(uint64_t value);
   public:
 
   // @@protoc_insertion_point(class_scope:PB.Game.PartyInviteResp)
@@ -6071,8 +6173,9 @@ class PartyInviteResp final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr message_;
-    uint64_t invitation_id_;
     int32_t code_;
+    uint32_t remaining_ms_;
+    uint64_t invitation_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -6836,6 +6939,354 @@ class PartyLeaveResp final :
 };
 // -------------------------------------------------------------------
 
+class PartyKickReq final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Game.PartyKickReq) */ {
+ public:
+  inline PartyKickReq() : PartyKickReq(nullptr) {}
+  ~PartyKickReq() override;
+  explicit PROTOBUF_CONSTEXPR PartyKickReq(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PartyKickReq(const PartyKickReq& from);
+  PartyKickReq(PartyKickReq&& from) noexcept
+    : PartyKickReq() {
+    *this = ::std::move(from);
+  }
+
+  inline PartyKickReq& operator=(const PartyKickReq& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PartyKickReq& operator=(PartyKickReq&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PartyKickReq& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PartyKickReq* internal_default_instance() {
+    return reinterpret_cast<const PartyKickReq*>(
+               &_PartyKickReq_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    27;
+
+  friend void swap(PartyKickReq& a, PartyKickReq& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PartyKickReq* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PartyKickReq* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PartyKickReq* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PartyKickReq>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PartyKickReq& from);
+  void MergeFrom(const PartyKickReq& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PartyKickReq* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Game.PartyKickReq";
+  }
+  protected:
+  explicit PartyKickReq(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef PartyKickReq_MsgId MsgId;
+  static constexpr MsgId None =
+    PartyKickReq_MsgId_None;
+  static constexpr MsgId Id =
+    PartyKickReq_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return PartyKickReq_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    PartyKickReq_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    PartyKickReq_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    PartyKickReq_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return PartyKickReq_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return PartyKickReq_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kTargetPlayerIdFieldNumber = 1,
+  };
+  // int64 target_player_id = 1;
+  void clear_target_player_id();
+  int64_t target_player_id() const;
+  void set_target_player_id(int64_t value);
+  private:
+  int64_t _internal_target_player_id() const;
+  void _internal_set_target_player_id(int64_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Game.PartyKickReq)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    int64_t target_player_id_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_client_5fgame_2eproto;
+};
+// -------------------------------------------------------------------
+
+class PartyKickResp final :
+    public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Game.PartyKickResp) */ {
+ public:
+  inline PartyKickResp() : PartyKickResp(nullptr) {}
+  ~PartyKickResp() override;
+  explicit PROTOBUF_CONSTEXPR PartyKickResp(::PROTOBUF_NAMESPACE_ID::internal::ConstantInitialized);
+
+  PartyKickResp(const PartyKickResp& from);
+  PartyKickResp(PartyKickResp&& from) noexcept
+    : PartyKickResp() {
+    *this = ::std::move(from);
+  }
+
+  inline PartyKickResp& operator=(const PartyKickResp& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline PartyKickResp& operator=(PartyKickResp&& from) noexcept {
+    if (this == &from) return *this;
+    if (GetOwningArena() == from.GetOwningArena()
+  #ifdef PROTOBUF_FORCE_COPY_IN_MOVE
+        && GetOwningArena() != nullptr
+  #endif  // !PROTOBUF_FORCE_COPY_IN_MOVE
+    ) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  static const PartyKickResp& default_instance() {
+    return *internal_default_instance();
+  }
+  static inline const PartyKickResp* internal_default_instance() {
+    return reinterpret_cast<const PartyKickResp*>(
+               &_PartyKickResp_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages =
+    28;
+
+  friend void swap(PartyKickResp& a, PartyKickResp& b) {
+    a.Swap(&b);
+  }
+  inline void Swap(PartyKickResp* other) {
+    if (other == this) return;
+  #ifdef PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() != nullptr &&
+        GetOwningArena() == other->GetOwningArena()) {
+   #else  // PROTOBUF_FORCE_COPY_IN_SWAP
+    if (GetOwningArena() == other->GetOwningArena()) {
+  #endif  // !PROTOBUF_FORCE_COPY_IN_SWAP
+      InternalSwap(other);
+    } else {
+      ::PROTOBUF_NAMESPACE_ID::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(PartyKickResp* other) {
+    if (other == this) return;
+    GOOGLE_DCHECK(GetOwningArena() == other->GetOwningArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  PartyKickResp* New(::PROTOBUF_NAMESPACE_ID::Arena* arena = nullptr) const final {
+    return CreateMaybeMessage<PartyKickResp>(arena);
+  }
+  void CheckTypeAndMergeFrom(const ::PROTOBUF_NAMESPACE_ID::MessageLite& from)  final;
+  void CopyFrom(const PartyKickResp& from);
+  void MergeFrom(const PartyKickResp& from);
+  PROTOBUF_ATTRIBUTE_REINITIALIZES void Clear() final;
+  bool IsInitialized() const final;
+
+  size_t ByteSizeLong() const final;
+  const char* _InternalParse(const char* ptr, ::PROTOBUF_NAMESPACE_ID::internal::ParseContext* ctx) final;
+  uint8_t* _InternalSerialize(
+      uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const final;
+  int GetCachedSize() const final { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::PROTOBUF_NAMESPACE_ID::Arena* arena, bool is_message_owned);
+  void SharedDtor();
+  void SetCachedSize(int size) const;
+  void InternalSwap(PartyKickResp* other);
+
+  private:
+  friend class ::PROTOBUF_NAMESPACE_ID::internal::AnyMetadata;
+  static ::PROTOBUF_NAMESPACE_ID::StringPiece FullMessageName() {
+    return "PB.Game.PartyKickResp";
+  }
+  protected:
+  explicit PartyKickResp(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                       bool is_message_owned = false);
+  public:
+
+  std::string GetTypeName() const final;
+
+  // nested types ----------------------------------------------------
+
+  typedef PartyKickResp_MsgId MsgId;
+  static constexpr MsgId None =
+    PartyKickResp_MsgId_None;
+  static constexpr MsgId Id =
+    PartyKickResp_MsgId_Id;
+  static inline bool MsgId_IsValid(int value) {
+    return PartyKickResp_MsgId_IsValid(value);
+  }
+  static constexpr MsgId MsgId_MIN =
+    PartyKickResp_MsgId_MsgId_MIN;
+  static constexpr MsgId MsgId_MAX =
+    PartyKickResp_MsgId_MsgId_MAX;
+  static constexpr int MsgId_ARRAYSIZE =
+    PartyKickResp_MsgId_MsgId_ARRAYSIZE;
+  template<typename T>
+  static inline const std::string& MsgId_Name(T enum_t_value) {
+    static_assert(::std::is_same<T, MsgId>::value ||
+      ::std::is_integral<T>::value,
+      "Incorrect type passed to function MsgId_Name.");
+    return PartyKickResp_MsgId_Name(enum_t_value);
+  }
+  static inline bool MsgId_Parse(::PROTOBUF_NAMESPACE_ID::ConstStringParam name,
+      MsgId* value) {
+    return PartyKickResp_MsgId_Parse(name, value);
+  }
+
+  // accessors -------------------------------------------------------
+
+  enum : int {
+    kMessageFieldNumber = 2,
+    kPartyFieldNumber = 3,
+    kCodeFieldNumber = 1,
+  };
+  // string message = 2;
+  void clear_message();
+  const std::string& message() const;
+  template <typename ArgT0 = const std::string&, typename... ArgT>
+  void set_message(ArgT0&& arg0, ArgT... args);
+  std::string* mutable_message();
+  PROTOBUF_NODISCARD std::string* release_message();
+  void set_allocated_message(std::string* message);
+  private:
+  const std::string& _internal_message() const;
+  inline PROTOBUF_ALWAYS_INLINE void _internal_set_message(const std::string& value);
+  std::string* _internal_mutable_message();
+  public:
+
+  // .PB.Game.PartyInfo party = 3;
+  bool has_party() const;
+  private:
+  bool _internal_has_party() const;
+  public:
+  void clear_party();
+  const ::PB::Game::PartyInfo& party() const;
+  PROTOBUF_NODISCARD ::PB::Game::PartyInfo* release_party();
+  ::PB::Game::PartyInfo* mutable_party();
+  void set_allocated_party(::PB::Game::PartyInfo* party);
+  private:
+  const ::PB::Game::PartyInfo& _internal_party() const;
+  ::PB::Game::PartyInfo* _internal_mutable_party();
+  public:
+  void unsafe_arena_set_allocated_party(
+      ::PB::Game::PartyInfo* party);
+  ::PB::Game::PartyInfo* unsafe_arena_release_party();
+
+  // int32 code = 1;
+  void clear_code();
+  int32_t code() const;
+  void set_code(int32_t value);
+  private:
+  int32_t _internal_code() const;
+  void _internal_set_code(int32_t value);
+  public:
+
+  // @@protoc_insertion_point(class_scope:PB.Game.PartyKickResp)
+ private:
+  class _Internal;
+
+  template <typename T> friend class ::PROTOBUF_NAMESPACE_ID::Arena::InternalHelper;
+  typedef void InternalArenaConstructable_;
+  typedef void DestructorSkippable_;
+  struct Impl_ {
+    ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr message_;
+    ::PB::Game::PartyInfo* party_;
+    int32_t code_;
+    mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_client_5fgame_2eproto;
+};
+// -------------------------------------------------------------------
+
 class PartySummary final :
     public ::PROTOBUF_NAMESPACE_ID::MessageLite /* @@protoc_insertion_point(class_definition:PB.Game.PartySummary) */ {
  public:
@@ -6875,7 +7326,7 @@ class PartySummary final :
                &_PartySummary_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    27;
+    29;
 
   friend void swap(PartySummary& a, PartySummary& b) {
     a.Swap(&b);
@@ -7081,7 +7532,7 @@ class PartyInfo final :
                &_PartyInfo_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    28;
+    30;
 
   friend void swap(PartyInfo& a, PartyInfo& b) {
     a.Swap(&b);
@@ -7280,7 +7731,7 @@ class PartyBrowseReq final :
                &_PartyBrowseReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    29;
+    31;
 
   friend void swap(PartyBrowseReq& a, PartyBrowseReq& b) {
     a.Swap(&b);
@@ -7423,7 +7874,7 @@ class PartyBrowseResp final :
                &_PartyBrowseResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    30;
+    32;
 
   friend void swap(PartyBrowseResp& a, PartyBrowseResp& b) {
     a.Swap(&b);
@@ -7615,7 +8066,7 @@ class PartyInspectReq final :
                &_PartyInspectReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    31;
+    33;
 
   friend void swap(PartyInspectReq& a, PartyInspectReq& b) {
     a.Swap(&b);
@@ -7771,7 +8222,7 @@ class PartyInspectResp final :
                &_PartyInspectResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    32;
+    34;
 
   friend void swap(PartyInspectResp& a, PartyInspectResp& b) {
     a.Swap(&b);
@@ -7963,7 +8414,7 @@ class PartyNearbyReq final :
                &_PartyNearbyReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    33;
+    35;
 
   friend void swap(PartyNearbyReq& a, PartyNearbyReq& b) {
     a.Swap(&b);
@@ -8106,7 +8557,7 @@ class PartyNearbyResp final :
                &_PartyNearbyResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    34;
+    36;
 
   friend void swap(PartyNearbyResp& a, PartyNearbyResp& b) {
     a.Swap(&b);
@@ -8298,7 +8749,7 @@ class PartyJoinReq final :
                &_PartyJoinReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    35;
+    37;
 
   friend void swap(PartyJoinReq& a, PartyJoinReq& b) {
     a.Swap(&b);
@@ -8454,7 +8905,7 @@ class PartyJoinResp final :
                &_PartyJoinResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    36;
+    38;
 
   friend void swap(PartyJoinResp& a, PartyJoinResp& b) {
     a.Swap(&b);
@@ -8545,8 +8996,9 @@ class PartyJoinResp final :
 
   enum : int {
     kMessageFieldNumber = 2,
-    kRequestIdFieldNumber = 3,
     kCodeFieldNumber = 1,
+    kRemainingMsFieldNumber = 4,
+    kRequestIdFieldNumber = 3,
   };
   // string message = 2;
   void clear_message();
@@ -8562,15 +9014,6 @@ class PartyJoinResp final :
   std::string* _internal_mutable_message();
   public:
 
-  // uint64 request_id = 3;
-  void clear_request_id();
-  uint64_t request_id() const;
-  void set_request_id(uint64_t value);
-  private:
-  uint64_t _internal_request_id() const;
-  void _internal_set_request_id(uint64_t value);
-  public:
-
   // int32 code = 1;
   void clear_code();
   int32_t code() const;
@@ -8578,6 +9021,24 @@ class PartyJoinResp final :
   private:
   int32_t _internal_code() const;
   void _internal_set_code(int32_t value);
+  public:
+
+  // uint32 remaining_ms = 4;
+  void clear_remaining_ms();
+  uint32_t remaining_ms() const;
+  void set_remaining_ms(uint32_t value);
+  private:
+  uint32_t _internal_remaining_ms() const;
+  void _internal_set_remaining_ms(uint32_t value);
+  public:
+
+  // uint64 request_id = 3;
+  void clear_request_id();
+  uint64_t request_id() const;
+  void set_request_id(uint64_t value);
+  private:
+  uint64_t _internal_request_id() const;
+  void _internal_set_request_id(uint64_t value);
   public:
 
   // @@protoc_insertion_point(class_scope:PB.Game.PartyJoinResp)
@@ -8589,8 +9050,9 @@ class PartyJoinResp final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr message_;
-    uint64_t request_id_;
     int32_t code_;
+    uint32_t remaining_ms_;
+    uint64_t request_id_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -8637,7 +9099,7 @@ class PartyJoinRespondReq final :
                &_PartyJoinRespondReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    37;
+    39;
 
   friend void swap(PartyJoinRespondReq& a, PartyJoinRespondReq& b) {
     a.Swap(&b);
@@ -8826,7 +9288,7 @@ class PartyJoinRespondResp final :
                &_PartyJoinRespondResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    38;
+    40;
 
   friend void swap(PartyJoinRespondResp& a, PartyJoinRespondResp& b) {
     a.Swap(&b);
@@ -9029,7 +9491,7 @@ class PartyTransferCaptainReq final :
                &_PartyTransferCaptainReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    39;
+    41;
 
   friend void swap(PartyTransferCaptainReq& a, PartyTransferCaptainReq& b) {
     a.Swap(&b);
@@ -9185,7 +9647,7 @@ class PartyTransferCaptainResp final :
                &_PartyTransferCaptainResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    40;
+    42;
 
   friend void swap(PartyTransferCaptainResp& a, PartyTransferCaptainResp& b) {
     a.Swap(&b);
@@ -9377,7 +9839,7 @@ class PartyEnterDungeonReq final :
                &_PartyEnterDungeonReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    41;
+    43;
 
   friend void swap(PartyEnterDungeonReq& a, PartyEnterDungeonReq& b) {
     a.Swap(&b);
@@ -9544,7 +10006,7 @@ class PartyEnterDungeonResp final :
                &_PartyEnterDungeonResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    42;
+    44;
 
   friend void swap(PartyEnterDungeonResp& a, PartyEnterDungeonResp& b) {
     a.Swap(&b);
@@ -9780,7 +10242,7 @@ class EnterSceneReq final :
                &_EnterSceneReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    43;
+    45;
 
   friend void swap(EnterSceneReq& a, EnterSceneReq& b) {
     a.Swap(&b);
@@ -9989,7 +10451,7 @@ class EnterSceneResp final :
                &_EnterSceneResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    44;
+    46;
 
   friend void swap(EnterSceneResp& a, EnterSceneResp& b) {
     a.Swap(&b);
@@ -10212,7 +10674,7 @@ class LeaveSceneReq final :
                &_LeaveSceneReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    45;
+    47;
 
   friend void swap(LeaveSceneReq& a, LeaveSceneReq& b) {
     a.Swap(&b);
@@ -10355,7 +10817,7 @@ class LeaveSceneResp final :
                &_LeaveSceneResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    46;
+    48;
 
   friend void swap(LeaveSceneResp& a, LeaveSceneResp& b) {
     a.Swap(&b);
@@ -10527,7 +10989,7 @@ class AccountKickedPush final :
                &_AccountKickedPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    47;
+    49;
 
   friend void swap(AccountKickedPush& a, AccountKickedPush& b) {
     a.Swap(&b);
@@ -10699,7 +11161,7 @@ class BattleServerOfflinePush final :
                &_BattleServerOfflinePush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    48;
+    50;
 
   friend void swap(BattleServerOfflinePush& a, BattleServerOfflinePush& b) {
     a.Swap(&b);
@@ -10893,7 +11355,7 @@ class TownServerOfflinePush final :
                &_TownServerOfflinePush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    49;
+    51;
 
   friend void swap(TownServerOfflinePush& a, TownServerOfflinePush& b) {
     a.Swap(&b);
@@ -11076,7 +11538,7 @@ class DuelInvitePush final :
                &_DuelInvitePush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    50;
+    52;
 
   friend void swap(DuelInvitePush& a, DuelInvitePush& b) {
     a.Swap(&b);
@@ -11259,7 +11721,7 @@ class DuelStartPush final :
                &_DuelStartPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    51;
+    53;
 
   friend void swap(DuelStartPush& a, DuelStartPush& b) {
     a.Swap(&b);
@@ -11478,7 +11940,7 @@ class DuelEndPush final :
                &_DuelEndPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    52;
+    54;
 
   friend void swap(DuelEndPush& a, DuelEndPush& b) {
     a.Swap(&b);
@@ -11650,7 +12112,7 @@ class PartyInvitePush final :
                &_PartyInvitePush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    53;
+    55;
 
   friend void swap(PartyInvitePush& a, PartyInvitePush& b) {
     a.Swap(&b);
@@ -11745,6 +12207,7 @@ class PartyInvitePush final :
     kFromPlayerIdFieldNumber = 2,
     kInvitationIdFieldNumber = 5,
     kFromClassIdFieldNumber = 4,
+    kRemainingMsFieldNumber = 6,
   };
   // string from_name = 3;
   void clear_from_name();
@@ -11796,6 +12259,15 @@ class PartyInvitePush final :
   void _internal_set_from_class_id(int32_t value);
   public:
 
+  // uint32 remaining_ms = 6;
+  void clear_remaining_ms();
+  uint32_t remaining_ms() const;
+  void set_remaining_ms(uint32_t value);
+  private:
+  uint32_t _internal_remaining_ms() const;
+  void _internal_set_remaining_ms(uint32_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Game.PartyInvitePush)
  private:
   class _Internal;
@@ -11809,6 +12281,7 @@ class PartyInvitePush final :
     int64_t from_player_id_;
     uint64_t invitation_id_;
     int32_t from_class_id_;
+    uint32_t remaining_ms_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -11855,7 +12328,7 @@ class PartyStatePush final :
                &_PartyStatePush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    54;
+    56;
 
   friend void swap(PartyStatePush& a, PartyStatePush& b) {
     a.Swap(&b);
@@ -12080,7 +12553,7 @@ class PartyJoinRequestPush final :
                &_PartyJoinRequestPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    55;
+    57;
 
   friend void swap(PartyJoinRequestPush& a, PartyJoinRequestPush& b) {
     a.Swap(&b);
@@ -12176,6 +12649,7 @@ class PartyJoinRequestPush final :
     kRequesterClassIdFieldNumber = 4,
     kRequesterLevelFieldNumber = 5,
     kRequestIdFieldNumber = 6,
+    kRemainingMsFieldNumber = 7,
   };
   // string requester_name = 3;
   void clear_requester_name();
@@ -12236,6 +12710,15 @@ class PartyJoinRequestPush final :
   void _internal_set_request_id(uint64_t value);
   public:
 
+  // uint32 remaining_ms = 7;
+  void clear_remaining_ms();
+  uint32_t remaining_ms() const;
+  void set_remaining_ms(uint32_t value);
+  private:
+  uint32_t _internal_remaining_ms() const;
+  void _internal_set_remaining_ms(uint32_t value);
+  public:
+
   // @@protoc_insertion_point(class_scope:PB.Game.PartyJoinRequestPush)
  private:
   class _Internal;
@@ -12250,6 +12733,7 @@ class PartyJoinRequestPush final :
     int32_t requester_class_id_;
     int32_t requester_level_;
     uint64_t request_id_;
+    uint32_t remaining_ms_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
   union { Impl_ _impl_; };
@@ -12296,7 +12780,7 @@ class PartyDungeonStartPush final :
                &_PartyDungeonStartPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    56;
+    58;
 
   friend void swap(PartyDungeonStartPush& a, PartyDungeonStartPush& b) {
     a.Swap(&b);
@@ -12530,7 +13014,7 @@ class PartyDungeonReturnPush final :
                &_PartyDungeonReturnPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    57;
+    59;
 
   friend void swap(PartyDungeonReturnPush& a, PartyDungeonReturnPush& b) {
     a.Swap(&b);
@@ -12759,7 +13243,7 @@ class PartyActionResultPush final :
                &_PartyActionResultPush_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    58;
+    60;
 
   friend void swap(PartyActionResultPush& a, PartyActionResultPush& b) {
     a.Swap(&b);
@@ -12975,7 +13459,7 @@ class FashionWearReq final :
                &_FashionWearReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    59;
+    61;
 
   friend void swap(FashionWearReq& a, FashionWearReq& b) {
     a.Swap(&b);
@@ -13140,7 +13624,7 @@ class FashionWearResp final :
                &_FashionWearResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    60;
+    62;
 
   friend void swap(FashionWearResp& a, FashionWearResp& b) {
     a.Swap(&b);
@@ -13312,7 +13796,7 @@ class ArmamentSyncReq final :
                &_ArmamentSyncReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    61;
+    63;
 
   friend void swap(ArmamentSyncReq& a, ArmamentSyncReq& b) {
     a.Swap(&b);
@@ -13488,7 +13972,7 @@ class ArmamentSyncResp final :
                &_ArmamentSyncResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    62;
+    64;
 
   friend void swap(ArmamentSyncResp& a, ArmamentSyncResp& b) {
     a.Swap(&b);
@@ -13660,7 +14144,7 @@ class SkillSlotsSyncReq final :
                &_SkillSlotsSyncReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    63;
+    65;
 
   friend void swap(SkillSlotsSyncReq& a, SkillSlotsSyncReq& b) {
     a.Swap(&b);
@@ -13836,7 +14320,7 @@ class SkillSlotsSyncResp final :
                &_SkillSlotsSyncResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    64;
+    66;
 
   friend void swap(SkillSlotsSyncResp& a, SkillSlotsSyncResp& b) {
     a.Swap(&b);
@@ -14008,7 +14492,7 @@ class PetSyncReq final :
                &_PetSyncReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    65;
+    67;
 
   friend void swap(PetSyncReq& a, PetSyncReq& b) {
     a.Swap(&b);
@@ -14184,7 +14668,7 @@ class PetSyncResp final :
                &_PetSyncResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    66;
+    68;
 
   friend void swap(PetSyncResp& a, PetSyncResp& b) {
     a.Swap(&b);
@@ -14356,7 +14840,7 @@ class ProfessionChangeReq final :
                &_ProfessionChangeReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    67;
+    69;
 
   friend void swap(ProfessionChangeReq& a, ProfessionChangeReq& b) {
     a.Swap(&b);
@@ -14512,7 +14996,7 @@ class ProfessionChangeResp final :
                &_ProfessionChangeResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    68;
+    70;
 
   friend void swap(ProfessionChangeResp& a, ProfessionChangeResp& b) {
     a.Swap(&b);
@@ -14715,7 +15199,7 @@ class SkillUpgradeReq final :
                &_SkillUpgradeReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    69;
+    71;
 
   friend void swap(SkillUpgradeReq& a, SkillUpgradeReq& b) {
     a.Swap(&b);
@@ -14893,7 +15377,7 @@ class SkillUpgradeResp final :
                &_SkillUpgradeResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    70;
+    72;
 
   friend void swap(SkillUpgradeResp& a, SkillUpgradeResp& b) {
     a.Swap(&b);
@@ -15109,7 +15593,7 @@ class StoryCompleteReq final :
                &_StoryCompleteReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    71;
+    73;
 
   friend void swap(StoryCompleteReq& a, StoryCompleteReq& b) {
     a.Swap(&b);
@@ -15265,7 +15749,7 @@ class StoryCompleteResp final :
                &_StoryCompleteResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    72;
+    74;
 
   friend void swap(StoryCompleteResp& a, StoryCompleteResp& b) {
     a.Swap(&b);
@@ -15459,7 +15943,7 @@ class ArtifactSlotSyncReq final :
                &_ArtifactSlotSyncReq_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    73;
+    75;
 
   friend void swap(ArtifactSlotSyncReq& a, ArtifactSlotSyncReq& b) {
     a.Swap(&b);
@@ -15624,7 +16108,7 @@ class ArtifactSlotSyncResp final :
                &_ArtifactSlotSyncResp_default_instance_);
   }
   static constexpr int kIndexInFileMessages =
-    74;
+    76;
 
   friend void swap(ArtifactSlotSyncResp& a, ArtifactSlotSyncResp& b) {
     a.Swap(&b);
@@ -17487,6 +17971,96 @@ inline void SelectCharacterResp::set_allocated_rejoin(::PB::Game::BattleRejoinIn
   // @@protoc_insertion_point(field_set_allocated:PB.Game.SelectCharacterResp.rejoin)
 }
 
+// .PB.Game.PartyInfo party = 6;
+inline bool SelectCharacterResp::_internal_has_party() const {
+  return this != internal_default_instance() && _impl_.party_ != nullptr;
+}
+inline bool SelectCharacterResp::has_party() const {
+  return _internal_has_party();
+}
+inline void SelectCharacterResp::clear_party() {
+  if (GetArenaForAllocation() == nullptr && _impl_.party_ != nullptr) {
+    delete _impl_.party_;
+  }
+  _impl_.party_ = nullptr;
+}
+inline const ::PB::Game::PartyInfo& SelectCharacterResp::_internal_party() const {
+  const ::PB::Game::PartyInfo* p = _impl_.party_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::Game::PartyInfo&>(
+      ::PB::Game::_PartyInfo_default_instance_);
+}
+inline const ::PB::Game::PartyInfo& SelectCharacterResp::party() const {
+  // @@protoc_insertion_point(field_get:PB.Game.SelectCharacterResp.party)
+  return _internal_party();
+}
+inline void SelectCharacterResp::unsafe_arena_set_allocated_party(
+    ::PB::Game::PartyInfo* party) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.party_);
+  }
+  _impl_.party_ = party;
+  if (party) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.Game.SelectCharacterResp.party)
+}
+inline ::PB::Game::PartyInfo* SelectCharacterResp::release_party() {
+  
+  ::PB::Game::PartyInfo* temp = _impl_.party_;
+  _impl_.party_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::Game::PartyInfo* SelectCharacterResp::unsafe_arena_release_party() {
+  // @@protoc_insertion_point(field_release:PB.Game.SelectCharacterResp.party)
+  
+  ::PB::Game::PartyInfo* temp = _impl_.party_;
+  _impl_.party_ = nullptr;
+  return temp;
+}
+inline ::PB::Game::PartyInfo* SelectCharacterResp::_internal_mutable_party() {
+  
+  if (_impl_.party_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::Game::PartyInfo>(GetArenaForAllocation());
+    _impl_.party_ = p;
+  }
+  return _impl_.party_;
+}
+inline ::PB::Game::PartyInfo* SelectCharacterResp::mutable_party() {
+  ::PB::Game::PartyInfo* _msg = _internal_mutable_party();
+  // @@protoc_insertion_point(field_mutable:PB.Game.SelectCharacterResp.party)
+  return _msg;
+}
+inline void SelectCharacterResp::set_allocated_party(::PB::Game::PartyInfo* party) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.party_;
+  }
+  if (party) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(party);
+    if (message_arena != submessage_arena) {
+      party = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, party, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.party_ = party;
+  // @@protoc_insertion_point(field_set_allocated:PB.Game.SelectCharacterResp.party)
+}
+
 // -------------------------------------------------------------------
 
 // BattleRejoinInfo
@@ -17928,6 +18502,46 @@ inline void PartyMemberInfo::set_captain(bool value) {
   // @@protoc_insertion_point(field_set:PB.Game.PartyMemberInfo.captain)
 }
 
+// int32 profession_id = 7;
+inline void PartyMemberInfo::clear_profession_id() {
+  _impl_.profession_id_ = 0;
+}
+inline int32_t PartyMemberInfo::_internal_profession_id() const {
+  return _impl_.profession_id_;
+}
+inline int32_t PartyMemberInfo::profession_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyMemberInfo.profession_id)
+  return _internal_profession_id();
+}
+inline void PartyMemberInfo::_internal_set_profession_id(int32_t value) {
+  
+  _impl_.profession_id_ = value;
+}
+inline void PartyMemberInfo::set_profession_id(int32_t value) {
+  _internal_set_profession_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyMemberInfo.profession_id)
+}
+
+// bool online = 8;
+inline void PartyMemberInfo::clear_online() {
+  _impl_.online_ = false;
+}
+inline bool PartyMemberInfo::_internal_online() const {
+  return _impl_.online_;
+}
+inline bool PartyMemberInfo::online() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyMemberInfo.online)
+  return _internal_online();
+}
+inline void PartyMemberInfo::_internal_set_online(bool value) {
+  
+  _impl_.online_ = value;
+}
+inline void PartyMemberInfo::set_online(bool value) {
+  _internal_set_online(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyMemberInfo.online)
+}
+
 // -------------------------------------------------------------------
 
 // PartyCreateReq
@@ -18344,6 +18958,26 @@ inline void PartyInviteResp::set_invitation_id(uint64_t value) {
   // @@protoc_insertion_point(field_set:PB.Game.PartyInviteResp.invitation_id)
 }
 
+// uint32 remaining_ms = 4;
+inline void PartyInviteResp::clear_remaining_ms() {
+  _impl_.remaining_ms_ = 0u;
+}
+inline uint32_t PartyInviteResp::_internal_remaining_ms() const {
+  return _impl_.remaining_ms_;
+}
+inline uint32_t PartyInviteResp::remaining_ms() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyInviteResp.remaining_ms)
+  return _internal_remaining_ms();
+}
+inline void PartyInviteResp::_internal_set_remaining_ms(uint32_t value) {
+  
+  _impl_.remaining_ms_ = value;
+}
+inline void PartyInviteResp::set_remaining_ms(uint32_t value) {
+  _internal_set_remaining_ms(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyInviteResp.remaining_ms)
+}
+
 // -------------------------------------------------------------------
 
 // PartyRespondReq
@@ -18748,6 +19382,194 @@ inline void PartyLeaveResp::set_allocated_message(std::string* message) {
   }
 #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
   // @@protoc_insertion_point(field_set_allocated:PB.Game.PartyLeaveResp.message)
+}
+
+// -------------------------------------------------------------------
+
+// PartyKickReq
+
+// int64 target_player_id = 1;
+inline void PartyKickReq::clear_target_player_id() {
+  _impl_.target_player_id_ = int64_t{0};
+}
+inline int64_t PartyKickReq::_internal_target_player_id() const {
+  return _impl_.target_player_id_;
+}
+inline int64_t PartyKickReq::target_player_id() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyKickReq.target_player_id)
+  return _internal_target_player_id();
+}
+inline void PartyKickReq::_internal_set_target_player_id(int64_t value) {
+  
+  _impl_.target_player_id_ = value;
+}
+inline void PartyKickReq::set_target_player_id(int64_t value) {
+  _internal_set_target_player_id(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyKickReq.target_player_id)
+}
+
+// -------------------------------------------------------------------
+
+// PartyKickResp
+
+// int32 code = 1;
+inline void PartyKickResp::clear_code() {
+  _impl_.code_ = 0;
+}
+inline int32_t PartyKickResp::_internal_code() const {
+  return _impl_.code_;
+}
+inline int32_t PartyKickResp::code() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyKickResp.code)
+  return _internal_code();
+}
+inline void PartyKickResp::_internal_set_code(int32_t value) {
+  
+  _impl_.code_ = value;
+}
+inline void PartyKickResp::set_code(int32_t value) {
+  _internal_set_code(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyKickResp.code)
+}
+
+// string message = 2;
+inline void PartyKickResp::clear_message() {
+  _impl_.message_.ClearToEmpty();
+}
+inline const std::string& PartyKickResp::message() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyKickResp.message)
+  return _internal_message();
+}
+template <typename ArgT0, typename... ArgT>
+inline PROTOBUF_ALWAYS_INLINE
+void PartyKickResp::set_message(ArgT0&& arg0, ArgT... args) {
+ 
+ _impl_.message_.Set(static_cast<ArgT0 &&>(arg0), args..., GetArenaForAllocation());
+  // @@protoc_insertion_point(field_set:PB.Game.PartyKickResp.message)
+}
+inline std::string* PartyKickResp::mutable_message() {
+  std::string* _s = _internal_mutable_message();
+  // @@protoc_insertion_point(field_mutable:PB.Game.PartyKickResp.message)
+  return _s;
+}
+inline const std::string& PartyKickResp::_internal_message() const {
+  return _impl_.message_.Get();
+}
+inline void PartyKickResp::_internal_set_message(const std::string& value) {
+  
+  _impl_.message_.Set(value, GetArenaForAllocation());
+}
+inline std::string* PartyKickResp::_internal_mutable_message() {
+  
+  return _impl_.message_.Mutable(GetArenaForAllocation());
+}
+inline std::string* PartyKickResp::release_message() {
+  // @@protoc_insertion_point(field_release:PB.Game.PartyKickResp.message)
+  return _impl_.message_.Release();
+}
+inline void PartyKickResp::set_allocated_message(std::string* message) {
+  if (message != nullptr) {
+    
+  } else {
+    
+  }
+  _impl_.message_.SetAllocated(message, GetArenaForAllocation());
+#ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  if (_impl_.message_.IsDefault()) {
+    _impl_.message_.Set("", GetArenaForAllocation());
+  }
+#endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
+  // @@protoc_insertion_point(field_set_allocated:PB.Game.PartyKickResp.message)
+}
+
+// .PB.Game.PartyInfo party = 3;
+inline bool PartyKickResp::_internal_has_party() const {
+  return this != internal_default_instance() && _impl_.party_ != nullptr;
+}
+inline bool PartyKickResp::has_party() const {
+  return _internal_has_party();
+}
+inline void PartyKickResp::clear_party() {
+  if (GetArenaForAllocation() == nullptr && _impl_.party_ != nullptr) {
+    delete _impl_.party_;
+  }
+  _impl_.party_ = nullptr;
+}
+inline const ::PB::Game::PartyInfo& PartyKickResp::_internal_party() const {
+  const ::PB::Game::PartyInfo* p = _impl_.party_;
+  return p != nullptr ? *p : reinterpret_cast<const ::PB::Game::PartyInfo&>(
+      ::PB::Game::_PartyInfo_default_instance_);
+}
+inline const ::PB::Game::PartyInfo& PartyKickResp::party() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyKickResp.party)
+  return _internal_party();
+}
+inline void PartyKickResp::unsafe_arena_set_allocated_party(
+    ::PB::Game::PartyInfo* party) {
+  if (GetArenaForAllocation() == nullptr) {
+    delete reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(_impl_.party_);
+  }
+  _impl_.party_ = party;
+  if (party) {
+    
+  } else {
+    
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:PB.Game.PartyKickResp.party)
+}
+inline ::PB::Game::PartyInfo* PartyKickResp::release_party() {
+  
+  ::PB::Game::PartyInfo* temp = _impl_.party_;
+  _impl_.party_ = nullptr;
+#ifdef PROTOBUF_FORCE_COPY_IN_RELEASE
+  auto* old =  reinterpret_cast<::PROTOBUF_NAMESPACE_ID::MessageLite*>(temp);
+  temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  if (GetArenaForAllocation() == nullptr) { delete old; }
+#else  // PROTOBUF_FORCE_COPY_IN_RELEASE
+  if (GetArenaForAllocation() != nullptr) {
+    temp = ::PROTOBUF_NAMESPACE_ID::internal::DuplicateIfNonNull(temp);
+  }
+#endif  // !PROTOBUF_FORCE_COPY_IN_RELEASE
+  return temp;
+}
+inline ::PB::Game::PartyInfo* PartyKickResp::unsafe_arena_release_party() {
+  // @@protoc_insertion_point(field_release:PB.Game.PartyKickResp.party)
+  
+  ::PB::Game::PartyInfo* temp = _impl_.party_;
+  _impl_.party_ = nullptr;
+  return temp;
+}
+inline ::PB::Game::PartyInfo* PartyKickResp::_internal_mutable_party() {
+  
+  if (_impl_.party_ == nullptr) {
+    auto* p = CreateMaybeMessage<::PB::Game::PartyInfo>(GetArenaForAllocation());
+    _impl_.party_ = p;
+  }
+  return _impl_.party_;
+}
+inline ::PB::Game::PartyInfo* PartyKickResp::mutable_party() {
+  ::PB::Game::PartyInfo* _msg = _internal_mutable_party();
+  // @@protoc_insertion_point(field_mutable:PB.Game.PartyKickResp.party)
+  return _msg;
+}
+inline void PartyKickResp::set_allocated_party(::PB::Game::PartyInfo* party) {
+  ::PROTOBUF_NAMESPACE_ID::Arena* message_arena = GetArenaForAllocation();
+  if (message_arena == nullptr) {
+    delete _impl_.party_;
+  }
+  if (party) {
+    ::PROTOBUF_NAMESPACE_ID::Arena* submessage_arena =
+        ::PROTOBUF_NAMESPACE_ID::Arena::InternalGetOwningArena(party);
+    if (message_arena != submessage_arena) {
+      party = ::PROTOBUF_NAMESPACE_ID::internal::GetOwnedMessage(
+          message_arena, party, submessage_arena);
+    }
+    
+  } else {
+    
+  }
+  _impl_.party_ = party;
+  // @@protoc_insertion_point(field_set_allocated:PB.Game.PartyKickResp.party)
 }
 
 // -------------------------------------------------------------------
@@ -19668,6 +20490,26 @@ inline void PartyJoinResp::_internal_set_request_id(uint64_t value) {
 inline void PartyJoinResp::set_request_id(uint64_t value) {
   _internal_set_request_id(value);
   // @@protoc_insertion_point(field_set:PB.Game.PartyJoinResp.request_id)
+}
+
+// uint32 remaining_ms = 4;
+inline void PartyJoinResp::clear_remaining_ms() {
+  _impl_.remaining_ms_ = 0u;
+}
+inline uint32_t PartyJoinResp::_internal_remaining_ms() const {
+  return _impl_.remaining_ms_;
+}
+inline uint32_t PartyJoinResp::remaining_ms() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyJoinResp.remaining_ms)
+  return _internal_remaining_ms();
+}
+inline void PartyJoinResp::_internal_set_remaining_ms(uint32_t value) {
+  
+  _impl_.remaining_ms_ = value;
+}
+inline void PartyJoinResp::set_remaining_ms(uint32_t value) {
+  _internal_set_remaining_ms(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyJoinResp.remaining_ms)
 }
 
 // -------------------------------------------------------------------
@@ -21572,6 +22414,26 @@ inline void PartyInvitePush::set_invitation_id(uint64_t value) {
   // @@protoc_insertion_point(field_set:PB.Game.PartyInvitePush.invitation_id)
 }
 
+// uint32 remaining_ms = 6;
+inline void PartyInvitePush::clear_remaining_ms() {
+  _impl_.remaining_ms_ = 0u;
+}
+inline uint32_t PartyInvitePush::_internal_remaining_ms() const {
+  return _impl_.remaining_ms_;
+}
+inline uint32_t PartyInvitePush::remaining_ms() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyInvitePush.remaining_ms)
+  return _internal_remaining_ms();
+}
+inline void PartyInvitePush::_internal_set_remaining_ms(uint32_t value) {
+  
+  _impl_.remaining_ms_ = value;
+}
+inline void PartyInvitePush::set_remaining_ms(uint32_t value) {
+  _internal_set_remaining_ms(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyInvitePush.remaining_ms)
+}
+
 // -------------------------------------------------------------------
 
 // PartyStatePush
@@ -21898,6 +22760,26 @@ inline void PartyJoinRequestPush::_internal_set_request_id(uint64_t value) {
 inline void PartyJoinRequestPush::set_request_id(uint64_t value) {
   _internal_set_request_id(value);
   // @@protoc_insertion_point(field_set:PB.Game.PartyJoinRequestPush.request_id)
+}
+
+// uint32 remaining_ms = 7;
+inline void PartyJoinRequestPush::clear_remaining_ms() {
+  _impl_.remaining_ms_ = 0u;
+}
+inline uint32_t PartyJoinRequestPush::_internal_remaining_ms() const {
+  return _impl_.remaining_ms_;
+}
+inline uint32_t PartyJoinRequestPush::remaining_ms() const {
+  // @@protoc_insertion_point(field_get:PB.Game.PartyJoinRequestPush.remaining_ms)
+  return _internal_remaining_ms();
+}
+inline void PartyJoinRequestPush::_internal_set_remaining_ms(uint32_t value) {
+  
+  _impl_.remaining_ms_ = value;
+}
+inline void PartyJoinRequestPush::set_remaining_ms(uint32_t value) {
+  _internal_set_remaining_ms(value);
+  // @@protoc_insertion_point(field_set:PB.Game.PartyJoinRequestPush.remaining_ms)
 }
 
 // -------------------------------------------------------------------
@@ -23785,6 +24667,10 @@ inline void ArtifactSlotSyncResp::set_character_id(int64_t value) {
 
 // -------------------------------------------------------------------
 
+// -------------------------------------------------------------------
+
+// -------------------------------------------------------------------
+
 
 // @@protoc_insertion_point(namespace_scope)
 
@@ -23818,6 +24704,8 @@ template <> struct is_proto_enum< ::PB::Game::PartyRespondReq_MsgId> : ::std::tr
 template <> struct is_proto_enum< ::PB::Game::PartyRespondResp_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::PartyLeaveReq_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::PartyLeaveResp_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::Game::PartyKickReq_MsgId> : ::std::true_type {};
+template <> struct is_proto_enum< ::PB::Game::PartyKickResp_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::PartyBrowseReq_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::PartyBrowseResp_MsgId> : ::std::true_type {};
 template <> struct is_proto_enum< ::PB::Game::PartyInspectReq_MsgId> : ::std::true_type {};

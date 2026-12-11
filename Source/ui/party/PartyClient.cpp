@@ -12,9 +12,12 @@
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <net/client_game.pb.h>
+#include <net/client_battle.pb.h>
 
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace gameui
@@ -95,6 +98,16 @@ void PartyClient::discardStalePending()
 void PartyClient::update()
 {
     discardStalePending();
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastTimerUpdate).count();
+    if (elapsed > 0)
+    {
+        const auto elapsedMs = static_cast<std::uint64_t>(elapsed) > std::numeric_limits<std::uint32_t>::max()
+                                   ? std::numeric_limits<std::uint32_t>::max()
+                                   : static_cast<std::uint32_t>(elapsed);
+        session().advanceTime(elapsedMs);
+        m_lastTimerUpdate += std::chrono::milliseconds(elapsed);
+    }
     auto* manager = AppContext::get().screenManager();
     if (!manager)
         return;
@@ -115,7 +128,7 @@ void PartyClient::update()
                 auto& ledger = session().dungeonLedger();
                 const auto& pending = *m_pendingReturn;
                 if (ledger.tryStart(pending.battleId, pending.partyDungeonId, pending.copyId))
-                    ledger.acceptReturn(pending.battleId, pending.partyDungeonId, pending.copyId);
+                    session().acceptDungeonReturn(pending.identity, pending.battleId, pending.partyDungeonId, pending.copyId);
             }
             m_pendingReturn.reset();
             return;
@@ -134,7 +147,7 @@ void PartyClient::update()
                     auto& ledger = session().dungeonLedger();
                     const auto& pending = *m_pendingReturn;
                     if (ledger.tryStart(pending.battleId, pending.partyDungeonId, pending.copyId))
-                        ledger.acceptReturn(pending.battleId, pending.partyDungeonId, pending.copyId);
+                        session().acceptDungeonReturn(pending.identity, pending.battleId, pending.partyDungeonId, pending.copyId);
                 }
                 m_pendingReturn.reset();
                 return;
@@ -147,7 +160,7 @@ void PartyClient::update()
                     auto& ledger = session().dungeonLedger();
                     const auto& pending = *m_pendingReturn;
                     if (ledger.tryStart(pending.battleId, pending.partyDungeonId, pending.copyId))
-                        ledger.acceptReturn(pending.battleId, pending.partyDungeonId, pending.copyId);
+                        session().acceptDungeonReturn(pending.identity, pending.battleId, pending.partyDungeonId, pending.copyId);
                 }
                 m_pendingReturn.reset();
                 return;
@@ -158,7 +171,7 @@ void PartyClient::update()
             auto& ledger = session().dungeonLedger();
             const auto& pending = *m_pendingReturn;
             if ((pending.preStartRestore && !ledger.tryStart(pending.battleId, pending.partyDungeonId, pending.copyId)) ||
-                !ledger.acceptReturn(pending.battleId, pending.partyDungeonId, pending.copyId))
+                !session().acceptDungeonReturn(pending.identity, pending.battleId, pending.partyDungeonId, pending.copyId))
             {
                 AXLOGW("PartyClient: retained town restore correlation rejected (battle={})", pending.battleId);
                 m_pendingReturn.reset();
@@ -278,7 +291,7 @@ void PartyClient::onDungeonStartPush(const PB::Game::PartyDungeonStartPush& push
         AXLOGI("PartyClient: dungeon start ignored while a transition is retained (battle={})", launch->battleId);
         return;
     }
-    if (!session().dungeonLedger().tryStart(launch->battleId, launch->partyDungeonId, launch->copyId))
+    if (!session().startDungeon(session().identity(), launch->battleId, launch->partyDungeonId, launch->copyId))
     {
         AXLOGI("PartyClient: duplicate party dungeon start ignored (battle={})", launch->battleId);
         return;
@@ -368,7 +381,7 @@ void PartyClient::onDungeonReturnPush(const PB::Game::PartyDungeonReturnPush& pu
     else if (ledger.started(push.battle_id()))
     {
         // 已知 battle 绝不能进入未建房回滚路径，错配或已返城一律拒收。
-        if (!ledger.acceptReturn(push.battle_id(), push.party_dungeon_id(), push.copy_id()))
+        if (!session().acceptDungeonReturn(session().identity(), push.battle_id(), push.party_dungeon_id(), push.copy_id()))
         {
             AXLOGW("PartyClient: PartyDungeonReturnPush correlation rejected (battle={})", push.battle_id());
             return;
@@ -445,6 +458,11 @@ void PartyClient::createParty(std::string name, OpCallback callback)
         callback(PartyOpResult{kPartyLocalRejected, kNoSessionText});
         return;
     }
+    if (session().dungeonParticipation() || session().state().inDungeon)
+    {
+        callback(PartyOpResult{kPartyLocalRejected, "请先完成当前副本返城"});
+        return;
+    }
     const PartySessionIdentity identity = session().identity();
     PB::Game::PartyCreateReq req;
     req.set_name(name);
@@ -481,8 +499,18 @@ void PartyClient::leaveParty(OpCallback callback)
         return;
     }
     const PartySessionIdentity identity = session().identity();
+    std::uint32_t leavingBattleId = 0;
+    if (const auto active = session().dungeonParticipation())
+    {
+        if (!session().requestDungeonLeave(identity, active->battleId))
+        {
+            callback(PartyOpResult{kPartyLocalRejected, "正在退出副本，请稍候"});
+            return;
+        }
+        leavingBattleId = active->battleId;
+    }
     PB::Game::PartyLeaveReq req;
-    this->call(req, [this, identity, cb = std::move(callback)](const PB::Game::PartyLeaveResp* resp,
+    this->call(req, [this, identity, leavingBattleId, cb = std::move(callback)](const PB::Game::PartyLeaveResp* resp,
                                                                std::string_view error) mutable {
         if (!session().matches(identity))
         {
@@ -492,11 +520,54 @@ void PartyClient::leaveParty(OpCallback callback)
         if (!resp)
         {
             AXLOGW("PartyClient: leaveParty transport failed: {}", error);
+            session().cancelDungeonLeave(identity, leavingBattleId);
             cb(PartyOpResult{kPartyLocalRejected, kTransportText});
             return;
         }
+        if (resp->code() != 0)
+            session().cancelDungeonLeave(identity, leavingBattleId);
         // 受理即回执；成员余量与队长继任由后续 PartyStatePush（墓碑/新快照）权威下发。
         cb(serverPartyResult(resp->code(), resp->message()));
+    });
+}
+
+bool PartyClient::canKickOfflineMember(PartyPlayerId target) const noexcept
+{
+    const auto* model = AppContext::get().gameSession();
+    return model && model->party.matches(model->party.identity()) &&
+           partyCanKickOffline(model->party.state(), model->party.identity().playerId, target);
+}
+
+void PartyClient::kickOfflineMember(PartyPlayerId target, OpCallback callback)
+{
+    if (!sessionActive() || !canKickOfflineMember(target))
+    {
+        callback(PartyOpResult{kPartyLocalRejected, "只能移除离线队员"});
+        return;
+    }
+    const auto identity = session().identity();
+    const auto partyId = session().state().partyId;
+    PB::Game::PartyKickReq request;
+    request.set_target_player_id(target.value);
+    this->call(request, [this, identity, partyId, callback = std::move(callback)](const PB::Game::PartyKickResp* response,
+                                                                         std::string_view error) mutable {
+        if (!session().matches(identity))
+            return;
+        if (!response)
+        {
+            AXLOGW("PartyClient: kickOfflineMember transport failed: {}", error);
+            callback(PartyOpResult{kPartyLocalRejected, kTransportText});
+            return;
+        }
+        if (response->code() == 0 && response->has_party() && session().state().partyId == partyId)
+        {
+            PartyStateError error = PartyStateError::None;
+            auto state = partyStateFromInfo(response->party());
+            if (!state || state->partyId != partyId || !session().receiveState(identity, std::move(*state), error))
+                AXLOGW("PartyClient: kick accepted but snapshot rejected (party={}, error={})", partyId.value,
+                       static_cast<int>(error));
+        }
+        callback(serverPartyResult(response->code(), response->message()));
     });
 }
 
@@ -526,11 +597,12 @@ void PartyClient::requestJoin(PartyId partyId, OpCallback callback)
         if (!resp)
         {
             AXLOGW("PartyClient: requestJoin transport failed: {}", error);
-            session().acknowledgeAction(identity, action, 0);
+            session().acknowledgeAction(identity, action, 0, 0);
             cb(PartyOpResult{kPartyLocalRejected, kTransportText});
             return;
         }
-        const auto early = session().acknowledgeAction(identity, action, resp->code() == 0 ? resp->request_id() : 0);
+        const auto early = session().acknowledgeAction(identity, action, resp->code() == 0 ? resp->request_id() : 0,
+                                                       resp->remaining_ms());
         cb(serverPartyResult(resp->code(), resp->message()));
         if (early)
             ingestActionResult(*early);
@@ -563,11 +635,12 @@ void PartyClient::invitePlayer(PartyPlayerId target, OpCallback callback)
         if (!resp)
         {
             AXLOGW("PartyClient: invitePlayer transport failed: {}", error);
-            session().acknowledgeAction(identity, action, 0);
+            session().acknowledgeAction(identity, action, 0, 0);
             cb(PartyOpResult{kPartyLocalRejected, kTransportText});
             return;
         }
-        const auto early = session().acknowledgeAction(identity, action, resp->code() == 0 ? resp->invitation_id() : 0);
+        const auto early = session().acknowledgeAction(identity, action,
+            resp->code() == 0 ? resp->invitation_id() : 0, resp->remaining_ms());
         cb(serverPartyResult(resp->code(), resp->message()));
         if (early)
             ingestActionResult(*early);
@@ -579,6 +652,11 @@ void PartyClient::respondInvitation(const PartyInvitation& invitation, bool acce
     if (!sessionActive())
     {
         callback(PartyOpResult{kPartyLocalRejected, kNoSessionText});
+        return;
+    }
+    if (session().dungeonParticipation() || session().state().inDungeon)
+    {
+        callback(PartyOpResult{kPartyLocalRejected, "副本进行中，无法加入队伍"});
         return;
     }
     const PartySessionIdentity identity = session().identity();
@@ -630,6 +708,16 @@ void PartyClient::transferCaptain(PartyPlayerId target, OpCallback callback)
         callback(PartyOpResult{kPartyLocalRejected, kNoSessionText});
         return;
     }
+    const auto& state = session().state();
+    if (state.inDungeon || !partyOnlineCaptain(state, session().identity().playerId) ||
+        target == session().identity().playerId ||
+        std::none_of(state.members.begin(), state.members.end(), [target](const auto& member) {
+            return member.playerId == target && member.online;
+        }))
+    {
+        callback(PartyOpResult{kPartyLocalRejected, "当前无法转让队长"});
+        return;
+    }
     const PartySessionIdentity identity = session().identity();
     PB::Game::PartyTransferCaptainReq req;
     req.set_target_player_id(target.value);
@@ -663,6 +751,11 @@ void PartyClient::approveJoinRequest(const PartyJoinRequest& request, bool appro
     if (!sessionActive())
     {
         callback(PartyOpResult{kPartyLocalRejected, kNoSessionText});
+        return;
+    }
+    if (session().dungeonParticipation() || !partyCanRecruit(session().state(), session().identity().playerId))
+    {
+        callback(PartyOpResult{kPartyLocalRejected, "当前无法处理入队申请"});
         return;
     }
     const PartySessionIdentity identity = session().identity();
@@ -708,6 +801,11 @@ void PartyClient::startDungeon(std::int32_t copyId, std::int32_t roomId, OpCallb
         callback(PartyOpResult{kPartyLocalRejected, kNoSessionText});
         return;
     }
+    if (!canStartDungeon() || session().dungeonParticipation() || m_pendingLaunch || m_pendingReturn)
+    {
+        callback(PartyOpResult{kPartyLocalRejected, "请先完成当前副本返城"});
+        return;
+    }
     const PartySessionIdentity identity = session().identity();
     PB::Game::PartyEnterDungeonReq req;
     req.set_copy_id(copyId);
@@ -733,6 +831,16 @@ void PartyClient::startDungeon(std::int32_t copyId, std::int32_t roomId, OpCallb
         }
         cb(serverPartyResult(resp->code(), resp->message()));
     });
+}
+
+bool PartyClient::canStartDungeon() const noexcept
+{
+    const auto* model = AppContext::get().gameSession();
+    if (!model || !model->party.matches(model->party.identity()))
+        return false;
+    const auto& state = model->party.state();
+    return !model->party.dungeonParticipation() && !m_pendingLaunch && !m_pendingReturn &&
+           partyCanStartDungeon(state, model->party.identity().playerId);
 }
 
 void PartyClient::listParties(BrowseCallback callback)

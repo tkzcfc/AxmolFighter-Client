@@ -77,9 +77,9 @@ TEST_CASE("SkillEntryKey snapshot v29 preserves every entry category and cast id
     CHECK(restored.hash() != world.hash());
 }
 
-TEST_CASE("SkillEntryKey replay v23 roundtrips the world hash")
+TEST_CASE("SkillEntryKey replay v24 roundtrips the world hash")
 {
-    CHECK(kReplayVersion == 23);
+    CHECK(kReplayVersion == 24);
     Replay replay;
     replay.configSchemaHash = 37;
     replay.finalWorldHash = 1234;

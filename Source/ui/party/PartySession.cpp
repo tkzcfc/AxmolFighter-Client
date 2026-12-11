@@ -1,10 +1,16 @@
 #include "PartySession.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace gameui
 {
+namespace
+{
+// 与 NetAgent::call 默认超时一致；这是未获服务端回执时的本地发送期限，不代替服务端 TTL。
+constexpr std::uint32_t kActionResponseTimeoutMs = 10000;
+}
 
 PartySessionIdentity PartySession::begin(PartyPlayerId playerId, std::int64_t characterId)
 {
@@ -22,13 +28,19 @@ void PartySession::clear() noexcept
     m_store.clear();
     m_invitation.reset();
     m_joinRequests.clear();
+    m_queueLeader = {};
+    m_queueParty = {};
     m_seenInvitations.clear();
     m_seenJoinRequests.clear();
     m_pendingJoin.reset();
     m_outgoingActions.clear();
     m_knownLeaders.clear();
+    m_requestOwners.clear();
+    m_requestDeadlines.clear();
+    m_elapsedMs = 0;
     m_consumedActions.clear();
     m_dungeonLedger = PartyDungeonLedger{};
+    m_dungeonParticipation.reset();
     ++m_changeSequence;
 }
 
@@ -41,14 +53,21 @@ void PartySession::reconcileJoinQueue()
 {
     const PartyState& state = m_store.state();
     // 审批队列只属于当前队伍的空闲队长：墓碑、换队、换队长或进副本都立即作废。
-    const bool mine = partyActive(state) && state.leaderPlayerId == m_identity.playerId && !state.inDungeon;
+    const bool mine = partyCanRecruit(state, m_identity.playerId);
     const bool sameParty = !m_joinRequests.empty() && m_joinRequests.front().partyId == state.partyId;
-    if (mine && sameParty)
+    if (mine && sameParty && m_queueLeader == m_identity.playerId && m_queueParty == state.partyId)
         return;
-    if (m_joinRequests.empty())
-        return;
-    m_joinRequests.clear();
-    ++m_changeSequence;
+    if (!m_joinRequests.empty())
+    {
+        for (const auto& request : m_joinRequests)
+            if (request.partyId == state.partyId && partyActive(state) && !state.inDungeon &&
+                state.leaderPlayerId != m_identity.playerId)
+                m_requestOwners[request.requestId] = {};
+        m_joinRequests.clear();
+        ++m_changeSequence;
+    }
+    m_queueLeader = mine ? m_identity.playerId : PartyPlayerId{};
+    m_queueParty = mine ? state.partyId : PartyId{};
 }
 
 bool PartySession::receiveState(PartySessionIdentity identity, PartyState state, PartyStateError& error)
@@ -68,7 +87,11 @@ bool PartySession::receiveState(PartySessionIdentity identity, PartyState state,
     else if (!m_joinRequests.empty())
     {
         // 墓碑/空态：审批队列随队伍一并作废。
+        for (const auto& request : m_joinRequests)
+            m_requestOwners[request.requestId] = m_identity.playerId;
         m_joinRequests.clear();
+        m_queueLeader = {};
+        m_queueParty = {};
         ++m_changeSequence;
     }
     if (changed)
@@ -92,7 +115,8 @@ bool PartySession::receiveState(PartySessionIdentity identity, PartyState state,
 
 bool PartySession::receiveInvitation(PartySessionIdentity identity, PartyInvitation invitation)
 {
-    if (!matches(identity) || partyActive(m_store.state()) || invitation.invitationId == 0 ||
+    if (!matches(identity) || m_dungeonParticipation || state().inDungeon || partyActive(m_store.state()) || invitation.invitationId == 0 ||
+        invitation.remainingMs == 0 ||
         m_seenInvitations.contains(invitation.invitationId) || invitation.partyId.value == 0 ||
         invitation.inviterPlayerId.value <= 0 || invitation.inviterPlayerId == m_identity.playerId ||
         invitation.inviterName.empty())
@@ -115,12 +139,31 @@ bool PartySession::dismissInvitation(PartySessionIdentity identity, std::uint64_
 bool PartySession::receiveJoinRequest(PartySessionIdentity identity, PartyJoinRequest request)
 {
     const PartyState& state = m_store.state();
-    if (!matches(identity) || !partyActive(state) || state.inDungeon || state.leaderPlayerId != m_identity.playerId ||
-        request.partyId != state.partyId || request.requestId == 0 || m_seenJoinRequests.contains(request.requestId) ||
+    if (!matches(identity) || !partyCanRecruit(state, m_identity.playerId) ||
+        request.partyId != state.partyId || request.requestId == 0 ||
         request.applicant.playerId.value <= 0 || request.applicant.playerId == m_identity.playerId ||
-        request.applicant.displayName.empty())
+        request.applicant.displayName.empty() || request.remainingMs == 0 || m_queueLeader != identity.playerId ||
+        m_queueParty != request.partyId)
         return false;
+    if (m_seenJoinRequests.contains(request.requestId))
+    {
+        // 再次成为队长时可重放仍有效的同编号申请；已结束或过期的编号不能复活。
+        const auto previous = m_requestOwners.find(request.requestId);
+        const auto deadline = m_requestDeadlines.find(request.requestId);
+        if (previous == m_requestOwners.end() || previous->second == identity.playerId ||
+            deadline == m_requestDeadlines.end() || deadline->second <= m_elapsedMs ||
+            std::any_of(m_joinRequests.begin(), m_joinRequests.end(), [&](const auto& item) {
+                return item.requestId == request.requestId;
+            }))
+            return false;
+        request.remainingMs = static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(request.remainingMs, deadline->second - m_elapsedMs));
+    }
     m_seenJoinRequests.insert(request.requestId);
+    m_requestOwners[request.requestId] = identity.playerId;
+    m_requestDeadlines[request.requestId] = request.remainingMs > std::numeric_limits<std::uint64_t>::max() - m_elapsedMs
+                                              ? std::numeric_limits<std::uint64_t>::max()
+                                              : m_elapsedMs + request.remainingMs;
     m_joinRequests.push_back(std::move(request));
     ++m_changeSequence;
     return true;
@@ -135,6 +178,7 @@ bool PartySession::resolveJoinRequest(PartySessionIdentity identity, std::uint64
     if (found == m_joinRequests.end())
         return false;
     m_joinRequests.erase(found);
+    m_requestOwners[requestId] = identity.playerId;
     ++m_changeSequence;
     return true;
 }
@@ -148,45 +192,59 @@ void PartySession::rememberLeader(PartySessionIdentity identity, PartyId partyId
 std::uint64_t PartySession::beginInvitation(PartySessionIdentity identity, PartyPlayerId target)
 {
     const auto& current = state();
-    if (!matches(identity) || !partyActive(current) || current.inDungeon ||
-        current.leaderPlayerId != identity.playerId || target.value <= 0 || target == identity.playerId)
+    if (!matches(identity) || m_dungeonParticipation || !partyCanRecruit(current, identity.playerId) ||
+        target.value <= 0 || target == identity.playerId)
         return 0;
     if (std::any_of(m_outgoingActions.begin(), m_outgoingActions.end(), [&](const auto& action) {
             return action.kind == PartyActionKind::Invitation && action.actor == target;
         }))
         return 0;
     const auto token = ++m_nextAction;
-    m_outgoingActions.push_back({token, PartyActionKind::Invitation, current.partyId, target, 0, {}});
+    m_outgoingActions.push_back({token, PartyActionKind::Invitation, current.partyId, target, 0,
+                                 kActionResponseTimeoutMs, {}});
+    ++m_changeSequence;
     return token;
 }
 
 std::uint64_t PartySession::beginJoin(PartySessionIdentity identity, PartyId partyId)
 {
     const auto leader = m_knownLeaders.find(partyId);
-    if (!matches(identity) || partyActive(state()) || leader == m_knownLeaders.end() || leader->second == identity.playerId)
+    if (!matches(identity) || m_dungeonParticipation || state().inDungeon || partyActive(state()) ||
+        leader == m_knownLeaders.end() || leader->second == identity.playerId)
         return 0;
-    // 申请 UI 同一时刻只显示一个原始动作。
+    if (std::any_of(m_outgoingActions.begin(), m_outgoingActions.end(), [&](const auto& action) {
+            return action.kind == PartyActionKind::JoinRequest && action.partyId == partyId;
+        }))
+        return 0;
+    // 换队申请使上一份本地请求失效。
     std::erase_if(m_outgoingActions, [](const auto& action) { return action.kind == PartyActionKind::JoinRequest; });
     m_pendingJoin.reset();
     const auto token = ++m_nextAction;
-    m_outgoingActions.push_back({token, PartyActionKind::JoinRequest, partyId, leader->second, 0, {}});
+    m_outgoingActions.push_back({token, PartyActionKind::JoinRequest, partyId, leader->second, 0,
+                                 kActionResponseTimeoutMs, {}});
+    ++m_changeSequence;
     return token;
 }
 
 std::optional<PartyActionResult> PartySession::acknowledgeAction(PartySessionIdentity identity,
-                                                               std::uint64_t localAction, std::uint64_t actionId)
+                                                               std::uint64_t localAction, std::uint64_t actionId,
+                                                               std::uint32_t remainingMs)
 {
     if (!matches(identity))
         return std::nullopt;
     auto action = std::find_if(m_outgoingActions.begin(), m_outgoingActions.end(), [&](const auto& item) {
         return item.localId == localAction;
     });
+    if (action != m_outgoingActions.end() && action->actionId != 0)
+        return std::nullopt;
     // 即使快照已作废此动作，也推进序号，令 RPC 回调的 submitting/pending UI 收敛。
     ++m_changeSequence;
     if (action == m_outgoingActions.end())
         return std::nullopt;
     if (actionId == 0 || m_consumedActions.contains({action->kind, actionId}))
     {
+        for (const auto& early : action->earlyResults)
+            m_consumedActions.insert({action->kind, early.actionId});
         m_outgoingActions.erase(action);
         return std::nullopt;
     }
@@ -198,8 +256,19 @@ std::optional<PartyActionResult> PartySession::acknowledgeAction(PartySessionIde
     if (early != action->earlyResults.end())
         result = *early;
     action->earlyResults.clear();
+    if (remainingMs == 0)
+    {
+        if (result)
+            return result;
+        m_consumedActions.insert({action->kind, actionId});
+        m_outgoingActions.erase(action);
+        return std::nullopt;
+    }
     if (action->kind == PartyActionKind::JoinRequest && !partyActive(state()) && !result)
-        m_pendingJoin = PartyJoinRequest{actionId, action->partyId, {}};
+    {
+        m_pendingJoin = PartyJoinRequest{actionId, action->partyId, {}, remainingMs};
+    }
+    action->remainingMs = remainingMs;
     return result;
 }
 
@@ -210,7 +279,8 @@ PartyActionDisposition PartySession::receiveActionResult(PartySessionIdentity id
         m_consumedActions.contains({result.kind, result.actionId}))
         return PartyActionDisposition::Ignored;
     const auto action = std::find_if(m_outgoingActions.begin(), m_outgoingActions.end(), [&](const auto& item) {
-        return item.kind == result.kind && item.partyId == result.partyId && item.actor == result.actorPlayerId &&
+        return item.kind == result.kind && item.partyId == result.partyId &&
+               (item.kind == PartyActionKind::JoinRequest || item.actor == result.actorPlayerId) &&
                (item.actionId == 0 || item.actionId == result.actionId);
     });
     if (action == m_outgoingActions.end())
@@ -230,6 +300,118 @@ PartyActionDisposition PartySession::receiveActionResult(PartySessionIdentity id
     m_outgoingActions.erase(action);
     ++m_changeSequence;
     return result.accepted ? PartyActionDisposition::Accepted : PartyActionDisposition::Rejected;
+}
+
+void PartySession::advanceTime(std::uint32_t elapsedMs)
+{
+    if (elapsedMs == 0)
+        return;
+    m_elapsedMs = elapsedMs > std::numeric_limits<std::uint64_t>::max() - m_elapsedMs
+                      ? std::numeric_limits<std::uint64_t>::max() : m_elapsedMs + elapsedMs;
+    bool changed = false;
+    auto expire = [&](std::uint32_t& remaining) {
+        if (remaining == 0)
+            return true;
+        if (elapsedMs >= remaining)
+        {
+            remaining = 0;
+            changed = true;
+            return true;
+        }
+        remaining -= elapsedMs;
+        return false;
+    };
+
+    for (auto action = m_outgoingActions.begin(); action != m_outgoingActions.end();)
+    {
+        if (action->remainingMs != 0 && expire(action->remainingMs))
+        {
+            if (action->actionId != 0)
+                m_consumedActions.insert({action->kind, action->actionId});
+            for (const auto& early : action->earlyResults)
+                m_consumedActions.insert({action->kind, early.actionId});
+            if (action->kind == PartyActionKind::JoinRequest && m_pendingJoin &&
+                m_pendingJoin->requestId == action->actionId)
+                m_pendingJoin.reset();
+            action = m_outgoingActions.erase(action);
+        }
+        else
+            ++action;
+    }
+    if (m_invitation && expire(m_invitation->remainingMs))
+        m_invitation.reset();
+    for (auto request = m_joinRequests.begin(); request != m_joinRequests.end();)
+    {
+        if (expire(request->remainingMs))
+        {
+            m_requestOwners[request->requestId] = m_identity.playerId;
+            request = m_joinRequests.erase(request);
+        }
+        else
+            ++request;
+    }
+    if (m_pendingJoin && expire(m_pendingJoin->remainingMs))
+        m_pendingJoin.reset();
+    if (changed)
+        ++m_changeSequence;
+}
+
+PartyInvitationStatus PartySession::invitationStatus(PartyPlayerId target) const noexcept
+{
+    if (std::any_of(m_outgoingActions.begin(), m_outgoingActions.end(), [&](const auto& action) {
+            return action.kind == PartyActionKind::Invitation && action.actor == target && action.actionId == 0;
+        }))
+        return PartyInvitationStatus::Sending;
+    if (std::any_of(m_outgoingActions.begin(), m_outgoingActions.end(), [&](const auto& action) {
+            return action.kind == PartyActionKind::Invitation && action.actor == target && action.actionId != 0 &&
+                   action.remainingMs > 0;
+        }))
+        return PartyInvitationStatus::Pending;
+    return PartyInvitationStatus::Available;
+}
+
+bool PartySession::startDungeon(PartySessionIdentity identity, std::uint32_t battleId,
+                                std::uint64_t runId, std::int32_t copyId)
+{
+    if (!matches(identity) || m_dungeonParticipation ||
+        (partyActive(state()) && partyOnlineCount(state()) != state().members.size()) ||
+        !m_dungeonLedger.tryStart(battleId, runId, copyId))
+        return false;
+    m_dungeonParticipation = PartyDungeonParticipation{battleId, runId, copyId};
+    ++m_changeSequence;
+    return true;
+}
+
+bool PartySession::acceptDungeonReturn(PartySessionIdentity identity, std::uint32_t battleId,
+                                      std::uint64_t runId, std::int32_t copyId)
+{
+    if (!matches(identity) || (m_dungeonParticipation &&
+        (m_dungeonParticipation->battleId != battleId || m_dungeonParticipation->runId != runId ||
+         m_dungeonParticipation->copyId != copyId)) || !m_dungeonLedger.acceptReturn(battleId, runId, copyId))
+        return false;
+    m_dungeonParticipation.reset();
+    ++m_changeSequence;
+    return true;
+}
+
+bool PartySession::requestDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId)
+{
+    if (!matches(identity) || !m_dungeonParticipation || m_dungeonParticipation->battleId != battleId ||
+        m_dungeonParticipation->leavePending)
+        return false;
+    m_dungeonParticipation->leavePending = true;
+    ++m_changeSequence;
+    return true;
+}
+
+void PartySession::cancelDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId)
+{
+    if (matches(identity) && m_dungeonParticipation && m_dungeonParticipation->battleId == battleId &&
+        m_dungeonParticipation->leavePending)
+    {
+        m_dungeonParticipation->leavePending = false;
+        ++m_changeSequence;
+    }
 }
 
 }  // namespace gameui

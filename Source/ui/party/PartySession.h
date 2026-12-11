@@ -38,7 +38,7 @@ public:
     bool receiveInvitation(PartySessionIdentity identity, PartyInvitation invitation);
     // 本地关闭邀请弹窗：会话忘掉该编号，避免重复弹窗。
     bool dismissInvitation(PartySessionIdentity identity, std::uint64_t invitationId);
-    // 队长侧：入队申请推送入审批队列；重复编号拒收。
+    // 队长侧：使用服务端剩余寿命入队；移交重放不延长已知编号的原到期时间。
     bool receiveJoinRequest(PartySessionIdentity identity, PartyJoinRequest request);
     // 审批回执：按编号移除队列项。
     bool resolveJoinRequest(PartySessionIdentity identity, std::uint64_t requestId);
@@ -49,9 +49,20 @@ public:
     std::uint64_t beginJoin(PartySessionIdentity identity, PartyId partyId);
     // RPC 确认服务端编号后才可投递提前到达的结果；0 编号代表失败并清理动作。
     std::optional<PartyActionResult> acknowledgeAction(PartySessionIdentity identity, std::uint64_t localAction,
-                                                       std::uint64_t actionId);
+                                                       std::uint64_t actionId, std::uint32_t remainingMs);
     // 1425：匹配本会话未决动作才受理；受理即消耗该未决项，重复推送不再提示。
     PartyActionDisposition receiveActionResult(PartySessionIdentity identity, const PartyActionResult& result);
+    // 按应用帧推进有限期邀请、申请与结果关联；过期会递增 changeSequence。
+    void advanceTime(std::uint32_t elapsedMs);
+    // UI 纯查询本机发给该目标的邀请；收到邀请不代表已向邀请人发送请求。
+    PartyInvitationStatus invitationStatus(PartyPlayerId target) const noexcept;
+    // 副本入场与个人返城只接受当前身份的精确 battle/run/copy，不以队伍墓碑代替结果。
+    bool startDungeon(PartySessionIdentity identity, std::uint32_t battleId, std::uint64_t runId, std::int32_t copyId);
+    bool acceptDungeonReturn(PartySessionIdentity identity, std::uint32_t battleId,
+                             std::uint64_t runId, std::int32_t copyId);
+    bool requestDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId);
+    void cancelDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId);
+    const std::optional<PartyDungeonParticipation>& dungeonParticipation() const noexcept { return m_dungeonParticipation; }
 
     const PartyState& state() const noexcept { return m_store.state(); }
     const std::optional<PartyInvitation>& invitation() const noexcept { return m_invitation; }
@@ -78,6 +89,8 @@ private:
     std::set<std::uint64_t> m_seenJoinRequests;
     // 申请方的未决入队申请。
     std::optional<PartyJoinRequest> m_pendingJoin;
+    PartyPlayerId m_queueLeader;
+    PartyId m_queueParty;
     // 只记录本机实际发起的两类动作；提前结果需等回执的精确编号确认。
     struct OutgoingAction
     {
@@ -86,13 +99,19 @@ private:
         PartyId partyId;
         PartyPlayerId actor;
         std::uint64_t actionId = 0;
+        std::uint32_t remainingMs = 0;
         std::vector<PartyActionResult> earlyResults;
     };
     std::vector<OutgoingAction> m_outgoingActions;
     std::uint64_t m_nextAction = 0;
     std::map<PartyId, PartyPlayerId> m_knownLeaders;
+    std::map<std::uint64_t, PartyPlayerId> m_requestOwners;
+    // 队长移交期间保留最初到期时刻，重放不能延长申请寿命。
+    std::map<std::uint64_t, std::uint64_t> m_requestDeadlines;
+    std::uint64_t m_elapsedMs = 0;
     std::set<std::pair<PartyActionKind, std::uint64_t>> m_consumedActions;
     PartyDungeonLedger m_dungeonLedger;
+    std::optional<PartyDungeonParticipation> m_dungeonParticipation;
     std::uint64_t m_changeSequence = 0;
 };
 

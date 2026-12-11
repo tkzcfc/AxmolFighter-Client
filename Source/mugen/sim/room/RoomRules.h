@@ -13,6 +13,7 @@ namespace mugen::sim
 class World;
 struct SpawnRequest;
 struct WorldSetup;
+struct MapRegion;
 namespace room::rules
 {
 // 收集入口决定是否允许尚未落地的运行时物品。
@@ -31,6 +32,23 @@ struct PortalAdmission
     // 仅结构有效但钥匙不足时设置。
     std::optional<PortalDenialReason> denial;
 };
+// 房间入口的纯计算结果，不增加快照状态。
+struct PlayerRoomSpawn
+{
+    // 当前受控实体，按玩家槽位升序排列。
+    Entity entity;
+    // 多人 PvE 经过地图脚印校验；单人及 PvP 保留作者坐标。
+    FixedVec3 position;
+    // 作者指定的左右朝向。
+    int32_t toward = 1;
+};
+// PvE 单锚点定义共享队形；多锚点必须完整覆盖槽位，失败时不改写世界。
+// 单人保持作者位置，不新增角色脚印或地图边缘限制。
+bool queryPvePlayerSpawns(const World& world, const conf::RoomConfig& config,
+                         std::vector<PlayerRoomSpawn>& spawns, std::string& error);
+// 在目标地图上以传送门实际目的地建立队形；查询不切换世界地图。
+bool queryTransferPlayerSpawns(const World& world, const MapRegion& region, const FixedVec3& destination,
+                              int32_t toward, std::vector<PlayerRoomSpawn>& spawns, std::string& error);
 // PlotScene 副本胜利后的自动拾取期限。
 inline constexpr Fixed kPlotSceneAutoPickMs = Fixed::fromInt(2000);
 
@@ -71,6 +89,8 @@ void consumeRevive(World& world);
 void advanceRunClock(World& world);
 // 进入已验证的战斗房间；调用者保证旧房间已经退出。
 void enter(World& world, const conf::RoomConfig& config);
+// 使用边界已完成几何校验的出生结果进入房间，不重复执行可失败的放置查询。
+void enter(World& world, const conf::RoomConfig& config, const std::vector<PlayerRoomSpawn>& playerSpawns);
 // 房间怪物按角色类型取 monsterLevels 档位得到的基础等级（未含 levelBonus）；该类型不能出现在房间怪物列表时断言。
 int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type);
 // 初始怪物与波次共用规则房间的难度、等级和掉率，只从放置房间读取角色与坐标。

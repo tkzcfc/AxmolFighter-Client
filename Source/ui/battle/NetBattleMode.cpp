@@ -15,6 +15,8 @@
 #include "ui/progress/SessionFashionAppearance.h"
 #include "ui/widgets/common/MessageDialog.h"
 #include "ui/widgets/pet/PetLocalState.h"
+#include "ui/party/PartyClient.h"
+#include "ui/party/PartyWire.h"
 
 #include "imgui.h"
 
@@ -73,6 +75,18 @@ NetBattleMode::~NetBattleMode() = default;
 
 bool NetBattleMode::init(ax::Node& screenRoot)
 {
+    if (m_params.kind == NetBattleKind::PartyDungeon)
+    {
+        auto& party = AppContext::get().gameSession()->party;
+        m_partyIdentity = party.identity();
+        const auto& active = party.dungeonParticipation();
+        if (!party.matches(m_partyIdentity) || !active || active->battleId != m_params.battleId ||
+            active->runId != m_params.partyDungeonId || active->copyId != m_params.copyId)
+        {
+            AXLOGW("NetBattleMode: party dungeon has no current admission (battle={})", m_params.battleId);
+            return false;
+        }
+    }
     m_screenRoot = &screenRoot;
     m_textRevealed = false;
     registerPushes();
@@ -115,7 +129,7 @@ void NetBattleMode::sendReady()
 
 void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
 {
-    if (m_started)
+    if (m_started || m_ended || (m_params.kind == NetBattleKind::PartyDungeon && push.resume()))
         return;
 
     battle_sim::WorldSetup setup;
@@ -206,6 +220,9 @@ void NetBattleMode::applyRemoteAppearances(const PB::Battle::BattleStartPush& pu
 
 void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
 {
+    if (m_params.kind == NetBattleKind::PartyDungeon &&
+        !AppContext::get().gameSession()->party.matches(m_partyIdentity))
+        return;
     if (!m_started || m_awaitSnapshot)
         return;
 
@@ -258,6 +275,7 @@ void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
 
     // 刷新待回滚后再对账，避免用回滚前的陈旧快照误判失步。
     m_sync->flushRollback();
+    refreshActiveRoster();
     m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
     if (m_sync->session().stats().rollbacks != rollbacksBefore)
         applyRollbackCorrections(rolesBefore);
@@ -411,6 +429,9 @@ void NetBattleMode::snapshotProbe(void* context, bool begin)
 
 void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
 {
+    if (m_params.kind == NetBattleKind::PartyDungeon &&
+        !AppContext::get().gameSession()->party.matches(m_partyIdentity))
+        return;
     if (!m_started)
         return;
 
@@ -428,6 +449,7 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
     // （重连时快照帧远大于 0，不能靠平滑偏移慢慢收敛）。
     m_sync->resetClock(push.server_time_ms(), static_cast<uint64_t>(monotonicNowMs()));
     m_awaitSnapshot = false;
+    refreshActiveRoster();
     // 同帧或前进的快照同样开启新入口，必须丢弃旧入口已接受的文本。
     if (m_presenter)
     {
@@ -439,21 +461,36 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
 
 void NetBattleMode::onEnd(const PB::Battle::BattleEndPush& push)
 {
+    if (m_params.kind == NetBattleKind::PartyDungeon &&
+        !AppContext::get().gameSession()->party.matches(m_partyIdentity))
+        return;
     if (m_ended)
         return;
     m_ended = true;
 
     bool win = false;
+    bool localResult = false;
     for (const auto& result : push.players())
         if (result.slot() == m_localSlot)
+        {
+            localResult = true;
             win = result.win();
+        }
+    if (m_params.kind == NetBattleKind::PartyDungeon && !localResult)
+    {
+        // 他人的离场通知不得升级成本地副本终局。
+        m_ended = false;
+        return;
+    }
     const bool draw = m_params.kind == NetBattleKind::Duel && push.winner_camp() == 0;
     AXLOGI("NetBattleMode: battle {} ended winner_camp={} reason={} end_frame={}",
            m_params.battleId,
            push.winner_camp(),
            push.reason(),
            push.end_frame());
-    showResult(win, draw);
+    if (m_params.kind == NetBattleKind::Duel)
+        showResult(win, draw);
+    // 组队副本终局与个人离场都只等待 game 发给本人的权威 1424；不由本地结果触发返城。
 }
 
 void NetBattleMode::showResult(bool win, bool draw)
@@ -504,6 +541,16 @@ void NetBattleMode::requestLeave()
 {
     if (m_leaveSent || m_ended)
         return;
+    if (m_params.kind == NetBattleKind::PartyDungeon)
+    {
+        if (!AppContext::get().gameSession()->party.matches(m_partyIdentity))
+            return;
+        AppContext::get().partyClient()->leaveParty([](const PartyOpResult& result) {
+            if (!result.accepted())
+                AXLOGW("NetBattleMode: party leave rejected (code={}, message={})", result.code, result.message);
+        });
+        return;
+    }
     m_leaveSent = true;
     PB::Battle::BattleLeaveReq req;
     req.set_battle_id(m_params.battleId);
@@ -515,6 +562,10 @@ void NetBattleMode::requestRevive()
 {
     if (m_params.kind != NetBattleKind::PartyDungeon || !m_started || m_ended || m_awaitSnapshot)
         return;
+    const auto& party = AppContext::get().gameSession()->party;
+    if (!party.matches(m_partyIdentity) || !party.dungeonParticipation() ||
+        party.dungeonParticipation()->leavePending || localPlayer().value == 0)
+        return;
     PB::Battle::BattleReviveReq req;
     req.set_battle_id(m_params.battleId);
     m_agent.notify(req);
@@ -524,6 +575,18 @@ void NetBattleMode::requestRevive()
 void NetBattleMode::onUpdate(float delta)
 {
     flushSimulatedMessages(monotonicNowMs());
+    if (m_params.kind == NetBattleKind::PartyDungeon)
+    {
+        const auto& party = AppContext::get().gameSession()->party;
+        if (!party.matches(m_partyIdentity))
+            return;
+        if (const auto& active = party.dungeonParticipation(); !active || active->battleId != m_params.battleId ||
+            active->runId != m_params.partyDungeonId || active->copyId != m_params.copyId)
+        {
+            m_touchInput.cancel();
+            return;
+        }
+    }
     if (!m_started || m_ended || m_awaitSnapshot)
         return;
 
@@ -543,7 +606,8 @@ void NetBattleMode::onUpdate(float delta)
         // 按键状态保留，追上之后的第一帧照常发出，避免角色起步即被服务器改写、回滚拉回。
         // D 刚减小时本帧的生效帧已被占用，同样跳过一次采样（按键状态保留到下一帧）。
         std::optional<battle_sim::PlayerInput> input;
-        if (m_sync->inputReady(nowMs, frame))
+        if ((m_params.kind != NetBattleKind::PartyDungeon || localPlayer().value != 0) &&
+            m_sync->inputReady(nowMs, frame))
             input = m_sampler.sample(m_localSlot);
         m_sync->submitLocalInput(frame, std::move(input));
         if (!m_sync->session().tick())
@@ -552,8 +616,9 @@ void NetBattleMode::onUpdate(float delta)
         advanced = true;
         ++catchUp;
     }
-    if (advanced)
+    if (advanced && (m_params.kind != NetBattleKind::PartyDungeon || localPlayer().value != 0))
         sendInputPush();
+    refreshActiveRoster();
     {
         const double simMs = preciseNowMs() - simBegin;
         m_perfWindow.simMsTotal += simMs;
@@ -656,7 +721,7 @@ void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mug
 
 void NetBattleMode::onExit()
 {
-    // 离开界面（关闭客户端 / 断线 / 切屏）不是投降：战斗在服务器继续，重新登录后可重连。
+    // 离开界面不发投降；副本失联成员由权威帧移除，不在该次运行中重连补位。
     // 只有玩家显式点击投降才发送 BattleLeaveReq（requestLeave）。
     if (auto* ed = AppContext::get().eventDispatcher())
         ed->unsubscribeAll(this);
@@ -668,6 +733,32 @@ void NetBattleMode::onExit()
     m_initialized = false;
     m_started     = false;
     m_screenRoot  = nullptr;
+}
+
+void NetBattleMode::refreshActiveRoster()
+{
+    if (m_params.kind != NetBattleKind::PartyDungeon || !m_sync)
+        return;
+    std::vector<std::uint32_t> activeSlots;
+    for (const auto& player : m_roster)
+        if (mugen::sim::view::playerEntity(m_sync->session().world(), player.slot).value != 0)
+            activeSlots.push_back(player.slot);
+    m_roster = projectPartyBattleRoster(m_roster, activeSlots);
+    if (localPlayer().value == 0)
+    {
+        m_touchInput.cancel();
+        m_outbound.clear();
+    }
+}
+
+std::int64_t NetBattleMode::captainPlayerId() const noexcept
+{
+    if (m_params.kind != NetBattleKind::PartyDungeon)
+        return m_params.captainPlayerId;
+    const auto& party = AppContext::get().gameSession()->party;
+    if (!party.matches(m_partyIdentity) || !partyActive(party.state()))
+        return 0;
+    return party.state().leaderPlayerId.value;
 }
 
 std::uint64_t NetBattleMode::textEpoch() const noexcept

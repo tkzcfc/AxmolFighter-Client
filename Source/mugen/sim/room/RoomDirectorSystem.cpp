@@ -606,7 +606,8 @@ void runRoomDirector(World& world)
         expectState(room, mugen::RoomState::FightFailure);
 
     // 6. 复活等待冻结 KO、英雄死亡消费、刷怪与通关判定。
-    if (room.state == mugen::RoomState::Process && !room.reviving)
+    if (room.state == mugen::RoomState::Process && !room.reviving &&
+        !world.ecs().singleton<PlayerSlots>().entities.empty())
     {
         // Boss 清空触发 KO 慢放；触发帧仍执行末尾的副本计时。
         if (room.pendingKo)

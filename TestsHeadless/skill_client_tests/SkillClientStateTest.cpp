@@ -4,6 +4,7 @@
 #include "model/GameSessionModel.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "ui/progress/FeatureProgressSync.h"
+#include "ui/party/PartyWire.h"
 #include "ui/widgets/skill/SkillLocalState.h"
 
 #include <memory>
@@ -134,6 +135,113 @@ TEST_CASE("Skill client maps protobuf levels and preserves them on confirmed pro
     f.select(makeCharacter(2002));
     CHECK(f.session.selectedCharacter.skillLevels.empty());
     CHECK(f.skills.findLeaf(leafId)->level == 1);
+}
+
+namespace
+{
+PB::Game::SelectCharacterResp selectWithRetainedParty()
+{
+    PB::Game::SelectCharacterResp response;
+    *response.mutable_character() = makeCharacter(2001);
+    auto* party = response.mutable_party();
+    party->set_party_id(42);
+    party->set_revision(8);
+    party->set_name("retained party");
+    party->set_leader_player_id(1002);
+    for (int slot = 0; slot < 2; ++slot)
+    {
+        auto* member = party->add_members();
+        member->set_player_id(1001 + slot);
+        member->set_name(slot == 0 ? "returning member" : "online leader");
+        member->set_class_id(1);
+        member->set_level(60);
+        member->set_slot(slot);
+        member->set_online(true);
+    }
+    return response;
+}
+}
+
+TEST_CASE("SelectCharacter party restores retained offline member online under the new identity")
+{
+    Fixture f;
+    f.session.account.playerID = 1001;
+    const auto oldIdentity = f.session.party.begin(gameui::PartyPlayerId{1001}, 1999);
+    auto response = selectWithRetainedParty();
+    auto offline = response.party();
+    offline.set_revision(7);
+    offline.mutable_members(0)->set_online(false);
+    auto previous = gameui::partyStateFromInfo(offline);
+    REQUIRE(previous);
+    gameui::PartyStateError error;
+    REQUIRE(f.session.party.receiveState(oldIdentity, *previous, error));
+
+    // Serialize through the generated accessor path; no early state push is delivered.
+    PB::Game::SelectCharacterResp decoded;
+    REQUIRE(decoded.ParseFromString(response.SerializeAsString()));
+    f.session.setSelectedFromSelectResp(decoded);
+    const auto identity = f.session.party.identity();
+    CHECK(identity.generation != oldIdentity.generation);
+    CHECK(identity.playerId == gameui::PartyPlayerId{1001});
+    CHECK(identity.characterId == 2001);
+    CHECK(f.session.party.matches(identity));
+    CHECK_FALSE(f.session.party.matches(oldIdentity));
+    const auto& state = f.session.party.state();
+    CHECK(state.partyId == gameui::PartyId{42});
+    CHECK(state.revision == 8);
+    CHECK(state.leaderPlayerId == gameui::PartyPlayerId{1002});
+    REQUIRE(state.members.size() == 2);
+    CHECK(state.members[0].playerId == gameui::PartyPlayerId{1001});
+    CHECK(state.members[0].online);
+    CHECK(state.members[1].online);
+    CHECK(f.session.selectedCharacterID == 2001);
+    CHECK(net::NetAgent::pending.empty());
+    CHECK_FALSE(f.session.party.receiveState(oldIdentity, *previous, error));
+    CHECK_FALSE(f.session.party.receiveState(identity, *previous, error));
+    CHECK(error == gameui::PartyStateError::StaleRevision);
+    CHECK(f.session.party.state().revision == 8);
+}
+
+TEST_CASE("SelectCharacter party ignores wrong local membership and malformed snapshots")
+{
+    Fixture f;
+    f.session.account.playerID = 1001;
+    auto response = selectWithRetainedParty();
+    SUBCASE("wrong local member") { response.mutable_party()->mutable_members(0)->set_player_id(9999); }
+    SUBCASE("missing revision") { response.mutable_party()->set_revision(0); }
+    SUBCASE("duplicate slots") { response.mutable_party()->mutable_members(1)->set_slot(0); }
+    SUBCASE("missing leader") { response.mutable_party()->set_leader_player_id(9999); }
+    SUBCASE("empty name") { response.mutable_party()->clear_name(); }
+    const auto oldIdentity = f.session.party.begin(gameui::PartyPlayerId{1001}, 1999);
+    f.session.setSelectedFromSelectResp(response);
+    CHECK(f.session.party.identity().generation != oldIdentity.generation);
+    CHECK(f.session.party.identity().playerId == gameui::PartyPlayerId{1001});
+    CHECK(f.session.party.identity().characterId == 2001);
+    CHECK_FALSE(gameui::partyActive(f.session.party.state()));
+    CHECK(f.session.party.state().partyId == gameui::PartyId{});
+    CHECK(f.session.party.state().revision == 0);
+    CHECK(f.session.selectedCharacterID == 2001);
+    CHECK(net::NetAgent::pending.empty());
+}
+
+TEST_CASE("SelectCharacter without party still begins a fresh solo identity")
+{
+    Fixture f;
+    f.session.account.playerID = 1001;
+    f.session.setSelectedFromSelectResp(selectWithRetainedParty());
+    REQUIRE(gameui::partyActive(f.session.party.state()));
+    const auto oldIdentity = f.session.party.identity();
+    PB::Game::SelectCharacterResp response;
+    *response.mutable_character() = makeCharacter(2002);
+    REQUIRE_FALSE(response.has_party());
+    f.session.setSelectedFromSelectResp(response);
+    CHECK_FALSE(f.session.party.matches(oldIdentity));
+    CHECK(f.session.party.identity().playerId == gameui::PartyPlayerId{1001});
+    CHECK(f.session.party.identity().characterId == 2002);
+    CHECK_FALSE(gameui::partyActive(f.session.party.state()));
+    CHECK(f.session.party.state().partyId == gameui::PartyId{});
+    CHECK(f.session.selectedCharacterID == 2002);
+    CHECK(net::NetAgent::pending.empty());
 }
 
 TEST_CASE("Skill client ensure current profession preserves hydrated levels empty slots and pending upgrade")

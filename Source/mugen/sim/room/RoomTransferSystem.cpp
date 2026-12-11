@@ -1,5 +1,5 @@
 // [12.1] RoomTransferSystem
-// 读：`RoomState` 换房请求、`PortalStateComponent`(Transfer 阶段)、`CopyRunState`
+// 读：`RoomState` 换房请求、`PortalStateComponent`(Transfer 阶段)、`CopyRunState`、目标地图与角色脚印
 // 写：整个世界（保留玩家与跨房角色）、`RoomState`(换房请求)、房间规则拥有的钥匙余额
 // 消费：—
 // 产生：—
@@ -56,6 +56,29 @@ void runRoomTransfer(World& world)
             return;
         }
 
+        // 先在临时地图上准入实际传送目的地；失败只取消请求，不拆房或扣钥匙。
+        MapRegion targetRegion;
+        targetRegion.mapKey = config->mapKey;
+        if (!config->mapKey.empty())
+            targetRegion.load(config->mapKey.ends_with(".layer") ? config->mapKey : "/mugen/map/" + config->mapKey + ".layer");
+        std::vector<room::rules::PlayerRoomSpawn> playerSpawns;
+        std::string spawnError;
+        if (!room::rules::queryTransferPlayerSpawns(world, targetRegion, position, toward, playerSpawns, spawnError))
+        {
+            MG_LOG_E("Invalid portal arrival for room {}: {}", target, spawnError);
+            room::rules::cancelPortalTransfers(world);
+            return;
+        }
+        auto entrySpawns = playerSpawns;
+        // 单人保留旧顺序：先在作者入口应用出生效果，再赋传送目的地。
+        if (!world.setup().pvp && playerSpawns.size() == 1 &&
+            !room::rules::queryPvePlayerSpawns(world, *config, entrySpawns, spawnError))
+        {
+            MG_LOG_E("Invalid player entry for room {}: {}", target, spawnError);
+            room::rules::cancelPortalTransfers(world);
+            return;
+        }
+
         // 保留玩家与跨房角色，其余实体回收。
         std::vector<Entity> removed;
         std::vector<Entity> retained;
@@ -92,21 +115,18 @@ void runRoomTransfer(World& world)
         room = RoomState{};
         world.ecs().singleton<SlowMotion>() = {};
         auto& region = world.ecs().singleton<MapRegion>();
-        region.mapKey = config->mapKey;
-        region.moveRanges.clear();
-        if (!config->mapKey.empty())
-            region.load(config->mapKey.ends_with(".layer") ? config->mapKey : "/mugen/map/" + config->mapKey + ".layer");
+        region = std::move(targetRegion);
 
         auto& spawnEvents = world.ecs().singleton<EventQueue<SpawnEvent>>();
         const size_t beforeSpawn = spawnEvents.items.size();
-        room::rules::enter(world, *config);
+        room::rules::enter(world, *config, entrySpawns);
         room::rules::spendTransferKeys(world, keyCost);
         region.enteredFrame = world.frame();
-        for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
+        for (const auto& spawn : playerSpawns)
         {
-            auto& transform    = world.ecs().get<TransformComponent>(entity);
-            transform.position = position;
-            transform.towardX  = toward < 0 ? -1 : 1;
+            auto& transform    = world.ecs().get<TransformComponent>(spawn.entity);
+            transform.position = spawn.position;
+            transform.towardX  = spawn.toward;
             transform.vectorX  = Fixed::fromInt(transform.towardX);
         }
         // 本系统晚于 DebugSink（P11），换房新生成的角色补发 spawn 追踪行，供摘要导出。

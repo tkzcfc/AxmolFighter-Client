@@ -172,12 +172,24 @@ void checkMemberRow(GList& list)
     CHECK_FALSE(child<GTextField>(row, "leaderMark").isVisible());
     auto& transfer = child<GButton>(row, "transferCaptainButton");
     CHECK_FALSE(transfer.isVisible());
+    auto& kickOffline = child<GButton>(row, "kickOfflineButton");
+    CHECK_FALSE(kickOffline.isVisible());
+    CHECK(kickOffline.getText() == "踢出");
+    REQUIRE(kickOffline.getPackageItem());
+    CHECK(kickOffline.getPackageItem()->id == "edc1y");
+    CHECK(kickOffline.getPackageItem()->name == "ButtonGeneral");
+    REQUIRE(kickOffline.getPackageItem()->owner);
+    CHECK(kickOffline.getPackageItem()->owner->getId() == "xsbz3guo");
+    CHECK(kickOffline.getPackageItem()->owner->getName() == "Common_Base");
     list.ensureBoundsCorrect();
     transfer.setVisible(true);
+    kickOffline.setVisible(true);
     CHECK(attached(transfer));
+    CHECK(attached(kickOffline));
     const auto& name = child<GTextField>(row, "memberNameText");
     CHECK(name.getX() + name.getWidth() <= transfer.getX());
-    CHECK(transfer.getX() + transfer.getWidth() <= row.getWidth());
+    CHECK(transfer.getX() + transfer.getWidth() <= kickOffline.getX());
+    CHECK(kickOffline.getX() + kickOffline.getWidth() <= row.getWidth());
 }
 
 void checkDetail(GComponent& detail)

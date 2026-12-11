@@ -37,6 +37,8 @@ std::optional<PartyMemberState> memberFromInfo(const PB::Game::PartyMemberInfo& 
     member.classId = info.class_id();
     member.level = info.level();
     member.slot = info.slot();
+    member.professionId = info.profession_id();
+    member.online = info.online();
     return member;
 }
 
@@ -141,7 +143,8 @@ std::optional<PartyState> partyStateFromRespond(const PB::Game::PartyRespondResp
 
 std::optional<PartyInvitation> invitationFromPush(const PB::Game::PartyInvitePush& push)
 {
-    if (push.party_id() == 0 || push.invitation_id() == 0 || push.from_player_id() <= 0 || push.from_name().empty())
+    if (push.party_id() == 0 || push.invitation_id() == 0 || push.from_player_id() <= 0 || push.from_name().empty() ||
+        push.remaining_ms() == 0)
         return std::nullopt;
     PartyInvitation invitation;
     invitation.invitationId = push.invitation_id();
@@ -149,19 +152,21 @@ std::optional<PartyInvitation> invitationFromPush(const PB::Game::PartyInvitePus
     invitation.inviterPlayerId = PartyPlayerId{push.from_player_id()};
     invitation.inviterName = push.from_name();
     invitation.inviterClassId = push.from_class_id();
+    invitation.remainingMs = push.remaining_ms();
     return invitation;
 }
 
 std::optional<PartyJoinRequest> joinRequestFromPush(const PB::Game::PartyJoinRequestPush& push)
 {
     if (push.party_id() == 0 || push.request_id() == 0 || push.requester_player_id() <= 0 ||
-        push.requester_name().empty())
+        push.requester_name().empty() || push.remaining_ms() == 0)
         return std::nullopt;
     PartyJoinRequest request;
     request.requestId = push.request_id();
     request.partyId = PartyId{push.party_id()};
     request.applicant = PartyMemberState{PartyPlayerId{push.requester_player_id()}, push.requester_name(),
-                                        push.requester_class_id(), push.requester_level(), 0};
+                                         push.requester_class_id(), push.requester_level(), 0};
+    request.remainingMs = push.remaining_ms();
     return request;
 }
 
@@ -197,13 +202,14 @@ std::optional<PartySummary> summaryFromProto(const PB::Game::PartySummary& summa
 
 std::optional<PartyEligiblePlayer> eligibleFromMember(const PB::Game::PartyMemberInfo& info)
 {
-    if (info.player_id() <= 0 || info.name().empty())
+    if (info.player_id() <= 0 || info.name().empty() || !info.online())
         return std::nullopt;
     PartyEligiblePlayer player;
     player.playerId = PartyPlayerId{info.player_id()};
     player.displayName = info.name();
     player.classId = info.class_id();
     player.level = info.level();
+    player.professionId = info.profession_id();
     return player;
 }
 
@@ -222,7 +228,7 @@ std::optional<PartyDungeonLaunch> dungeonLaunchFromPush(const PB::Game::PartyDun
         // 入战消息已经按槽位排列，不能排序后掩盖 class_ids 与原名单的错位。
         if (push.roster(static_cast<int>(i)).slot() != static_cast<int>(i) ||
             (*roster)[i].slot != static_cast<int>(i) || !players.insert((*roster)[i].playerId).second ||
-            push.class_ids(static_cast<int>(i)) <= 0 ||
+            !(*roster)[i].online || push.class_ids(static_cast<int>(i)) <= 0 ||
             push.class_ids(static_cast<int>(i)) != (*roster)[i].classId)
             return std::nullopt;
     PartyDungeonLaunch launch;
@@ -243,11 +249,12 @@ bool dungeonLaunchMatchesSession(const PartyDungeonLaunch& launch, PartyPlayerId
         return false;
     if (!partyActive(state))
         return state.partyId.value == 0 && launch.roster.size() == 1;
-    if (launch.roster.size() != state.members.size())
+    if (partyOnlineCount(state) != state.members.size() || launch.roster.size() != state.members.size())
         return false;
     return std::all_of(launch.roster.begin(), launch.roster.end(), [&](const auto& member) {
         return std::any_of(state.members.begin(), state.members.end(), [&](const auto& current) {
-            return current.playerId == member.playerId && current.classId == member.classId;
+            return current.online && current.playerId == member.playerId && current.classId == member.classId &&
+                   current.professionId == member.professionId;
         });
     });
 }
@@ -263,6 +270,16 @@ bool validDungeonReturn(const PB::Game::PartyDungeonReturnPush& push, PartyPlaye
         if (player.player_id() <= 0 || !players.insert(player.player_id()).second)
             return false;
     return players.contains(localPlayer.value);
+}
+
+std::vector<PartyBattleParticipant> projectPartyBattleRoster(const std::vector<PartyBattleParticipant>& roster,
+                                                           const std::vector<std::uint32_t>& activeSlots)
+{
+    std::vector<PartyBattleParticipant> active;
+    for (const auto& player : roster)
+        if (std::find(activeSlots.begin(), activeSlots.end(), player.slot) != activeSlots.end())
+            active.push_back(player);
+    return active;
 }
 
 }  // namespace gameui

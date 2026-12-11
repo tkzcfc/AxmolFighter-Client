@@ -1,5 +1,7 @@
 # mugen (shared battle core)
 
+Current replay contract (participant removal): `.mgrp` v24 appends `SystemCommand` tag 6, `RemoveParticipantCommand{uint32_t slot}`. Tags 0–5 retain their bytes, but v23 readers reject tag 6 rather than skipping it; replay readers require exact v24 and reject v23. Snapshot remains 29 and setup envelope remains 3. Version 23 statements below describe the earlier artifact layout milestone. FrameInput validation accepts duplicate removal commands and absent/out-of-range slots as deterministic no-ops; party authorization belongs to the authoritative caller.
+
 Compiled into the client and into the battle server. The server build defines `RUNTIME_IN_AXMOL=0`. Logic changes affect both, so keep the headless build green.
 
 ## Layers

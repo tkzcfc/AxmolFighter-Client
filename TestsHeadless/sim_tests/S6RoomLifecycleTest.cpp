@@ -696,7 +696,30 @@ TEST_CASE("S6 room rules: timer launch eligibility cancellation transfer and exi
     if (mode == 7)
         world.ecs().singleton<Room>().roomType = EnumRoomType::StageBoss;
     if (mode == 8)
+    {
         world.ecs().singleton<PlayerSlots>().entities.clear();
+        World cloned = world.clone();
+        World restored = restore(world);
+        const auto visited = world.ecs().singleton<CopyRunState>().visitedRooms;
+        const auto elapsed = world.ecs().singleton<CopyRunState>().elapsedSeconds;
+        for (int frame = 0; frame < 65; ++frame)
+        {
+            matchedTick(world, cloned, restored);
+            const auto& room = world.ecs().singleton<Room>();
+            CHECK(room.state == mugen::RoomState::Process);
+            CHECK_FALSE(room.victory);
+            CHECK_FALSE(room.failure);
+            CHECK_FALSE(recorded(world, mugen::RoomState::FightVictory));
+            CHECK_FALSE(recorded(world, mugen::RoomState::FightFailure));
+            CHECK(room.autoPickRemainingMs == "-1"_fx);
+            CHECK(room.pending.empty());
+            CHECK(world.ecs().singleton<CopyRunState>().visitedRooms == visited);
+        }
+        CHECK(world.ecs().singleton<CopyRunState>().elapsedSeconds > elapsed);
+        CHECK(world.ecs().singleton<CopyRunState>().usedRevives == 0);
+        CHECK(world.ecs().singleton<CopyRunState>().portalKeys == 0);
+        return;
+    }
     victoryEntry(world);
     if (mode >= 5)
     {

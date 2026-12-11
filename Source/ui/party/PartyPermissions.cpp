@@ -28,7 +28,7 @@ PartyPermissions partyPermissions(const PartyState& state, PartyPlayerId localPl
     const bool hasOtherMember = leader && idle && state.members.size() > 1;
     const bool hasSpace = leader && idle && state.members.size() < kPartyCapacity;
     return PartyPermissions{hasSpace, member && idle, hasOtherMember, hasSpace,
-                            localPlayerId.value > 0 && (state.partyId.value == 0 || (leader && idle))};
+                            localPlayerId.value > 0 && idle && (!partyActive(state) || leader)};
 }
 
 bool canTransferPartyLeadership(const PartyState& state, PartyPlayerId actorId, PartyPlayerId targetId) noexcept

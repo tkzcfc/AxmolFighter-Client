@@ -6,8 +6,8 @@
 
 namespace mugen::sim
 {
-// 回放二进制版本：魔数 MGRP 后的 32 位版本号。
-inline constexpr uint32_t kReplayVersion = 23;
+// 回放二进制版本：v24 追加系统命令标签 6（成员退场），旧读取器无法跳过该载荷。
+inline constexpr uint32_t kReplayVersion = 24;
 
 // 回放二进制顺序：MGRP、版本、配置模式哈希、世界配置、帧输入、终局哈希。
 struct Replay

@@ -1,6 +1,7 @@
 #include "model/GameSessionModel.h"
 
 #include "net/client_game.pb.h"
+#include "ui/party/PartyWire.h"
 #include "ui/progress/FeatureProgressSync.h"
 
 #include <algorithm>
@@ -149,7 +150,22 @@ void GameSessionModel::setSelectedFromSelectResp(const PB::Game::SelectCharacter
     {
         selectedCharacter   = characterFromProto(resp.character());
         selectedCharacterID = selectedCharacter.characterID;
-        party.begin(gameui::PartyPlayerId{account.playerID}, selectedCharacterID);
+        const auto identity = party.begin(gameui::PartyPlayerId{account.playerID}, selectedCharacterID);
+        if (resp.has_party())
+        {
+            if (auto state = gameui::partyStateFromInfo(resp.party()))
+            {
+                const bool belongsToIdentity = !gameui::partyActive(*state) ||
+                    std::any_of(state->members.begin(), state->members.end(), [identity](const auto& member) {
+                        return member.playerId == identity.playerId;
+                    });
+                if (belongsToIdentity)
+                {
+                    gameui::PartyStateError error;
+                    party.receiveState(identity, std::move(*state), error);
+                }
+            }
+        }
         if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
             *listed = selectedCharacter;
         gameui::FeatureProgressSync::instance().hydrateFromCharacter(resp.character());

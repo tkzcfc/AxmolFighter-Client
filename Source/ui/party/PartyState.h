@@ -24,6 +24,25 @@ struct PartyPlayerId
     auto operator<=>(const PartyPlayerId&) const = default;
 };
 
+// 仅战场公开名单使用；地图成员移除不修改城镇队伍快照。
+struct PartyBattleParticipant
+{
+    std::uint32_t slot = 0;
+    std::int64_t playerId = 0;
+    std::string name;
+    bool operator==(const PartyBattleParticipant&) const = default;
+};
+
+// 本身份已获准进入的副本；个人离开期间继续等待其唯一权威返城。
+struct PartyDungeonParticipation
+{
+    std::uint32_t battleId = 0;
+    std::uint64_t runId = 0;
+    std::int32_t copyId = 0;
+    bool leavePending = false;
+    bool operator==(const PartyDungeonParticipation&) const = default;
+};
+
 // 队伍成员快照：字段全部来自服务端确认；slot 是队伍内稳定顺序（服务端从 0 编号）。
 struct PartyMemberState
 {
@@ -35,6 +54,9 @@ struct PartyMemberState
     std::int32_t level = 0;
     // 服务端给定的队伍内槽位。
     std::int32_t slot = 0;
+    // 服务端保留的高级职业及在线状态；离线不删除稳定槽位。
+    std::int32_t professionId = 0;
+    bool online = true;
     bool operator==(const PartyMemberState&) const = default;
 };
 
@@ -60,6 +82,55 @@ inline bool partyActive(const PartyState& state) noexcept
     return state.partyId.value != 0 && !state.members.empty();
 }
 
+inline std::size_t partyOnlineCount(const PartyState& state) noexcept
+{
+    std::size_t count = 0;
+    for (const auto& member : state.members)
+        if (member.online)
+            ++count;
+    return count;
+}
+
+// 只查询服务端事实，不在客户端选举或夺回队长。
+inline bool partyOnlineCaptain(const PartyState& state, PartyPlayerId actor) noexcept
+{
+    if (!partyActive(state) || state.leaderPlayerId != actor)
+        return false;
+    for (const auto& member : state.members)
+        if (member.playerId == actor)
+            return member.online;
+    return false;
+}
+
+inline bool partyCanRecruit(const PartyState& state, PartyPlayerId actor) noexcept
+{
+    return !state.inDungeon && partyOnlineCaptain(state, actor) && state.members.size() < kPartyCapacity &&
+           partyOnlineCount(state) == state.members.size();
+}
+
+inline bool partyCanStartDungeon(const PartyState& state, PartyPlayerId actor) noexcept
+{
+    return actor.value > 0 && !state.inDungeon &&
+           (!partyActive(state) ||
+            (partyOnlineCaptain(state, actor) && partyOnlineCount(state) == state.members.size()));
+}
+
+inline bool partyCanKickOffline(const PartyState& state, PartyPlayerId actor, PartyPlayerId target) noexcept
+{
+    if (!partyOnlineCaptain(state, actor) || target == actor)
+        return false;
+    for (const auto& member : state.members)
+        if (member.playerId == target)
+            return !member.online;
+    return false;
+}
+
+inline bool partyCanRequestJoin(const PartyState& state) noexcept
+{
+    return partyActive(state) && !state.inDungeon && state.members.size() < kPartyCapacity &&
+           partyOnlineCount(state) == state.members.size();
+}
+
 // 会话身份：登录代内有效。换角色或断线重登后旧身份的全部回调与推送一律作废。
 struct PartySessionIdentity
 {
@@ -78,6 +149,7 @@ struct PartyInvitation
     PartyPlayerId inviterPlayerId;
     std::string inviterName;
     std::int32_t inviterClassId = 0;
+    std::uint32_t remainingMs = 0;
     bool operator==(const PartyInvitation&) const = default;
 };
 
@@ -87,6 +159,7 @@ struct PartyJoinRequest
     std::uint64_t requestId = 0;
     PartyId partyId;
     PartyMemberState applicant;
+    std::uint32_t remainingMs = 0;
     bool operator==(const PartyJoinRequest&) const = default;
 };
 
@@ -110,6 +183,7 @@ struct PartyEligiblePlayer
     std::string displayName;
     std::int32_t classId = 0;
     std::int32_t level = 0;
+    std::int32_t professionId = 0;
     bool operator==(const PartyEligiblePlayer&) const = default;
 };
 
@@ -118,6 +192,14 @@ enum class PartyActionKind : std::uint8_t
 {
     Invitation,
     JoinRequest,
+};
+
+// 邀请行的唯一模型状态；UI 不自行维护 pending 集合或倒计时。
+enum class PartyInvitationStatus : std::uint8_t
+{
+    Available,
+    Sending,
+    Pending,
 };
 
 // 1425 结果推送的模型形状；action_id 按种类分别对应 invitation_id / request_id。

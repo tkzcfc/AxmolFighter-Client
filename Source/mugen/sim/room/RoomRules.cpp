@@ -8,6 +8,7 @@
 #include "mugen/conf/GameDef.h"
 #include "mugen/avatar/AvatarPaths.h"
 #include <array>
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <string>
@@ -171,8 +172,173 @@ Entity base(World& world, SpawnKind kind, int32_t configId, const TransformCompo
 }
 }  // namespace
 
+namespace
+{
+using room::rules::PlayerRoomSpawn;
+// 单一矩形必须容纳整个脚印，避免跨越不连通区域或把墙外坐标夹回地图。
+bool queryPlayerFormation(const World& world, const MapRegion& region, const std::vector<FixedVec3>& positions,
+                          const std::vector<int32_t>& facings, std::vector<PlayerRoomSpawn>& spawns,
+                          std::string& error)
+{
+    spawns.clear();
+    error.clear();
+    const auto& slots = world.ecs().singleton<PlayerSlots>().entities;
+    if (slots.empty())
+        return true;
+    const size_t anchors = positions.size();
+    if (anchors == 0 || (facings.size() != 1 && facings.size() != anchors) ||
+        (anchors != 1 && anchors < slots.size()))
+    {
+        error = "PvE entry requires matching positions and shared or per-anchor facing, with one anchor or full slot coverage";
+        return false;
+    }
+    for (const int32_t toward : facings)
+        if (toward != -1 && toward != 1)
+        {
+            error = "PvE entry facing must be -1 or 1";
+            return false;
+        }
+    if (slots.size() == 1 || world.setup().pvp)
+    {
+        size_t index = 0;
+        for (const auto& [slot, entity] : slots)
+        {
+            (void)slot;
+            spawns.push_back({entity, positions[anchors == 1 ? 0 : index], facings[facings.size() == 1 ? 0 : index]});
+            ++index;
+        }
+        return true;
+    }
+    const auto& ranges = region.moveRanges;
+    if (ranges.empty())
+    {
+        error = "PvE entry requires authored walkable geometry";
+        return false;
+    }
+    for (const auto& range : ranges)
+        if (range.width <= Fixed{} || range.height <= Fixed{})
+        {
+            error = "PvE entry has a nonpositive walkable rectangle";
+            return false;
+        }
+    Fixed spacingX, spacingZ;
+    for (const auto& [slot, entity] : slots)
+    {
+        (void)slot;
+        const auto& body = world.ecs().get<HitboxesComponent>(entity);
+        if (body.radius <= Fixed{} || body.depth < Fixed{})
+        {
+            error = "PvE entry requires positive role radius and nonnegative depth";
+            return false;
+        }
+        spacingX = std::max(spacingX, body.radius * Fixed::fromInt(2));
+        spacingZ = std::max(spacingZ, std::max(body.radius * Fixed::fromInt(2), body.depth));
+    }
+    // 一单位间隙保证不同体型的脚印也不重叠；不消耗 RNG。
+    spacingX += Fixed::fromInt(1);
+    spacingZ += Fixed::fromInt(1);
+    std::vector<PlayerRoomSpawn> result;
+    size_t index = 0;
+    for (const auto& [slot, entity] : slots)
+    {
+        (void)slot;
+        const auto& body = world.ecs().get<HitboxesComponent>(entity);
+        const Fixed halfDepth = std::max(body.radius, body.depth / Fixed::fromInt(2));
+        const size_t anchorIndex = anchors == 1 ? 0 : index;
+        const FixedVec3 anchor = positions[anchorIndex];
+        const int32_t toward = facings[facings.size() == 1 ? 0 : anchorIndex];
+        // 生成队形只使用包含原锚点的矩形，不能把队员放到隔墙另一侧。
+        const auto fits = [&](const FixedVec3& position) {
+            for (const auto& range : ranges)
+                if (anchor.x >= range.x && anchor.x <= range.x + range.width &&
+                    anchor.z >= range.y && anchor.z <= range.y + range.height &&
+                    position.x - body.radius >= range.x && position.x + body.radius <= range.x + range.width &&
+                    position.z - halfDepth >= range.y && position.z + halfDepth <= range.y + range.height)
+                    return true;
+            return false;
+        };
+        FixedVec3 position = anchor;
+        bool placed = fits(position);
+        if (anchors == 1 && index > 0)
+        {
+            placed = false;
+            // 槽位升序占位；方环从朝向侧向内展开，再沿纵深升序扫描。
+            const int32_t reach = static_cast<int32_t>(slots.size());
+            for (int32_t ring = 1; ring <= reach && !placed; ++ring)
+                for (int32_t x = ring; x >= -ring && !placed; --x)
+                    for (int32_t z = -ring; z <= ring && !placed; ++z)
+                    {
+                        if (x != ring && x != -ring && z != ring && z != -ring)
+                            continue;
+                        const FixedVec3 candidate{anchor.x + spacingX * Fixed::fromInt(x * toward), anchor.y,
+                                                 anchor.z + spacingZ * Fixed::fromInt(z)};
+                        const bool occupied = std::any_of(result.begin(), result.end(), [&](const PlayerRoomSpawn& spawn) {
+                            return spawn.position.x == candidate.x && spawn.position.z == candidate.z;
+                        });
+                        if (!occupied && fits(candidate))
+                        {
+                            position = candidate;
+                            placed = true;
+                        }
+                    }
+        }
+        if (!placed)
+        {
+            error = "PvE entry cannot fit the role footprint around its authored anchor";
+            return false;
+        }
+        if (anchors > 1 && std::any_of(result.begin(), result.end(), [&](const PlayerRoomSpawn& spawn) {
+                return spawn.position.x == position.x && spawn.position.z == position.z;
+            }))
+        {
+            error = "PvE entry requires distinct authored player positions";
+            return false;
+        }
+        result.push_back({entity, position, toward});
+        ++index;
+    }
+    spawns = std::move(result);
+    return true;
+}
+}  // namespace
+
 namespace room::rules
 {
+// 作者坐标不填补缺项，单锚点或完整多锚点共享同一个确定性放置入口。
+bool queryPvePlayerSpawns(const World& world, const conf::RoomConfig& config,
+                         std::vector<PlayerRoomSpawn>& spawns, std::string& error)
+{
+    spawns.clear();
+    error.clear();
+    // 单人只读取实际使用的首项，不因未使用的尾项或地图边缘新增拒绝。
+    if (world.ecs().singleton<PlayerSlots>().entities.size() == 1)
+    {
+        if (config.actorPosX.empty() || config.actorPosZ.empty())
+        {
+            error = "PvE entry requires an authored position";
+            return false;
+        }
+        const int32_t toward = at(config.actorVectorX, 0, 1) < 0 ? -1 : 1;
+        return queryPlayerFormation(world, world.ecs().singleton<MapRegion>(),
+                                    {{Fixed::fromInt(config.actorPosX[0]), {}, Fixed::fromInt(config.actorPosZ[0])}},
+                                    {toward}, spawns, error);
+    }
+    if (config.actorPosX.size() != config.actorPosZ.size())
+    {
+        error = "PvE entry requires matching position arrays";
+        return false;
+    }
+    std::vector<FixedVec3> anchors;
+    for (size_t index = 0; index < config.actorPosX.size(); ++index)
+        anchors.push_back({Fixed::fromInt(config.actorPosX[index]), {}, Fixed::fromInt(config.actorPosZ[index])});
+    return queryPlayerFormation(world, world.ecs().singleton<MapRegion>(), anchors, config.actorVectorX, spawns, error);
+}
+// 传送目的地替代目标房间初始入口，保留高度和原朝向归一化语义。
+bool queryTransferPlayerSpawns(const World& world, const MapRegion& region, const FixedVec3& destination,
+                              int32_t toward, std::vector<PlayerRoomSpawn>& spawns, std::string& error)
+{
+    return queryPlayerFormation(world, region, {destination}, {toward < 0 ? -1 : 1}, spawns, error);
+}
 // 副本和关卡关系已由世界入口验证；运行时只沿该关系读取。
 const conf::CopyConfig* selectedCopy(const World& world)
 {
@@ -410,8 +576,22 @@ void spawnRoomMonster(World& world, const conf::RoomConfig& ruleRoom, const conf
 // 进入战斗房间：定位玩家、生成怪物与房间实体并初始化房间状态机。
 void enter(World& world, const conf::RoomConfig& config)
 {
+    std::vector<PlayerRoomSpawn> playerSpawns;
+    std::string spawnError;
+    if (!world.setup().pvp && !queryPvePlayerSpawns(world, config, playerSpawns, spawnError))
+    {
+        MG_LOG_E("Invalid player entry for room {}: {}", config.id, spawnError);
+        return;
+    }
+    enter(world, config, playerSpawns);
+}
+// 房间提交只消费已准入结果，目标几何不能在拆房后再次失败。
+void enter(World& world, const conf::RoomConfig& config, const std::vector<PlayerRoomSpawn>& playerSpawns)
+{
     auto& room = world.ecs().singleton<RoomState>();
     MG_ASSERT(!room.enabled && "Room entry requires an inactive room");
+    MG_ASSERT((world.setup().pvp || playerSpawns.size() == world.ecs().singleton<PlayerSlots>().entities.size()) &&
+              "Room entry requires admitted player placements");
     const auto* stage = selectedStage(world);
     room.warning        = {};
     room.enabled        = true;
@@ -445,7 +625,7 @@ void enter(World& world, const conf::RoomConfig& config)
     if (static_cast<mugen::EnumBattleRule>(config.battleRuleType) == mugen::EnumBattleRule::Survive)
         room.limitSeconds = Fixed::fromInt(at(config.battleRuleParam, 0, 0));
 
-    // 定位已出生的玩家（PVP 按阵营分左右两队，非 PVP 按 actorPosX/Z，朝向 actorVectorX），并应用出生 Buff。
+    // PvE 使用预验证的共享队形或完整作者位置；PvP 保留原阵营出生规则。
     size_t index = 0;
     std::array<size_t, 2> teamCounts{};
     for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
@@ -463,9 +643,8 @@ void enter(World& world, const conf::RoomConfig& config)
         }
         else
         {
-            transform.position = {Fixed::fromInt(at(config.actorPosX, index, 0)), {},
-                                  Fixed::fromInt(at(config.actorPosZ, index, 0))};
-            transform.towardX  = at(config.actorVectorX, index, 1) < 0 ? -1 : 1;
+            transform.position = playerSpawns[index].position;
+            transform.towardX  = playerSpawns[index].toward;
             transform.vectorX  = Fixed::fromInt(transform.towardX);
         }
         for (const int32_t id : config.actorBuffIds)

@@ -28,7 +28,9 @@ namespace gameui
 class TownSync
 {
 public:
-    TownSync(mugen::sim::World& world, mugen::WorldPresenter& presenter, net::NetAgent& agent);
+    TownSync(mugen::sim::World& world, net::NetAgent& agent);
+    // 加载期间先接收增量；提交全量前绑定已初始化的表现层。
+    void setPresenter(mugen::WorldPresenter& presenter) { m_presenter = &presenter; }
 
     // 注册城镇推送监听（enter/leave/appearance/states）。在 Agent 生命周期内调用一次。
     void start();
@@ -139,7 +141,7 @@ private:
     static mugen::FixedVec3 toFixedVec3(float x, float y, float z);
 
     mugen::sim::World& m_world;
-    mugen::WorldPresenter& m_presenter;
+    mugen::WorldPresenter* m_presenter = nullptr;
     net::NetAgent& m_agent;
     int64_t m_localPlayerId = 0;
 

@@ -566,7 +566,7 @@ TEST_CASE("boss warning state: public queries preserve hash and snapshot bytes i
     checkSameBytes(after, before);
 }
 
-TEST_CASE("boss warning state: replay v23 needs no completion command and rejects v22")
+TEST_CASE("boss warning state: replay v24 needs no completion command and rejects v23")
 {
     WarningFixture fixture(true, true, 4);
     World world = fixture.makeWorld();
@@ -598,8 +598,8 @@ TEST_CASE("boss warning state: replay v23 needs no completion command and reject
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kReplayVersion == 23);
-    CHECK(version == 23);
+    CHECK(kReplayVersion == 24);
+    CHECK(version == 24);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -619,7 +619,7 @@ TEST_CASE("boss warning state: replay v23 needs no completion command and reject
     ByteBuffer accepted;
     restored.serialize(accepted);
     bytes.resetPosition(4);
-    bytes.writeUint32(20);
+    bytes.writeUint32(23);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

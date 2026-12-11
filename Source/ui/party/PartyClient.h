@@ -6,6 +6,7 @@
 #include "ui/party/PartyWire.h"
 
 #include <cstdint>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -36,6 +37,8 @@ public:
     // —— 请求：均由 game 服裁可；回执只在会话身份未变化时投递 ——
     void createParty(std::string name, OpCallback callback);
     void leaveParty(OpCallback callback);
+    bool canKickOfflineMember(PartyPlayerId target) const noexcept;
+    void kickOfflineMember(PartyPlayerId target, OpCallback callback);
     void requestJoin(PartyId partyId, OpCallback callback);
     void invitePlayer(PartyPlayerId target, OpCallback callback);
     void respondInvitation(const PartyInvitation& invitation, bool accept, OpCallback callback);
@@ -44,6 +47,7 @@ public:
     void approveJoinRequest(const PartyJoinRequest& request, bool approve, OpCallback callback);
     // 队长发起组队副本入口；全体成员（含队长）由 1423 统一进战。
     void startDungeon(std::int32_t copyId, std::int32_t roomId, OpCallback callback);
+    bool canStartDungeon() const noexcept;
     void listParties(BrowseCallback callback);
     void inspectParty(PartyId partyId, InspectCallback callback);
     void listEligiblePlayers(EligibleCallback callback);
@@ -79,6 +83,8 @@ private:
     // 跨当前界面加载保留入战参数；副本结束推送可在真正入战前撤销它。
     struct PendingDungeonLaunch;
     std::unique_ptr<PendingDungeonLaunch> m_pendingLaunch;
+    // 全局更新持续推进，不依赖队伍窗口是否打开。
+    std::chrono::steady_clock::time_point m_lastTimerUpdate = std::chrono::steady_clock::now();
 };
 
 }  // namespace gameui

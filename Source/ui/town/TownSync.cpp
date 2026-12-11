@@ -45,9 +45,8 @@ mugen::FixedVec3 movementPos(const PB::Types::TownMovement& movement)
 }
 }  // namespace
 
-TownSync::TownSync(mugen::sim::World& world, mugen::WorldPresenter& presenter, net::NetAgent& agent)
+TownSync::TownSync(mugen::sim::World& world, net::NetAgent& agent)
     : m_world(world)
-    , m_presenter(presenter)
     , m_agent(agent)
 {
 }
@@ -202,9 +201,9 @@ void TownSync::updatePresentation(mugen::Entity localEntity, int64_t selectedPla
         important = interacting->second.entity;
     else if (selected != m_players.end())
         important = selected->second.entity;
-    m_presenter.setTownImportantEntity(important);
+    m_presenter->setTownImportantEntity(important);
     const auto local = mugen::sim::view::readTownMovement(m_world, localEntity);
-    const auto rect  = m_presenter.visibleWorldRect();
+    const auto rect  = m_presenter->visibleWorldRect();
     const TownCrowdViewport viewport{rect.getMinX(), rect.getMinY(), rect.getMaxX(), rect.getMaxY()};
     const TownCrowdPoint focus{local.position.x.toFloatForRender(),
                               local.position.y.toFloatForRender() + local.position.z.toFloatForRender()};
@@ -216,7 +215,7 @@ void TownSync::updatePresentation(mugen::Entity localEntity, int64_t selectedPla
         if (!movement.valid)
         {
             player.presentation = {};
-            m_presenter.setTownRemotePresentation(player.entity, player.presentation);
+            m_presenter->setTownRemotePresentation(player.entity, player.presentation);
             continue;
         }
         candidates.push_back({playerId,
@@ -234,7 +233,7 @@ void TownSync::updatePresentation(mugen::Entity localEntity, int64_t selectedPla
             player.presentation.detail = presentation.fullAnimation ? mugen::TownRemoteDetail::Full
                                                                    : mugen::TownRemoteDetail::Reduced;
         player.presentation.decorations = presentation.decorations;
-        m_presenter.setTownRemotePresentation(player.entity, player.presentation);
+        m_presenter->setTownRemotePresentation(player.entity, player.presentation);
         if (wasHidden && presentation.visible)
             applyAppearance(player.entity, player.appearance);
     }
@@ -244,9 +243,9 @@ void TownSync::clear()
 {
     for (auto& entry : m_players)
     {
-        m_presenter.clearEntityPet(entry.second.entity);
+        m_presenter->clearEntityPet(entry.second.entity);
         mugen::sim::view::destroyTownEntity(m_world, entry.second.entity);
-        m_presenter.clearTownRemotePresentation(entry.second.entity);
+        m_presenter->clearTownRemotePresentation(entry.second.entity);
     }
     m_players.clear();
     m_pendingPushes.clear();
@@ -256,7 +255,8 @@ void TownSync::clear()
     m_hasOffset         = false;
     m_pendingPuppetUpdates.clear();
     m_crowdSelection.clear();
-    m_presenter.setTownImportantEntity({});
+    if (m_presenter)
+        m_presenter->setTownImportantEntity({});
 }
 
 std::vector<TownSync::RemotePlayerInfo> TownSync::remotePlayers() const
@@ -312,7 +312,7 @@ void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
         return;
 
     // 必须先标记隐藏，再登记外观和宠物，避免全量进入时提前创建显示资源。
-    m_presenter.setTownRemotePresentation(entity, {});
+    m_presenter->setTownRemotePresentation(entity, {});
     RemotePlayer player;
     player.entity = entity;
     rememberAppearance(player, appearance);
@@ -328,17 +328,17 @@ void TownSync::removeRemotePlayer(int64_t playerId)
     const auto it = m_players.find(playerId);
     if (it == m_players.end())
         return;
-    m_presenter.clearEntityPet(it->second.entity);
+    m_presenter->clearEntityPet(it->second.entity);
     mugen::sim::view::destroyTownEntity(m_world, it->second.entity);
-    m_presenter.clearTownRemotePresentation(it->second.entity);
+    m_presenter->clearTownRemotePresentation(it->second.entity);
     m_crowdSelection.forget(playerId);
     m_players.erase(it);
 }
 
 void TownSync::applyAppearance(mugen::Entity entity, const PB::Types::TownAppearance& appearance)
 {
-    m_presenter.setEntityAppearance(entity, fashionAppearanceFromTown(appearance));
-    m_presenter.setEntityPet(entity, appearance.pet_id());
+    m_presenter->setEntityAppearance(entity, fashionAppearanceFromTown(appearance));
+    m_presenter->setEntityPet(entity, appearance.pet_id());
 }
 
 void TownSync::pushSnapshot(int64_t playerId,

@@ -79,5 +79,8 @@ std::optional<PartyDungeonLaunch> dungeonLaunchFromPush(const PB::Game::PartyDun
 bool dungeonLaunchMatchesSession(const PartyDungeonLaunch& launch, PartyPlayerId localPlayer, const PartyState& state);
 // 返城载荷先验：正副本、普通地图、入场编号、唯一且包含本机的城镇名单。
 bool validDungeonReturn(const PB::Game::PartyDungeonReturnPush& push, PartyPlayerId localPlayer);
+// 只投影当前地图仍存在的槽位；既不压缩槽位也不删除城镇离线占位。
+std::vector<PartyBattleParticipant> projectPartyBattleRoster(const std::vector<PartyBattleParticipant>& roster,
+                                                           const std::vector<std::uint32_t>& activeSlots);
 
 }  // namespace gameui

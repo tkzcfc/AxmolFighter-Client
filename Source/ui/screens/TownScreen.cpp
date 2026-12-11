@@ -115,10 +115,7 @@ void TownScreen::onPrepareLoad()
     }
 }
 
-TownScreen::TownScreen()
-{
-    m_boot.townId = DEFAULT_TOWN_ID;
-}
+TownScreen::TownScreen() : TownScreen(TownBootParams{}) {}
 
 TownScreen::~TownScreen()
 {
@@ -131,6 +128,11 @@ TownScreen::TownScreen(TownBootParams boot) : m_boot(std::move(boot))
 {
     if (m_boot.townId <= 0)
         m_boot.townId = DEFAULT_TOWN_ID;
+    m_townSync = std::make_unique<TownSync>(m_world, *this);
+    if (m_boot.serverReturn)
+        m_enterId = m_townSync->beginServerEnterAttempt(m_boot.serverReturn->enterId);
+    // 构造时接收加载窗口内的增量；入场编号必须先于监听生效。
+    m_townSync->start();
 }
 
 void TownScreen::onEnter()
@@ -502,7 +504,7 @@ bool TownScreen::initTown()
         return false;
     }
     m_presenter->presenter->setFollowEntity(m_localEntity);
-    m_townSync = std::make_unique<TownSync>(m_world, *m_presenter->presenter, *this);
+    m_townSync->setPresenter(*m_presenter->presenter);
     if (auto* session = AppContext::get().gameSession())
         m_townSync->setLocalPlayerId(session->account.playerID);
     m_presenter->presenter->setEntityPet(m_localEntity, PetLocalState::instance().activeId());
@@ -722,7 +724,7 @@ void TownScreen::applyServerReturn()
     cancelNpcInteraction();
     const TownServerReturn& serverReturn = *m_boot.serverReturn;
     // 服务端已接受入场：采用其编号并把本地计数推进，之后正常走移动上报/校正链路。
-    m_enterId = m_townSync->beginServerEnterAttempt(serverReturn.enterId);
+    // 构造时已经建立入场编号；不能在此清掉加载期间收到的 FIFO。
     m_enteredScene = false;
     m_pendingCorrection.reset();
     m_lastCorrectionSeq = 0;
@@ -812,9 +814,6 @@ void TownScreen::applyLocalCorrection()
 
 void TownScreen::addMessagePushReceiver()
 {
-    if (m_townSync)
-        m_townSync->start();
-
     this->listenPush([this](PB::Town::TownPositionCorrectionPush& push) { receivePositionCorrection(push); });
 
     this->listenPush([this](PB::Game::DuelInvitePush& push) {

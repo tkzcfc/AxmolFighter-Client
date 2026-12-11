@@ -26,6 +26,7 @@ PB::Game::PartyMemberInfo* addMember(PB::Game::PartyStatePush& push, std::int64_
     member->set_player_id(playerId);
     member->set_name(name);
     member->set_class_id(1);
+    member->set_online(true);
     member->set_level(60);
     member->set_slot(slot);
     return member;
@@ -105,6 +106,7 @@ TEST_CASE("PartyInvitePush round trip dedups by invitation id")
     push.set_from_name("队长");
     push.set_from_class_id(1);
     push.set_invitation_id(11);
+    push.set_remaining_ms(1234);
 
     std::string bytes;
     REQUIRE(push.SerializeToString(&bytes));
@@ -117,6 +119,7 @@ TEST_CASE("PartyInvitePush round trip dedups by invitation id")
     const auto identity = session.begin(PartyPlayerId{5}, 9001);
     CHECK(session.receiveInvitation(identity, *invitation));
     CHECK(session.invitation()->invitationId == 11);
+    CHECK(session.invitation()->remainingMs == 1234);
     // 同一编号的重复推送拒收。
     CHECK_FALSE(session.receiveInvitation(identity, *invitation));
 }
@@ -143,6 +146,7 @@ TEST_CASE("PartyJoinRequestPush round trip feeds the captain queue")
     push.set_requester_class_id(2);
     push.set_requester_level(55);
     push.set_request_id(50);
+    push.set_remaining_ms(4321);
 
     std::string bytes;
     REQUIRE(push.SerializeToString(&bytes));
@@ -154,6 +158,7 @@ TEST_CASE("PartyJoinRequestPush round trip feeds the captain queue")
     CHECK(session.receiveJoinRequest(identity, *request));
     CHECK(session.joinRequests().size() == 1);
     CHECK(session.joinRequests().front().applicant.playerId == PartyPlayerId{2001});
+    CHECK(session.joinRequests().front().remainingMs == 4321);
     // 重复编号拒收。
     CHECK_FALSE(session.receiveJoinRequest(identity, *request));
 }
@@ -172,11 +177,13 @@ TEST_CASE("PartyDungeonStartPush wire validation")
         first->set_name("队长");
         first->set_slot(0);
         first->set_class_id(1);
+        first->set_online(true);
         auto* second = push.add_roster();
         second->set_player_id(1002);
         second->set_name("队员");
         second->set_slot(1);
         second->set_class_id(2);
+        second->set_online(true);
         push.add_class_ids(1);
         push.add_class_ids(2);
 
@@ -243,6 +250,7 @@ TEST_CASE("browse summary and nearby player decode")
     player.set_player_id(2001);
     player.set_name("同城玩家");
     player.set_class_id(2);
+    player.set_online(true);
     player.set_level(55);
     auto eligible = gameui::eligibleFromMember(player);
     REQUIRE(eligible);

@@ -160,13 +160,21 @@ struct StoryResumeCommand
 {
     MG_REFLECT(StoryResumeCommand)
 };
+// 权威帧移除当前地图成员；退队和断线的 party 归属由上层分别处理。
+struct RemoveParticipantCommand
+{
+    // 当前活动玩家槽位；重复或无效槽位不产生效果。
+    uint32_t slot = 0;
+    MG_REFLECT(RemoveParticipantCommand, slot)
+};
 // 一帧可提交的房间级系统命令；新命令只能追加到既有变体末尾。
 using SystemCommand = std::variant<ReviveCommand,
                                    PauseCommand,
                                    SlowMotionCommand,
                                    ReturnToTownCommand,
                                    StoryBeginCommand,
-                                   StoryResumeCommand>;
+                                   StoryResumeCommand,
+                                   RemoveParticipantCommand>;
 // 外部控制角色在一帧内的同步状态。
 struct PuppetUpdate
 {
@@ -198,6 +206,7 @@ struct FrameInput
     MG_REFLECT(FrameInput, frame, players, systemCommands, puppetUpdates)
 };
 // 所有玩家条目必须满足有界、有序步骤的边沿契约；同槽位只允许一个主体。
+// 成员退场允许重复和任意 uint32 槽位，由活动槽位查询幂等忽略不存在的目标。
 inline bool isValidFrameInput(const FrameInput& input)
 {
     for (size_t i = 0; i < input.players.size(); ++i)

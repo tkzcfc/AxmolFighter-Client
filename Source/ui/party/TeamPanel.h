@@ -5,7 +5,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +18,11 @@ class GTextInput;
 namespace gameui
 {
 
+namespace test
+{
+class PartyUiStateAccess;
+}
+
 // 同城可邀请玩家弹窗：绑定 Screen_Town 包的 InvitePlayerPanel 组件。
 class InvitePlayerDialog : public UIWidget
 {
@@ -30,29 +34,30 @@ protected:
     std::vector<std::string> getPackages() const override { return {"UI/Common_Base", "UI/Screen_Town"}; }
     GComponent* onCreateContent() override { return createCenteredComponent("Screen_Town", "InvitePlayerPanel"); }
     void onCreate() override;
+    void onUpdate(float dt) override;
 
 private:
+    friend class test::PartyUiStateAccess;
+
     void refreshPlayers();
+    void rebuildPlayerRows(std::vector<PartyEligiblePlayer> players);
+    void refreshInviteRows();
     void invite(PartyPlayerId target);
-    // 邀请行绑定：目标 + 当代行节点；行只在两次重建之间有效。
+    // 邀请行绑定：目标 + 当代行状态控制器；重建列表前清空。
     struct InviteRowBinding
     {
         PartyPlayerId target;
-        GComponent* item = nullptr;
         fairygui::GController* inviteController = nullptr;
     };
-    InviteRowBinding* findInviteRow(PartyPlayerId target);
     fairygui::GController* m_loadController = nullptr;
     fairygui::GList* m_playerList = nullptr;
     GTextField* m_statusText = nullptr;
     std::vector<PartyEligiblePlayer> m_players;
-    // 本次弹窗生命周期内已成功发出邀请的目标；重建列表后仍保持「已邀请」状态。
-    std::set<PartyPlayerId> m_invitedTargets;
-    // 发送中的邀请目标；回执后移除，防止同一目标重复提交。
-    std::set<PartyPlayerId> m_pendingInvites;
-    // 列表行代：回执只作用于仍在本代列表上的行。
+    // 列表行代：重建前绑定的点击不能再发起邀请。
     std::uint64_t m_inviteListGeneration = 0;
     std::vector<InviteRowBinding> m_inviteRows;
+    // 邀请发送、回执、结果或过期后，重新投影当代行。
+    std::uint64_t m_lastSessionSequence = 0;
 };
 
 // 城镇组队主界面：浏览/创建/我的队伍三页，绑定 Screen_Town 包的 TeamMainPanel 组件族。
@@ -70,18 +75,24 @@ protected:
     void onUpdate(float dt) override;
 
 private:
+    friend class test::PartyUiStateAccess;
+
     void setMode(const char* page);
     void showStatus(std::string text);
     void refreshBrowse();
     void selectBrowseEntry(int index);
     // 选中队伍后向 game 服请求成员详情（浏览摘要只带人数）。
     void requestInspect(PartyId partyId);
+    PartyClient::InspectCallback beginInspect(PartyId partyId);
+    const PartyState* selectedDetail() const;
     void refreshDetail();
     void rebuildDetailMembers(const PartyState& party);
     // 按权威状态刷新详情页申请按钮（容量/在副本/本会话未决申请）。
     void updateJoinPage();
     void onClickCreate();
     void onClickRequestJoin();
+    PartyClient::OpCallback beginJoinRequest(PartyId partyId);
+    PartyClient::OpCallback beginCreateRequest();
     void refreshCreateState();
     void refreshManageFromSession();
     void rebuildManageMembers();
@@ -97,15 +108,20 @@ private:
     RequestRowBinding* findRequestRow(std::uint64_t requestId);
 
     fairygui::GController* m_modeController = nullptr;
+    // 用户切页后，创建回执不再接管导航；切走再返回也属于新一代。
+    std::uint64_t m_modeSequence = 0;
 
     // 浏览页。
     fairygui::GController* m_browseLoadController = nullptr;
     fairygui::GList* m_teamList = nullptr;
     std::vector<PartySummary> m_browseEntries;
+    std::uint64_t m_browseRequestSequence = 0;
     int m_selectedBrowse = -1;
     // 最近一次详情请求对应的队伍与结果。
     PartyId m_inspectedPartyId;
     std::optional<PartyState> m_inspected;
+    PartySessionIdentity m_inspectIdentity;
+    std::uint64_t m_inspectRequestSequence = 0;
     GComponent* m_detailView = nullptr;
     fairygui::GController* m_selectionController = nullptr;
     fairygui::GController* m_joinController = nullptr;
@@ -113,10 +129,18 @@ private:
     GTextField* m_detailCountText = nullptr;
     GTextField* m_detailLeaderText = nullptr;
     fairygui::GList* m_detailMemberList = nullptr;
+    // 只记录 RPC 在途状态；受理、入队和过期均从会话重新投影。
+    PartyId m_joinPartyId;
+    PartySessionIdentity m_joinIdentity;
+    std::uint64_t m_joinRequestSequence = 0;
+    bool m_joinSubmitting = false;
 
     // 创建页。
     fairygui::GController* m_createStateController = nullptr;
     fairygui::GTextInput* m_nameInput = nullptr;
+    PartySessionIdentity m_createIdentity;
+    std::uint64_t m_createRequestSequence = 0;
+    bool m_createSubmitting = false;
 
     // 我的队伍页。
     fairygui::GController* m_membershipController = nullptr;

@@ -36,8 +36,23 @@ void PartyInvitePrompt::onCreate()
     addClickListener(getChild<GButton>("closeButton"), [this](EventContext*) { dismiss(); });
 }
 
+void PartyInvitePrompt::onUpdate(float)
+{
+    const auto& invitation = AppContext::get().partyClient()->session().invitation();
+    if (!invitation || invitation->invitationId != m_invitation.invitationId)
+        dismiss();
+}
+
 void PartyInvitePrompt::respond(bool accept)
 {
+    if (m_dismissed)
+        return;
+    const auto& invitation = AppContext::get().partyClient()->session().invitation();
+    if (!invitation || invitation->invitationId != m_invitation.invitationId)
+    {
+        dismiss();
+        return;
+    }
     if (m_stateController->getSelectedPage() == "processing")
         return;
     m_stateController->setSelectedPage("processing");
@@ -46,8 +61,14 @@ void PartyInvitePrompt::respond(bool accept)
     AppContext::get().partyClient()->respondInvitation(
         m_invitation, accept, [weak](const PartyOpResult& result) {
             auto self = weak.lock();
-            if (!self)
+            if (!self || !self->getUIManager() || self->getState() == UIState::None || self->m_dismissed)
                 return;
+            const auto& invitation = AppContext::get().partyClient()->session().invitation();
+            if (!invitation || invitation->invitationId != self->m_invitation.invitationId)
+            {
+                self->dismiss();
+                return;
+            }
             if (result.accepted())
             {
                 // 回执受理即关闭：邀请作废，队伍快照由服务端推送统一刷新。
@@ -61,6 +82,9 @@ void PartyInvitePrompt::respond(bool accept)
 
 void PartyInvitePrompt::dismiss()
 {
+    if (m_dismissed)
+        return;
+    m_dismissed = true;
     AppContext::get().partyClient()->dismissInvitation(m_invitation.invitationId);
     close();
 }
