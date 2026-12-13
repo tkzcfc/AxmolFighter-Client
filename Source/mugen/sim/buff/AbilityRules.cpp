@@ -376,18 +376,22 @@ bool acceptsAbility(const World& world, Entity entity)
            !world.ecs().has<DespawningComponent>(entity) && world.ecs().has<AbilityListComponent>(entity);
 }
 
-// 定向事件和可复用的准入均取同配置的第一个实例，零表示没有匹配项。
-uint32_t firstAbilitySerial(const AbilityListComponent& list, int32_t abilityId)
+// 序号高两位保存来源槽，零为普通能力。实例与根请求已反射完整序号，普通序号保持原值。
+constexpr uint32_t kAbilitySourceShift = 30;
+static_assert(kArtifactSlotCount < (1u << (32 - kAbilitySourceShift)));
+
+// 同一持有者按来源槽和配置共同复用实例，零序号表示未找到。
+uint32_t firstAbilitySerial(const AbilityListComponent& list, int32_t abilityId, uint32_t artifactIndex)
 {
     for (const auto& instance : list.instances)
-        if (instance.id == abilityId)
+        if (instance.id == abilityId && (instance.serial >> kAbilitySourceShift) == artifactIndex)
             return instance.serial;
     return 0;
 }
 
 // 返回本次准入的实例序号；INIT 可能增删实例，调用方不能依赖列表位置。
 uint32_t admitAbilitySerial(World& world, Entity entity, int32_t abilityId, Entity applicator,
-                            std::optional<int32_t> boundSkill)
+                            std::optional<int32_t> boundSkill, uint32_t artifactIndex)
 {
     if (!acceptsAbility(world, entity))
         return 0;
@@ -409,12 +413,18 @@ uint32_t admitAbilitySerial(World& world, Entity entity, int32_t abilityId, Enti
     bool created = false;
     {
         auto& list = world.ecs().get<AbilityListComponent>(entity);
-        if (def.subType != -1)
-            serial = firstAbilitySerial(list, def.id);
+        if (artifactIndex != 0 || def.subType != -1)
+            serial = firstAbilitySerial(list, def.id, artifactIndex);
         if (serial == 0)
         {
+            if (list.nextSerial >= (1u << kAbilitySourceShift))
+            {
+                MG_LOG_E("Ability serial exhausted for holder {}", entity.value);
+                MG_ASSERT(false && "Ability serial exhausted");
+                return 0;
+            }
             AbilityInstance added;
-            added.serial     = list.nextSerial++;
+            added.serial     = (artifactIndex << kAbilitySourceShift) | list.nextSerial++;
             added.id         = def.id;
             added.endLeft    = def.endedType == 1 ? def.endedValue : Fixed::fromInt(-1);
             added.applicator = applicator.value != 0 ? applicator : entity;
@@ -436,7 +446,7 @@ uint32_t admitAbilitySerial(World& world, Entity entity, int32_t abilityId, Enti
 // 普通准入由配置决定是否复用，只有新实例收到初始化事件。
 void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator, std::optional<int32_t> boundSkill)
 {
-    admitAbilitySerial(world, entity, abilityId, applicator, boundSkill);
+    admitAbilitySerial(world, entity, abilityId, applicator, boundSkill, 0);
 }
 
 // 到期时重新核对槽位。按钮能力按需准入，复用同一实例的冷却与根特效历史。
@@ -462,11 +472,7 @@ void fireArtifactButton(World& world, Entity holder, int32_t index, int32_t arti
     ctx.artifactIndex = index;
     for (const int32_t id : artifact::rules::buttonAbilityIds(*row))
     {
-        if (!acceptsAbility(world, holder))
-            return;
-        uint32_t serial = firstAbilitySerial(world.ecs().get<AbilityListComponent>(holder), id);
-        if (serial == 0)
-            serial = admitAbilitySerial(world, holder, id, holder, std::nullopt);
+        const uint32_t serial = admitAbilitySerial(world, holder, id, holder, std::nullopt, static_cast<uint32_t>(index));
         if (serial != 0 && acceptsAbility(world, holder))
             detail::AbilityRuntime(world, holder, serial).trigger(TriggerPoint::ArtifactButton, ctx);
     }
@@ -477,7 +483,7 @@ void fireAbility(World& world, Entity entity, int32_t abilityId, TriggerPoint po
 {
     if (!acceptsAbility(world, entity))
         return;
-    const uint32_t serial = firstAbilitySerial(world.ecs().get<AbilityListComponent>(entity), abilityId);
+    const uint32_t serial = firstAbilitySerial(world.ecs().get<AbilityListComponent>(entity), abilityId, 0);
     if (serial != 0)
         detail::triggerAbility(world, entity, serial, point);
 }

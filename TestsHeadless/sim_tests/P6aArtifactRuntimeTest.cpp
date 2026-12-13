@@ -17,6 +17,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/WorldSetup.h"
 #include "mugen/sim/artifact/ArtifactRules.h"
+#include "mugen/sim/buff/AbilityRules.h"
 #include "mugen/sim/buff/BuffRules.h"
 #include "mugen/sim/input/FrameInput.h"
 
@@ -591,7 +592,7 @@ void artifactStep(World& world)
 }
 
 // 真实装配、出生和房间流程；关闭怪物 AI，避免受击干扰计时。
-Entity equipArtifacts(World& world)
+Entity equipArtifacts(World& world, int32_t secondArmament = 141002)
 {
     REQUIRE(test::ensureContentVfs());
     auto& config = conf::Config::instance();
@@ -610,7 +611,7 @@ Entity equipArtifacts(World& world)
     player.level = 1;
     player.camp = static_cast<int32_t>(EntityCamp::Our);
     REQUIRE(player.artifactSlots.empty());
-    player.artifactSlots = {{141007, 1, 1}, {141002, 2, 1}};
+    player.artifactSlots = {{141007, 1, 1}, {secondArmament, 2, 1}};
     setup.players.push_back(player);
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
     const auto& room = world.ecs().singleton<mugen::sim::RoomState>();
@@ -695,6 +696,89 @@ TEST_CASE("P6aArtifact 30060 fires both roots once on unpaused tick six alongsid
     }
     CHECK(angerOf(world, player) == initial + "2"_fx);
     CHECK(artifact::rules::canCast(world, player, slot));
+}
+
+TEST_CASE("P6aArtifact identical abilities on two slots keep independent cooldowns across restore")
+{
+    bool automatic = false;
+    int secondTap = 2;
+    SUBCASE("auto taps on frames 1 and 2") { automatic = true; }
+    SUBCASE("manual taps on frames 1 and 7") { secondTap = 7; }
+    SUBCASE("manual taps on frames 1 and 2") {}
+
+    World world;
+    const Entity player = equipArtifacts(world, 141007);
+    auto& ecs = world.ecs();
+    auto& hero = ecs.get<TransformComponent>(player);
+    hero.position.x = "750"_fx;
+    hero.towardX = 1;
+    ecs.each<IdentityComponent, TransformComponent>([&](Entity, const IdentityComponent& id, TransformComponent& t) {
+        if (id.kind == SpawnKind::Role && id.camp == EntityCamp::Enemy)
+        {
+            t.position = hero.position;
+            t.position.x += "200"_fx;
+        }
+    });
+    gameui::LocalAutoFightController controller;
+    controller.reset();
+    InputSampler sampler;
+    World restored;
+    for (int tick = 1; tick <= 15; ++tick)
+    {
+        CAPTURE(tick);
+        const auto key = tick == 1 ? InputKey::Artifact1 : tick == secondTap ? InputKey::Artifact2 : InputKey::None;
+        FrameInput frame = tapFrame(world, 0, key);
+        if (automatic)
+        {
+            const auto input = controller.sample(world, player, sampler);
+            REQUIRE(input.has_value());
+            if (tick <= 2)
+            {
+                REQUIRE(input->pressed == key);
+                REQUIRE(input->released == key);
+            }
+            frame.players.front() = *input;
+        }
+        REQUIRE(world.tick(frame));
+        const auto& slots = ecs.get<ArtifactSlotsComponent>(player).slots;
+        CHECK(slots[0].uses == 1);
+        CHECK(slots[1].uses == (tick >= secondTap ? 1 : 0));
+        checkArtifactEffects(world, tick < 6 ? 0 : tick < secondTap + 5 ? 1 : 2, 0);
+        if (tick == 6)
+        {
+            // 第一槽刚进入冷却，快照必须保留实例来源，后续第二槽仍能触发。
+            ByteBuffer snapshot;
+            world.serialize(snapshot);
+            snapshot.resetPosition();
+            REQUIRE(restored.deserialize(snapshot));
+        }
+        if (tick > 6)
+            REQUIRE(restored.tick(frame));
+        if (tick >= 6)
+            CHECK(restored.hash() == world.hash());
+    }
+}
+
+TEST_CASE("P6aArtifact a repeated button keeps its own cooldown separate from ordinary admission")
+{
+    World world;
+    const Entity player = equipArtifacts(world, 141007);
+    REQUIRE(world.tick(tapFrame(world, 0, InputKey::Artifact1)));
+    for (int tick = 2; tick <= 6; ++tick)
+        artifactStep(world);
+    checkArtifactEffects(world, 1, 0);
+    const auto& list = world.ecs().get<AbilityListComponent>(player);
+    const auto firstCount = list.instances.size();
+    // 同帧重派仍要命中原实例的能力冷却，不能靠新建实例绕过。
+    buff::rules::fireArtifactButton(world, player, 1, 30060);
+    CHECK(list.instances.size() == firstCount);
+    buff::rules::admitAbility(world, player, 148060);
+    REQUIRE(list.instances.size() == firstCount + 1);
+    CHECK(list.instances.back().cdLeft == Fixed{});
+    buff::rules::admitAbility(world, player, 148060);
+    CHECK(list.instances.size() == firstCount + 1);
+    artifactStep(world);
+    checkArtifactEffects(world, 1, 0);
 }
 
 TEST_CASE("P6aArtifact zero delay slot fires independently while the other slot is pending")
