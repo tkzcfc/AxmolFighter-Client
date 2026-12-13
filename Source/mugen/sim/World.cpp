@@ -66,7 +66,8 @@ void World::serialize(ByteBuffer& buffer) const
     writer.write(kWorldSnapshotVersion);
     writer.write(m_setup);
     writer.write(m_initialized);
-    m_ecs.serialize(buffer);
+    m_ecs.writeSnapshot(writer);
+    writer.finish();
 }
 
 // 仅在完整有效快照通过校验时提交恢复后的世界。
@@ -107,15 +108,13 @@ bool World::deserialize(ByteBuffer& buffer)
     return true;
 }
 
-// 复制可序列化状态。抽样策略、追踪行、诊断行与输入指针属于调试/驱动状态，不进入副本。
+// 仅复制快照中的持久状态，遍历深度与本帧借用的输入留在原世界。
 World World::clone() const
 {
-    World copy       = *this;
-    copy.m_input     = nullptr;
-    copy.m_drawPolicy = nullptr;
-    copy.m_traceLines.clear();
-    copy.m_debugLines.clear();
-    copy.m_buffChain = {};
+    World copy;
+    copy.m_setup       = m_setup;
+    copy.m_initialized = m_initialized;
+    copy.m_ecs         = m_ecs.clone();
     return copy;
 }
 

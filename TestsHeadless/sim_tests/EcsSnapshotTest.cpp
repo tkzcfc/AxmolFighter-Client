@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "EcsTestTypes.h"
+#include "mugen/sim/World.h"
 
 #include <cstring>
 
@@ -67,6 +68,104 @@ TEST_CASE("Ecs clones deeply own component and singleton containers")
     copy.destroy(entity);
     copy.flushDestroyed();
     CHECK(ecs.alive(entity));
+}
+
+TEST_CASE("Ecs world clone inside traversal can flush independently of its source")
+{
+    sim::World world;
+    sim::WorldSetup setup;
+    setup.seed = 17;
+    REQUIRE(world.init(setup));
+    sim::DrawPolicy policy;
+    world.setDrawPolicy(&policy);
+    world.appendTrace("trace");
+    world.appendDebug("debug");
+    world.buffChain().depth = 2;
+    world.buffChain().seen.push_back(7);
+
+    auto& ecs = world.ecs();
+    const Entity previous = ecs.create();
+    ecs.destroy(previous);
+    ecs.flushDestroyed();
+    const Entity player = ecs.create();
+    const Entity pending = ecs.create();
+    REQUIRE(player.index() == previous.index());
+    REQUIRE(player.generation() != previous.generation());
+    ecs.add(player, sim::HealthComponent{}).hp = Fixed::fromInt(31);
+    ecs.singleton<sim::PlayerSlots>().entities[0] = player;
+    ecs.singleton<sim::MapRegion>().enteredFrame = 4;
+    ecs.singleton<sim::WorldClock>().frame = 6;
+    ecs.singleton<sim::PresentationEvents>().events.emplace_back().entity = player;
+    ecs.destroy(pending);
+    const uint64_t before = world.hash();
+    std::vector<Entity> visited;
+    ecs.each<>([&](Entity entity) {
+        visited.push_back(entity);
+        if (entity != player)
+            return;
+        auto copy = world.clone();
+        CHECK(copy.initialized());
+        CHECK(copy.setup().seed == setup.seed);
+        CHECK(copy.frame() == 6);
+        CHECK(copy.hash() == before);
+        CHECK(copy.drawPolicy() == nullptr);
+        CHECK(copy.traceLines().empty());
+        CHECK(copy.debugLines().empty());
+        CHECK(copy.buffChain().depth == 0);
+        CHECK(copy.buffChain().seen.empty());
+
+        auto& cloned = copy.ecs();
+        CHECK(cloned.singleton<sim::PlayerSlots>().entities.at(0) == player);
+        CHECK_FALSE(cloned.alive(previous));
+        CHECK(cloned.singleton<sim::MapRegion>().enteredFrame == 4);
+        REQUIRE(cloned.has<sim::HealthComponent>(player));
+        CHECK(cloned.get<sim::HealthComponent>(player).hp == Fixed::fromInt(31));
+        auto& events = cloned.singleton<sim::PresentationEvents>().events;
+        REQUIRE(events.size() == 1);
+        CHECK(events.front().entity == player);
+        events.clear();
+        REQUIRE(cloned.alive(pending));
+        cloned.flushDestroyed();
+        CHECK_FALSE(cloned.alive(pending));
+        CHECK(ecs.alive(pending));
+    });
+    CHECK(visited == std::vector<Entity>{player, pending});
+    CHECK(world.hash() == before);
+    CHECK(world.buffChain().depth == 2);
+    ecs.flushDestroyed();
+    CHECK_FALSE(ecs.alive(pending));
+}
+
+TEST_CASE("Ecs world snapshot is the header followed by the standalone ECS bytes")
+{
+    sim::World world;
+    REQUIRE(world.init(sim::WorldSetup{}));
+    const Entity entity = world.ecs().create();
+    world.ecs().add(entity, sim::HealthComponent{}).hp = Fixed::fromInt(19);
+    world.ecs().destroy(entity);
+
+    ByteBuffer header;
+    BinaryWriter writer(header);
+    writer.write(sim::kWorldSnapshotVersion);
+    writer.write(world.setup());
+    writer.write(world.initialized());
+    writer.finish();
+    ByteBuffer standalone;
+    world.ecs().serialize(standalone);
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    REQUIRE(standalone.getPosition() == 0);
+    REQUIRE(snapshot.getPosition() == 0);
+    REQUIRE(snapshot.len() == header.len() + standalone.len());
+    CHECK(std::memcmp(snapshot.data(), header.data(), header.len()) == 0);
+    CHECK(std::memcmp(snapshot.data() + header.len(), standalone.data(), standalone.len()) == 0);
+    sim::World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    CHECK(snapshot.getPosition() == snapshot.len());
+    REQUIRE(restored.ecs().has<sim::HealthComponent>(entity));
+    CHECK(restored.ecs().get<sim::HealthComponent>(entity).hp == Fixed::fromInt(19));
+    restored.ecs().flushDestroyed();
+    CHECK_FALSE(restored.ecs().alive(entity));
 }
 
 TEST_CASE("Ecs hash is stable sensitive and exactly xxh64 of snapshot bytes")

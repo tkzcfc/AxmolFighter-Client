@@ -7,15 +7,16 @@ NS_MG_BEGIN
 
 namespace reflect
 {
-// 将反射字段及类型结构编码为稳定字节串并计算哈希。
+// 模式记录字段名及类型，忽略结构体名和枚举成员值。
 class SchemaHasher
 {
 public:
+    // 递归检查每个字段，包括反射对象内的容器。
     template <class T>
-    // 递归追加类型的规范化模式描述。
     void appendType()
     {
         using Value = Bare<T>;
+        static_assert(isSupported<Value>, "Schema type contains an unsupported reflected field");
         if constexpr (std::is_enum_v<Value>)
         {
             append("enum");
@@ -25,7 +26,7 @@ public:
             append("monostate");
         else if constexpr (std::is_same_v<Value, bool>)
             append("bool");
-        else if constexpr (std::is_integral_v<Value>)
+        else if constexpr (detail::isArchiveInteger<Value>())
         {
             append(std::is_signed_v<Value> ? "i" : "u");
             appendNumber(sizeof(Value));
@@ -76,14 +77,17 @@ public:
         }
         else if constexpr (isReflected<Value>)
         {
+            // 现有配置格式只写结构体起始标记。
             append("struct");
             Value value{};
             Value::mgReflect(*this, value);
         }
+        else
+            static_assert(detail::dependentFalse<Value>, "Missing schema encoding for reflected type");
     }
 
+    // 字段名先于类型进入模式。
     template <class T>
-    // 追加字段名及其递归类型描述。
     void field(std::string_view name, T&)
     {
         append(name);
@@ -108,11 +112,12 @@ private:
         m_schema.append(text);
     }
 
-    // 以固定八字节小端形式追加数值。
+    // 长度和整数宽度均占八个小端字节，独立于 size_t 位宽。
     void appendNumber(std::size_t value)
     {
+        const uint64_t number = static_cast<uint64_t>(value);
         for (uint32_t shift = 0; shift < 64; shift += 8)
-            m_schema.push_back(static_cast<char>((value >> shift) & 0xff));
+            m_schema.push_back(static_cast<char>((number >> shift) & 0xff));
     }
 
     // 等待计算哈希的规范化模式字节。
@@ -123,7 +128,6 @@ private:
 template <class T>
 uint64_t schemaHash()
 {
-    static_assert(isSupported<T>, "Schema type contains an unsupported reflected field");
     SchemaHasher hasher;
     hasher.appendType<T>();
     return hasher.finish();

@@ -1,6 +1,9 @@
 #include "doctest.h"
 #include "EcsTestTypes.h"
 
+#include <optional>
+#include <type_traits>
+
 using namespace mugen;
 using namespace ecs_test;
 
@@ -134,6 +137,117 @@ TEST_CASE("Ecs nested traversals each capture their own upper bound")
     CHECK(outer == std::vector<Entity>{a});
     CHECK(inner == std::vector<Entity>{a, b});
 }
+
+TEST_CASE("Ecs const traversal fixes its own bound but matches components at each visit")
+{
+    Manager ecs;
+    const Manager& readOnly = ecs;
+    const Entity a = ecs.create();
+    const Entity b = ecs.create();
+    ecs.add(a, Position{1});
+    ecs.add(a, Velocity{2});
+    ecs.add(b, Position{3});
+    Entity c;
+    std::vector<Entity> outer;
+    std::vector<Entity> inner;
+    readOnly.each<Position, Velocity>([&](Entity entity, auto& position, auto& velocity) {
+        static_assert(std::is_same_v<decltype(position), const Position&>);
+        static_assert(std::is_same_v<decltype(velocity), const Velocity&>);
+        outer.push_back(entity);
+        if (entity != a)
+            return;
+        ecs.destroy(b);
+        ecs.add(b, Velocity{4});
+        c = ecs.create();
+        ecs.add(c, Position{5});
+        ecs.add(c, Velocity{6});
+        readOnly.each<Position, Velocity>([&](Entity nested, const Position&, const Velocity&) {
+            inner.push_back(nested);
+        });
+    });
+    CHECK(outer == std::vector<Entity>{a, b});
+    CHECK(inner == std::vector<Entity>{a, b, c});
+    ecs.flushDestroyed();
+    CHECK_FALSE(ecs.alive(b));
+}
+
+TEST_CASE("Ecs copies made during traversal can flush independently after it returns")
+{
+    Manager ecs;
+    const Manager& readOnly = ecs;
+    const Entity entity = ecs.create();
+    ecs.destroy(entity);
+    std::optional<Manager> constructed;
+    Manager assigned;
+    const auto copy = [&](Entity) {
+        constructed.emplace(readOnly);
+        assigned = readOnly;
+#if defined(NDEBUG)
+        ecs.flushDestroyed();
+        REQUIRE(ecs.alive(entity));
+#endif
+    };
+    SUBCASE("const traversal") { readOnly.each<>(copy); }
+    SUBCASE("writable traversal") { ecs.each<>(copy); }
+
+    REQUIRE(constructed.has_value());
+    REQUIRE(constructed->alive(entity));
+    constructed->flushDestroyed();
+    CHECK_FALSE(constructed->alive(entity));
+    REQUIRE(assigned.alive(entity));
+    assigned.flushDestroyed();
+    CHECK_FALSE(assigned.alive(entity));
+    REQUIRE(ecs.alive(entity));
+    ecs.flushDestroyed();
+    CHECK_FALSE(ecs.alive(entity));
+}
+
+#if defined(NDEBUG)
+// 开启断言时，遍历中主动回收会终止整个测试进程。
+TEST_CASE("Ecs rejects flush through a writable alias until the outermost traversal returns")
+{
+    Manager ecs;
+    const Manager& readOnly = ecs;
+    const Entity entity = ecs.create();
+    ecs.destroy(entity);
+    int attempts = 0;
+    const auto tryFlush = [&](Entity) {
+        ++attempts;
+        ecs.flushDestroyed();
+        REQUIRE(ecs.alive(entity));
+    };
+    const auto nested = [&](Entity current) {
+        readOnly.each<>(tryFlush);
+        tryFlush(current);
+    };
+    SUBCASE("const outer")
+    {
+        readOnly.each<>(tryFlush);
+        CHECK(attempts == 1);
+    }
+    SUBCASE("assignment preserves the target traversal")
+    {
+        const Manager idle = ecs;
+        readOnly.each<>([&](Entity current) {
+            ecs = idle;
+            tryFlush(current);
+        });
+        CHECK(attempts == 1);
+    }
+    SUBCASE("const inside const")
+    {
+        readOnly.each<>(nested);
+        CHECK(attempts == 2);
+    }
+    SUBCASE("const inside writable")
+    {
+        ecs.each<>(nested);
+        CHECK(attempts == 2);
+    }
+    ecs.flushDestroyed();
+    CHECK_FALSE(ecs.alive(entity));
+}
+#endif
 
 TEST_CASE("Ecs exhausted generations retire without resurrecting stale handles")
 {

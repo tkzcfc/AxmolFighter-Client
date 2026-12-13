@@ -25,6 +25,31 @@ enum class TestKind : uint16_t
     Beta  = 9,
 };
 
+enum class CharKind : char
+{};
+
+static_assert(reflect::isSupported<bool>);
+static_assert(reflect::isSupported<int8_t> && reflect::isSupported<uint8_t>);
+static_assert(reflect::isSupported<int16_t> && reflect::isSupported<uint16_t>);
+static_assert(reflect::isSupported<int32_t> && reflect::isSupported<uint32_t>);
+static_assert(reflect::isSupported<int64_t> && reflect::isSupported<uint64_t>);
+static_assert(reflect::isSupported<const TestKind&>);
+static_assert(!reflect::isSupported<char> && !reflect::isSupported<wchar_t>);
+static_assert(!reflect::isSupported<float> && !reflect::isSupported<CharKind>);
+static_assert(!reflect::isSupported<std::vector<std::optional<CharKind>>>);
+static_assert(!reflect::isSupported<std::variant<uint32_t, char>>);
+
+// 只实例化容器规则，避免为边界用例生成数百个读写分支。
+template <std::size_t... Index>
+constexpr bool supportsVariantSize(std::index_sequence<Index...>)
+{
+    using Choice = std::variant<std::array<uint8_t, Index>...>;
+    return reflect::IsSupportedContainer<Choice>::value;
+}
+
+static_assert(supportsVariantSize(std::make_index_sequence<256>{}));
+static_assert(!supportsVariantSize(std::make_index_sequence<257>{}));
+
 struct Nested
 {
     int32_t id = 0;
@@ -46,6 +71,8 @@ struct ArchiveData
     std::map<int32_t, Nested> entries;
     MG_REFLECT(ArchiveData, enabled, kind, fixed, direction, name, matrix, pair, nested, choice, entries)
 };
+
+static_assert(reflect::isSupported<ArchiveData>);
 
 struct BaseData
 {
@@ -70,6 +97,13 @@ struct SchemaAfter
     int32_t id    = 0;
     int32_t extra = 0;
     MG_REFLECT(SchemaAfter, id, extra)
+};
+
+struct SchemaReordered
+{
+    int32_t id    = 0;
+    int32_t extra = 0;
+    MG_REFLECT(SchemaReordered, extra, id)
 };
 
 struct SchemaTwinOne
@@ -119,8 +153,17 @@ TEST_CASE("Reflect archive round trip preserves canonical bytes")
 
     ArchiveData decoded;
     BinaryReader reader(first);
-    CHECK(reader.read(decoded));
+    REQUIRE(reader.read(decoded));
     CHECK(reader.ok());
+    CHECK(first.getPosition() == first.len());
+    CHECK(decoded.enabled);
+    CHECK(decoded.kind == TestKind::Beta);
+    CHECK(decoded.fixed == Fixed::ratio(3, 2));
+    REQUIRE(decoded.nested.has_value());
+    CHECK(decoded.nested->id == 42);
+    CHECK(decoded.choice == source.choice);
+    REQUIRE(decoded.entries.size() == 2);
+    CHECK(decoded.entries.begin()->second.id == 7);
 
     ByteBuffer second;
     BinaryWriter secondWriter(second);
@@ -153,14 +196,70 @@ TEST_CASE("Archive malformed input fails without crashing")
     writer.finish();
     ByteBuffer truncated(complete.data(), complete.len() - 1);
     ArchiveData decoded;
+    decoded.entries.emplace(99, Nested{});
     BinaryReader reader(truncated);
     CHECK_FALSE(reader.read(decoded));
+    CHECK_FALSE(reader.ok());
+    CHECK(decoded.name == source.name);
+    REQUIRE(decoded.entries.size() == 1);
+    CHECK(decoded.entries.begin()->first == 99);
 
-    const uint8_t malformedVariant[] = {9};
-    ByteBuffer malformed(malformedVariant, 1);
-    std::variant<int32_t, std::string> choice;
+    const uint8_t malformedVariant[] = {9, 42};
+    ByteBuffer malformed(malformedVariant, sizeof(malformedVariant));
+    std::variant<int32_t, std::string> choice = std::string("prior");
+    const auto prior = choice;
     BinaryReader malformedReader(malformed);
     CHECK_FALSE(malformedReader.read(choice));
+    CHECK(choice == prior);
+    CHECK_FALSE(malformedReader.ok());
+    uint8_t next = 17;
+    CHECK_FALSE(malformedReader.read(next));
+    CHECK(next == 17);
+    CHECK(malformed.getPosition() == 1);
+
+    const uint8_t shortVariant[] = {0, 1, 2, 3};
+    ByteBuffer shortValue(shortVariant, sizeof(shortVariant));
+    BinaryReader shortReader(shortValue);
+    CHECK_FALSE(shortReader.read(choice));
+    CHECK(choice == prior);
+    CHECK(shortValue.getPosition() == 1);
+}
+
+TEST_CASE("Archive rejects a mismatched array length before reading elements")
+{
+    const uint8_t bytes[] = {0, 0, 0, 1, 7};
+    ByteBuffer buffer(bytes, sizeof(bytes));
+    BinaryReader reader(buffer);
+    std::array<uint8_t, 2> values{1, 2};
+    const auto prior = values;
+    CHECK_FALSE(reader.read(values));
+    CHECK(values == prior);
+    CHECK(buffer.getPosition() == 4);
+}
+
+TEST_CASE("Archive rejects duplicate map keys without replacing the destination")
+{
+    const uint8_t bytes[] = {0, 0, 0, 2, 7, 10, 7, 20};
+    ByteBuffer buffer(bytes, sizeof(bytes));
+    BinaryReader reader(buffer);
+    std::map<uint8_t, uint8_t> entries{{1, 2}};
+    const auto prior = entries;
+    CHECK_FALSE(reader.read(entries));
+    CHECK_FALSE(reader.ok());
+    CHECK(entries == prior);
+    CHECK(buffer.getPosition() == sizeof(bytes));
+}
+
+TEST_CASE("Archive encodes enum width and variant tag in declaration order")
+{
+    const std::variant<std::monostate, TestKind> choice = TestKind::Beta;
+    ByteBuffer buffer;
+    BinaryWriter writer(buffer);
+    REQUIRE(writer.write(choice));
+    writer.finish();
+    const uint8_t expected[] = {1, 0, 9};
+    REQUIRE(buffer.len() == sizeof(expected));
+    CHECK(std::memcmp(buffer.data(), expected, sizeof(expected)) == 0);
 }
 
 TEST_CASE("Hash uses canonical archive bytes")
@@ -170,15 +269,43 @@ TEST_CASE("Hash uses canonical archive bytes")
     CHECK(hashCanonical(first) == hashCanonical(same));
     same.name = "changed";
     CHECK(hashCanonical(first) != hashCanonical(same));
+}
+
+TEST_CASE("Hash matches seed-zero XXH64 vectors across tail and stripe boundaries")
+{
+    std::array<uint8_t, 33> bytes{};
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+        bytes[i] = static_cast<uint8_t>(i);
+
     CHECK(xxh64(nullptr, 0) == 0xef46db3751d8e999ULL);
+    CHECK(xxh64(bytes.data(), 3) == 0xe5c7bb4533bc65ddULL);
+    CHECK(xxh64(bytes.data(), 4) == 0xffced8604453cc1eULL);
+    CHECK(xxh64(bytes.data(), 5) == 0xdd0274386e26030cULL);
+    CHECK(xxh64(bytes.data(), 7) == 0x14cc643f630c72d2ULL);
+    CHECK(xxh64(bytes.data(), 8) == 0x884a173614b81b8dULL);
+    CHECK(xxh64(bytes.data(), 9) == 0x67d85784a7c78c5bULL);
+    CHECK(xxh64(bytes.data(), 31) == 0xc346d2b59b4d8ee1ULL);
+    CHECK(xxh64(bytes.data(), 32) == 0xcbf59c5116ff32b4ULL);
+    CHECK(xxh64(bytes.data(), 33) == 0x0c535d1acafb8eadULL);
 }
 
 TEST_CASE("SchemaHash changes when a field is added")
 {
+    // 小端 u64 长度前缀的 "struct"、"id"、"i"，随后是小端 u64 的 4。
+    CHECK(reflect::schemaHash<SchemaBefore>() == 0x769585c0e7dcee3cULL);
     CHECK(reflect::schemaHash<SchemaBefore>() != reflect::schemaHash<SchemaAfter>());
+    CHECK(reflect::schemaHash<SchemaAfter>() != reflect::schemaHash<SchemaReordered>());
     CHECK(reflect::schemaHash<SchemaTwinOne>() == reflect::schemaHash<SchemaTwinTwo>());
-    CHECK_FALSE(reflect::isSupported<float>);
-    CHECK(reflect::isSupported<ArchiveData>);
+}
+
+TEST_CASE("SchemaHash preserves array length and variant tag order")
+{
+    using Pair   = std::array<uint16_t, 2>;
+    using Triple = std::array<uint16_t, 3>;
+    CHECK(reflect::schemaHash<Pair>() != reflect::schemaHash<Triple>());
+    using First    = std::variant<int32_t, std::string>;
+    using Reversed = std::variant<std::string, int32_t>;
+    CHECK(reflect::schemaHash<First>() != reflect::schemaHash<Reversed>());
 }
 
 TEST_CASE("ByteBuffer zero capacity owns a null pointer")
@@ -202,7 +329,8 @@ TEST_CASE("ByteBuffer resize preserves unread bytes")
 TEST_CASE("ByteBuffer strings use an exact u32 length prefix")
 {
     CHECK(ByteBuffer::isStringLengthValid(std::numeric_limits<uint32_t>::max()));
-    CHECK_FALSE(ByteBuffer::isStringLengthValid(static_cast<std::size_t>(std::numeric_limits<uint32_t>::max()) + 1));
+    if constexpr (sizeof(std::size_t) > sizeof(uint32_t))
+        CHECK_FALSE(ByteBuffer::isStringLengthValid(static_cast<std::size_t>(std::numeric_limits<uint32_t>::max()) + 1));
     ByteBuffer buffer;
     buffer.writeString(std::string("abc"));
     buffer.writeFinish();

@@ -22,12 +22,28 @@ consteval std::size_t typeId()
     return 0;
 }
 
+// 遍历作用域只属于当前实例，复制或移动 ECS 时不随数据转移。
+class TraversalDepth
+{
+public:
+    TraversalDepth() = default;
+    // 新实例没有活动遍历，赋值则保留目标已有的作用域。
+    TraversalDepth(const TraversalDepth&) noexcept {}
+    TraversalDepth& operator=(const TraversalDepth&) noexcept { return *this; }
+    bool active() const { return m_depth != 0; }
+
+private:
+    friend class TraversalScope;
+    // 尚未退出的 each 层数。
+    uint32_t m_depth = 0;
+};
+
 // 用 RAII 追踪 each 遍历深度，禁止遍历中回收实体。
 class TraversalScope
 {
 public:
     // 进入遍历作用域并增加深度。
-    explicit TraversalScope(uint32_t& depth) : m_depth(depth) { ++m_depth; }
+    explicit TraversalScope(TraversalDepth& depth) : m_depth(depth.m_depth) { ++m_depth; }
     // 离开遍历作用域并恢复深度。
     ~TraversalScope() { --m_depth; }
     TraversalScope(const TraversalScope&)            = delete;
@@ -69,8 +85,8 @@ public:
     // 删除待销毁实体的全部组件并回收实体；遍历中禁止调用。
     void flushDestroyed()
     {
-        MG_ASSERT(m_traversalDepth == 0 && "Cannot flush during traversal");
-        if (m_traversalDepth != 0)
+        MG_ASSERT(!m_traversalDepth.active() && "Cannot flush during traversal");
+        if (m_traversalDepth.active())
             return;
         for (Entity entity : m_entities.pending())
             std::apply([entity](auto&... pools) { (pools.remove(entity), ...); }, m_pools);
@@ -151,48 +167,37 @@ public:
     template <class... Ts, class Fn>
     void each(Fn&& fn)
     {
-        ecs_detail::TraversalScope scope(m_traversalDepth);
-        const std::size_t end = m_entities.order().size();
-        std::bitset<64> required;
-        (required.set(componentId<Ts>), ...);
-        for (std::size_t index = 0; index < end; ++index)
-        {
-            const Entity entity = m_entities.order()[index];
-            if ((m_entities.signature(entity) & required) == required)
-                fn(entity, *std::get<componentId<Ts>>(m_pools).tryGet(entity)...);
-        }
+        traverse<Ts...>(*this, fn);
     }
 
     // 只读遍历：回调形如 fn(Entity, const Ts&...)。
     template <class... Ts, class Fn>
     void each(Fn&& fn) const
     {
-        const std::size_t end = m_entities.order().size();
-        std::bitset<64> required;
-        (required.set(componentId<Ts>), ...);
-        for (std::size_t index = 0; index < end; ++index)
-        {
-            const Entity entity = m_entities.order()[index];
-            if ((m_entities.signature(entity) & required) == required)
-                fn(entity, *std::get<componentId<Ts>>(m_pools).tryGet(entity)...);
-        }
+        traverse<Ts...>(*this, fn);
     }
 
-    // 写入实体、组件池和单例的确定性快照。
-    void serialize(ByteBuffer& buffer) const
+    // 按注册顺序追加 ECS 载荷，由最外层归档提交有效长度。
+    void writeSnapshot(BinaryWriter& writer) const
     {
-        BinaryWriter writer(buffer);
         m_entities.serialize(writer);
         std::apply([&writer](const auto&... pools) { (pools.serialize(writer), ...); }, m_pools);
         std::apply([&writer](const auto&... values) { (writer.write(values), ...); }, m_singletons);
+    }
+
+    // 写入独立 ECS 快照。
+    void serialize(ByteBuffer& buffer) const
+    {
+        BinaryWriter writer(buffer);
+        writeSnapshot(writer);
         writer.finish();
     }
 
     // 仅向从未分配实体的 manager 读取完整快照，失败不修改目标。
     bool deserialize(ByteBuffer& buffer)
     {
-        MG_ASSERT(m_traversalDepth == 0 && "Can only deserialize when not traversing");
-        if (!m_entities.empty() || m_traversalDepth != 0)
+        MG_ASSERT(!m_traversalDepth.active() && "Can only deserialize when not traversing");
+        if (!m_entities.empty() || m_traversalDepth.active())
             return false;
         ECSManager restored;
         BinaryReader reader(buffer);
@@ -215,12 +220,7 @@ public:
     }
 
     // 深拷贝当前 ECS；副本不继承遍历作用域。
-    ECSManager clone() const
-    {
-        ECSManager result       = *this;
-        result.m_traversalDepth = 0;
-        return result;
-    }
+    ECSManager clone() const { return *this; }
 
     // 对序列化快照计算 xxh64 哈希。
     uint64_t hash() const
@@ -231,13 +231,29 @@ public:
     }
 
 private:
+    // 每层只固定创建顺序的上界，逐项重取实体和签名，组件引用沿用管理器的只读性。
+    template <class... Ts, class Self, class Fn>
+    static void traverse(Self& self, Fn& fn)
+    {
+        ecs_detail::TraversalScope scope(self.m_traversalDepth);
+        const std::size_t end = self.m_entities.order().size();
+        std::bitset<64> required;
+        (required.set(componentId<Ts>), ...);
+        for (std::size_t index = 0; index < end; ++index)
+        {
+            const Entity entity = self.m_entities.order()[index];
+            if ((self.m_entities.signature(entity) & required) == required)
+                fn(entity, *std::get<componentId<Ts>>(self.m_pools).tryGet(entity)...);
+        }
+    }
+
     // 保存实体生命周期与签名。
     ecs_detail::EntityStore m_entities;
     // 按组件注册顺序排列的稀疏组件池。
     std::tuple<ComponentPool<Components>...> m_pools;
     // 按单例注册顺序保存的值状态。
     std::tuple<Singletons...> m_singletons;
-    // 当前嵌套 each 调用深度。
-    uint32_t m_traversalDepth = 0;
+    // 同一实例单线程遍历。只读回调也可能通过可写别名请求回收。
+    mutable ecs_detail::TraversalDepth m_traversalDepth;
 };
 }  // namespace mugen

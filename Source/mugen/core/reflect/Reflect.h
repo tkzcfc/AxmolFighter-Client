@@ -21,7 +21,7 @@ NS_MG_BEGIN
 namespace reflect
 {
 
-// 移除类型的 cv 与引用限定，用于统一反射判断。
+// 读写访问器按同一值类型分派。
 template <class T>
 using Bare = std::remove_cv_t<std::remove_reference_t<T>>;
 
@@ -44,7 +44,7 @@ struct IsReflected<T,
     : std::true_type
 {};
 
-// 提供已去限定类型的反射判断结果。
+// 只检测访问入口，各字段在访问器实例化时检查。
 template <class T>
 inline constexpr bool isReflected = IsReflected<Bare<T>>::value;
 
@@ -88,7 +88,26 @@ template <class Key, class Value, class Compare, class Allocator>
 struct IsMap<std::map<Key, Value, Compare, Allocator>> : std::true_type
 {};
 
-// 声明可归档字段类型的总判断。
+namespace detail
+{
+// 枚举沿用底层类型的编码。只有与读写分支同型的整数才受支持。
+template <class T>
+constexpr bool isArchiveInteger()
+{
+    if constexpr (std::is_enum_v<T>)
+        return isArchiveInteger<std::underlying_type_t<T>>();
+    else
+        return std::is_same_v<T, bool> || std::is_same_v<T, int8_t> || std::is_same_v<T, uint8_t> ||
+               std::is_same_v<T, int16_t> || std::is_same_v<T, uint16_t> || std::is_same_v<T, int32_t> ||
+               std::is_same_v<T, uint32_t> || std::is_same_v<T, int64_t> || std::is_same_v<T, uint64_t>;
+}
+
+// 仅在某个访问器缺少对应分支时触发断言。
+template <class T>
+inline constexpr bool dependentFalse = false;
+}  // namespace detail
+
+// 容器递归检查元素时使用同一套归档规则。
 template <class T>
 struct IsSupported;
 
@@ -105,8 +124,10 @@ struct IsSupportedContainer<std::array<T, Size>> : std::bool_constant<IsSupporte
 template <class T>
 struct IsSupportedContainer<std::optional<T>> : std::bool_constant<IsSupported<T>::value>
 {};
+// 标签占一字节，索引范围为 0 到 255。
 template <class... T>
-struct IsSupportedContainer<std::variant<T...>> : std::bool_constant<(IsSupported<T>::value && ...)>
+struct IsSupportedContainer<std::variant<T...>>
+    : std::conjunction<std::bool_constant<(sizeof...(T) <= 256)>, IsSupported<T>...>
 {};
 template <class Key, class Value, class Compare, class Allocator>
 struct IsSupportedContainer<std::map<Key, Value, Compare, Allocator>>
@@ -117,8 +138,7 @@ struct IsSupportedContainer<std::map<Key, Value, Compare, Allocator>>
 template <class T>
 struct IsSupported
     : std::bool_constant<
-          std::is_same_v<Bare<T>, bool> || (std::is_integral_v<Bare<T>> && sizeof(Bare<T>) <= sizeof(uint64_t)) ||
-          std::is_enum_v<Bare<T>> || std::is_same_v<Bare<T>, Fixed> || std::is_same_v<Bare<T>, FixedVec2> ||
+          detail::isArchiveInteger<Bare<T>>() || std::is_same_v<Bare<T>, Fixed> || std::is_same_v<Bare<T>, FixedVec2> ||
           std::is_same_v<Bare<T>, FixedVec3> || std::is_same_v<Bare<T>, IntVec2> || std::is_same_v<Bare<T>, IntVec3> ||
           std::is_same_v<Bare<T>, std::string> || std::is_same_v<Bare<T>, std::monostate> || isReflected<Bare<T>> ||
           IsSupportedContainer<Bare<T>>::value>
@@ -132,7 +152,7 @@ inline constexpr bool isSupported = IsSupported<Bare<T>>::value;
 
 NS_MG_END
 
-// 将字段名和类型名转换为稳定文本，供访问器和模式哈希使用。
+// 模式哈希使用字段名，二进制归档只依赖字段顺序。
 #define MG_REFLECT_STRINGIZE_INNER(value)       #value
 #define MG_REFLECT_STRINGIZE(value)             MG_REFLECT_STRINGIZE_INNER(value)
 #define MG_REFLECT_FIELD(visitor, self, member) (visitor).field(MG_REFLECT_STRINGIZE(member), (self).member);
@@ -150,7 +170,7 @@ NS_MG_END
 #define MG_REFLECT_FIELDS(visitor, self, ...) \
     __VA_OPT__(MG_REFLECT_EXPAND(MG_REFLECT_FOR_EACH_HELPER(visitor, self, __VA_ARGS__)))
 
-// 在结构体内生成类型名及全部直接字段的可变/只读访问入口。
+// 读写均按登记顺序访问，未列出的成员不参与归档。
 #define MG_REFLECT(Type, ...)                                                                    \
     [[maybe_unused]] static constexpr std::string_view kMgTypeName = MG_REFLECT_STRINGIZE(Type); \
     template <class V>                                                                           \

@@ -83,13 +83,14 @@ inline uint64_t xxh64(const uint8_t* data, std::size_t size, uint64_t seed = 0)
         hash = seed + kPrime5;
 
     hash += size;
-    while (cursor + 8 <= end)
+    // 尾部不足一组时，向前试探会越过尾后指针。
+    while (end - cursor >= 8)
     {
         hash ^= round(0, read64(cursor));
         hash = rotateLeft(hash, 27) * kPrime1 + kPrime4;
         cursor += 8;
     }
-    if (cursor + 4 <= end)
+    if (end - cursor >= 4)
     {
         hash ^= static_cast<uint64_t>(read32(cursor)) * kPrime1;
         hash = rotateLeft(hash, 23) * kPrime2 + kPrime3;

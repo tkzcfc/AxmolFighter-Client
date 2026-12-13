@@ -28,11 +28,11 @@ public:
     // 释放当前由缓冲区拥有的内存。
     virtual ~ByteBuffer();
 
-    // 将读写游标重置到有效数据范围内的指定位置。
+    // 游标按容量定位，读取时仍以有效长度为界。
     void resetPosition(uint32_t pos = 0U);
-    // 完成读取并清空缓冲区。
+    // 游标归零，保留有效数据。
     void readFinish();
-    // 完成写入并将游标设为有效数据长度。
+    // 以当前游标为有效长度，随后游标归零。
     void writeFinish();
     // 返回底层字节地址。
     uint8_t* data();

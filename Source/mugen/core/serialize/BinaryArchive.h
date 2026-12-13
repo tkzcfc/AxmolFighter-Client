@@ -7,15 +7,15 @@
 
 NS_MG_BEGIN
 
-// 按反射字段声明顺序写入确定性二进制归档。
+// 按反射登记顺序写入，载荷不含字段名。
 class BinaryWriter
 {
 public:
     // 绑定承载归档字节的可写缓冲区。
     explicit BinaryWriter(ByteBuffer& buffer) : m_buffer(buffer) {}
 
+    // 写入单个值，可继续追加后续字段。
     template <class T>
-    // 写入受支持的反射值。
     bool write(const T& value)
     {
         static_assert(reflect::isSupported<T>, "Reflected field type is not supported");
@@ -23,19 +23,19 @@ public:
         return true;
     }
 
+    // 每个登记字段都须通过类型检查。
     template <class T>
-    // 作为反射访问器写入字段值，字段名不进入载荷。
     void field(std::string_view, const T& value)
     {
         write(value);
     }
 
-    // 固化当前写入位置为有效载荷长度。
+    // 提交游标之前的全部字节，游标回到起点。
     void finish() { m_buffer.writeFinish(); }
 
 private:
+    // 枚举按底层类型编码，variant 标签按声明顺序编号。
     template <class T>
-    // 按类型递归编码标量、容器及反射结构。
     void writeValue(const T& value)
     {
         using Value = reflect::Bare<T>;
@@ -126,21 +126,23 @@ private:
         }
         else if constexpr (reflect::isReflected<Value>)
             Value::mgReflect(*this, value);
+        else
+            static_assert(reflect::detail::dependentFalse<Value>, "Missing binary writer for reflected type");
     }
 
     // 归档输出目标。
     ByteBuffer& m_buffer;
 };
 
-// 按反射字段声明顺序读取确定性二进制归档。
+// 按反射登记顺序读取。失败不会回滚已读字段或游标。
 class BinaryReader
 {
 public:
     // 绑定提供归档字节的读缓冲区。
     explicit BinaryReader(ByteBuffer& buffer) : m_buffer(buffer) {}
 
+    // 首次失败后不再消费字节。
     template <class T>
-    // 读取受支持的反射值；首次失败后保持失败状态。
     bool read(T& value)
     {
         static_assert(reflect::isSupported<T>, "Reflected field type is not supported");
@@ -150,8 +152,8 @@ public:
         return m_ok;
     }
 
+    // 字段名不参与匹配。
     template <class T>
-    // 作为反射访问器读取字段值，字段名不参与匹配。
     void field(std::string_view, T& value)
     {
         read(value);
@@ -164,8 +166,8 @@ private:
     // 返回尚未消费的载荷字节数。
     uint32_t remaining() const { return m_buffer.getSize() - m_buffer.getPosition(); }
 
+    // 标签有效且内容完整时才替换原值。
     template <std::size_t Index = 0, class... T>
-    // 递归按标签构造对应的 variant 替代项。
     bool readVariant(uint8_t index, std::variant<T...>& value)
     {
         if constexpr (Index == sizeof...(T))
@@ -183,8 +185,8 @@ private:
             return readVariant<Index + 1>(index, value);
     }
 
+    // 固定数组原地读取，vector 和 map 读完后整体提交。
     template <class T>
-    // 按类型递归解码标量、容器及反射结构。
     bool readValue(T& value)
     {
         using Value = reflect::Bare<T>;
@@ -293,6 +295,8 @@ private:
             Value::mgReflect(*this, value);
             return m_ok;
         }
+        else
+            static_assert(reflect::detail::dependentFalse<Value>, "Missing binary reader for reflected type");
     }
 
     // 归档输入来源。
