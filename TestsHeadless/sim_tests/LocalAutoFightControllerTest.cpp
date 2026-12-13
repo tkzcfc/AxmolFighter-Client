@@ -5,6 +5,7 @@
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/battle/AiDef.h"
 #include "mugen/conf/battle/RoleDef.h"
+#include "mugen/conf/battle/SkillDef.h"
 #include "mugen/conf/tables/ArtifactTables.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/WorldSetup.h"
@@ -12,7 +13,10 @@
 #include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/skill/LoadoutBook.h"
 #include "mugen/sim/skill/LoadoutRules.h"
+#include "mugen/sim/skill/CastQuery.h"
+#include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/view/HudView.h"
+#include "mugen/sim/view/AutoFightView.h"
 #include "ui/battle/LocalAutoFightController.h"
 
 #include <algorithm>
@@ -269,6 +273,105 @@ std::optional<PlayerInput> sampleAuto(AutoFightWorld& h, gameui::LocalAutoFightC
 }
 }  // namespace
 
+TEST_CASE("LocalAutoFight: signed target scope and invalid locks")
+{
+    AutoFightWorld h;
+    const auto& config = conf::Config::instance();
+    const auto& role = config.get<RoleDef>(101);
+    test::ScopedConfigOverride ai(config.get<AiDef>(role.aiId.at(0)));
+    ai.value().targetScopeX = {-200, 80};
+    ai.value().targetScopeZ = {-30, 10};
+    const Entity other = spawnHostile(h.world, 21881);
+    auto& ecs = h.world.ecs();
+    auto& pos = ecs.get<TransformComponent>(other).position;
+    auto expect = [&](Entity preferred, Entity expected) {
+        const auto target = view::readAutoFightTarget(h.world, h.player, preferred);
+        REQUIRE(target.has_value());
+        CHECK(target->entity == expected);
+    };
+    pos.x = Fixed::fromInt(320);
+    pos.z = Fixed::fromInt(-10);
+    expect({}, other);
+    SUBCASE("inclusive edges and immediate eviction beyond either axis")
+    {
+        pos.x = Fixed::fromInt(319);
+        expect(other, h.hostile);
+        pos.x = Fixed::fromInt(320);
+        pos.z = Fixed::fromInt(-11);
+        expect(other, h.hostile);
+        pos.z = Fixed::fromInt(30);
+        expect({}, other);
+        pos.z = Fixed::fromInt(31);
+        expect(other, h.hostile);
+        ecs.get<TransformComponent>(h.hostile).position.x = Fixed::fromInt(601);
+        CHECK_FALSE(view::readAutoFightTarget(h.world, h.player, h.hostile).has_value());
+        return;
+    }
+    ecs.get<TauntTableComponent>(h.player).entries.push_back({other, Fixed::fromInt(5), 1});
+    SUBCASE("inactive") { ecs.add(other, InactiveComponent{}); }
+    SUBCASE("despawning") { ecs.add(other, DespawningComponent{}); }
+    SUBCASE("friendly") { ecs.get<IdentityComponent>(other).camp = EntityCamp::Our; }
+    SUBCASE("untargetable") { ecs.get<HealthComponent>(other).beHitEnabled = false; }
+    SUBCASE("zero hp before death") { ecs.get<HealthComponent>(other).hp = {}; }
+    SUBCASE("death requested") { ecs.get<RoleStateComponent>(other).deathRequested = true; }
+    SUBCASE("stealth")
+    {
+        ecs.add(other, StatusFlagsComponent{});
+        ecs.get<StatusFlagsComponent>(other).add(ExtraState::Stealth);
+    }
+    expect(other, h.hostile);
+}
+
+TEST_CASE("LocalAutoFight: taunt release, damage and ten seconds reconsider a live lock")
+{
+    AutoFightWorld h;
+    const auto& config = conf::Config::instance();
+    test::ScopedConfigOverride ai(config.get<AiDef>(config.get<RoleDef>(101).aiId.at(0)));
+    ai.value().targetScopeX = {-500, 500};
+    ai.value().targetScopeZ = {-50, 50};
+    const Entity other = spawnHostile(h.world, 21881);
+    auto& ecs = h.world.ecs();
+    auto& x = ecs.get<TransformComponent>(other).position.x;
+    x = Fixed::fromInt(100);
+    auto& frame = ecs.singleton<WorldClock>().frame;
+    frame = 1;
+    gameui::LocalAutoFightController controller;
+    controller.reset();
+    auto attack = [&](InputDirection expected) {
+        const auto input = sampleAuto(h, controller);
+        REQUIRE(input.has_value());
+        REQUIRE(input->pressed == InputKey::Attack);
+        REQUIRE(input->direction == expected);
+    };
+    attack(InputDirection::Neutral);
+    x = Fixed::fromInt(220);
+    SUBCASE("removing a taunt releases its still visible target")
+    {
+        auto& entries = ecs.get<TauntTableComponent>(h.player).entries;
+        entries.push_back({other, Fixed::fromInt(5), 1});
+        ++frame;
+        attack(InputDirection::Left);
+        entries.clear();
+        x = Fixed::fromInt(180);
+        ++frame;
+        attack(InputDirection::Neutral);
+    }
+    SUBCASE("only HP loss triggers reconsideration at 300 elapsed frames")
+    {
+        bool damaged = false;
+        SUBCASE("damage during the interval") { damaged = true; }
+        SUBCASE("unchanged HP keeps the lock") { damaged = false; }
+        for (frame = 2; frame <= 300; ++frame)
+        {
+            if (damaged && frame == 80)
+                ecs.get<HealthComponent>(h.player).hp -= Fixed::fromInt(1);
+            attack(InputDirection::Neutral);
+            attack(InputDirection::Neutral);
+        }
+        attack(damaged ? InputDirection::Left : InputDirection::Neutral);
+    }
+}
+
 // 本地自动战斗的神器偏好：仅在占用、可施放、作者允许自动且存在敌对目标时，
 // 每槽连续就绪期间发一次 Artifact1/2，其余回退装配栏-普攻顺序。
 TEST_CASE("LocalAutoFight")
@@ -418,6 +521,72 @@ TEST_CASE("LocalAutoFight")
         REQUIRE(behind.has_value());
         CHECK(behind->direction == InputDirection::Left);
         CHECK(behind->pressed == InputKey::Attack);
+    }
+
+    SUBCASE("visible taunt target wins and removal returns to the nearest enemy")
+    {
+        AutoFightWorld h;
+        const Entity taunter = spawnHostile(h.world, 21881);
+        h.world.ecs().get<TransformComponent>(h.hostile).position.x = Fixed::fromInt(600);
+        h.world.ecs().get<TransformComponent>(taunter).position.x = Fixed::fromInt(200);
+        h.world.ecs().get<TauntTableComponent>(h.player).entries.push_back({taunter, Fixed::fromInt(5), 1});
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        const auto taunted = sampleAuto(h, controller);
+        REQUIRE(taunted.has_value());
+        CHECK(taunted->direction == InputDirection::Left);
+        h.world.ecs().get<TauntTableComponent>(h.player).entries.clear();
+        const auto nearest = sampleAuto(h, controller);
+        REQUIRE(nearest.has_value());
+        CHECK(nearest->direction == InputDirection::Neutral);
+        CHECK(nearest->pressed == InputKey::Attack);
+    }
+
+    SUBCASE("AiDirect uses the real basic attack SkillDef gate")
+    {
+        AutoFightWorld h;
+        const auto index = skill::rules::resolveCastSkill(h.world, h.player, basicActionKey(EnumBasicAction::Attack));
+        REQUIRE(index != kNoSkill);
+        auto& runtime = h.world.ecs().get<SkillBookComponent>(h.player).skills.at(index);
+        const auto& config = conf::Config::instance();
+        const auto gate = config.get<conf::battle::SkillDef>(runtime.configId).aiGate;
+        REQUIRE(gate > 0);
+        test::ScopedConfigOverride overrideAi(config.get<SkillAiDef>(gate));
+        auto& def = overrideAi.value();
+        def.mustAll = {1, 2};
+        def.mustAny.clear();
+        def.oppDisX = {0, 300};
+        def.oppDisZ = {-30, 30};
+        def.useCount = 1;
+        def.checkCd = 500;
+        // 玩家普攻由 SkillDef 提供门槛，AiDirect 从运行段和意图读取配置与目标。
+        runtime.aiConfigId = gate;
+        runtime.aiUseCount = def.useCount;
+        runtime.aiLoadCd = runtime.aiCheckCd = Fixed{};
+        h.world.ecs().get<IntentComponent>(h.player).target = h.hostile;
+        const auto query = [&] {
+            return skill::rules::queryCastAvailability(h.world, h.player, index, CastSource::AiDirect);
+        };
+        SUBCASE("SkillAi condition query leaves counters and RNG untouched")
+        {
+            const auto beforeHash = h.world.hash();
+            CHECK(query() == skill::rules::CastAvailability::Ok);
+            CHECK(query() == skill::rules::CastAvailability::Ok);
+            CHECK(runtime.aiUseCount == 1);
+            CHECK(runtime.aiCheckCd == Fixed{});
+            CHECK(h.world.hash() == beforeHash);
+        }
+        SUBCASE("mustAll and zero probability reject AI preparation")
+        {
+            def.mustAll = {999};
+            CHECK(query() == skill::rules::CastAvailability::SkillAiRejected);
+            def.mustAll.clear();
+            def.prob = 0;
+            REQUIRE(query() == skill::rules::CastAvailability::Ok);
+            CHECK_FALSE(skill::rules::prepareCast(h.world, h.player, index, CastSource::AiDirect).has_value());
+            CHECK(runtime.aiCheckCd == Fixed::fromInt(500));
+            CHECK(runtime.aiUseCount == 1);
+        }
     }
 
     SUBCASE("hostile with empty skill_ai_auto never emits artifact")

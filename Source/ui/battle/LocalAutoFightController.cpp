@@ -76,8 +76,15 @@ void LocalAutoFightController::stop()
 {
     m_active           = false;
     m_manualFramesLeft = 0;
-    m_target           = {};
-    m_artifactEmitted  = {};
+    resetRoom();
+}
+
+void LocalAutoFightController::resetRoom()
+{
+    m_target          = {};
+    m_artifactEmitted = {};
+    m_tactics.reset();
+    m_skills.reset();
 }
 
 std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
@@ -105,57 +112,85 @@ std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
     const auto map = view::readMapPresentation(world);
     if (m_roomId != room.roomId || m_enteredFrame != map.enteredFrame)
     {
-        m_roomId          = room.roomId;
-        m_enteredFrame    = map.enteredFrame;
-        m_target          = {};
-        m_artifactEmitted = {};
+        m_roomId       = room.roomId;
+        m_enteredFrame = map.enteredFrame;
+        resetRoom();
     }
 
     mugen::sim::PlayerInput input;
     if (room.paused || view::readBossWarning(world).blocking || room.state == mugen::RoomState::StoryDoing)
     {
+        m_skills.interrupt();
         // 反推上次已提交的按住电平，仅在进入阻塞时释放一次。
         input.released = mugen::sim::inputHeldAfter(physical.held, physical.released, physical.pressed);
         m_submittedNeutralWhileBlocked = true;
         return input;
     }
+    const bool fighting = !room.victory && (!room.enabled || room.state == mugen::RoomState::Process);
+    // 手动接管期间也推进技能计时，但不让自动输入抢占玩家操作。
+    if (fighting && !world.setup().pvp)
+        m_skills.tick(world, player);
     const bool manual = physical.direction != InputDirection::Neutral || physical.held != InputKey::None ||
                         physical.pressed != InputKey::None || physical.released != InputKey::None;
     if (manual || m_manualFramesLeft > 0)
     {
+        if (m_manualFramesLeft == 0)
+        {
+            // 手动移动后按新位置重新索敌，不恢复接管前的锁定或巡逻点。
+            m_target = {};
+            m_tactics.reset();
+            m_skills.interrupt();
+        }
         m_manualFramesLeft = manual ? 30 : m_manualFramesLeft - 1;
-        m_target = {};
         // 手动期间可能经历完整的冷却周期，不能让旧的已发标记一直占住槽位。
         if (m_artifactEmitted[0] || m_artifactEmitted[1])
             chooseArtifact(world, player, false);
         return physical;
     }
-    if (room.victory)
-    {
-        m_target          = {};
-        m_artifactEmitted = {};
-        // 已在门内时视图先指向出口，离开后再指回门内。
-        if (const auto portal = view::readAutoPortal(world, player))
-            input.direction = portalDirection(portal->delta);
-        return input;
-    }
-    if (room.enabled && room.state != mugen::RoomState::Process)
-        return input;
+    if (fighting)
+        return sampleCombat(world, player);
 
-    const auto target = view::readAutoFightTarget(world, player, m_target);
+    m_skills.interrupt();
+    if (!room.victory)
+        return input;
+    m_target          = {};
+    m_artifactEmitted = {};
+    // 已在门内时视图先指向出口，离开后再指回门内。
+    if (const auto portal = view::readAutoPortal(world, player))
+        input.direction = portalDirection(portal->delta);
+    return input;
+}
+
+mugen::sim::PlayerInput LocalAutoFightController::sampleCombat(const mugen::sim::World& world, mugen::Entity player)
+{
+    mugen::sim::PlayerInput input;
+    const bool practice = world.setup().pvp;
+    const auto target = practice ? view::readAutoFightTarget(world, player, m_target)
+                                 : m_tactics.acquire(world, player, m_target);
     if (!target)
     {
+        m_skills.interrupt();
         m_target          = {};
         m_artifactEmitted = {};
+        if (!practice)
+            input.direction = m_tactics.idleDirection(world, player, target);
         return input;
     }
+    if (target->entity != m_target || !target->canAttack)
+        m_skills.interrupt();
     m_target = target->entity;
-    const auto skill = target->canAttack ? view::readAutoFightSkill(world, player, m_target) : view::AutoFightSkill{};
+    view::AutoFightSkill skill;
+    if (target->canAttack)
+        skill = practice ? view::readAutoFightSkill(world, player, m_target) : m_skills.choose(world, player, m_target);
+
+    // 每帧重查指令资格，已经开始的合法序列不能被走位或神器打断。
+    if (m_skills.inCommand() && (skill.pending || skill.casting || skill.key == InputKey::None))
+        m_skills.interrupt();
+    const bool inCommand = m_skills.inCommand();
     // 只有短射程技能就绪时，进退使用同一上限，避免进入射程后又退回职业站位。
     const auto gap = magnitude(target->delta.x);
     const auto maxGap = std::min(target->maxGap, skill.approachGap.value_or(target->maxGap));
-    const bool practice = world.setup().pvp;
-    if (!skill.pending && gap < target->minGap && target->canRetreat &&
+    if (!inCommand && !skill.pending && gap < target->minGap && target->canRetreat &&
         (practice || (!skill.continuing && gap + target->step <= maxGap)))
     {
         const bool right = target->delta.x == Fixed{} ? target->towardX > 0 : target->delta.x > Fixed{};
@@ -168,7 +203,7 @@ std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
         input.direction = target->delta.z > Fixed{} ? InputDirection::Up : InputDirection::Down;
 
     const bool moving = input.direction != InputDirection::Neutral;
-    const auto artifact = chooseArtifact(world, player, target->canAttack && !skill.pending && !moving);
+    const auto artifact = chooseArtifact(world, player, target->canAttack && !skill.pending && !moving && !inCommand);
     if (skill.pending || moving)
         return input;
     // 施法中普通技能只预约同槽续招，避免连续换招挤掉拉开距离的移动窗口。
@@ -178,7 +213,11 @@ std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
     if (action == InputKey::None)
     {
         if (!practice)
+        {
             input.direction = approach(*target, maxGap, skill.approachGap.has_value());
+            if (input.direction == InputDirection::Neutral)
+                input.direction = m_tactics.idleDirection(world, player, target);
+        }
     }
     else
     {
@@ -187,8 +226,18 @@ std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
             input.direction = InputDirection::Right;
         else if (target->delta.x < Fixed{} && target->towardX > 0)
             input.direction = InputDirection::Left;
-        input.pressed  = action;
-        input.released = action;
+        if (practice || artifact)
+        {
+            input.pressed  = action;
+            input.released = action;
+        }
+        else
+        {
+            m_skills.emit(world, player, m_target, skill, input);
+            // 概率未通过时丢弃预设转向；搓招的纯方向步骤必须保留。
+            if (input.pressed == InputKey::None && !m_skills.inCommand())
+                input.direction = InputDirection::Neutral;
+        }
     }
     return input;
 }

@@ -69,24 +69,25 @@ bool matchesDistance(const std::vector<int32_t>& bounds, Fixed delta, Fixed tole
            distance <= Fixed::fromInt(bounds[1]) + tolerance;
 }
 
-// 只读 AI 技能的冷却、次数和战场条件。概率抽样留到准备阶段。
-bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
+// 怪物使用已绑定的运行计时器，玩家策略在本地维护计时器。
+bool checkSkillAi(const World& world, Entity self, Entity opp, const SkillRuntime& skill)
 {
     if (skill.aiConfigId <= 0)
         return true;
     const auto* row = conf::Config::instance().find<conf::battle::SkillAiDef>(skill.aiConfigId);
     if (!row)
         return true;
-    if (skill.aiLoadCd > Fixed{})
+    if (skill.aiLoadCd > Fixed{} || (skill.aiUseCount != -1 && skill.aiUseCount <= 0) || skill.aiCheckCd > Fixed{})
         return false;
-    if (skill.aiUseCount != -1 && skill.aiUseCount <= 0)
-        return false;
-    if (skill.aiCheckCd > Fixed{})
-        return false;
+    return querySkillAiMatch(world, self, opp, *row, skill.aiMoveDistanceFrame).matches;
+}
+} // namespace
 
-    Entity opp;
-    if (const auto* intent = world.ecs().tryGet<IntentComponent>(self))
-        opp = intent->target;
+// 每个分支同时求实际结果与移动后的可能性，任选组只需一个分支通过。
+SkillAiMatch querySkillAiMatch(const World& world, Entity self, Entity opp, const conf::battle::SkillAiDef& definition,
+                               Fixed tolerance)
+{
+    const auto* row = &definition;
     const bool oppValid = skillAiTargetValid(world, self, opp);
     const auto* selfPos = world.ecs().tryGet<TransformComponent>(self);
     const auto* oppPos  = oppValid ? world.ecs().tryGet<TransformComponent>(opp) : nullptr;
@@ -97,12 +98,12 @@ bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
         case 1:
         {
             return oppValid && selfPos && oppPos &&
-                   matchesDistance(row->oppDisX, oppPos->position.x - selfPos->position.x, skill.aiMoveDistanceFrame);
+                   matchesDistance(row->oppDisX, oppPos->position.x - selfPos->position.x, tolerance);
         }
         case 2:
         {
             return oppValid && selfPos && oppPos &&
-                   matchesDistance(row->oppDisZ, oppPos->position.z - selfPos->position.z, skill.aiMoveDistanceFrame);
+                   matchesDistance(row->oppDisZ, oppPos->position.z - selfPos->position.z, tolerance);
         }
         case 3:
             return oppValid && matchesStatus(world, opp, row->oppStatus);
@@ -151,25 +152,38 @@ bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
         }
     };
 
+    const auto reachable = [&](int32_t c, bool matched) {
+        return matched || (selfPos && oppPos && ((c == 1 && row->oppDisX.size() >= 2) ||
+                                                 (c == 2 && row->oppDisZ.size() >= 2)));
+    };
+    bool all = true;
+    bool requiresX = false;
     for (const int32_t c : row->mustAll)
-        if (c != -1 && !evalCond(c))
-            return false;
-    if (!row->mustAny.empty())
     {
-        bool any = false;
-        for (const int32_t c : row->mustAny)
-            if (c == -1 || evalCond(c))
-            {
-                any = true;
-                break;
-            }
-        if (!any)
-            return false;
+        const bool matched = c == -1 || evalCond(c);
+        if (!reachable(c, matched)) return {};
+        all &= matched;
+        requiresX |= c == 1;
     }
-
-    return true;
+    bool any = row->mustAny.empty();
+    bool viaX = false;
+    bool viaOther = any;
+    for (const int32_t c : row->mustAny)
+    {
+        const bool matched = c == -1 || evalCond(c);
+        any |= matched;
+        if (reachable(c, matched))
+        {
+            viaX |= c == 1;
+            viaOther |= c != 1;
+        }
+    }
+    if (!viaX && !viaOther) return {};
+    SkillAiMatch result{true, all && any, std::nullopt};
+    if (requiresX || !viaOther)
+        result.maxGap = Fixed::fromInt(row->oppDisX[1]) + tolerance;
+    return result;
 }
-} // namespace
 
 // 非距离条件不限制站位。任选组含无条件或非空间分支时，距离本身不能排除该技能。
 bool skillAiInRange(const conf::battle::SkillAiDef& row, const FixedVec3& delta, Fixed tolerance)
@@ -424,7 +438,9 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
     case CastSource::Command:
         break;
     case CastSource::AiDirect:
-        if (!checkSkillAi(world, entity, skill))
+        if (!checkSkillAi(world, entity,
+                          world.ecs().tryGet<IntentComponent>(entity) ? world.ecs().get<IntentComponent>(entity).target : Entity{},
+                          skill))
             return CastAvailability::SkillAiRejected;
         break;
     }

@@ -38,8 +38,73 @@ bool visibleEnemy(const World& world, Entity player, Entity target)
         return false;
     const auto& ecs = world.ecs();
     const auto* flags = ecs.tryGet<StatusFlagsComponent>(target);
-    return hasAny(ecs.get<IdentityComponent>(player).hostileMask, ecs.get<IdentityComponent>(target).camp) &&
+    return ecs.get<HealthComponent>(target).beHitEnabled &&
+           hasAny(ecs.get<IdentityComponent>(player).hostileMask, ecs.get<IdentityComponent>(target).camp) &&
            !(flags && flags->active(ExtraState::Stealth));
+}
+
+// AI 索敌使用自身减目标的有符号闭区间，配置缺轴时不命中。
+bool inTargetScope(const conf::battle::AiDef* ai, FixedVec3 delta)
+{
+    if (!ai)
+        return true;
+    const auto contains = [](const std::vector<int32_t>& scope, Fixed value) {
+        return scope.size() >= 2 && Fixed::fromInt(scope[0]) <= value && value <= Fixed::fromInt(scope[1]);
+    };
+    return contains(ai->targetScopeX, -delta.x) && contains(ai->targetScopeZ, -delta.z);
+}
+
+const conf::battle::AiDef* roleAi(const World& world, const IdentityComponent& identity)
+{
+    if (world.setup().pvp)
+        return nullptr;
+    const auto* role = conf::Config::instance().find<conf::battle::RoleDef>(identity.configId);
+    if (!role || role->aiId.empty())
+        return nullptr;
+    return conf::Config::instance().find<conf::battle::AiDef>(ai::rules::resolveAiId(*role, identity.aiDifficulty));
+}
+
+// 起终点必须同处一个缩进半径的矩形，保证斜向和分轴移动都不会穿过空隙。
+std::optional<FixedVec3> localGoal(const MapRegion& map, Fixed radius, FixedVec3 start, FixedVec3 goal, bool clamp)
+{
+    if (map.moveRanges.empty())
+        return goal;
+    std::optional<FixedVec3> best;
+    for (const auto& range : map.moveRanges)
+    {
+        const Fixed left = range.x + radius, right = range.x + range.width - radius;
+        const Fixed bottom = range.y + radius, top = range.y + range.height - radius;
+        if (start.x < left || start.x > right || start.z < bottom || start.z > top)
+            continue;
+        const FixedVec3 point{std::clamp(goal.x, left, right), goal.y, std::clamp(goal.z, bottom, top)};
+        if (point.x == goal.x && point.z == goal.z)
+            return goal;
+        if (clamp && (!best || (point - goal).lengthSq() < (*best - goal).lengthSq()))
+            best = point;
+    }
+    return best;
+}
+
+// 用当前受击框和移动半径的包围区域检查整段路径，保守忽略高度及传送门开关变化。
+bool avoidsPortals(const World& world, Entity player, FixedVec3 start, FixedVec3 goal, Fixed radius)
+{
+    Fixed x = radius, z = radius;
+    const auto& ecs = world.ecs();
+    if (const auto* boxes = ecs.tryGet<HitboxesComponent>(player))
+        for (const auto& body : boxes->damage)
+        {
+            x = std::max({x, start.x - body.pos.x, body.pos.x + body.size.x - start.x});
+            z = std::max({z, start.z - body.pos.y, body.pos.y + body.size.y - start.z});
+        }
+    bool safe = true;
+    ecs.each<PortalStateComponent, TransformComponent, HitboxesComponent>(
+        [&](Entity, const PortalStateComponent&, const TransformComponent& transform, const HitboxesComponent& boxes) {
+            const auto& p = transform.position;
+            if (p.x >= std::min(start.x, goal.x) - x - boxes.radius && p.x <= std::max(start.x, goal.x) + x + boxes.radius &&
+                p.z >= std::min(start.z, goal.z) - z - boxes.radius && p.z <= std::max(start.z, goal.z) + z + boxes.radius)
+                safe = false;
+        });
+    return safe;
 }
 
 // 攻击中仍可预约下一招，待受击和顿帧期间不生成新按键。
@@ -89,13 +154,27 @@ std::optional<AutoFightTarget> readAutoFightTarget(const World& world, Entity pl
         return std::nullopt;
     const auto& ecs = world.ecs();
     const auto& self = ecs.get<TransformComponent>(player);
+    const auto& identity = ecs.get<IdentityComponent>(player);
+    const auto* ai = roleAi(world, identity);
+    Entity taunted;
+    Fixed tauntWeight;
+    if (const auto* table = ecs.tryGet<TauntTableComponent>(player))
+        for (const auto& entry : table->entries)
+            if (entry.weight > tauntWeight && visibleEnemy(world, player, entry.applicator))
+            {
+                taunted = entry.applicator;
+                tauntWeight = entry.weight;
+            }
     Entity target = preferred;
-    if (!visibleEnemy(world, player, target))
+    if (taunted.value)
+        target = taunted;
+    else if (!visibleEnemy(world, player, target) ||
+             !inTargetScope(ai, ecs.get<TransformComponent>(target).position - self.position))
     {
         target = {};
         Fixed closest;
         ecs.each<TransformComponent>([&](Entity entity, const TransformComponent& transform) {
-            if (!visibleEnemy(world, player, entity))
+            if (!visibleEnemy(world, player, entity) || !inTargetScope(ai, transform.position - self.position))
                 return;
             const Fixed distance = (transform.position - self.position).lengthSq();
             if (!target.value || distance < closest)
@@ -110,11 +189,8 @@ std::optional<AutoFightTarget> readAutoFightTarget(const World& world, Entity pl
 
     const auto delta = ecs.get<TransformComponent>(target).position - self.position;
     const Fixed radius = roleRadius(world, player);
-    const auto& identity = ecs.get<IdentityComponent>(player);
     const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(identity.configId);
     const Fixed step = runStep(role);
-    const int32_t aiId = ai::rules::resolveAiId(role, identity.aiDifficulty);
-    const auto* ai = world.setup().pvp || role.aiId.empty() ? nullptr : conf::Config::instance().find<conf::battle::AiDef>(aiId);
     Fixed minGap, maxGap, zTolerance;
     if (ai && ai->chaseScopeX.size() >= 2 && ai->chaseScopeZ.size() >= 2 &&
         (ai->chaseScopeX[0] != 0 || ai->chaseScopeX[1] != 0))
@@ -137,8 +213,125 @@ std::optional<AutoFightTarget> readAutoFightTarget(const World& world, Entity pl
     const FixedVec2 point{self.position.x + (retreatLeft ? -probe : probe), self.position.z};
     const auto& map = ecs.singleton<MapRegion>();
     const Fixed bound = retreatLeft ? map.getLeftRegion(point) : map.getRightRegion(point);
-    return AutoFightTarget{target, delta, minGap, maxGap, zTolerance, step, self.towardX, attackAllowed(world, player),
-                           bound == point.x};
+    AutoFightTarget result{target, delta, minGap, maxGap, zTolerance, step, self.towardX, attackAllowed(world, player),
+                           bound == point.x, taunted.value != 0, {}, {}};
+    if (ai && !ai->alertDelayTime.empty() && ai->chaseScopeX.size() >= 2 && ai->chaseScopeZ.size() >= 2)
+    {
+        result.alertMinMs = Fixed::fromInt(ai->alertDelayTime.front());
+        result.alertMaxMs = Fixed::fromInt(ai->alertDelayTime.size() > 1 ? ai->alertDelayTime[1] : ai->alertDelayTime[0]);
+    }
+    return result;
+}
+
+bool autoFightMoveSafe(const World& world, Entity player, InputDirection direction)
+{
+    using D = InputDirection;
+    if (direction == D::Neutral)
+        return true;
+    if (!livingRole(world, player))
+        return false;
+    const auto& ecs = world.ecs();
+    const auto start = ecs.get<TransformComponent>(player).position;
+    const auto id = ecs.get<IdentityComponent>(player).configId;
+    const Fixed step = runStep(conf::Config::instance().get<conf::battle::RoleDef>(id));
+    const Fixed radius = roleRadius(world, player);
+    auto goal = start;
+    if (direction == D::Right || direction == D::UpRight || direction == D::DownRight)
+        goal.x += step;
+    if (direction == D::Left || direction == D::UpLeft || direction == D::DownLeft)
+        goal.x -= step;
+    if (direction == D::Up || direction == D::UpRight || direction == D::UpLeft)
+        goal.z += step * conf::kZRate;
+    if (direction == D::Down || direction == D::DownRight || direction == D::DownLeft)
+        goal.z -= step * conf::kZRate;
+    return localGoal(ecs.singleton<MapRegion>(), radius, start, goal, false).has_value() &&
+           avoidsPortals(world, player, start, goal, radius);
+}
+
+AutoFightIdleTarget readAutoFightIdleTarget(const World& world, Entity player, Fixed randomX, Fixed randomZ,
+                                           std::optional<FixedVec3> retainedGoal, Entity alertTarget)
+{
+    auto result = readAutoFightState(world, player);
+    if (result.waiting)
+        return result;
+    result.waiting = true;
+    const auto& ecs = world.ecs();
+    const auto& room = ecs.singleton<RoomState>();
+    const auto& identity = ecs.get<IdentityComponent>(player);
+    const auto* ai = roleAi(world, identity);
+    const auto& position = result.playerPosition;
+    bool inScopeEnemy = false;
+    bool hostilePresent = false;
+    ecs.each<IdentityComponent, TransformComponent>([&](Entity entity, const IdentityComponent&, const TransformComponent& target) {
+        if (entity == player || !livingRole(world, entity) ||
+            !hasAny(identity.hostileMask, ecs.get<IdentityComponent>(entity).camp))
+            return;
+        hostilePresent = true;
+        if (!visibleEnemy(world, player, entity))
+            return;
+        if (inTargetScope(ai, target.position - position))
+            inScopeEnemy = true;
+        else
+            result.hasEnemy = true;
+    });
+    result.awaitingSpawn = room.waveReady || room.waveTimerMs > Fixed{} ||
+        (!hostilePresent && room.battleRuleType == EnumBattleRule::Defense &&
+         room.wave < static_cast<int32_t>(room.config.battleRuleParam.size()));
+    result.cleared = room.victory || (!hostilePresent && !result.awaitingSpawn && !room.failure &&
+                                      room.state == mugen::RoomState::Process);
+    const bool alert = alertTarget.value != 0;
+    if (result.awaitingSpawn || room.failure || room.victory || room.paused || room.reviving ||
+        room.state != mugen::RoomState::Process || room::rules::roleUpdatesBlocked(world, player) || !ai)
+        return result;
+    if (alert ? (!visibleEnemy(world, player, alertTarget) || ai->alertDelayTime.empty())
+              : (inScopeEnemy || !result.hasEnemy))
+        return result;
+    const auto& xs = alert ? ai->chaseScopeX : ai->patrolScopeX;
+    const auto& zs = alert ? ai->chaseScopeZ : ai->patrolScopeZ;
+    if (xs.size() < 2 || zs.size() < 2)
+        return result;
+
+    FixedVec3 candidate = position;
+    if (retainedGoal)
+        candidate = *retainedGoal;
+    else
+    {
+        const auto offset = [](const std::vector<int32_t>& scope, Fixed fraction) {
+            const Fixed low = Fixed::fromInt(scope[0]);
+            return low + (Fixed::fromInt(scope[1]) - low) * fraction;
+        };
+        if (alert)
+            candidate = ecs.get<TransformComponent>(alertTarget).position;
+        const auto x = offset(xs, randomX);
+        const auto z = offset(zs, randomZ);
+        candidate.x += alert && candidate.x > position.x ? -x : x;
+        candidate.z += alert && candidate.z > position.z ? -z : z;
+    }
+    const Fixed radius = roleRadius(world, player);
+    const auto goal = localGoal(ecs.singleton<MapRegion>(), radius, position, candidate, !retainedGoal);
+    if (!goal || !avoidsPortals(world, player, position, *goal, radius))
+        return result;
+    result.delta = *goal - position;
+    result.goal = *goal;
+    result.step = runStep(conf::Config::instance().get<conf::battle::RoleDef>(identity.configId));
+    result.waiting = result.step <= Fixed{};
+    return result;
+}
+
+AutoFightIdleTarget readAutoFightState(const World& world, Entity player)
+{
+    AutoFightIdleTarget result;
+    const auto& ecs = world.ecs();
+    if (!livingRole(world, player))
+    {
+        result.waiting = true;
+        return result;
+    }
+    result.playerPosition = ecs.get<TransformComponent>(player).position;
+    result.hp = ecs.get<HealthComponent>(player).hp;
+    result.roomId = ecs.singleton<RoomState>().roomId;
+    result.frame = world.frame();
+    return result;
 }
 
 bool autoFightArtifactInRange(const World& world, Entity player, Entity target, InputKey key)
