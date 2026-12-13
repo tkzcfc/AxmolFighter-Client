@@ -7,13 +7,13 @@ namespace mugen::sim
 class World;
 namespace displacement
 {
-// 单轴积分后得到的位移和下一速度。
+// 单轴积分结果。
 struct AxisStep
 {
-    Fixed offset;
-    Fixed velocity;
+    Fixed offset;    // 本步位移，尚未修正边界。
+    Fixed velocity;  // 本步结束时的速度。
 };
-// 按加速度、速度时长和重力积分单轴运动（移植旧实现 displacement::integrate）。
+// time 为本步结束时的累计毫秒数，dt 为本步时长。
 AxisStep integrate(Fixed time,
                    Fixed velocity,
                    Fixed acceleration,
@@ -23,10 +23,9 @@ AxisStep integrate(Fixed time,
                    Fixed gravity = {});
 namespace rules
 {
-// 按配置标识设置位移状态；配置缺失返回 false。替换活动曲线时发出 Replaced，成功后发出 Began。
+// id 为 -1 时保持原状并返回成功。配置缺失返回 false，替换时先发 Replaced 再发 Began。
 bool set(World& world, Entity entity, int32_t id);
-// 重置位移状态与速度。活动曲线被清空时发出 Ended。
-// endAirborne 为 false 时：仍在空中则只清速度、打开默认重力，保留 curveId 等落地再 Ended（对齐旧实现动作结束仍落地）。
+// 重置速度和加速度，恢复默认重力。endAirborne 为假时保留空中曲线，交给后续结算。
 void reset(World& world, Entity entity, bool endAirborne = true);
 // 速度与加速度都耗尽时发出 Ended，并清掉活动曲线 id。
 void settle(World& world, Entity entity);

@@ -296,8 +296,45 @@ TEST_CASE("S5b rules: shield NoHeal HpLock and unchanged HP preserve changed-onl
     CHECK(h.world.ecs().get<AngerComponent>(h.self).value == Fixed::fromInt(mode == 2 ? 1 : mode == 4 ? 2 : 0));
     const auto& events = h.world.ecs().singleton<EventQueue<HpEvent>>().items;
     CHECK(events.size() == (mode == 4 ? 3u : mode == 0 || mode == 2 ? 1u : 0u));
+    if (mode == 4)
+    {
+        REQUIRE(events.size() == 3);
+        CHECK(events[0].cause == HpCause::Shield);
+        CHECK(events[0].delta == "10"_fx);
+        CHECK(events[1].cause == HpCause::Heal);
+        CHECK(events[1].delta == "10"_fx);
+        CHECK(events[2].cause == HpCause::Hit);
+        CHECK(events[2].delta == "-5"_fx);
+    }
     CHECK(h.world.ecs().singleton<EventQueue<DeathRequest>>().empty());
     CHECK(hashCanonical(h.world.ecs().singleton<RngState>()) == rng);
+}
+
+TEST_CASE("S5b rules: exact shield depletion leaves the ShieldClean heal as the only HP write")
+{
+    buff_test::Harness h;
+    hpSetup(h);
+    h.world.ecs().get<HealthComponent>(h.self).shield = "10"_fx;
+    probe(h, TriggerPoint::ShieldClean,
+        {buff_test::resourceOp(ResourceId::Hp, buff_test::constVal("10"_fx))});
+    probe(h, TriggerPoint::HpChange,
+        {buff_test::resourceOp(ResourceId::Anger, buff_test::constVal("1"_fx))});
+
+    health::rules::applyDelta(h.world, h.self, "-10"_fx, HpCause::Hit, h.other);
+    const auto& health = h.world.ecs().get<HealthComponent>(h.self);
+    CHECK(health.shield == Fixed{});
+    CHECK(health.hp == "110"_fx);
+    CHECK(health.prevHp == "100"_fx);
+    CHECK(h.world.ecs().get<AngerComponent>(h.self).value == "1"_fx);
+    CHECK(h.world.ecs().singleton<EventQueue<DeathRequest>>().empty());
+    const auto& events = h.world.ecs().singleton<EventQueue<HpEvent>>().items;
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].cause == HpCause::Shield);
+    CHECK(events[0].source == h.other);
+    CHECK(events[0].delta == "10"_fx);
+    CHECK(events[1].cause == HpCause::Heal);
+    CHECK(events[1].source == h.self);
+    CHECK(events[1].delta == "10"_fx);
 }
 
 TEST_CASE("S5b rules: nested rescue and HpChange writes keep the last nested baseline across snapshots")
@@ -327,7 +364,11 @@ TEST_CASE("S5b rules: nested rescue and HpChange writes keep the last nested bas
         CHECK(branch->ecs().singleton<EventQueue<DeathRequest>>().empty());
         const auto& events = branch->ecs().singleton<EventQueue<HpEvent>>().items;
         REQUIRE(events.size() == 2);
+        CHECK(events[0].cause == HpCause::Hit);
+        CHECK(events[0].source == h.other);
         CHECK(events[0].delta == (rescue ? "-10"_fx : "-11"_fx));
+        CHECK(events[1].cause == HpCause::Heal);
+        CHECK(events[1].source == h.self);
         CHECK(events[1].delta == (rescue ? "5"_fx : "1"_fx));
         CHECK(hashCanonical(branch->ecs().singleton<RngState>()) == rng);
     }

@@ -58,20 +58,19 @@ int32_t first(const std::vector<std::vector<int32_t>>& list, size_t i, int32_t f
 {
     return i < list.size() ? at(list[i], 0, fallback) : fallback;
 }
-// 骨骼缩放。
+// 未绑定骨骼资源的房间物件使用原始尺寸。
 Fixed spineScale(int32_t resSpineId)
 {
     const auto* spine = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
     return spine ? spine->scale : Fixed::fromInt(1);
 }
-// 按当前位置与配置半径写受击盒（房间实体没有战斗动作时间轴）。
+// 没有动作框时以配置半径生成受击盒，三个轴的跨度均为直径。
 void writeRadiusDamage(World& world, Entity entity)
 {
     auto& hitboxes        = world.ecs().get<HitboxesComponent>(entity);
     const auto& position  = world.ecs().get<TransformComponent>(entity).position;
     const Fixed radius = hitboxes.radius;
     const Fixed span   = radius * Fixed::fromInt(2);
-    // 没有动作框时用半径铺横向和纵深，高度同样取直径，避免某一轴尺寸为 0。
     hitboxes.damage  = {WorldBox{{position.x - radius, position.z - radius, position.y}, {span, span, span}}};
 }
 // 房间实体的公共基础装配。
@@ -316,7 +315,7 @@ Entity spawnPortal(World& world, int32_t id, const TransformComponent& transform
     return entity;
 }
 
-// 按生成请求装配房间实体（供 SpawnFlushSystem 在同步点调用）。
+// 按配置放置身份区分落地物品与抛射掉落物。
 Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage)
 {
     TransformComponent transform;

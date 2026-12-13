@@ -5,7 +5,22 @@
 
 namespace mugen::sim::role::rules
 {
-// 唯一状态写入：更新状态、清零计时并发出带正确 from 的 StateEvent。
+// 移动中切换走跑意图不会直接换动作。
+RoleStateId locomotionState(RoleStateId current, MoveMode mode)
+{
+    if (current == RoleStateId::Idle)
+    {
+        if (mode == MoveMode::Run)
+            return RoleStateId::Run;
+        if (mode == MoveMode::Walk)
+            return RoleStateId::Walk;
+    }
+    else if (role::isMoveState(current) && mode == MoveMode::Stop)
+        return RoleStateId::Idle;
+    return current;
+}
+
+// 同态请求不触发回调。退出回调读取旧状态，进入回调读取计时归零的新状态。
 void transition(World& world, Entity entity, RoleStateComponent& state, RoleStateId to)
 {
     if (state.state == to)
@@ -15,7 +30,7 @@ void transition(World& world, Entity entity, RoleStateComponent& state, RoleStat
     BuffContext ended;
     ended.target = entity;
     buff::rules::fire(world, entity, conf::battle::TriggerPoint::BehaviorStateEnd, ended);
-    // End 能力可准入效果或创建实体；重新取得组件后再提交新状态。
+    // 退出回调可能使组件池扩容，提交时按实体重取。
     {
         auto& current   = world.ecs().get<RoleStateComponent>(entity);
         current.state   = to;
@@ -32,7 +47,7 @@ void transition(World& world, Entity entity, RoleStateComponent& state, RoleStat
     world.ecs().singleton<EventQueue<StateEvent>>().push(event);
 }
 
-// 播放待机动作。
+// 恢复待机时重置播放时间和圈数，保留当帧完成标记。
 void playIdle(MotionStateComponent& motion)
 {
     motion.motionName     = role::motionName(RoleStateId::Idle);
@@ -43,14 +58,15 @@ void playIdle(MotionStateComponent& motion)
     motion.playing        = true;
 }
 
-// 施法结束回到待机或跑动。
+// 只有续跑成功才清请求。状态回调结束后重新取得动作组件。
 void exitAttack(World& world, Entity entity, RoleStateComponent& state, SkillCastComponent& cast,
-                MotionStateComponent& motion, const IntentComponent& intent)
+                MotionStateComponent&, const IntentComponent& intent)
 {
     if (cast.nextRun && intent.move.mode == MoveMode::Run)
     {
         cast.nextRun = false;
         transition(world, entity, state, RoleStateId::Run);
+        auto& motion = world.ecs().get<MotionStateComponent>(entity);
         motion.motionName     = role::motionName(RoleStateId::Run);
         motion.timeMs         = {};
         motion.completedLoops = 0;
@@ -60,6 +76,6 @@ void exitAttack(World& world, Entity entity, RoleStateComponent& state, SkillCas
         return;
     }
     transition(world, entity, state, RoleStateId::Idle);
-    playIdle(motion);
+    playIdle(world.ecs().get<MotionStateComponent>(entity));
 }
 }  // namespace mugen::sim::role::rules

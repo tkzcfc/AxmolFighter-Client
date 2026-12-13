@@ -6,7 +6,7 @@
 namespace mugen::sim
 {
 // 把局部框放到世界坐标。X 为横向，Y 为纵深，Z 为高度。
-// depthFull > 0 时盖过文件深度：全长、不乘缩放、绕 position.z 居中。
+// 正的 depthFull 直接作为纵深全长，以 position.z 为中心，不随动作缩放。
 inline WorldBox placeCombatBox(const DamageBox& box, const TransformComponent& transform, Fixed depthFull)
 {
     WorldBox result;
@@ -29,7 +29,7 @@ inline WorldBox placeCombatBox(const DamageBox& box, const TransformComponent& t
     return result;
 }
 
-// 三轴半开区间的重叠起点。无重叠时返回 false。
+// 单轴按半开区间求交，仅端点接触时不算重叠。
 inline bool overlapStart(Fixed pos, Fixed size, Fixed otherPos, Fixed otherSize, Fixed& start, Fixed& end)
 {
     start = pos > otherPos ? pos : otherPos;

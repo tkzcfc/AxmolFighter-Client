@@ -22,11 +22,9 @@ struct LoadoutSlotEntry
     // 来源装配栏位在 hotbar_slot 表中的下标；非装配栏来源为 −1。
     int32_t hotbarIndex = -1;
 };
-// 装配 → 技能簿槽位来源，顺序即技能簿插入顺序：职业链已学会的固定动作条目（学习顺序）、装配栏条目（栏位顺序）、
-// 已学会但不在装配栏上的指令条目（学习顺序）。技能簿构建与资源预热共用这一入口。setup 必须已通过 loadout::validate。
+// 技能簿和资源预热按同一顺序读取已校验的装配。固定动作和未装配指令按学习顺序，装配栏按栏位顺序。
 std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup);
-// 按玩家装配构建技能簿（展开 next 链），并挂载 SkillBookComponent / SkillCastComponent / ActionTimelineComponent。
-// 来源依次为：职业链已学会的固定动作条目、装配栏条目、不在装配栏上的已学指令条目；同时排好指令候选顺序。setup 必须已通过 loadout::validate。
+// 展开已校验装配的连段，排好指令候选并为角色挂载技能簿、施法和时间轴组件。
 void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup);
 }  // namespace skill::rules
 }  // namespace mugen::sim

@@ -114,8 +114,7 @@ void projectTargetSegments(TargetBarView& view)
     }
 }
 
-// 作者 skill_ai_auto 首个正数标识能在 SkillAiDef 表中找到才允许自动施法；
-// 空字段或悬空引用都为假，组合、概率与次数门槛不属于视图职责。
+// 只检查 skill_ai_auto 首项能否指向有效配置，不搜索后续项或评估施法条件。
 bool skillAiAutoPermitted(const ArtifactSlotState& slot)
 {
     if (slot.armamentId == 0)
@@ -203,7 +202,7 @@ PlayerHudView readPlayerHud(const World& world, Entity player)
     return view;
 }
 
-// 读取技能池槽位的第一条技能冷却。
+// 先按条目键定位槽位，再取该槽位的第一条技能冷却。
 SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntryKey entry)
 {
     SkillCooldownView view;
@@ -235,7 +234,7 @@ SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntry
     return view;
 }
 
-// 读取玩家两行神器槽事实；实体不可见或无组件时返回空，组件存在时恒为两行。
+// 有效玩家的空神器槽也占一行，显示计时优先取施法延迟。
 std::vector<ArtifactSlotView> artifactRows(const World& world, Entity player)
 {
     std::vector<ArtifactSlotView> rows;

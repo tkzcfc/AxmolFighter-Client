@@ -27,7 +27,7 @@ enum class PresentEntityKind : uint8_t
     Portal = 4
 };
 
-// 请求表现层播放或停止音效。
+// 音效播放或停止通知。
 struct Sound
 {
     // 音效配置标识。
@@ -41,7 +41,7 @@ struct Sound
     MG_REFLECT(Sound, id, candidates, stopLoop, actionId)
 };
 
-// 请求表现层执行镜头震动。
+// 镜头震动参数。
 struct CameraShake
 {
     // 震动强度。
@@ -53,7 +53,7 @@ struct CameraShake
     MG_REFLECT(CameraShake, strength, durationMs, cameraId)
 };
 
-// 请求表现层展示骨骼特效。
+// 全屏骨骼特效。
 struct DisplaySpine
 {
     // 特效配置标识。
@@ -63,7 +63,7 @@ struct DisplaySpine
     MG_REFLECT(DisplaySpine, id, groups)
 };
 
-// 请求表现层显示伤害或治疗数值。
+// 伤害或治疗漂字。
 struct HurtNumber
 {
     // 显示的数值；正为伤害，负为治疗。
@@ -77,7 +77,7 @@ struct HurtNumber
     MG_REFLECT(HurtNumber, value, critical, hasContact, contact)
 };
 
-// 请求表现层保留残影。
+// 残影开关通知，持续状态由实体视图提供。
 struct Ghost
 {
     // 残影持续毫秒；负一表示开始，零表示停止。
@@ -85,7 +85,7 @@ struct Ghost
     MG_REFLECT(Ghost, durationMs)
 };
 
-// 请求表现层显示气泡。
+// 对话气泡。
 struct Bubble
 {
     // 气泡配置标识。
@@ -93,7 +93,7 @@ struct Bubble
     MG_REFLECT(Bubble, id)
 };
 
-// 请求表现层显示未命中或闪避文字；仅承载字面 MISS/DODGE。
+// 未命中或闪避提示，仅取 MISS 或 DODGE。
 struct HurtNumberTips
 {
     // 待显示的文本内容。
@@ -101,7 +101,7 @@ struct HurtNumberTips
     MG_REFLECT(HurtNumberTips, text)
 };
 
-// 请求表现层显示战斗提示（text_fighttips）。
+// 战斗提示（text_fighttips）。
 struct FightTip
 {
     // 战斗提示配置标识。
@@ -109,7 +109,7 @@ struct FightTip
     MG_REFLECT(FightTip, fightTipsId)
 };
 
-// 请求表现层显示房间场景名（text_name）。
+// 房间场景名（text_name）。
 struct SceneTitle
 {
     // 名称文本配置标识。
@@ -117,7 +117,7 @@ struct SceneTitle
     MG_REFLECT(SceneTitle, nameTextId)
 };
 
-// 通知表现层传送门被拒绝（text_content）。
+// 传送被拒绝的提示（text_content）。
 struct PortalDenied
 {
     // 拒绝原因。
@@ -129,7 +129,7 @@ struct PortalDenied
     MG_REFLECT(PortalDenied, reason, contentTextId, portalEntity)
 };
 
-// 请求表现层播放墨汁屏。
+// 墨汁遮屏效果，仅在施加时发出。
 struct InkScreen
 {
     // 骨骼资源标识。
@@ -137,7 +137,7 @@ struct InkScreen
     MG_REFLECT(InkScreen, spineId)
 };
 
-// 通知表现层房间状态发生变化。
+// 房间状态变更。
 struct RoomStateChanged
 {
     // 新的房间状态值。
@@ -145,7 +145,7 @@ struct RoomStateChanged
     MG_REFLECT(RoomStateChanged, state)
 };
 
-// 通知表现层房间胜利。
+// 房间胜利。
 struct Victory
 {
     // 产生结果的房间标识。
@@ -153,7 +153,7 @@ struct Victory
     MG_REFLECT(Victory, roomId)
 };
 
-// 通知表现层房间失败。
+// 房间失败。
 struct Failure
 {
     // 产生结果的房间标识。
@@ -161,7 +161,7 @@ struct Failure
     MG_REFLECT(Failure, roomId)
 };
 
-// 角色死亡动作完成后的表现通知。
+// 角色因死亡动作结束而离场的通知。
 struct RoleDeath
 {
     // 死亡角色的配置标识。
@@ -169,7 +169,7 @@ struct RoleDeath
     MG_REFLECT(RoleDeath, roleId)
 };
 
-// 请求表现层改变角色受击亮度。
+// 进入或退出受击状态时的亮度变化。
 struct RoleIntensity
 {
     // 亮度倍率，正常显示为一。
@@ -177,7 +177,7 @@ struct RoleIntensity
     MG_REFLECT(RoleIntensity, value)
 };
 
-// 请求表现层显示或隐藏白帧保护。
+// 白帧保护开关通知，当前描边来源由实体视图提供。
 struct WhiteFrame
 {
     // 是否显示保护效果。
@@ -199,12 +199,12 @@ struct BuffSpine
     MG_REFLECT(BuffSpine, serial, spineId, stage, buffId)
 };
 
-// 房间警告；首领警告等待输入确认。
+// 房间警告，首领警告的阻塞时长由逻辑帧决定。
 struct RoomWarning
 {
     // 警告资源编号。
     int32_t id = 0;
-    // 是否暂停等待确认。
+    // 是否为首领警告。
     bool boss = false;
     MG_REFLECT(RoomWarning, id, boss)
 };
@@ -240,7 +240,7 @@ struct EntitySpawned
     MG_REFLECT(EntitySpawned, kind, configId)
 };
 
-// 实体已销毁。
+// 实体离场通知，实际回收可晚于事件生成。
 struct EntityDespawned
 {
     // 实体种类。
@@ -260,7 +260,7 @@ struct TransformSwap
     MG_REFLECT(TransformSwap, oldEntity, newEntity)
 };
 
-// 请求表现层切换隐身视图。
+// 隐身开关通知。
 struct StealthView
 {
     // 是否启用隐身视图。
@@ -268,7 +268,7 @@ struct StealthView
     MG_REFLECT(StealthView, enabled)
 };
 
-// 请求表现层显示或隐藏霸体描边。
+// 霸体描边开关通知，当前描边来源由实体视图提供。
 struct SuperArmorBorder
 {
     // 是否显示描边。
@@ -284,7 +284,7 @@ struct CastRejected
     MG_REFLECT(CastRejected, key)
 };
 
-// 每次直接命中确认后的表现通知，事件所属实体为受击者。
+// 每次直接命中都通知受击者，包括零伤害命中。
 struct HitImpact
 {
     // 本次命中是否暴击。
@@ -292,7 +292,7 @@ struct HitImpact
     MG_REFLECT(HitImpact, critical)
 };
 
-// 可序列化的表现事件载荷。
+// 快照按备选项顺序编码表现载荷。
 using PresentationPayload = std::variant<Sound,
                                          CameraShake,
                                          DisplaySpine,
@@ -330,19 +330,19 @@ struct PresentationEvent
     Entity entity;
     // 同一帧内的稳定顺序号，每帧从零重计。
     uint64_t ordinal = 0;
-    // 全局单调顺序号。
+    // 当前世界跨帧递增的事件序号。
     uint64_t seq = 0;
     // 事件具体内容。
     PresentationPayload payload;
     MG_REFLECT(PresentationEvent, frame, entity, ordinal, seq, payload)
 };
 
-// 每场世界独有的表现事件队列。
+// 表现队列与跨帧序号一同参与世界快照和哈希。
 struct PresentationEvents
 {
-    // 等待表现层消费的事件。
+    // 本次生成的事件保留到下一逻辑帧开始。
     std::vector<PresentationEvent> events;
-    // 下一个事件使用的全局顺序号。
+    // 清空事件列表时保留的下一序号。
     uint64_t nextSeq = 0;
     MG_REFLECT(PresentationEvents, events, nextSeq)
 };

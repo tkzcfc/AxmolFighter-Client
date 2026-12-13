@@ -216,9 +216,26 @@ TEST_CASE("ai continuation prepares once and spends resources only when the next
     auto& brain = world.ecs().get<AiBrainComponent>(monster);
     auto expectedIntervals = brain.skillIntervalMs;
     const Fixed dt = world.ecs().singleton<WorldClock>().dtMs;
+    auto& intent = world.ecs().get<IntentComponent>(monster);
+    Fixed expectedChangeTargetMs = brain.changeTargetMs;
+    SUBCASE("without taunt the target timer advances")
+    {
+        expectedChangeTargetMs += dt;
+    }
+    SUBCASE("taunt restores a lost target before continuation and freezes the target timer")
+    {
+        // 以自身表示尚无目标，续招必须先取得嘲讽施加者。
+        brain.target = monster;
+        intent.target = monster;
+        world.ecs().get<TauntTableComponent>(monster).entries.push_back({target, "1"_fx});
+    }
 
     ai::rules::updateAgent(world, monster);
     REQUIRE(world.ecs().get<IntentComponent>(monster).aiCastCandidateCount == 1);
+    CHECK(intent.aiCastCandidates[0] == next);
+    CHECK(intent.target == target);
+    CHECK(brain.target == target);
+    CHECK(brain.changeTargetMs == expectedChangeTargetMs);
     CHECK(health.mp == "96"_fx);
     CHECK(health.ep == "89"_fx);
     CHECK(nextRuntime.releaseCount == 2);
@@ -229,6 +246,8 @@ TEST_CASE("ai continuation prepares once and spends resources only when the next
     CHECK(brain.skillIntervalMs == expectedIntervals);
     runSkillRequest(world);
     REQUIRE(world.ecs().get<SkillCastComponent>(monster).nextSkill == next);
+    CHECK(intent.aiCastCandidateCount == 0);
+    CHECK(intent.aiCastCandidates[0] == 0);
     runSkillRequest(world);
     CHECK(health.mp == "96"_fx);
     CHECK(health.ep == "89"_fx);

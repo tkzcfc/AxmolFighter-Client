@@ -14,20 +14,18 @@ bool hidden(const WorldECS& ecs, Entity entity)
     return ecs.has<DespawningComponent>(entity) || ecs.has<InactiveComponent>(entity);
 }
 
-// 拷贝世界轴对齐盒到调试框。
+// 保留逻辑框的轴序和原始位置，显示插值由绘制端处理。
 DebugBox toDebugBox(const WorldBox& box)
 {
     return {box.pos, box.size};
 }
 }  // namespace
 
-// 当前逻辑帧号。
 uint64_t debugFrame(const World& world)
 {
     return world.frame();
 }
 
-// 当前世界哈希。
 uint64_t debugHash(const World& world)
 {
     return world.hash();
@@ -66,7 +64,7 @@ void moveRanges(const World& world, std::vector<MapMoveRangeView>& out)
         out.push_back({range.x, range.y, range.width, range.height});
 }
 
-// 收集角色调试快照，跳过待回收与休眠实体。
+// 角色和召唤物都需要具备状态与变换才能显示调试信息。
 void collectRoleDebug(const World& world, std::vector<RoleDebugView>& out)
 {
     out.clear();

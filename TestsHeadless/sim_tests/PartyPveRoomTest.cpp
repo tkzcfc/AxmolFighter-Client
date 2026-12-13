@@ -570,13 +570,32 @@ TEST_CASE("party room transfer: invalid arrival cancels before teardown and key 
 
         target.value().mapKey = validMap;
         auto& state = world.ecs().get<PortalStateComponent>(portal);
-        state.destination = {"900"_fx, {}, "130"_fx};
+        const FixedVec3 retry{"900"_fx, {}, "130"_fx};
+        state.destination = retry;
         state.phase = PortalPhase::Transfer;
         runRoomTransfer(world);
         REQUIRE(world.ecs().singleton<Room>().transferRoom == target.value().id);
+        // 同地图换房也要刷新进入帧，区分请求帧和实际提交帧。
+        ++world.ecs().singleton<WorldClock>().frame;
         runRoomTransfer(world);
         CHECK(world.ecs().singleton<Room>().enabled);
         CHECK(world.ecs().singleton<Room>().roomId == target.value().id);
+        CHECK(world.ecs().singleton<CopyRunState>().portalKeys == 1);
+        CHECK(world.ecs().singleton<MapRegion>().enteredFrame == world.frame());
+        CHECK_FALSE(world.ecs().alive(portal));
+        for (uint32_t slot = 0; slot < count; ++slot)
+        {
+            const auto& transform = world.ecs().get<TransformComponent>(member(world, slot));
+            CHECK(transform.towardX == -1);
+            CHECK(transform.vectorX == "-1"_fx);
+            CHECK(transform.position.y == retry.y);
+            if (slot == 0)
+            {
+                CHECK(transform.position.x == retry.x);
+                CHECK(transform.position.z == retry.z);
+            }
+        }
+        runRoomTransfer(world);
         CHECK(world.ecs().singleton<CopyRunState>().portalKeys == 1);
     }
 }

@@ -1,8 +1,8 @@
 // [8.1] CombatSystem
-// 读：`ContactEvent`、`EffectInfoComponent`、`HitTrackerComponent`、`HitDef`、`StatsComponent`、`StatusFlagsComponent`、`RoleStateComponent`、`SkillCastComponent`、`HealthComponent`、`IdentityComponent`、`TransformComponent`、`ComboMeterComponent`、`SummonComponent`、`AbilityListComponent`
-// 写：`HitTrackerComponent`、`HealthComponent`（经 health::rules）、`PauseComponent`、`HitStateComponent`(受击请求与特效身份)、`SkillCastComponent`(强制打断)、`TransformComponent`(受击朝向)、`ComboMeterComponent`、`AiBrainComponent`(仇恨)、`AbilityListComponent.hitCritical`
+// 读：身份与活动状态、特效及命中配置、命中记录、双方属性与资源、角色与施法状态、朝向、召唤归属、连击与能力列表
+// 写：`HitTrackerComponent`、`HealthComponent`、`PauseComponent`、`ScheduledActions`、`HitStateComponent`、`SkillCastComponent`、`TransformComponent`、`ComboMeterComponent`、`AiBrainComponent`、`AbilityListComponent.hitCritical`、`RngState`
 // 消费：`ContactEvent`(特效→角色)
-// 产生：`HitEvent`、`HpEvent`、`DeathRequest`、`HitStopEvent`、`SpawnRequest`(受击特效)、`DespawnRequest`、`CastEvent`(Cancelled)；RNG
+// 产生：`HitEvent`、`HpEvent`、`DeathRequest`、`HitStopEvent`、`SpawnRequest`、`DespawnRequest`、`CastEvent`，同步触发 Buff 和能力
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffInternal.h"
@@ -54,7 +54,7 @@ private:
     std::optional<bool> m_previous;
 };
 
-// 实体创建序（each 的遍历序），供 R5 排序。
+// 创建顺序由身份组件的遍历顺序决定，找不到的句柄排在末尾。
 size_t creationRank(const std::vector<Entity>& created, Entity entity)
 {
     const auto it = std::find(created.begin(), created.end(), entity);
@@ -122,7 +122,7 @@ bool skipHostilePipeline(const combat::rules::HitContext& ctx)
     return ctx.friendly && hitTarget != conf::battle::EffectHitTarget::AllyHit;
 }
 
-// 友方正面效果保留原有的无副作用状态门控，不进入敌对受击与预算记录。
+// 友方无命中行时直接允许施加效果。有命中行时检查次数与状态，但不消耗次数。
 bool canApplyFriendly(const World& world, const combat::rules::HitContext& ctx)
 {
     if (!ctx.hit)
@@ -144,9 +144,8 @@ bool canApplyFriendly(const World& world, const combat::rules::HitContext& ctx)
            !((ctx.hit->hitCondition == 1 || ctx.hit->hitCondition == 2) && air);
 }
 
-// 预算已记录；接收方拒绝只停止命中，不决定独立的接触减益尾段。
-bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCtx, const BuffContext& effectBuff,
-                EffectCreatorKind creatorKind)
+// 已消耗命中次数。无敌先于属性闪避，命中被无敌挡下时不抽闪避随机数。
+bool beginHit(World& world, const combat::rules::HitContext& ctx, const BuffContext& hitCtx)
 {
     auto& ecs = world.ecs();
     const bool invincible = ecs.has<StatusFlagsComponent>(ctx.target) &&
@@ -174,7 +173,7 @@ bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCt
         return false;
     }
 
-    // 起身保护和同步后的死亡/逻辑禁用拒绝保留上一次受击身份。
+    // 在写入受击特效前被拒绝的目标保留上一次受击身份。
     if (health::rules::isDead(ecs.get<HealthComponent>(ctx.target)) ||
         ecs.has<InactiveComponent>(ctx.target) || ecs.has<DespawningComponent>(ctx.target))
         return false;
@@ -183,16 +182,14 @@ bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCt
         return false;
     ecs.get<HitStateComponent>(ctx.target).beHitEffectId = ctx.effectId;
     buff::rules::fire(world, ctx.target, conf::battle::TriggerPoint::BeforeToBeHit, hitCtx);
-    if (ecs.has<InactiveComponent>(ctx.target) || ecs.has<DespawningComponent>(ctx.target))
-        return false;
-    // 无伤害命中早于后置状态、机械次数和命中条件；不执行伤害结束钩子。
-    if (ctx.hit->hitType == -1)
-    {
-        if (ctx.friendly)
-            applyFriendlyEffect(world, ctx, hitCtx, effectBuff);
-        combat::rules::spawnHitEffects(world, ctx);
-        return true;
-    }
+    // 回调可能禁用或回收目标，此时已写入的受击身份仍保留。
+    return !ecs.has<InactiveComponent>(ctx.target) && !ecs.has<DespawningComponent>(ctx.target);
+}
+
+// BeforeToBeHit 返回后重新读取状态。机械目标消耗次数，其他目标检查倒地与浮空。
+bool prepareDamage(World& world, combat::rules::HitContext& ctx)
+{
+    auto& ecs = world.ecs();
     const RoleStateId state = ecs.get<RoleStateComponent>(ctx.target).state;
     if (state == RoleStateId::Death || state == RoleStateId::GetUp || state == RoleStateId::Wake)
         return false;
@@ -200,7 +197,7 @@ bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCt
     {
         if (ecs.get<HealthComponent>(ctx.target).machineHitsRemaining <= 0)
             return false;
-        // 返回值只表示本次耗尽判死；非终末命中也继续正常伤害。
+        // 次数耗尽时立即判死，本次仍继续计算伤害。
         ctx.killed = health::rules::applyMachineHit(world, ctx.target, ctx.attacker, ctx.effect);
     }
     else
@@ -214,11 +211,13 @@ bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCt
             return false;
     }
 
-    buff::rules::fire(world, ctx.attacker, conf::battle::TriggerPoint::BeforeHit, hitCtx);
-    combat::rules::computeDamage(world, ctx);
-    combat::rules::applyDamage(world, ctx);
-    hitCtx.damage = ctx.damage;
-    hitCtx.critical = ctx.critical;
+    return true;
+}
+
+// 改血及其同步回调结束后才判断霸体。霸体跳过顿帧和受击动作，仍结算仇恨、连击和回能。
+void applyHitResponse(World& world, const combat::rules::HitContext& ctx)
+{
+    auto& ecs = world.ecs();
     const bool superArmor = ecs.has<StatusFlagsComponent>(ctx.target) &&
                             ecs.get<StatusFlagsComponent>(ctx.target).active(mugen::ExtraState::SuperArmor);
     if (!superArmor)
@@ -229,11 +228,16 @@ bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCt
     else if (!health::rules::isDead(ecs.get<HealthComponent>(ctx.target)))
         initHitProtect(world, ctx.target);
     combat::rules::settleHitFeedback(world, ctx);
+}
+
+// 攻击者收到的是受击结束回调前的死亡状态。回调后的存活检查只决定是否清除受击身份。
+void finishHit(World& world, const combat::rules::HitContext& ctx, BuffContext& hitCtx, EffectCreatorKind creatorKind)
+{
+    auto& ecs = world.ecs();
     hitCtx.targetDead = health::rules::isDead(ecs.get<HealthComponent>(ctx.target));
     if (!hitCtx.targetDead)
     {
         buff::rules::fire(world, ctx.target, conf::battle::TriggerPoint::AfterToBeHit, hitCtx);
-        // 回调也可能造成死亡；只有完成存活受击结束的角色清除身份。
         if (!health::rules::isDead(ecs.get<HealthComponent>(ctx.target)))
             ecs.get<HitStateComponent>(ctx.target).beHitEffectId = 0;
     }
@@ -241,19 +245,44 @@ bool resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCt
     combat::rules::recoverEp(world, ctx.attacker,
                             ctx.effectRow->energy * (targetRoleType == EntityRoleType::kBoss ? "1.5"_fx : "1"_fx));
     {
+        // 能力创建的特效只抑制能力的 AfterHit，普通 Buff 仍在暴击作用域内触发。
         HitCriticalScope critical(world, ctx.attacker, ctx.critical);
         buff::detail::fireHitEnded(world, ctx.attacker, hitCtx, creatorKind != EffectCreatorKind::Capability);
     }
+}
+
+// 单次命中的早退只结束受击处理，接触减益由外层独立判定。
+void resolveHit(World& world, combat::rules::HitContext& ctx, BuffContext& hitCtx, const BuffContext& effectBuff,
+                EffectCreatorKind creatorKind)
+{
+    if (!beginHit(world, ctx, hitCtx))
+        return;
+    // 无伤害类型只附加友方效果和受击特效，不扣机械次数，也不触发伤害结束回调。
+    if (ctx.hit->hitType == -1)
+    {
+        if (ctx.friendly)
+            applyFriendlyEffect(world, ctx, hitCtx, effectBuff);
+        combat::rules::spawnHitEffects(world, ctx);
+        return;
+    }
+    if (!prepareDamage(world, ctx))
+        return;
+
+    buff::rules::fire(world, ctx.attacker, conf::battle::TriggerPoint::BeforeHit, hitCtx);
+    combat::rules::computeDamage(world, ctx);
+    combat::rules::applyDamage(world, ctx);
+    hitCtx.damage   = ctx.damage;
+    hitCtx.critical = ctx.critical;
+    applyHitResponse(world, ctx);
+    finishHit(world, ctx, hitCtx, creatorKind);
     if (ctx.friendly && !skill::rules::isDodging(world, ctx.target))
         applyFriendlyEffect(world, ctx, hitCtx, effectBuff);
     combat::rules::emitHit(world, ctx);
     combat::rules::spawnHitEffects(world, ctx);
-    return true;
 }
-}  // namespace
 
-// 系统 CombatSystem：8.1 行，见 DESIGN.md §6.6。只收集并按 R5 排序接触，逐个走完命中微管线。
-void runCombat(World& world)
+// 只排序副本，保留其他接触消费者看到的队列。排序键是攻击特效和目标的创建顺序。
+std::vector<ContactEvent> orderedContacts(World& world)
 {
     std::vector<Entity> created;
     world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent&) { created.push_back(entity); });
@@ -266,14 +295,35 @@ void runCombat(World& world)
         return creationRank(created, a.b) < creationRank(created, b.b);
     });
 
-    std::vector<Entity> hitEffects;
-    for (const ContactEvent& contact : contacts)
+    return contacts;
+}
+
+// 一批接触共享特效的命中间隔，次数和目标记录则立即对下一次接触生效。
+class CombatPass
+{
+public:
+    // 批次只借用当前世界，跨帧记录由特效组件持有。
+    explicit CombatPass(World& world) : m_world(world) {}
+
+    // 等所有目标结算完再提交间隔，同一特效命中多次就按原顺序提交多次。
+    void run(const std::vector<ContactEvent>& contacts)
+    {
+        for (const ContactEvent& contact : contacts)
+            resolveContact(contact);
+        for (const Entity effect : m_hitEffects)
+            combat::rules::commitHitInterval(m_world, effect);
+    }
+
+private:
+    // 路由通过后立即固定创建者类型，后续同步回调可能改变特效状态。
+    void resolveContact(const ContactEvent& contact)
     {
         if (contact.phase == ContactPhase::End)
-            continue;
+            return;
+        World& world = m_world;
         combat::rules::HitContext ctx;
         if (!combat::rules::routeContact(world, contact, ctx))
-            continue;
+            return;
         const EffectCreatorKind creatorKind = world.ecs().get<EffectInfoComponent>(ctx.effect).creatorKind;
         BuffContext hitCtx;
         hitCtx.applicator = ctx.attacker;
@@ -292,15 +342,15 @@ void runCombat(World& world)
         {
             if (canApplyFriendly(world, ctx))
                 applyFriendlyEffect(world, ctx, hitCtx, effectBuff);
-            continue;
+            return;
         }
         if (combat::rules::canHit(world, ctx))
         {
             combat::rules::recordHit(world, ctx);
-            hitEffects.push_back(ctx.effect);
+            m_hitEffects.push_back(ctx.effect);
             resolveHit(world, ctx, hitCtx, effectBuff, creatorKind);
         }
-        // 伤害失败仍尝试接触减益；命中打断 Dodge 后应读取尾段的当前状态。
+        // 未通过 canHit 也能施加接触减益。受击可能打断闪避，必须在这里重新判断。
         if (!ctx.friendly && !skill::rules::isDodging(world, ctx.target))
         {
             for (const int32_t id : ctx.effectRow->debuffId)
@@ -308,8 +358,18 @@ void runCombat(World& world)
                     buff::rules::admit(world, ctx.target, id, effectBuff);
         }
     }
-    // 帧末统一提交命中间隔（旧实现同帧多目标都能命中）。
-    for (const Entity effect : hitEffects)
-        combat::rules::commitHitInterval(world, effect);
+
+    // 同步回调和命中记录所属的世界。
+    World& m_world;
+    // 已消耗次数、待提交间隔的特效，包含无敌或闪避挡下的命中。
+    std::vector<Entity> m_hitEffects;
+};
+}  // namespace
+
+// 在触发任何命中回调前固定本批接触及顺序。
+void runCombat(World& world)
+{
+    const auto contacts = orderedContacts(world);
+    CombatPass(world).run(contacts);
 }
 }  // namespace mugen::sim

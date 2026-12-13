@@ -3,7 +3,7 @@
 
 namespace mugen::sim::net
 {
-// 服务器接受输入允许领先已确认帧的最大帧数。
+// 输入来源帧最多可领先服务器已推进的帧数，恰好达到上限时仍可接收。
 inline constexpr uint32_t kMaxInputLead = 90;
 // 权威世界记录确定性哈希的间隔帧数。
 inline constexpr uint32_t kHashInterval = 30;

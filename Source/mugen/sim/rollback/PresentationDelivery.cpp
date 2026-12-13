@@ -8,7 +8,7 @@ namespace mugen::sim::rollback
 {
 namespace
 {
-// 已表现事件键环的“未占用”哨兵帧号。
+// 尚未用于去重的环槽没有所属帧。
 constexpr uint64_t kNoFrame = std::numeric_limits<uint64_t>::max();
 }  // namespace
 
@@ -21,6 +21,7 @@ PresentationDelivery::PresentationDelivery(uint32_t depth) : m_depth(depth)
 void PresentationDelivery::collect(uint64_t frame, const std::vector<PresentationEvent>& events)
 {
     auto& keys = m_presentedKeys[presentationIndex(frame)];
+    // 同帧重推要保留已交付的键，只有环槽改属另一帧时才能清空。
     if (m_presentedKeyFrame[presentationIndex(frame)] != frame)
     {
         keys.clear();

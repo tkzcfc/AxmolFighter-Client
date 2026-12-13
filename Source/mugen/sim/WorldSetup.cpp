@@ -14,8 +14,7 @@ inline constexpr int32_t kArtifactOccupationMax = 4;
 inline constexpr int32_t kArtifactStarMin = 1;
 inline constexpr int32_t kArtifactStarMax = 25;
 
-// 校验单个玩家的神器槽位：形状、作者星级行、技能元数据与作者 buff 引用。
-// rejectOccupied 表示该模式只允许空槽（PVP 与城镇不开放神器）。
+// 非空槽必须能从武装和职业查到对应星级、技能及引用的 Buff。PvP 与城镇只允许空槽。
 bool validateArtifactSlots(bool rejectOccupied, const PlayerSetup& player, std::string& error)
 {
     if (player.artifactSlots.size() > kMaxArtifactSlots)
@@ -176,7 +175,7 @@ bool validateWorldSetup(const WorldSetup& setup, std::string& error)
     return true;
 }
 
-// 按槽位线性查找；无匹配返回空，不回退默认走跑。
+// 槽位号与出生顺序无关，不能用槽位号直接下标访问。
 const PlayerSetup* findPlayerSetup(const WorldSetup& setup, uint32_t slot)
 {
     for (const auto& player : setup.players)

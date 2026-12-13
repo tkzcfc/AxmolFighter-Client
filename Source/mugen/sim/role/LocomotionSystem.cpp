@@ -1,6 +1,6 @@
 // [4.5] LocomotionSystem
-// 读：`RoleStateComponent`、`IntentComponent.move`、`PauseComponent`
-// 写：`DisplacementComponent`（控制速度）、`TransformComponent`（朝向）
+// 读：房间阻塞、世界模式、角色身份和配置、当前与前一状态、顿帧、移动意图、目标位置
+// 写：DisplacementComponent 的控制速度、TransformComponent 的朝向与方向向量
 // 消费：—
 // 产生：—
 #include "mugen/sim/Systems.h"
@@ -12,7 +12,7 @@
 
 namespace mugen::sim
 {
-// 系统 LocomotionSystem：4.5 行，见 DESIGN.md §3.2。B1 只实现走跑控制速度。
+// 按走跑意图驱动本地角色，城镇远端木偶由同步数据控制。
 void runLocomotion(World& world)
 {
     world.ecs().each<RoleStateComponent, IntentComponent, TransformComponent, DisplacementComponent, IdentityComponent>(
@@ -27,12 +27,12 @@ void runLocomotion(World& world)
             if (const PauseComponent* pause = world.ecs().tryGet<PauseComponent>(entity))
                 if (pause->paused)
                     return;
-            // 过渡帧不写速度（与旧实现一致：状态进入帧只播动作，不推进位移）。
+            // 状态转换帧保留进入动作设定的速度。
             if (state.state != state.prev)
                 return;
             if (state.state == RoleStateId::Idle)
             {
-                // 只清水平速度；空中 y 交给重力积分，避免每帧抹掉落地速度。
+                // 待机保留下落速度，重力仍可将角色带回地面。
                 displacement.velocity.x = {};
                 displacement.velocity.z = {};
                 return;
@@ -47,6 +47,7 @@ void runLocomotion(World& world)
                 return;
             }
             const Fixed angle = Fixed::ratio(move.angle, 1000);
+            // 先取移动方向再更新朝向，允许 AI 面朝目标后退。
             const Fixed moveSignX =
                 hasHorizontal(move.angle) ? Fixed::fromInt(vectorX(move.quadrant)) : transform.vectorX;
             const Fixed moveSignZ =
@@ -82,7 +83,7 @@ void runLocomotion(World& world)
             {
                 const Fixed rate  = state.state == RoleStateId::Run ? conf::kRunRate : conf::kWalkRate;
                 const Fixed speed = row->velocity * rate;
-                // 移速修正只由 DisplacementComponent 乘 velocityScale，这里写原始速度。
+                // 位移积分时才应用移速倍率。
                 displacement.velocity.x = FixedMath::cosDeg(angle) * speed * moveSignX;
                 displacement.velocity.z = FixedMath::sinDeg(angle) * speed * moveSignZ;
                 displacement.velocity.y = {};

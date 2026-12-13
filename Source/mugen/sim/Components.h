@@ -23,7 +23,7 @@
 
 namespace mugen::sim
 {
-// 出生时间戳（R3）：记录出生帧与出生同步点，用于出生帧内的行动门控。
+// 出生帧决定首次碰撞的时机，出生同步点决定本帧还能推进哪些动作。
 struct BornStamp
 {
     // 出生帧号。
@@ -32,7 +32,7 @@ struct BornStamp
     SpawnStage stage = SpawnStage::RoleTimeline;
     MG_REFLECT(BornStamp, frame, stage)
 };
-// 实体的静态身份与阵营信息。
+// 实体身份、阵营与控制归属。
 struct IdentityComponent
 {
     // 实体种类。
@@ -49,7 +49,7 @@ struct IdentityComponent
     RoleTag roleTags = kNoRoleTag;
     // 角色等级。
     int32_t level = 1;
-    // AI 难度等级（1-based；玩家与无 AI 实体为 1）。
+    // 出生请求携带的 AI 难度，召唤物可继承主人的实际值，包括 0。
     int32_t aiDifficulty = 1;
     // 可选的控制玩家槽位。
     std::optional<uint32_t> playerSlot;
@@ -64,21 +64,23 @@ struct IdentityComponent
     MG_REFLECT(IdentityComponent, kind, configId, camp, hostileMask, roleType, roleTags, level, aiDifficulty,
                playerSlot, owner, rootOwner, born, ordinal)
 };
-// 标签组件：变身后休眠、跨房缓冲、房间挂起；所有系统遍历时跳过。
+// 休眠实体仍保留组件和句柄，例如变身前的角色。需要活跃实体的系统自行筛除。
 struct InactiveComponent
 {
+    // 仅凭组件是否存在判断休眠。
     uint8_t tag = 0;
     MG_REFLECT(InactiveComponent, tag)
 };
-// 标签组件：本帧待回收（R4）；打上后本帧其余系统一律跳过，物理回收在 FlushSystem。
+// 已请求回收的实体仍需执行退出回调，直到 flushDestroyed 才释放槽位。
 struct DespawningComponent
 {
+    // 仅凭组件是否存在判断待回收。
     uint8_t tag = 0;
     MG_REFLECT(DespawningComponent, tag)
 };
 }  // namespace mugen::sim
 
-// 新 sim 组件唯一登记表，顺序固定序列化类型编号（上限 64）。
+// 组件登记顺序决定快照类型编号和签名位，最多登记 64 种。
 // clang-format off
 #define MG_COMPONENT_LIST(X)   \
     X(InactiveComponent)       \

@@ -6,11 +6,13 @@ namespace mugen::sim
 {
 namespace role::rules
 {
-// 唯一状态写入：更新状态、清零计时并发出带正确 from 的 StateEvent（含 BehaviorState 触发）。
+// 走跑从待机开始，移动中只有明确的停止意图才会回到待机。
+RoleStateId locomotionState(RoleStateId current, MoveMode mode);
+// 战斗状态转换依次触发退出、进入回调和状态事件。换房重置单独处理。
 void transition(World& world, Entity entity, RoleStateComponent& state, RoleStateId to);
-// 播放待机动作。
+// 从头循环播放待机动作。
 void playIdle(MotionStateComponent& motion);
-// 施法结束回到待机或跑动：nextRun 且跑动意图时转 Run，否则回 Idle。
+// 攻击结束时，续跑请求和当前跑动意图同时成立才恢复跑动。
 void exitAttack(World& world, Entity entity, RoleStateComponent& state, SkillCastComponent& cast,
                 MotionStateComponent& motion, const IntentComponent& intent);
 }  // namespace role::rules

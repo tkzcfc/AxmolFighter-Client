@@ -7,7 +7,6 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/avatar/data/SpineAssetQuery.h"
-#include <string>
 #include <utility>
 
 namespace mugen::sim::life::rules
@@ -20,29 +19,15 @@ Fixed spineScale(int32_t resSpineId)
     const auto* spine = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
     return spine ? spine->scale : Fixed::fromInt(1);
 }
-}  // namespace
 
-// 根在首个可重入片段之前登记；配置和请求负载不跨回调借用。
-Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage stage)
+// 特效自身为中立阵营，碰撞时再按最终主人判断敌我。
+void attachIdentityAndMotion(World& world, Entity entity, const SpawnRequest& request, SpawnStage stage,
+                             const conf::battle::EffectDef& def)
 {
-    const auto* row = conf::Config::instance().find<conf::battle::EffectDef>(request.configId);
-    if (!row)
-    {
-        MG_LOG_E("SpawnFlushSystem: missing effect config {}", request.configId);
-        MG_ASSERT(row != nullptr && "SpawnFlushSystem: missing effect config");
-        return {};
-    }
-    const auto def = *row;
-    const AbilityRef creator = request.abilityRootCreator;
-    if (!buff::rules::validRootCreator(world, creator))
-        return {};
     auto& ecs = world.ecs();
-    const Entity entity = ecs.create();
-
     IdentityComponent identity;
     identity.kind        = SpawnKind::Effect;
     identity.configId    = request.configId;
-    // 特效自身身份固定为中立阵营（camp=1、hostileMask=30），敌对过滤在碰撞阶段解析至最终主人。
     identity.camp        = EntityCamp::Neutral;
     identity.hostileMask = kHostileToNeutral;
     identity.roleType    = EntityRoleType::kNone;
@@ -62,12 +47,17 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     MotionStateComponent motion;
     motion.motionFile = avatar::motionFile(def.resSpineId);
     ecs.add(entity, motion);
+}
 
+// 技能来源随特效传递，能力根的归属由创建者单独登记。
+void attachCombatAndLifetime(World& world, Entity entity, const SpawnRequest& request, const conf::battle::EffectDef& def)
+{
+    auto& ecs = world.ecs();
     EffectInfoComponent info;
-    info.configId    = request.configId;
-    info.owner       = request.owner;
-    info.skillId     = request.source.skillId;
-    info.baseSkillId = request.source.baseSkillId;
+    info.configId        = request.configId;
+    info.owner           = request.owner;
+    info.skillId         = request.source.skillId;
+    info.baseSkillId     = request.source.baseSkillId;
     info.slot            = request.source.slot;
     info.attributeSource = request.owner;
     info.creatorKind     = request.source.creatorKind;
@@ -96,7 +86,12 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
         follow.mode   = def.follow;
         ecs.add(entity, follow);
     }
+}
 
+// 只装配时间轴，等根登记后再进入首片段。
+int32_t attachTimeline(World& world, Entity entity, const conf::battle::EffectDef& def)
+{
+    auto& ecs = world.ecs();
     ActionTimelineComponent timeline;
     timeline.clips    = def.clips;
     timeline.index    = 0;
@@ -104,37 +99,89 @@ Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage s
     const int32_t firstClip = timeline.finished ? 0 : timeline.clips.front();
     ecs.add(entity, std::move(timeline));
     ecs.add(entity, ContactMemoryComponent{});
-    buff::rules::registerRoot(world, creator, entity);
-    // 角色时间轴出生后本帧立刻跑特效遍，与旧实现 create 后同帧 update 一致，不 defer。
-    // 后继/受击/生命周期在特效遍之后才实体化，第一次推进自然落在下一帧。
-    if (firstClip != 0)
-    {
-        const bool entered = timeline::rules::enterClip(world, entity, firstClip, true, false);
-        if (!buff::rules::continueRootBirth(world, entity, creator))
-            return entity;
-        if (!entered)
-            ecs.get<ActionTimelineComponent>(entity).finished = true;
-    }
+    return firstClip;
+}
 
-    BuffContext effectBuff;
-    effectBuff.applicator = request.owner;
-    effectBuff.target     = request.owner;
-    effectBuff.frontSkillId = request.source.baseSkillId > 0 ? request.source.baseSkillId : 0;
-    effectBuff.effectId  = request.configId;
-    for (const int32_t buffId : def.buffId)
-        if (buffId > 0)
+// 单个特效的出生回调。每次同步调用都可能撤销根或让实体进入回收队列。
+class EffectBirth
+{
+public:
+    // 只保存实体和创建者的身份，回调后按身份重新校验。
+    EffectBirth(World& world, Entity entity, AbilityRef creator) : m_world(world), m_entity(entity), m_creator(creator) {}
+
+    // 首片段即可触发能力退出，退出时必须能找到这个根。
+    void start(int32_t firstClip, const SpawnRequest& request, const conf::battle::EffectDef& def)
+    {
+        buff::rules::registerRoot(m_world, m_creator, m_entity);
+        if (firstClip != 0 && !enterFirstClip(firstClip))
+            return;
+        if (!admitBirthBuffs(request, def))
+            return;
+        if (def.specialabilityId > 0)
         {
-            buff::rules::admit(world, request.owner, buffId, effectBuff);
-            if (!buff::rules::continueRootBirth(world, entity, creator))
-                return entity;
+            buff::rules::admitAbility(m_world, request.owner, def.specialabilityId, request.owner);
+            if (!buff::rules::continueRootBirth(m_world, m_entity, m_creator))
+                return;
         }
-    if (def.specialabilityId > 0)
-    {
-        buff::rules::admitAbility(world, request.owner, def.specialabilityId, request.owner);
-        if (!buff::rules::continueRootBirth(world, entity, creator))
-            return entity;
     }
 
+private:
+    // 返回值表示出生能否继续。首片段失败只结束时间轴，根仍有效时照常准入出生效果。
+    bool enterFirstClip(int32_t firstClip)
+    {
+        const bool entered = timeline::rules::enterClip(m_world, m_entity, firstClip, true, false);
+        if (!buff::rules::continueRootBirth(m_world, m_entity, m_creator))
+            return false;
+        if (!entered)
+            m_world.ecs().get<ActionTimelineComponent>(m_entity).finished = true;
+        return true;
+    }
+
+    // 主人对自身施加出生 Buff，根失效时跳过余下的 Buff 和特殊能力。
+    bool admitBirthBuffs(const SpawnRequest& request, const conf::battle::EffectDef& def)
+    {
+        BuffContext effectBuff;
+        effectBuff.applicator   = request.owner;
+        effectBuff.target       = request.owner;
+        effectBuff.frontSkillId = request.source.baseSkillId > 0 ? request.source.baseSkillId : 0;
+        effectBuff.effectId     = request.configId;
+        for (const int32_t buffId : def.buffId)
+        {
+            if (buffId <= 0)
+                continue;
+            buff::rules::admit(m_world, request.owner, buffId, effectBuff);
+            if (!buff::rules::continueRootBirth(m_world, m_entity, m_creator))
+                return false;
+        }
+        return true;
+    }
+
+    World& m_world;        // 本次出生所在的世界。
+    Entity m_entity;       // 已装配的特效。
+    AbilityRef m_creator;  // 普通特效的创建者引用为空。
+};
+}  // namespace
+
+// 先校验创建者再分配实体，避免无效请求占用出生序号。
+Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage stage)
+{
+    const auto* row = conf::Config::instance().find<conf::battle::EffectDef>(request.configId);
+    if (!row)
+    {
+        MG_LOG_E("SpawnFlushSystem: missing effect config {}", request.configId);
+        MG_ASSERT(row != nullptr && "SpawnFlushSystem: missing effect config");
+        return {};
+    }
+    const auto def = *row;
+    const AbilityRef creator = request.abilityRootCreator;
+    if (!buff::rules::validRootCreator(world, creator))
+        return {};
+
+    const Entity entity = world.ecs().create();
+    attachIdentityAndMotion(world, entity, request, stage, def);
+    attachCombatAndLifetime(world, entity, request, def);
+    const int32_t firstClip = attachTimeline(world, entity, def);
+    EffectBirth(world, entity, creator).start(firstClip, request, def);
     return entity;
 }
 }  // namespace mugen::sim::life::rules

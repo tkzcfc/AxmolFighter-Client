@@ -1,9 +1,13 @@
 #include "doctest.h"
 #include "mugen/sim/Schedule.h"
+#include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 
 #include <set>
 #include <string>
+#include <tuple>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 using namespace mugen;
@@ -37,6 +41,24 @@ std::vector<uint64_t> runHashes(uint32_t frames)
         hashes.push_back(world.hash());
     }
     return hashes;
+}
+
+template <class T>
+constexpr bool isEventQueue = false;
+template <class T>
+constexpr bool isEventQueue<EventQueue<T>> = true;
+
+// 从单例登记表取得队列类型，避免测试和帧末清理同时漏掉新队列。
+void forEachEventQueue(World& world, const auto& visit)
+{
+    const auto visitSingleton = [&]<class T>(const T&) {
+        if constexpr (isEventQueue<T>)
+        {
+            INFO("Singleton id: " << WorldECS::singletonId<T>);
+            visit(world.ecs().singleton<T>());
+        }
+    };
+    std::apply([&](const auto&... entries) { (visitSingleton(entries), ...); }, Singletons{});
 }
 }  // namespace
 
@@ -170,4 +192,36 @@ TEST_CASE("sim frame end flushes destroyed entities and clears fact queues")
     CHECK_FALSE(world.ecs().alive(e));
     CHECK(world.ecs().singleton<EventQueue<HitEvent>>().empty());
     CHECK(world.ecs().singleton<EventQueue<SpawnRequest>>().empty());
+}
+
+TEST_CASE("sim frame end clears every registered event queue and retains presentation until the next clock")
+{
+    World world;
+    REQUIRE(world.init(emptySetup()));
+    forEachEventQueue(world, []<class T>(EventQueue<T>& queue) {
+        // 出生请求在最后一次出生同步时已排空，其他队列可以保留已处理的记录。
+        if constexpr (std::is_same_v<T, SpawnRequest>)
+            REQUIRE(queue.empty());
+        else
+        {
+            queue.push(T{});
+            REQUIRE(queue.size() == 1);
+        }
+    });
+    auto& presentation = world.ecs().singleton<PresentationEvents>();
+    presentation.events.push_back({world.frame(), {}, 0, 7, HitImpact{true}});
+    presentation.nextSeq = 8;
+
+    runFlush(world);
+    forEachEventQueue(world, [](const auto& queue) { CHECK(queue.empty()); });
+    REQUIRE(presentation.events.size() == 1);
+    const auto& event = presentation.events.front();
+    CHECK(event.seq == 7);
+    REQUIRE(std::holds_alternative<HitImpact>(event.payload));
+    CHECK(std::get<HitImpact>(event.payload).critical);
+    CHECK(presentation.nextSeq == 8);
+
+    runClock(world);
+    CHECK(presentation.events.empty());
+    CHECK(presentation.nextSeq == 8);
 }

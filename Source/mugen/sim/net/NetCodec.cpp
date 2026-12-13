@@ -9,7 +9,7 @@ namespace mugen::sim::net
 {
 namespace
 {
-// 带版本的世界配置封套标识，与旧的裸 WorldSetup 字节区分。
+// 世界配置在反射载荷前写入 WSTP 标识与版本号。
 constexpr uint32_t kWorldSetupMagic = 0x57535450;
 // 将反射值编码为确定性字节串。
 template <class T>
@@ -21,7 +21,7 @@ std::string encode(const T& value)
     writer.finish();
     return std::string(reinterpret_cast<const char*>(buffer.data()), buffer.len());
 }
-// 从完整字节串解码反射值；载荷耗尽且无残留时返回 true。
+// 解码结果先存入临时对象，截断或带尾随字节的载荷不覆盖调用方原值。
 template <class T>
 bool decode(const std::string& bytes, T& value)
 {

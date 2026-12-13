@@ -9,7 +9,7 @@ namespace
 {
 using namespace conf::battle;
 
-// 主体。事件目标或施加者无效时退回自身。
+// 事件目标或施加者须仍存活且有身份组件，否则以持有者为求值主体。
 Entity subjectOf(const Query& query, Subject subject)
 {
     const auto* inst = findInstance(query.world, query.self, query.serial);
@@ -24,7 +24,7 @@ Entity subjectOf(const Query& query, Subject subject)
     return query.self;
 }
 
-// 上限。
+// MP 和 EP 的上限取自生命组件，生命上限优先采用属性修正后的值。
 Fixed resourceMax(const World& world, Entity entity, ResourceId res)
 {
     if (!world.ecs().has<HealthComponent>(entity))
@@ -39,7 +39,7 @@ Fixed resourceMax(const World& world, Entity entity, ResourceId res)
     return world.ecs().get<StatsComponent>(entity).maxHp();
 }
 
-// 当前值。
+// 资源求值要求主体有生命组件，怒气另从怒气组件读取。
 Fixed resourceCur(const World& world, Entity entity, ResourceId res)
 {
     if (!world.ecs().has<HealthComponent>(entity))
@@ -62,7 +62,7 @@ Fixed baseMaxHp(const World& world, Entity entity)
     return world.ecs().get<StatsComponent>(entity).base[static_cast<size_t>(StatId::Hp)];
 }
 
-// 池中属于这些 buffType 的实例数。
+// 按类型计数时忽略正在退出的实例，叠层只算一个实例。
 int32_t countTypes(const World& world, Entity entity, const std::vector<int32_t>& types)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
@@ -101,7 +101,7 @@ int32_t coolingBaseSkills(const World& world, Entity entity)
     return count;
 }
 
-// 是否持有规则。
+// 任一同规则实例达到层数要求即可，层数不跨实例累加。
 bool hasRule(const World& world, Entity entity, int32_t rule, int32_t minStacks)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
@@ -119,7 +119,7 @@ bool hasRule(const World& world, Entity entity, int32_t rule, int32_t minStacks)
     return false;
 }
 
-// 标记是否生效。
+// 曝气取自施法状态，禁疗和免耗取自计数，其余状态按对应标记判断。
 bool flagOn(const World& world, Entity entity, BuffFlag flag)
 {
     if (flag == BuffFlag::Crazy || flag == BuffFlag::NotCrazy)
@@ -140,7 +140,7 @@ bool flagOn(const World& world, Entity entity, BuffFlag flag)
     return state && world.ecs().get<StatusFlagsComponent>(entity).active(*state);
 }
 
-// 当前施法技能。
+// 施法组件记录技能簿的运行下标，超出当前技能簿时没有对应技能。
 const SkillRuntime* casting(const World& world, Entity entity)
 {
     if (!world.ecs().has<SkillCastComponent>(entity) || !world.ecs().has<SkillBookComponent>(entity))
@@ -164,7 +164,7 @@ const SkillRuntime* skillById(const World& world, Entity entity, int32_t configI
     return found == book->skills.end() ? nullptr : &*found;
 }
 
-// 技能运行下标对应的条目键。
+// 槽位下标指向装配条目，允许同一条目对应多个技能段。
 SkillEntryKey entryKey(const World& world, Entity entity, int32_t slot)
 {
     if (!world.ecs().has<SkillBookComponent>(entity))
@@ -175,7 +175,7 @@ SkillEntryKey entryKey(const World& world, Entity entity, int32_t slot)
     return entries[static_cast<size_t>(slot)];
 }
 
-// 技能谓词。
+// 冷却、事件技能和前置技能条件可以脱离当前施法判断，其他条件要求有正在施放的技能。
 bool evalSkill(const World& world, Entity entity, const Predicate& pred, const BuffInstance& inst)
 {
     const auto* skill = casting(world, entity);
@@ -200,6 +200,7 @@ bool evalSkill(const World& world, Entity entity, const Predicate& pred, const B
     }
     if (kind == SkillCheck::OpeningStep)
     {
+        // 仅在缺少事件技能时按当前施法的段数判断。
         if (inst.skillId <= 0)
             return skill && skill->link > 1;
         const auto* first = skillById(world, entity, inst.skillId);
@@ -213,6 +214,7 @@ bool evalSkill(const World& world, Entity entity, const Predicate& pred, const B
     }
     if (kind == SkillCheck::ChainFirst || kind == SkillCheck::ChainLast || kind == SkillCheck::ChainNotLast)
     {
+        // 绑定优先于事件技能。首个匹配确定槽位，同槽各模式共用最大段号。
         const int32_t demand = inst.boundSkill > 0 ? inst.boundSkill : inst.skillId;
         const auto* first = skillById(world, entity, demand);
         if (!first)
@@ -278,7 +280,7 @@ bool evalSkill(const World& world, Entity entity, const Predicate& pred, const B
 }
 }  // namespace
 
-// 按序号查找。
+// 退出回调仍需要按原序号访问移除中的实例。
 BuffInstance* findInstance(World& world, Entity entity, uint32_t serial)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
@@ -300,13 +302,13 @@ const BuffInstance* findInstance(const World& world, Entity entity, uint32_t ser
     return nullptr;
 }
 
-// 配置查找。
+// 当前配置和初始配置分别按标识查找，缺失时由调用规则决定如何处理。
 const BuffDef* buffDef(int32_t id)
 {
     return conf::Config::instance().find<BuffDef>(id);
 }
 
-// 取值表达式。
+// 每次求值按身份读取当前层数，未关联普通 Buff 实例时按一层计算。
 Fixed evalValue(const Query& query, const ValueExpr& expr)
 {
     const auto& world = query.world;
@@ -416,7 +418,7 @@ Fixed evalValue(const Query& query, const ValueExpr& expr)
     return {};
 }
 
-// 条件谓词。
+// 空条件始终通过，其他条件只有在配置启用时才读取主体和事件事实。
 bool evalPredicate(const Query& query, const Predicate& pred)
 {
     if (pred.kind == PredKind::None)
@@ -644,7 +646,7 @@ bool evalPredicate(const Query& query, const Predicate& pred)
         case TimerCheck::Standing:
             return state.standingSec >= pred.min;
         case TimerCheck::Moving:
-            // 与冻结实现的 isMoved 一致：连续移动秒数大于阈值才算移动过。
+            // 连续移动秒数须严格大于阈值，相等时尚未满足条件。
             return state.movedSec > pred.min;
         default:
             return false;

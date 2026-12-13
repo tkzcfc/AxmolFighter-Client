@@ -1,7 +1,7 @@
 // [11.1] PresentationSystem
-// 读：全部事实队列
-// 写：`PresentationEvents`
-// 消费：事实（只读）
+// 读：WorldClock、实体身份与变换、阵营生命汇总、角色与表现配置
+// 写：PresentationEvents（事件列表与跨帧序号）
+// 消费：只读 Spawn、State、Hit、Hp、Buff、Cue、Despawn、Room 八类事实队列
 // 产生：`PresentationEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
@@ -20,20 +20,7 @@ namespace mugen::sim
 {
 namespace
 {
-// 追加一条表现事件：帧内 ordinal 从 0 计，seq 全局单调。
-void emit(World& world, Entity entity, uint64_t& ordinal, PresentationPayload payload)
-{
-    auto& out = world.ecs().singleton<PresentationEvents>();
-    out.events.push_back(PresentationEvent{
-        world.ecs().singleton<WorldClock>().frame,
-        entity,
-        ordinal++,
-        out.nextSeq++,
-        std::move(payload),
-    });
-}
-
-// 命中漂字的屏幕平面接触点（横向 + 高度加纵深，再叠加受击者偏移）。
+// 漂字投影将高度与纵深相加，受击者的横向偏移随攻击特效朝向翻转。
 FixedVec2 hurtContact(World& world, const HitEvent& ev)
 {
     FixedVec2 screen{ev.contact.x, ev.contact.y + ev.contact.z};
@@ -50,163 +37,203 @@ FixedVec2 hurtContact(World& world, const HitEvent& ev)
     screen.y += Fixed::fromInt(row->hurtNumPos[1]);
     return screen;
 }
-}  // namespace
 
-// 系统 PresentationSystem：11.1 行，见 DESIGN.md §3.2。按固定顺序把事实队列译成表现事件。
-void runPresentation(World& world)
+// 每次构建只借用当前世界，帧内序号由所有事实队列共享。
+class PresentationBuilder
 {
-    uint64_t ordinal = 0;
-    auto& ecs        = world.ecs();
+public:
+    // 跨帧序号随世界快照恢复，构建时无需重置。
+    explicit PresentationBuilder(World& world) : m_world(world) {}
 
-    for (const SpawnEvent& ev : ecs.singleton<EventQueue<SpawnEvent>>().items)
-        emit(world, ev.entity, ordinal,
-             EntitySpawned{static_cast<PresentEntityKind>(ev.kind), ev.configId});
+    // 调整队列顺序会改变回滚重放时的事件身份。
+    void build()
+    {
+        auto& ecs = m_world.ecs();
+        for (const SpawnEvent& ev : ecs.singleton<EventQueue<SpawnEvent>>().items)
+            emitSpawn(ev);
+        for (const StateEvent& ev : ecs.singleton<EventQueue<StateEvent>>().items)
+            emitState(ev);
+        for (const HitEvent& ev : ecs.singleton<EventQueue<HitEvent>>().items)
+            emitHit(ev);
+        for (const HpEvent& ev : ecs.singleton<EventQueue<HpEvent>>().items)
+            emitHp(ev);
+        for (const BuffEvent& ev : ecs.singleton<EventQueue<BuffEvent>>().items)
+            emitBuff(ev);
+        for (const CueEvent& ev : ecs.singleton<EventQueue<CueEvent>>().items)
+            emitCue(ev);
+        for (const DespawnEvent& ev : ecs.singleton<EventQueue<DespawnEvent>>().items)
+            emitDespawn(ev);
+        for (const RoomEvent& ev : ecs.singleton<EventQueue<RoomEvent>>().items)
+            emitRoom(ev);
+    }
 
-    for (const StateEvent& ev : ecs.singleton<EventQueue<StateEvent>>().items)
+private:
+    // 一条事实可产生零到多条事件，每次发出时才分配两个序号。
+    void emit(Entity entity, PresentationPayload payload)
+    {
+        auto& out = m_world.ecs().singleton<PresentationEvents>();
+        out.events.push_back(PresentationEvent{
+            m_world.ecs().singleton<WorldClock>().frame,
+            entity,
+            m_ordinal++,
+            out.nextSeq++,
+            std::move(payload),
+        });
+    }
+
+    // 出生事件沿用实体种类与配置编号。
+    void emitSpawn(const SpawnEvent& ev)
+    {
+        emit(ev.entity, EntitySpawned{static_cast<PresentEntityKind>(ev.kind), ev.configId});
+    }
+
+    // 先处理受击亮度变化。转入非死亡受击状态时，即使原先已在受击，也可播放音效。
+    void emitState(const StateEvent& ev)
     {
         const auto from   = static_cast<RoleStateId>(ev.from);
         const auto to     = static_cast<RoleStateId>(ev.to);
         const bool wasHit = role::isHitState(from);
         const bool nowHit = role::isHitState(to);
         if (!wasHit && nowHit)
-            emit(world, ev.entity, ordinal, RoleIntensity{"1.3"_fx});
+            emit(ev.entity, RoleIntensity{"1.3"_fx});
         else if (wasHit && !nowHit)
-            emit(world, ev.entity, ordinal, RoleIntensity{"1"_fx});
-        if (nowHit && to != RoleStateId::Death)
-        {
-            const auto* identity = ecs.tryGet<IdentityComponent>(ev.entity);
-            if (identity && identity->kind == SpawnKind::Role)
-            {
-                const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(identity->configId);
-                if (row && !row->soundId.empty())
-                {
-                    std::vector<int32_t> sounds;
-                    for (const int32_t id : row->soundId)
-                        if (id > 0)
-                            sounds.push_back(id);
-                    if (!sounds.empty())
-                        emit(world, ev.entity, ordinal, Sound{0, std::move(sounds), false, -1});
-                }
-            }
-        }
+            emit(ev.entity, RoleIntensity{"1"_fx});
+
+        if (!nowHit || to == RoleStateId::Death)
+            return;
+        const auto* identity = m_world.ecs().tryGet<IdentityComponent>(ev.entity);
+        if (!identity || identity->kind != SpawnKind::Role)
+            return;
+        const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(identity->configId);
+        if (!row || row->soundId.empty())
+            return;
+        std::vector<int32_t> sounds;
+        for (const int32_t id : row->soundId)
+            if (id > 0)
+                sounds.push_back(id);
+        if (!sounds.empty())
+            emit(ev.entity, Sound{0, std::move(sounds), false, -1});
     }
 
-    for (const HitEvent& ev : ecs.singleton<EventQueue<HitEvent>>().items)
+    // 直接命中以受击者为事件主体。零伤也有逐击反馈，正伤害才追加漂字。
+    void emitHit(const HitEvent& ev)
     {
         if (ev.result == HitResult::Miss)
-            emit(world, ev.target, ordinal, HurtNumberTips{"MISS"});
+            emit(ev.target, HurtNumberTips{"MISS"});
         else if (ev.result == HitResult::Evade)
-            emit(world, ev.target, ordinal, HurtNumberTips{"DODGE"});
+            emit(ev.target, HurtNumberTips{"DODGE"});
         else if (ev.result == HitResult::Hit)
         {
-            // 命中确认独立于扣血结果，零伤害仍保留逐击反馈。
-            emit(world, ev.target, ordinal, HitImpact{ev.critical});
+            emit(ev.target, HitImpact{ev.critical});
             if (ev.damage > Fixed{})
-                emit(world, ev.target, ordinal,
-                     HurtNumber{ev.damage.toInt(), ev.critical, true, hurtContact(world, ev)});
+                emit(ev.target, HurtNumber{ev.damage.toInt(), ev.critical, true, hurtContact(m_world, ev)});
         }
     }
 
-    for (const HpEvent& ev : ecs.singleton<EventQueue<HpEvent>>().items)
+    // 仅为非零持续伤害和治疗补充漂字，避免直接命中重复显示。
+    void emitHp(const HpEvent& ev)
     {
         if (ev.cause != HpCause::Dot && ev.cause != HpCause::Heal)
-            continue;
+            return;
         if (ev.delta != Fixed{})
-            emit(world, ev.entity, ordinal, HurtNumber{(-ev.delta).toInt(), false, false, {}});
+            emit(ev.entity, HurtNumber{(-ev.delta).toInt(), false, false, {}});
     }
 
-    for (const BuffEvent& ev : ecs.singleton<EventQueue<BuffEvent>>().items)
+    // 没有出现动画时直接持续，没有消失动画时直接移除。
+    void emitBuff(const BuffEvent& ev)
     {
         const auto* def = conf::Config::instance().find<conf::battle::BuffDef>(ev.buffId);
         if (!def || def->presentation.spineId <= 0)
-            continue;
-        const int32_t spineId       = def->presentation.spineId;
-        const auto& step            = def->presentation.spineStep;
-        const bool hasAppear        = !step.empty() && step[0] == 1;
-        const bool hasDisappear     = step.size() >= 3 && step[2] == 1;
+            return;
+        const int32_t spineId   = def->presentation.spineId;
+        const auto& step        = def->presentation.spineStep;
+        const bool hasAppear    = !step.empty() && step[0] == 1;
+        const bool hasDisappear = step.size() >= 3 && step[2] == 1;
         if (ev.phase == BuffPhase::Added)
-            emit(world, ev.entity, ordinal, BuffSpine{ev.serial, spineId, hasAppear ? 1 : 2, ev.buffId});
+            emit(ev.entity, BuffSpine{ev.serial, spineId, hasAppear ? 1 : 2, ev.buffId});
         else if (ev.phase == BuffPhase::Removed)
-            emit(world, ev.entity, ordinal, BuffSpine{ev.serial, spineId, hasDisappear ? 3 : 0, ev.buffId});
+            emit(ev.entity, BuffSpine{ev.serial, spineId, hasDisappear ? 3 : 0, ev.buffId});
     }
 
-    for (const CueEvent& ev : ecs.singleton<EventQueue<CueEvent>>().items)
+    // 提示按来源实体发出，音效候选保留原顺序供表现层选择。
+    void emitCue(const CueEvent& ev)
     {
         switch (ev.kind)
         {
         case CueKind::Sound:
-            emit(world, ev.entity, ordinal, Sound{ev.id, ev.candidates, ev.stopLoop, ev.param});
+            emit(ev.entity, Sound{ev.id, ev.candidates, ev.stopLoop, ev.param});
             break;
         case CueKind::ShakeScreen:
             if (const auto* cam = conf::Config::instance().find<conf::CameraConfig>(ev.id))
-                emit(world, ev.entity, ordinal,
+                emit(ev.entity,
                      CameraShake{Fixed::fromInt(cam->amplitudeY), Fixed::fromInt(cam->duration), ev.id});
             break;
         case CueKind::AfterImage:
-            emit(world, ev.entity, ordinal, Ghost{ev.param != 0 ? "-1"_fx : Fixed{}});
+            emit(ev.entity, Ghost{ev.param != 0 ? "-1"_fx : Fixed{}});
             break;
         case CueKind::FightTip:
-            emit(world, ev.entity, ordinal, FightTip{ev.id});
+            emit(ev.entity, FightTip{ev.id});
             break;
         case CueKind::Dialogue:
-            emit(world, ev.entity, ordinal, Bubble{ev.id});
+            emit(ev.entity, Bubble{ev.id});
             break;
         case CueKind::FullScreen:
-            emit(world, ev.entity, ordinal, DisplaySpine{ev.id, ev.groups});
+            emit(ev.entity, DisplaySpine{ev.id, ev.groups});
             break;
         case CueKind::WhiteFrame:
-            emit(world, ev.entity, ordinal, WhiteFrame{ev.param != 0});
+            emit(ev.entity, WhiteFrame{ev.param != 0});
             break;
         case CueKind::StealthView:
-            emit(world, ev.entity, ordinal, StealthView{ev.param != 0});
+            emit(ev.entity, StealthView{ev.param != 0});
             break;
         case CueKind::SuperArmorOutline:
-            emit(world, ev.entity, ordinal, SuperArmorBorder{ev.param != 0});
+            emit(ev.entity, SuperArmorBorder{ev.param != 0});
             break;
         case CueKind::TransformSwap:
-            emit(world, ev.entity, ordinal, TransformSwap{ev.entity, Entity{static_cast<uint32_t>(ev.param)}});
+            emit(ev.entity, TransformSwap{ev.entity, Entity{static_cast<uint32_t>(ev.param)}});
             break;
         case CueKind::InkScreen:
-            // 只在携带正资源编号（合上）时发射；解除不产生事件，避免误停播放中的实例。
+            // 施加时才携带正资源编号，解除时不打断已在播放的墨汁效果。
             if (ev.id > 0)
-                emit(world, ev.entity, ordinal, InkScreen{ev.id});
+                emit(ev.entity, InkScreen{ev.id});
             break;
         case CueKind::CastRejected:
-            emit(world, ev.entity, ordinal, CastRejected{static_cast<InputKey>(ev.param)});
+            emit(ev.entity, CastRejected{static_cast<InputKey>(ev.param)});
             break;
         }
     }
 
-    for (const DespawnEvent& ev : ecs.singleton<EventQueue<DespawnEvent>>().items)
+    // 停止片段循环音效或通知死亡后，最后发出实体离场事件。
+    void emitDespawn(const DespawnEvent& ev)
     {
         if (ev.kind == SpawnKind::Effect && ev.clipId != 0)
-            emit(world, ev.entity, ordinal, Sound{0, {}, true, ev.clipId});
+            emit(ev.entity, Sound{0, {}, true, ev.clipId});
         if (ev.kind == SpawnKind::Role && ev.reason == DespawnReason::DeathEnd)
-            emit(world, ev.entity, ordinal, RoleDeath{ev.configId});
-        emit(world, ev.entity, ordinal,
-             EntityDespawned{static_cast<PresentEntityKind>(ev.kind), ev.configId});
+            emit(ev.entity, RoleDeath{ev.configId});
+        emit(ev.entity, EntityDespawned{static_cast<PresentEntityKind>(ev.kind), ev.configId});
     }
 
-    for (const RoomEvent& ev : ecs.singleton<EventQueue<RoomEvent>>().items)
+    // 决斗结束时读取当前阵营血量，传送失败时保留触发门的世代句柄。
+    void emitRoom(const RoomEvent& ev)
     {
         switch (ev.kind)
         {
         case RoomEventKind::StateChanged:
-            emit(world, ev.entity, ordinal, RoomStateChanged{ev.payload});
+            emit(ev.entity, RoomStateChanged{ev.payload});
             break;
         case RoomEventKind::Victory:
-            emit(world, ev.entity, ordinal, Victory{ev.payload});
+            emit(ev.entity, Victory{ev.payload});
             break;
         case RoomEventKind::Failure:
-            emit(world, ev.entity, ordinal, Failure{ev.payload});
+            emit(ev.entity, Failure{ev.payload});
             break;
         case RoomEventKind::Warning:
-            emit(world, ev.entity, ordinal, RoomWarning{ev.payload, ev.param != 0});
+            emit(ev.entity, RoomWarning{ev.payload, ev.param != 0});
             break;
         case RoomEventKind::PvpEnded:
-            emit(world, ev.entity, ordinal,
+            emit(ev.entity,
                  PvpRoundEnd{ev.payload, static_cast<PvpRoundEndReason>(ev.param),
-                             room::queryCampHealthSummary(world).ratios});
+                             room::queryCampHealthSummary(m_world).ratios});
             break;
         case RoomEventKind::PortalDenied:
         {
@@ -217,17 +244,27 @@ void runPresentation(World& world)
                          ev.payload, portal.closeSystemPx.size());
                 MG_ASSERT(portal.closeSystemPx.size() >= 2 && "PortalDenied requires closeSystemPx[1]");
             }
-            emit(world, ev.entity, ordinal, PortalDenied{ev.reason, portal.closeSystemPx[1], ev.portalEntity});
+            emit(ev.entity, PortalDenied{ev.reason, portal.closeSystemPx[1], ev.portalEntity});
             break;
         }
         case RoomEventKind::RoomEntered:
         {
             const auto& roomCfg = conf::Config::instance().get<conf::RoomConfig>(ev.payload);
             if (roomCfg.sceneName > 0)
-                emit(world, ev.entity, ordinal, SceneTitle{roomCfg.sceneName});
+                emit(ev.entity, SceneTitle{roomCfg.sceneName});
             break;
         }
         }
     }
+
+    World& m_world;          // 提供本次事实队列和事件输出。
+    uint64_t m_ordinal = 0;  // 本帧下一条表现事件的序号。
+};
+}  // namespace
+
+// 按本帧事实追加表现事件，原队列留给后续系统读取。
+void runPresentation(World& world)
+{
+    PresentationBuilder(world).build();
 }
 }  // namespace mugen::sim

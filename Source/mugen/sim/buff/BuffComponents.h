@@ -28,7 +28,7 @@ struct BuffContext
     bool critical = false;
     // 事件目标是否已死。
     bool targetDead = false;
-    // 新实例准入时的前台技能；0 表示没有。
+    // 新实例准入时的前置技能，0 表示没有。
     int32_t frontSkillId = 0;
     // 本次神器事件的 item_artifact_skill 元数据标识；0 表示事件不来自神器施放。
     int32_t artifactId = 0;
@@ -36,7 +36,7 @@ struct BuffContext
     int32_t artifactIndex = 0;
 };
 
-// 添加冷却。
+// 同一持有者再次添加指定 Buff 前的等待时间。
 struct BuffCd
 {
     // Buff 配置标识。
@@ -58,7 +58,7 @@ struct BuffImmune
     MG_REFLECT(BuffImmune, sel, key, source)
 };
 
-// 一个 Buff 实例。常驻 op 不拷贝，失活时按序号撤销。
+// 叠层与配置替换共用实例身份，退出时按序号撤销登记的常驻效果。
 struct BuffInstance
 {
     // 实例序号。
@@ -69,15 +69,15 @@ struct BuffInstance
     int32_t initialId = 0;
     // 层数。
     int32_t stacks = 1;
-    // 已执行次数。
+    // 已消耗的执行次数，包含因条件未通过而跳过的周期。
     int32_t times = 0;
-    // 配置次数上限。
+    // 当前次数上限，−1 表示无限次。
     int32_t maxTimes = 0;
     // 当前周期已走秒数。
     Fixed interval;
     // 配置周期秒数。
     Fixed maxInterval;
-    // 内部冷却已走秒数。
+    // 内部冷却累计秒数，创建时已达到首次触发阈值。
     Fixed innerElapsed;
     // 内部冷却秒数。
     Fixed innerCd;
@@ -85,11 +85,11 @@ struct BuffInstance
     bool active = false;
     // 常驻 op 或成功进入曝气后取得残影所有权的门闩；由配置的释放钩子撤销。
     bool latched = false;
-    // 逻辑已移除，等待从列表擦掉。
+    // 层或实例正在退出，阻止重入删除。非末层退出后恢复可用。
     bool removing = false;
     // 施加者。
     Entity applicator;
-    // 最近一次事件的目标。
+    // 最近一次接受的非空事件目标。
     Entity eventTarget;
     // 绑定技能。
     int32_t boundSkill = -1;
@@ -111,15 +111,19 @@ struct BuffInstance
     int32_t cursor = 0;
     // 按 watch op 下标存 Watch 上次结果或 StateTimer 已触发的持久清理标记。
     uint32_t watchBits = 0;
-    // 对应状态 Start 启用计时；End 或达到阈值停表，独立于子效果清理所有权。
+    // 起身计时开关，状态结束或达到阈值时停表。
     bool getUpValid = false;
+    // 受击与受击切换共享的击退计时开关。
     bool repelValid = false;
+    // 上浮与下落共享的浮空计时开关。
     bool flyValid = false;
-    // 三类受击状态尚未完成的累计秒数；无关状态 Start 或达到阈值时清零。
+    // 起身累计秒数，进入其他状态或达到阈值时清零。
     Fixed getUpSec;
+    // 击退累计秒数，同类状态切换时保留。
     Fixed repelSec;
+    // 浮空累计秒数，同类状态切换时保留。
     Fixed flySec;
-    // 准入时捕获的前台技能，供后续谓词读取；不是再次准入用。
+    // 首次准入时捕获的前置技能，后续事件用它判断续段或换槽。
     int32_t frontSkillId = 0;
     // 最近一次神器事件的 item_artifact_skill 元数据标识；0 表示没有。
     int32_t artifactId = 0;
@@ -189,9 +193,9 @@ struct BuffListComponent
     std::vector<BuffCd> cooldowns;
     // 免疫登记。
     std::vector<BuffImmune> immunity;
-    // 召唤死亡钩子的归属槽；当前仅保留反射表示。
+    // 召唤体死亡时只通知最后安装的链接实例。
     BuffCallbackRef summonDeathHook{};
-    // 本地傀儡反响的实例槽；零为空，当前仅保留反射表示。
+    // 当前傀儡反响实例序号，能力标识匹配才触发，零表示未安装。
     uint32_t dummyRattleSerial = 0;
     MG_REFLECT(BuffListComponent, instances, nextSerial, cooldowns, immunity, summonDeathHook, dummyRattleSerial)
 };
@@ -207,19 +211,19 @@ struct AbilityInstance
     Fixed cdLeft;
     // 周期已走秒数。
     Fixed elapsed;
-    // 结束倒计时；负值表示不结束。
+    // 剩余持续秒数，−1 表示无限期，其他非正值到期释放。
     Fixed endLeft;
     // 施加者。
     Entity applicator;
-    // 能力活动状态的惰性表示，独立于冷却与可见资源。
+    // 能力触发后进入活动状态，显式停止或播放到期时解除。
     bool active = false;
-    // 绑定技能的惰性表示；负值表示没有绑定。
+    // 初始化回调后写入的绑定技能，负值表示没有绑定。
     int32_t boundSkill = -1;
-    // 保留目标的世代身份；生命周期尚未接入。
+    // 最近一次监听事件的目标，概率或冷却拦截后仍保留，供根特效恢复使用。
     Entity target{};
-    // 独立于冷却的 Spine 已走秒数，当前不推进。
+    // 本次激活后的 Spine 播放秒数，独立于冷却和结束倒计时。
     Fixed spineElapsed{};
-    // 唯一的根特效归属历史，保留已失效的世代句柄；当前不登记或清理。
+    // 按出生顺序登记的根特效，保留失效世代以识别需要整组恢复的能力。
     std::vector<Entity> rootEffects{};
     MG_REFLECT(AbilityInstance, serial, id, cdLeft, elapsed, endLeft, applicator,
                active, boundSkill, target, spineElapsed, rootEffects)
@@ -232,7 +236,7 @@ struct AbilityListComponent
     std::vector<AbilityInstance> instances;
     // 下一个序号。
     uint32_t nextSerial = 1;
-    // 持有者同步命中结束作用域的暴击位；不是最近事件记忆，当前无生产者。
+    // 攻击者派发命中结束事件时的暴击标记，嵌套调用返回后恢复外层值。
     bool hitCritical = false;
     MG_REFLECT(AbilityListComponent, instances, nextSerial, hitCritical)
 };

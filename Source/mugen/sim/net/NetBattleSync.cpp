@@ -16,6 +16,7 @@ NetBattleSync::NetBattleSync(uint32_t localSlot, uint32_t slotCount, NetBattleSy
 
 void NetBattleSync::start(World world, uint64_t startServerTimeMs, uint64_t localNowMs)
 {
+    // 挂载会触发快照探针。先记录服务器起点，确认进度则从挂载世界的实际帧号起算。
     m_timing.stageStartTimestamp(startServerTimeMs);
     m_session.setWorld(std::move(world));
     m_authoritativeThrough = m_session.currentFrame();
@@ -91,7 +92,7 @@ bool NetBattleSync::confirmAuthoritativeFrame(uint64_t wrapperFrame, const Frame
 {
     if (wrapperFrame != input.frame || !m_session.addConfirmedFrame(input))
         return false;
-    // 缺口不因较晚帧到达、时间推进或窗口淘汰而自动闭合。
+    // 补齐缺口后可连续越过已收到的乱序帧。时间推进或历史淘汰都不能代替缺失的整帧确认。
     while (m_authoritativeThrough != std::numeric_limits<uint64_t>::max() &&
            m_session.hasCompleteFrame(m_authoritativeThrough + 1))
         ++m_authoritativeThrough;
@@ -100,6 +101,7 @@ bool NetBattleSync::confirmAuthoritativeFrame(uint64_t wrapperFrame, const Frame
 
 bool NetBattleSync::copyAuthoritativeWorldAt(uint64_t frame, World& out) const
 {
+    // 输入可能先于模拟到达。终局还需取得该帧的世界副本，不能用仍含预测的当前世界代替。
     return frame <= m_authoritativeThrough && m_session.copyWorldAt(frame, out);
 }
 
@@ -107,7 +109,7 @@ bool NetBattleSync::reportHashCheck(uint64_t frame, uint64_t authHash)
 {
     const uint64_t mine = m_session.hashAt(frame);
     if (mine == 0)
-        return false;  // 快照已被覆盖，无法对账。
+        return false;  // 本地可能还没模拟到该帧，也可能已淘汰快照。跳过本次比较，不计为匹配。
     if (mine == authHash)
     {
         ++m_hashMatchCount;
@@ -129,6 +131,7 @@ void NetBattleSync::collectClientHashes(std::vector<std::pair<uint64_t, uint64_t
         const uint64_t hash = m_session.hashAt(frame);
         if (hash != 0)
             out.emplace_back(frame, hash);
+        // 游标按槽位确认进度前移。即使本次还没有该帧哈希，后续采集也不会补报。
         m_lastSentHashFrame = frame;
     }
 }
@@ -143,7 +146,7 @@ bool NetBattleSync::resync(uint64_t frame, ByteBuffer& snapshot, InputSampler& s
     if (!m_session.resync(frame, snapshot))
         return false;
     m_authoritativeThrough = m_session.currentFrame();
-    // 对账或重连都以快照为新基线；服务端同时重建提交链，旧输入不再重发或预测。
+    // 丢弃快照前安排的未来输入。只重设采样基准，实际按键与快照的差异留给下次采样。
     PlayerInput baseline;
     baseline.slot = m_localSlot;
     const auto& ecs = m_session.world().ecs();

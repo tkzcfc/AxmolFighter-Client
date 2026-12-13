@@ -13,7 +13,7 @@ bool bossWarningBlocking(const World& world)
            frame - warning.startFrame <= warning.durationFrames;
 }
 
-// 剧情只在本地非 PVP 战斗中生效；异常状态不会改变联网或练习语义。
+// 剧情阻塞要求战斗入口和当前房间都为非 PvP。
 bool storyDoing(const World& world)
 {
     const auto& room = world.ecs().singleton<RoomState>();

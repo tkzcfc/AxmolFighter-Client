@@ -18,7 +18,7 @@ struct SkillRuntime
     int32_t slot = 0;
     // 技能配置标识。
     int32_t configId = -1;
-    // 来源叶子 id；怪物或测试直接构造的技能为 0，next 链继承同一来源。
+    // 来源技能条目，连段和爆气变体沿用同一来源。无来源时为 None。
     conf::SkillLeafId leafId = conf::SkillLeafId::None;
     // 槽位链内的步骤序号（1 起）。
     int32_t step = 1;
@@ -28,9 +28,9 @@ struct SkillRuntime
     int32_t link = 1;
     // 同链多模式的模式号（1 起）。
     int32_t mode = 1;
-    // 剩余冷却时间。
+    // 本轮充能剩余毫秒数。
     Fixed cd;
-    // 当前冷却周期最大时间。
+    // 每轮充能的时长（毫秒）。
     Fixed coldMaxTime;
     // 当前可用施放次数。
     int32_t releaseCount = 1;
@@ -88,7 +88,7 @@ struct SkillBookComponent
     std::vector<SkillMod> mods;
     // 装配栏位 → 技能簿槽位下标；下标即 hotbar_slot 表顺序，空栏位或条目无技能为 kNoSkill（−1）。
     std::vector<int32_t> hotbar;
-    // 指令候选，建书时按 优先级降序 > 步数降序 > 技能 id 升序 排好；命中时取第一个可施放的。
+    // 优先级高、步数多、技能编号小的指令依次优先，首个提交成功的候选胜出。
     std::vector<CommandCandidate> commands;
     // 指令历史下界：序号小于它的输入历史已被某次指令命中消耗，不再参与匹配。
     uint64_t commandHistoryFloor = 0;
@@ -109,17 +109,17 @@ struct SkillCastComponent
     bool allowInterrupt = true;
     // 是否允许额外优先级打断。
     bool allowExtraInterrupt = false;
-    // 取消窗口已接受切招：下一帧 FSM 在 Attack 内结束旧施法并开始新施法。
+    // 切招或跑动取消已获准，攻击状态据此结束当前招。
     bool switched = false;
     // 是否被强制打断。
     bool interrupted = false;
-    // 是否处于曝气。
+    // 是否处于爆气状态。
     bool crazy = false;
-    // 发起当前施法的键；None 表示非按键发起或已经松开切到松开段。HoldRelease 条目在该键松开时切到 releaseSequences。
+    // 当前招的发起键，非按键发起或已松开时为 None。
     InputKey castKey = InputKey::None;
     // 发起缓存下一招（nextSkill）的键，开始该施法时转入 castKey。
     InputKey nextCastKey = InputKey::None;
-    // 缓存下一招尚未开始时已经松开；开始后立即进入松开段。
+    // 排队期间已松开，首片段进入成功后补交松开。
     bool nextKeyReleased = false;
     MG_REFLECT(SkillCastComponent, skill, nextSkill, nextRun, allowInterrupt, allowExtraInterrupt, switched,
                interrupted, crazy, castKey, nextCastKey, nextKeyReleased)
@@ -131,7 +131,7 @@ struct ActionTimelineComponent
     std::vector<int32_t> clips;
     // 当前片段下标。
     int32_t index = 0;
-    // 当前片段已运行毫秒。
+    // 动作计时（毫秒），达到循环次数后清零并改计尾延时。
     Fixed clipMs;
     // 当前片段的循环次数要求（-1 无限）。
     Fixed loops = Fixed::fromInt(1);
@@ -141,19 +141,19 @@ struct ActionTimelineComponent
     bool animationEnd = false;
     // 时间轴是否已全部完成。
     bool finished = false;
-    // 下一 cue 游标（cue 按帧升序）。
+    // 下一个待派发提示的下标，按配置帧递增。
     int32_t nextCue = 0;
-    // 当前片段已生成的特效（autoRelease=0 时退出清理）。
+    // 片段特效记录，进入片段时清空。退出回收按特效所属角色筛选。
     std::vector<Entity> spawnedEffects;
-    // 当前片段 id（供摘要 action 行使用）。
+    // 当前片段配置编号，零表示没有活动片段。
     int32_t clipId = 0;
     // 刚进入的片段要求下一次时间轴遍历不推进。
     bool deferAdvance = false;
-    // 本片段是否已触发变身 cue。
+    // 本片段是否已尝试变身。
     bool transformFired = false;
-    // 本片段是否已触发召唤 cue。
+    // 本片段是否已尝试召唤。
     bool summoned = false;
-    // 定身正在生效（复位前不再重复施加）。
+    // 本片段已触发定身，复位前不重复施加。
     bool timeStopOn = false;
     // 定身可再次触发的世界时间（毫秒）。
     Fixed timeStopResetAtMs;

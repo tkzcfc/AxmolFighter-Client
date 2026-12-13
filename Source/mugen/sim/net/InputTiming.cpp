@@ -94,9 +94,7 @@ void InputTiming::setLead(uint32_t lead, uint64_t localNowMs, uint64_t scheduled
 
 void InputTiming::restartSlackSampling(uint64_t localNowMs, uint64_t scheduledThrough)
 {
-    // 领先量（或 D）变化后要先追帧 / 等待：追帧期间生成的帧（帧号低于 估计服务器帧 + 新领先量 - 容差）按 inputReady
-    // 不采样输入、本来就落后于服务器，它们的富余不代表新设置，必须和旧设置下发出的帧一并忽略，否则会连续超调。
-    // 比较对象是输入帧号（= 推进帧 + D），所以起点要加上 D。
+    // 旧参数下已安排的输入和追帧时的补帧都不能衡量新设置。反馈按输入生效帧编号，需计入 D。
     const auto tolerance = static_cast<uint64_t>(std::max(m_config.slackTargetFrames, int64_t{0}));
     const uint64_t first = estimatedServerFrame(localNowMs) + m_leadFrames + m_localDelay;
     m_leadEffectiveFrame = std::max(scheduledThrough + 1, first > tolerance ? first - tolerance : 0);
@@ -177,8 +175,7 @@ void InputTiming::setLocalDelay(uint32_t delay, uint64_t localNowMs, uint64_t sc
     const uint32_t old    = m_localDelay;
     m_localDelay          = delay;
     m_localDelayChangedMs = localNowMs;
-    // 输入帧 = 推进帧 + D 且服务器看到的输入时刻不变：领先量 + D 保持不变，
-    // D 增大则本地少领先 D 帧，D 减小则多领先（一次 1 帧，追帧由调用方的推进循环完成）。
+    // 领先量与 D 反向调整，在允许的上下限内保持输入生效帧相对服务器的提前量。
     if (delay > old)
         setLead(m_leadFrames > delay - old ? m_leadFrames - (delay - old) : 0, localNowMs, scheduledThrough);
     else
@@ -199,8 +196,7 @@ void InputTiming::onServerFeedback(const ServerInputFeedback& feedback, uint64_t
             m_rttMs    = sample;
             m_rttVarMs = sample / 2;
             m_hasRtt   = true;
-            // 首个样本直接把领先量抬到覆盖 RTT（外加四分之一的抖动余量），不必等迟到反馈一轮轮补：
-            // 开局输入据此一开始就不迟到；之后缩小受 RTT 下限与滞回约束。
+            // 首个回显可立即提高领先量。按 RTT 加四分之一余量向上取整，再加目标富余帧数。
             const auto frameMs = static_cast<int64_t>(m_config.frameMs);
             const auto rttLead = static_cast<uint32_t>((sample + sample / 4 + frameMs - 1) / frameMs) +
                                  static_cast<uint32_t>(std::max(m_config.slackTargetFrames, int64_t{0}));
@@ -225,7 +221,7 @@ void InputTiming::onServerFeedback(const ServerInputFeedback& feedback, uint64_t
     if (feedback.slackFrame < m_leadEffectiveFrame)
         return;
 
-    // 增大要快：富余不足目标时一次补足缺口。
+    // 富余不足时立即增加领先量，单次最多增加 maxLeadStep 帧。
     if (feedback.slackMin < m_config.slackTargetFrames)
     {
         const auto deficit = static_cast<uint32_t>(m_config.slackTargetFrames - feedback.slackMin);
@@ -233,7 +229,7 @@ void InputTiming::onServerFeedback(const ServerInputFeedback& feedback, uint64_t
         return;
     }
 
-    // 缩小要慢：窗口内最小富余始终明显高于目标，才每窗口缩小 1 帧，且不低于 RTT 估计所需。
+    // 缩小时看整个窗口的最小富余，避免单次提前到达就降低领先量。
     if (m_shrinkWindowStart == 0)
     {
         m_shrinkWindowStart    = feedback.slackFrame;
@@ -249,7 +245,7 @@ void InputTiming::onServerFeedback(const ServerInputFeedback& feedback, uint64_t
     const uint32_t floor  = shrinkFloor();
     if (surplus >= 0 && m_leadFrames > floor)
     {
-        // 富余越大缩得越多（约三分之一的富余），但每窗口至少 1 帧、至多缩到下限。
+        // 恰好达到阈值也缩一帧，每多三帧富余再缩一帧，最多缩到下限。
         const uint32_t step = 1 + static_cast<uint32_t>(surplus) / 3;
         setLead(m_leadFrames - std::min(step, m_leadFrames - floor), localNowMs, scheduledThrough);
     }
@@ -261,6 +257,7 @@ bool InputTiming::inputReady(uint64_t localNowMs, uint64_t frame, uint64_t sched
     // 本帧的生效帧（frame + D）已被上一次采样占用（D 刚减小，或本帧已提交过）：不能改写，也不能消费按键。
     if (frame + m_localDelay <= scheduledThrough)
         return false;
+    // 尚无回显时只看校准超时，收到回显后才检查追帧进度。
     if (!m_hasRtt)
         return localNowMs - m_startLocalMs >= m_config.calibrationTimeoutMs;
     // 稳态下每帧恰好领先估计服务器帧「领先量」帧；允许少量时钟估计抖动（一个富余目标的帧数）。

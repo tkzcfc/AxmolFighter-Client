@@ -1,6 +1,6 @@
 // [6.2] HitboxSystem
-// 读：`MotionStateComponent`、`TransformComponent`、avatar 资源
-// 写：`HitboxesComponent`（攻击框、受击框）
+// 读：动作状态与资源、实体变换、碰撞半径与纵深、出生时点、激活与暂停状态、房间阻断、当前帧
+// 写：`HitboxesComponent`（攻击框、受击框、采样帧）
 // 消费：—
 // 产生：—
 #include "mugen/sim/Systems.h"
@@ -12,14 +12,13 @@
 namespace mugen::sim
 {
 
-// 系统 HitboxSystem：6.2 行，见 DESIGN.md §3.2。采样当前动作的碰撞框。
+// 采框独立于动作推进。暂停、房间阻断或出生过晚时保留旧框及采样帧。
 void runHitbox(World& world)
 {
     world.ecs().each<MotionStateComponent, HitboxesComponent, TransformComponent>(
         [&](Entity entity, const MotionStateComponent& motion, HitboxesComponent& hitboxes, const TransformComponent& transform) {
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
-            // 警告只冻结角色的几何重采样；已注册的攻击框与受击框仍供碰撞使用。
             if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
             const auto& identity = world.ecs().get<IdentityComponent>(entity);
@@ -28,6 +27,7 @@ void runHitbox(World& world)
             if (const PauseComponent* pause = world.ecs().tryGet<PauseComponent>(entity))
                 if (pause->paused)
                     return;
+            // 停播动作仍可按当前时间采框，碰撞阶段另行排除本帧出生的实体。
             hitboxes.attack.clear();
             hitboxes.damage.clear();
             hitboxes.sampledFrame = world.frame();
@@ -43,7 +43,7 @@ void runHitbox(World& world)
                 for (const auto* box : damage)
                     hitboxes.damage.push_back(placeCombatBox(*box, transform, hitboxes.depth));
             }
-            // 房间实体（传送门/物品/障碍）在无动作文件或动作无受击框时退回配置半径盒。
+            // 传送门、物品和障碍未采到受击框时，以正半径补框，已有攻击框不受影响。
             if (hitboxes.damage.empty() && hitboxes.radius > Fixed{} &&
                 (identity.kind == SpawnKind::Portal || identity.kind == SpawnKind::Goods ||
                  identity.kind == SpawnKind::Obstacle))

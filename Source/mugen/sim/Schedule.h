@@ -5,7 +5,7 @@
 namespace mugen::sim
 {
 class World;
-// 帧阶段，数值即 SystemEntry::phase；与 DESIGN.md §3.1 的 P0..P12 对应。
+// SystemEntry::phase 标明所属阶段，同一阶段内的执行顺序由调度表决定。
 enum class Phase : uint8_t
 {
     // P0 帧开始：时钟与延迟动作。
@@ -35,8 +35,8 @@ enum class Phase : uint8_t
     // P12 帧末。
     FrameEnd = 12
 };
-// 新 sim 的系统表行类型。
+// 一个系统在本帧的调用位置和入口。
 using SystemEntry = mugen::SystemEntry<World>;
-// 唯一帧调度表（DESIGN.md §3.2），进程级只读。
+// 所有世界共用的只读帧调度表。
 extern const std::span<const SystemEntry> kSchedule;
 }  // namespace mugen::sim

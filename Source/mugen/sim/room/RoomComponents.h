@@ -11,7 +11,7 @@ namespace mugen::sim
 // 传送门三阶段：关闭、开放（可进入）、传送中。
 enum class PortalPhase : uint8_t
 {
-    // 未开放，碰撞仅推开角色。
+    // 未开放，接触不能触发传送。
     Close = 0,
     // 已开放，胜利后碰撞触发传送。
     Active = 1,
@@ -36,10 +36,11 @@ struct ObstacleStateComponent
     int32_t configId = 0;
     // 剩余受击次数；负一表示不可破坏。
     int32_t hits = -1;
-    // 状态动作已运行毫秒。
+    // 死亡动作开始后累计的非暂停毫秒数。
     Fixed timeMs;
-    // 死亡位移只初始化一次，等待制动或落地。
+    // 已进入死亡动作，不再接受命中。
     bool deathStarted = false;
+    // 无位移或已有位移已制动、落地，允许在动作结束后结算。
     bool displacementEnd = false;
     // 障碍等级（计算属性用）。
     int32_t level = 1;
@@ -65,14 +66,17 @@ struct PortalStateComponent
 {
     // 门配置标识。
     int32_t configId = 0;
-    // 目标房间与目标朝向。
+    // 目标房间配置标识。
     int32_t roomId = 0;
+    // 到达时的左右朝向。
     int32_t toward = 1;
-    // 配置限制类型及对应数组位置的实际限制值。
+    // 通行限制类型。
     PortalLimitType limit = PortalLimitType::None;
+    // Key 门首次前往未探索房间所需的钥匙数。
     int32_t limitValue = 0;
-    // 到达位置与当前阶段。
+    // 目标地图上的队形锚点。
     FixedVec3 destination;
+    // 开门后首次接触并通过准入才进入传送阶段。
     PortalPhase phase = PortalPhase::Close;
     MG_REFLECT(PortalStateComponent, configId, roomId, toward, limit, limitValue, destination, phase)
 };
@@ -82,8 +86,9 @@ struct DropTableComponent
 {
     // 已解析的掉落实体配置，允许相同配置重复出现。
     std::vector<int32_t> goods;
-    // 生命与能量药品掉落百分比（千分比语义沿用旧实现：与 0–100 随机数比较）。
+    // 生命药掉率，以 0–100 随机数严格小于掉率为命中。
     Fixed hpRate;
+    // 能量药掉率，在生命药之后独立抽取。
     Fixed epRate;
     MG_REFLECT(DropTableComponent, goods, hpRate, epRate)
 };
@@ -108,6 +113,7 @@ struct RoomPlacement
     RoomPlacementKind kind = RoomPlacementKind::Obstacle;
     // 对应配置数组的零基下标，含空位。
     uint32_t configIndex = 0;
+    // 同种配置可重复放置，按房间、种类和位置共同判等。
     bool operator==(const RoomPlacement&) const = default;
     MG_REFLECT(RoomPlacement, roomId, kind, configIndex)
 };

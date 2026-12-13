@@ -5,7 +5,7 @@
 
 namespace mugen::sim
 {
-// 按固定字段顺序写出回放数据。
+// 演出事件由初始世界和逐帧输入重新生成，回放中只额外保存终局世界哈希供核对。
 void Replay::serialize(ByteBuffer& buffer) const
 {
     BinaryWriter writer(buffer);
@@ -67,7 +67,7 @@ bool Replay::deserialize(ByteBuffer& buffer, uint64_t loadedSchemaHash, std::str
     return true;
 }
 
-// 将编码后的回放保存到二进制文件。
+// 关闭文件后再检查写入结果，包含缓冲区刷出时的失败。
 bool Replay::save(const std::string& path, std::string& error) const
 {
     ByteBuffer buffer;

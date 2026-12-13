@@ -75,7 +75,7 @@ constexpr std::optional<size_t> hotbarIndex(InputKey key)
     return std::nullopt;
 }
 
-// 方向 → 旧移动意图的象限与角度（1/1000 度）；与键盘 4 方向键组合一一对应。
+// 绝对输入方向对应的移动象限和角度，单位为千分之一度。
 struct DirectionAim
 {
     // 方向象限。

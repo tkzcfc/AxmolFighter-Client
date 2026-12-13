@@ -1,9 +1,13 @@
 #include "doctest.h"
 #include "mugen/sim/town/TownCommands.h"
 #include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/Systems.h"
+#include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/sim/view/WorldView.h"
+#include "mugen/conf/BattleConst.h"
+#include "mugen/conf/battle/ClipDef.h"
 #include "mugen/conf/ReflectedConfig.h"
 
 using namespace mugen;
@@ -21,7 +25,128 @@ void loadTown41Ranges(MapRegion& region)
         {"1883"_fx, "195"_fx, "875"_fx, "44"_fx},   // r3 x[1883,2758] z[195,239]
     };
 }
+
+// 一毫秒无重力步长让初速度直接决定偏移，保留定点末位差异。
+Entity movingEffect(World& world)
+{
+    REQUIRE(world.init(WorldSetup{}));
+    auto& ecs = world.ecs();
+    ecs.singleton<WorldClock>().frame = 1;
+    ecs.singleton<WorldClock>().dtMs = "1"_fx;
+    const Entity entity = ecs.create();
+    IdentityComponent identity;
+    identity.kind = SpawnKind::Effect;
+    ecs.add(entity, identity);
+    ecs.add(entity, TransformComponent{});
+    ecs.add(entity, HitboxesComponent{});
+    ecs.add(entity, DisplacementComponent{});
+    ecs.get<DisplacementComponent>(entity).gravity = {};
+    return entity;
+}
 }  // namespace
+
+TEST_CASE("displacement: equal absolute offsets skip both walls and one raw unit decides the first axis")
+{
+    // L 形区域右下缺口。先钳制的轴会让另一轴重新落入可走范围。
+    for (const int delta : {-1, 0, 1})
+    {
+        CAPTURE(delta);
+        World world;
+        const Entity entity = movingEffect(world);
+        world.ecs().singleton<MapRegion>().moveRanges = {
+            {{}, "1"_fx, "10"_fx, "9"_fx}, {{}, {}, "9"_fx, "10"_fx}};
+        auto& position = world.ecs().get<TransformComponent>(entity).position;
+        auto& disp = world.ecs().get<DisplacementComponent>(entity);
+        position = {"8.75"_fx, {}, "1.25"_fx};
+        const Fixed dx = conf::kZRate + Fixed::fromRaw(delta);
+        disp.velocity = {dx, {}, "-1"_fx};
+        runDisplacement(world);
+        const Fixed expectedX = delta > 0 ? "0.25"_fx : dx;
+        const Fixed expectedZ = delta < 0 ? "-0.25"_fx : -conf::kZRate;
+        CHECK(disp.wall == (delta != 0));
+        CHECK(disp.offset.x == expectedX);
+        CHECK(disp.offset.z == expectedZ);
+        CHECK(position.x == "8.75"_fx + expectedX);
+        CHECK(position.z == "1.25"_fx + expectedZ);
+    }
+}
+
+TEST_CASE("displacement: floor penetration and bounce thresholds feed the next effect timeline pass")
+{
+    using namespace mugen::conf::battle;
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    const auto& clips = config.table<EffectClipDef>();
+    REQUIRE_FALSE(clips.empty());
+    test::ScopedConfigOverride clip(clips.front());
+    auto& row = clip.value();
+    row.displacementId = -1;
+    row.displacementPolicy = {};
+    row.control.mode = ClipControlMode::None;
+    row.loops = "-1"_fx;
+    row.rate = "1"_fx;
+    row.cues.clear();
+    const Fixed unit = Fixed::fromRaw(1);
+    const Fixed threshold = conf::kBounces;
+    const Fixed fast = threshold + unit;
+    Fixed height = threshold;
+    Fixed speed = fast;
+    Fixed expectedVelocity{};
+    bool floor = false;
+    bool lie = false;
+    bool ends = false;
+    SUBCASE("exact landing retains downward velocity")
+    {
+        row.displacementPolicy.floor = ClipFloorPolicy::EndClip;
+        height = fast;
+        expectedVelocity = -fast;
+    }
+    SUBCASE("penetration ends the clip and suppresses bounce")
+    {
+        row.displacementPolicy.floor = ClipFloorPolicy::EndClip;
+        floor = true;
+        ends = true;
+    }
+    SUBCASE("speed at threshold settles without bouncing")
+    {
+        height = threshold - unit;
+        speed = threshold;
+        lie = true;
+    }
+    SUBCASE("speed beyond threshold bounces under the default policy")
+    {
+        expectedVelocity = fast;
+        floor = true;
+    }
+    World world;
+    const Entity entity = movingEffect(world);
+    auto& ecs = world.ecs();
+    ecs.add(entity, EffectInfoComponent{});
+    ecs.add(entity, MotionStateComponent{});
+    ecs.add(entity, ActionTimelineComponent{});
+    auto& action = ecs.get<ActionTimelineComponent>(entity);
+    action.clips = {row.id};
+    REQUIRE(timeline::rules::enterClip(world, entity, row.id, true, false));
+    auto& position = ecs.get<TransformComponent>(entity).position;
+    auto& disp = ecs.get<DisplacementComponent>(entity);
+    position.y = height;
+    disp.velocity.y = -speed;
+    disp.bounces = "1"_fx;
+    runDisplacement(world);
+    CHECK(position.y == Fixed{});
+    CHECK(disp.offset.y == -height);
+    CHECK(disp.floor == floor);
+    CHECK(disp.lie == lie);
+    CHECK(disp.velocity.y == expectedVelocity);
+    CHECK_FALSE(action.finished);
+    ++ecs.singleton<WorldClock>().frame;
+    runTimelineEffects(world);
+    CHECK(action.finished == ends);
+    CHECK(action.index == (ends ? 1 : 0));
+    CHECK(ecs.has<DespawningComponent>(entity) == ends);
+}
 
 TEST_CASE("MapRegion union semantics across nested town ranges")
 {

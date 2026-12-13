@@ -489,6 +489,44 @@ TEST_CASE("Hitstop Held of another key does not overwrite a newer Pressed")
     CHECK(released3);
 }
 
+TEST_CASE("Losing control on thaw forwards buffered releases before live releases and drops the press")
+{
+    auto world = makeWorld();
+    const auto h = hero(world);
+    freeze(world);
+    auto input = inputtest::tapInput(0, InputKey::Hotbar3, InputDirection::Right);
+    input.pressed |= InputKey::Hotbar1;
+    input.held = InputKey::Hotbar1;
+    REQUIRE(world.tick(inputtest::frameWith(1, input)));
+    const auto& control = world.ecs().get<PlayerControlComponent>(h);
+    REQUIRE(control.pending.key == InputKey::Hotbar3);
+    REQUIRE(control.pending.edge == KeyEdge::Pressed);
+    REQUIRE(control.pendingReleases == InputKey::Hotbar3);
+    REQUIRE(control.pendingDirection);
+
+    world.ecs().get<PauseComponent>(h).freezeMs = {};
+    auto& flags = world.ecs().get<StatusFlagsComponent>(h);
+    flags.add(ExtraState::Stun);
+    auto release = inputtest::dirInput(0, InputDirection::Neutral);
+    release.released = InputKey::Hotbar1;
+    REQUIRE(world.tick(inputtest::frameWith(2, release)));
+    const auto& buttons = world.ecs().get<IntentComponent>(h).buttons;
+    REQUIRE(buttons.size() == 2);
+    CHECK(buttons[0].key == InputKey::Hotbar3);
+    CHECK(buttons[0].edge == KeyEdge::Released);
+    CHECK(buttons[1].key == InputKey::Hotbar1);
+    CHECK(buttons[1].edge == KeyEdge::Released);
+    CHECK(control.requests.empty());
+    CHECK(control.pending.key == InputKey::None);
+    CHECK(control.pendingReleases == InputKey::None);
+    CHECK_FALSE(control.pendingDirection);
+
+    flags.remove(ExtraState::Stun);
+    REQUIRE(world.tick(emptyFrame(world)));
+    CHECK(buttons.empty());
+    CHECK(world.ecs().get<SkillCastComponent>(h).skill == kNoSkill);
+}
+
 TEST_CASE("PlayerInputState: late direction steps do not repeat held keys or advance attack time")
 {
     auto world = makeWorld();

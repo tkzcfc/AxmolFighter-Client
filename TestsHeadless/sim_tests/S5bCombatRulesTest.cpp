@@ -139,11 +139,13 @@ void contact(World& world, Entity effect, Entity target)
 }
 
 // 调整夹具的真实随机流到所需属性闪避分支，之后再记录期望流。
-void arrangePropertyDraw(World& world, bool miss)
+void arrangePropertyDraw(World& world, bool miss, int priorDraws = 0)
 {
     for (int i = 0; i < 128; ++i)
     {
         auto next = world.ecs().singleton<RngState>().random;
+        for (int j = 0; j < priorDraws; ++j)
+            next.randomN(0, 100);
         const int draw = next.randomN(0, 100);
         if (miss ? draw <= 50 : draw > 0)
             return;
@@ -302,6 +304,49 @@ TEST_CASE("S5b rules: rejected receivers consume quota dedupe and interval befor
     if (miss && !hits.empty())
         CHECK(hits.front().result == HitResult::Miss);
     checkRng(world, expected);
+}
+
+TEST_CASE("S5b rules: an invincible first contact spends one of two hits before the batch interval starts")
+{
+    ContactFixture f;
+    auto& world = f.world();
+    f.hit().hitMust = 0;
+    f.hit().hitCounts = 2;
+    f.hit().hitInterval = 1000;
+    const Entity attacker = f.actor(EntityCamp::Our);
+    const Entity first = f.actor(EntityCamp::Enemy);
+    const Entity second = f.actor(EntityCamp::Enemy);
+    const Entity third = f.actor(EntityCamp::Enemy);
+    buff_test::BuffDefGuard defs;
+    auto flag = buff_test::makeBuff(buff_test::nextBuffId());
+    flag.persistent = {buff_test::flagOp(BuffFlag::Invincible)};
+    install(world, first, defs, std::move(flag));
+    const int32_t tail = defs.add(buff_test::makeBuff(buff_test::nextBuffId()));
+    f.effect().debuffId = {tail};
+    const Entity effect = f.carrier(attacker);
+    // 首目标只抽一次减益准入，第二目标才抽属性闪避。倒序入队以区分创建序和接触序。
+    arrangePropertyDraw(world, false, 1);
+    for (const Entity target : {third, second, first})
+        world.ecs().singleton<EventQueue<ContactEvent>>().push({effect, target, ContactPhase::Began, {}});
+    runCombat(world);
+
+    const auto& tracker = world.ecs().get<HitTrackerComponent>(effect);
+    CHECK(tracker.hitCount == 2);
+    CHECK(tracker.hitInterval == "1000"_fx);
+    for (const Entity target : {first, second, third})
+        CHECK(buff::rules::hasBuff(world, target, tail));
+    const auto& hits = world.ecs().singleton<EventQueue<HitEvent>>().items;
+    REQUIRE(hits.size() == 2);
+    CHECK(hits[0].target == first);
+    CHECK(hits[0].result == HitResult::NoDamage);
+    CHECK(hits[0].damage == Fixed{});
+    CHECK(hits[1].target == second);
+    CHECK(hits[1].result == HitResult::Hit);
+    CHECK(hits[1].damage > Fixed{});
+    const auto& changes = world.ecs().singleton<EventQueue<HpEvent>>().items;
+    REQUIRE(changes.size() == 1);
+    CHECK(changes.front().entity == second);
+    CHECK(changes.front().delta == -hits[1].damage);
 }
 
 TEST_CASE("S5b rules: real Hero Dodge requires invincibility control and honors mustHit RNG")

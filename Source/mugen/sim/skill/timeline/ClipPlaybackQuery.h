@@ -15,11 +15,11 @@ struct ClipCommon
     Fixed loops;
     // 尾延时（毫秒）。
     int32_t tailDelayMs = 0;
-    // 位移配置标识，-1 表示不覆盖。
+    // 位移配置编号，-1 表示进入片段时重置位移。
     int32_t displacementId = -1;
     // 进入时准入、退出时移除的片段 Buff。
     std::vector<int32_t> clipBuffs;
-    // 按帧升序的 cue。
+    // 按帧升序排列的片段提示。
     std::vector<conf::battle::ClipCue> cues;
     // 落地结束片段策略。
     conf::battle::ClipFloorPolicy floorPolicy = conf::battle::ClipFloorPolicy::Default;
@@ -35,7 +35,7 @@ struct ClipCommon
 
 // 片段动作名（角色/特效共用）。
 std::string clipMotionName(const std::variant<int32_t, std::string>& motion);
-// 逻辑帧间隔（毫秒）。
+// 按播放倍率换算的片段帧间隔（毫秒）。
 Fixed clipInterval(Fixed rate);
 // 按显式种类复制片段。配置缺失返回 false，保留输出原值。
 bool loadClip(int32_t clipId, bool effect, ClipCommon& out);

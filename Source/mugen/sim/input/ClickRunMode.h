@@ -3,7 +3,7 @@
 
 namespace mugen::sim
 {
-// 方向点按的走跑选项：第一次走或连点跑；PlayerSetup 与玩家控制共用。当前不驱动移动。
+// 玩家点按方向时的走跑方式，随玩家配置进入战斗。
 enum class ClickRunMode : uint8_t
 {
     // 方向点按直接跑。

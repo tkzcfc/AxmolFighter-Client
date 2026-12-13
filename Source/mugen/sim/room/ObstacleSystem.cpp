@@ -1,8 +1,8 @@
 // [8.2] ObstacleSystem
-// 读：`ContactEvent`(特效→障碍、角色↔障碍)、命中配置、动作与位移完成状态
-// 写：`ObstacleStateComponent`、`HitTrackerComponent`、`MotionStateComponent`、`TransformComponent`(推回)、房间规则拥有的放置释放事实
-// 消费：`ContactEvent`
-// 产生：`DespawnRequest`、`SpawnRequest`(死亡特效、掉落)
+// 读：特效归属与命中配置、碰撞盒、角色位置、动作与位移、暂停与逻辑时钟、掉落表
+// 写：障碍耐久与死亡进度、特效命中记录、死亡动作、角色位置、放置释放与退场标记
+// 消费：ContactEvent（只读，补充接触仅写入本地副本）
+// 产生：DespawnRequest、SpawnRequest（死亡特效与掉落）
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/anim/HitboxRules.h"
@@ -52,8 +52,7 @@ bool obstacleHit(World& world, Entity obstacle, Entity effect, combat::rules::Hi
     ctx.hit    = hit;
     return true;
 }
-// 中立特效与中立障碍不进入通用敌对掩码碰撞；在此补采样框重叠，仍由同一命中入口结算。
-// 已有接触（包括 End）不补发，避免同帧重复扣减；出生帧规则与 CollisionSystem 一致。
+// 补查敌对掩码未覆盖的特效与障碍。出生当帧或已有接触记录（含 End）时跳过。
 void appendObstacleContacts(World& world, std::vector<ContactEvent>& contacts)
 {
     auto& ecs = world.ecs();
@@ -142,7 +141,7 @@ void pushBack(World& world, Entity obstacle, Entity character)
 }
 }  // namespace
 
-// 系统 ObstacleSystem：8.2 行，见 DESIGN.md §3.2。
+// 全部接触结算后再提交特效命中间隔，最后推进障碍死亡。
 void runObstacle(World& world)
 {
     std::vector<Entity> hitEffects;
@@ -155,7 +154,7 @@ void runObstacle(World& world)
         const bool aObstacle = world.ecs().has<ObstacleStateComponent>(contact.a);
         const bool bObstacle = world.ecs().has<ObstacleStateComponent>(contact.b);
         if (aObstacle == bObstacle)
-            continue;  // 双方都不是或都是障碍。
+            continue;
         const Entity obstacle  = aObstacle ? contact.a : contact.b;
         const Entity other     = aObstacle ? contact.b : contact.a;
         if (world.ecs().has<DespawningComponent>(obstacle) || world.ecs().has<InactiveComponent>(obstacle) ||

@@ -57,11 +57,11 @@ enum class AbilityEnd
     Dispose,  // 到期或持有者回收，只删除指定序号。
 };
 
-// 按序号查找实例。
+// 退出期间仍可按持有者和序号找到实例，回调后须重新查找。
 BuffInstance* findInstance(World& world, Entity entity, uint32_t serial);
-// 按序号只读查找实例。
+// 只读求值也可读取正在退出的实例。
 const BuffInstance* findInstance(const World& world, Entity entity, uint32_t serial);
-// 读取配置。
+// 未登记的 Buff 标识没有对应定义。
 const conf::battle::BuffDef* buffDef(int32_t id);
 // 子 Buff 按自身选择器分派，持有者是施加者；事件目标仅参与路由。
 void admitChild(World& world, Entity holder, Entity eventTarget, int32_t id, BuffContext context = {});
@@ -77,13 +77,13 @@ int32_t removeLayers(World& world, Entity entity, uint32_t serial, int32_t count
 void dropLayer(World& world, Entity entity, uint32_t serial);
 // Exit 清理已触发的状态子效果；层退出还按释放钩子清理 Kids。
 void exitChildren(World& world, Entity entity, uint32_t serial, bool layerExit = false);
-// 求值。
+// 数值表达式读取本次采样的寄存器和实例状态。
 Fixed evalValue(const Query& query, const conf::battle::ValueExpr& expr);
 // 谓词。种类 None 为真。
 bool evalPredicate(const Query& query, const conf::battle::Predicate& pred);
-// 执行一条 op。
+// 仅执行已启用且满足谓词和首次生效限制的操作。
 void execOp(Exec& exec, const conf::battle::BuffOp& op);
-// 执行一组瞬时 op。
+// 瞬时操作共享局部寄存器，结束后恢复外层值。
 void runOps(Exec& exec, const std::vector<conf::battle::BuffOp>& ops);
 // 基础推进之后只重试已取得的召唤链接，不借用周期、激活或死亡门控。
 void retrySummonBinding(World& world, Entity entity, uint32_t serial);
@@ -91,14 +91,18 @@ void retrySummonBinding(World& world, Entity entity, uint32_t serial);
 void summonBye(World& world, Entity entity, uint32_t serial);
 // Exit 入口先撤回调；嵌套操作后来安装的回调不由通用撤销再次清理。
 void exitSummonCallbacks(World& world, Entity entity, uint32_t serial);
-// 按钩子激活、执行、撤销。
+// 按钩子决定首次施加、重复生效和撤销常驻效果的顺序。
 void onHook(World& world, Entity entity, uint32_t serial, int32_t hook);
 // 按来源撤销常驻效果。removeKids 为假时留下子 Buff（施加器退出钩子不撤子效果）。
 void revoke(World& world, Entity entity, uint32_t serial, bool removeKids = true);
-// 逻辑删除一个实例。
+// 保护退出回调免于重复删除，擦除后写入 Removed 事实。
 void destroySerial(World& world, Entity entity, uint32_t serial, RemovalPulse pulse = RemovalPulse::Emit);
 // 世代有效的持有者上按序号查找能力，不跨回调保留返回值。
 AbilityInstance* findAbility(World& world, Entity holder, uint32_t serial);
+// 授予和丢失恢复共用根特效放置规则，队列保留能力身份供出生时登记。
+void queueAbilityRoots(World& world, Entity holder, uint32_t serial, const conf::battle::BuffOp& op, Entity target);
+// 普通 Buff 更新结束后按创建顺序推进能力，使用同一帧逻辑秒数。
+void tickAbilities(World& world, Fixed seconds);
 // 先捕获并取消旧工作，再执行可能重入的停止清理。
 void finishAbility(World& world, Entity holder, uint32_t serial, AbilityEnd end, Entity stopTarget = {});
 // 只在配置定义的常驻能力门控下恢复整个丢失根组。

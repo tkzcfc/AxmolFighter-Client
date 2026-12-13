@@ -4,12 +4,15 @@
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
+#include "mugen/sim/Systems.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+#include <algorithm>
+#include <vector>
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -116,10 +119,33 @@ TEST_CASE("hero death: revive command returns hero to Idle after death body")
     CHECK_FALSE(room.reviving);
     CHECK(world.ecs().singleton<CopyRunState>().usedRevives == 1);
     CHECK(world.ecs().get<RoleStateComponent>(h).reviveRequested);
+    REQUIRE(world.ecs().get<RoleStateComponent>(h).state == RoleStateId::Death);
+    REQUIRE(world.ecs().get<RoleStateComponent>(h).deathCompleted);
+    REQUIRE(world.ecs().get<RoleStateComponent>(h).deathKiller == h);
+    REQUIRE(world.ecs().get<HealthComponent>(h).dead);
+
+    // 完整帧末会清空事实队列，在同一复活请求的副本上单独观察状态机。
+    World probe = world.clone();
+    runRoleFsm(probe);
+    std::vector<StateEvent> transitions;
+    for (const auto& event : probe.ecs().singleton<EventQueue<StateEvent>>().items)
+        if (event.entity == h)
+            transitions.push_back(event);
+    REQUIRE(transitions.size() == 2);
+    CHECK(transitions[0].from == static_cast<int32_t>(RoleStateId::Death));
+    CHECK(transitions[0].to == static_cast<int32_t>(RoleStateId::Revive));
+    CHECK(transitions[1].from == static_cast<int32_t>(RoleStateId::Revive));
+    CHECK(transitions[1].to == static_cast<int32_t>(RoleStateId::Idle));
+    const auto& revived = probe.ecs().get<HealthComponent>(h);
+    CHECK(revived.hp == revived.maxHp);
+    const auto& hpEvents = probe.ecs().singleton<EventQueue<HpEvent>>().items;
+    CHECK(std::none_of(hpEvents.begin(), hpEvents.end(), [h](const HpEvent& event) { return event.entity == h; }));
+
     tickN(world, 1);
     const auto& health = world.ecs().get<HealthComponent>(h);
     CHECK(health.hp == health.maxHp);
     CHECK_FALSE(health.dead);
+    CHECK_FALSE(world.ecs().get<RoleStateComponent>(h).reviveRequested);
     CHECK(world.ecs().get<RoleStateComponent>(h).state == RoleStateId::Idle);
 }
 

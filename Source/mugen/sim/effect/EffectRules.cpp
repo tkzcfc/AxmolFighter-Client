@@ -6,7 +6,7 @@ namespace mugen::sim
 {
 namespace
 {
-// 由特效配置与主人变换计算放置位姿（移植旧实现 setCustomPosition）。
+// 区域比例坐标以首个移动范围为准，相对坐标则按特效朝向镜像横向偏移。
 void placement(const conf::battle::EffectDef& row, const TransformComponent& source, const MapRegion& region, TransformComponent& target)
 {
     target.towardX = row.orientationX == 0 ? -1 : row.orientationX == 1 ? 1 : source.towardX;
@@ -34,7 +34,7 @@ void placement(const conf::battle::EffectDef& row, const TransformComponent& sou
 
 namespace effect::rules
 {
-// 按特效配置把 entity 放到 base 的相对位置。
+// 跟随时先按配置重新定位，贴地模式最后清零高度。
 void placeFrom(World& world, Entity entity, Entity base, bool ground)
 {
     const auto& info = world.ecs().get<EffectInfoComponent>(entity);
@@ -47,7 +47,7 @@ void placeFrom(World& world, Entity entity, Entity base, bool ground)
         target.position.y = {};
 }
 
-// 由主人动作生成特效。
+// 普通角色特效以主人为放置基准。
 void spawnFromRole(World& world, Entity owner, int32_t effectId, const SourceContext& source)
 {
     spawnFromBase(world, owner, owner, effectId, source);
@@ -78,7 +78,7 @@ void spawnFromBase(World& world, Entity owner, Entity base, int32_t effectId, co
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
 }
 
-// 后继特效以父特效为放置基准，归属仍是父特效的主人。
+// 后继按父特效定位，继承主人和创建类别，不登记为新的能力根。
 void spawnChild(World& world, Entity parent, int32_t effectId)
 {
     const auto& info = world.ecs().get<EffectInfoComponent>(parent);
@@ -102,7 +102,7 @@ void spawnChild(World& world, Entity parent, int32_t effectId)
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
 }
 
-// 生成受击特效。同目标已有实例时改放到新接触点并重播动作，否则新建。
+// 按创建顺序复用首个配置与目标均相同、尚未回收的实例。
 void spawnHitEffect(World& world, Entity owner, Entity sourceEffect, int32_t effectId, Entity hitEntity,
                     const SourceContext& source, const ContactEvent& contact)
 {
@@ -122,6 +122,7 @@ void spawnHitEffect(World& world, Entity owner, Entity sourceEffect, int32_t eff
     });
     if (reused.value != 0)
     {
+        // 复用保留原主人，只更新位姿和技能来源。重进片段前结束组件借用。
         int32_t firstClip = 0;
         {
             auto& transform      = world.ecs().get<TransformComponent>(reused);

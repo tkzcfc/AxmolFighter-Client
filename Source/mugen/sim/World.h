@@ -17,12 +17,12 @@ struct BuffDispatch
 {
     // 当前链深度。
     int32_t depth = 0;
-    // 本条链已执行的（实例序号，触发点）。
+    // 按实例序号和触发点去重，在条件求值前登记，最外层派发结束后清空。
     std::vector<uint64_t> seen;
 };
 // 世界使用的组件与单例 ECS 存储类型。
 using WorldECS = ECSManager<Components, Singletons>;
-// 新 sim 快照格式版本。
+// 世界快照格式版本，反序列化要求完全一致。
 inline constexpr uint32_t kWorldSnapshotVersion = 29;
 // 持有单场战斗全部可变状态，并按 kSchedule 固定顺序推进一帧。
 class World
@@ -30,13 +30,13 @@ class World
 public:
     // 校验配置引用并重置 ECS；非法房间/城镇或副本选择返回 false。
     bool init(const WorldSetup& setup);
-    // 校验并推进一帧确定性输入，执行整张 kSchedule。
+    // 只接受紧接当前帧的合法输入。校验通过后才借用输入，调度结束即释放借用。
     bool tick(const FrameInput& input);
     // 将可序列化世界状态写入快照缓冲区。
     void serialize(ByteBuffer& buffer) const;
     // 仅在完整有效快照时替换当前世界状态。
     bool deserialize(ByteBuffer& buffer);
-    // 返回可序列化状态的独立副本。抽样策略、追踪行、诊断行与本帧输入指针不复制。
+    // 复制可续跑的世界状态。输入借用、抽样策略、追踪、诊断和同步触发链留在原世界。
     World clone() const;
     // 对规范序列化的世界状态计算 xxh64 哈希。
     uint64_t hash() const;
@@ -52,13 +52,13 @@ public:
     void setDrawPolicy(const DrawPolicy* policy) { m_drawPolicy = policy; }
     // 返回当前抽样策略，未设置时为空。
     const DrawPolicy* drawPolicy() const { return m_drawPolicy; }
-    // DebugSinkSystem 写入的追踪行（非序列化）。DebugSinkSystem 每帧开始时清空，摘要导出在 tick 之后读取。
+    // P11 重新生成本帧追踪，P12 换房还可补记出生事实。摘要在 tick 结束后读取。
     const std::vector<std::string>& traceLines() const { return m_traceLines; }
-    // 追加一条追踪行（DebugSinkSystem 调用）。
+    // 追加一条本帧追踪记录。
     void appendTrace(std::string line) { m_traceLines.push_back(std::move(line)); }
     // 清空追踪行（DebugSinkSystem 调用）。
     void clearTraceLines() { m_traceLines.clear(); }
-    // 玩家施法拒绝诊断行（非序列化、不进哈希、不进 golden 摘要）。每帧 tick 开始清空。
+    // 玩家施法拒绝诊断独立于快照、哈希和摘要，下一帧输入通过校验后清空。
     const std::vector<std::string>& debugLines() const { return m_debugLines; }
     // 追加一条诊断行。
     void appendDebug(std::string line) { m_debugLines.push_back(std::move(line)); }
@@ -68,7 +68,7 @@ public:
     BuffDispatch& buffChain() { return m_buffChain; }
 
 private:
-    // 只授权读取本帧借用输入，不开放世界的其余私有状态。
+    // 仅在调度期间借用本帧输入。
     friend const FrameInput& view::readTickInput(const World& world);
 
     // 初始化时传入的世界配置。

@@ -3,7 +3,7 @@
 
 namespace mugen::sim::view
 {
-// 直接借用已安装的输入，保持原有采样位置和生命周期前置条件。
+// 输入由当前 tick 的调用方持有，帧外不可借用。
 const FrameInput& readTickInput(const World& world)
 {
     return *world.m_input;

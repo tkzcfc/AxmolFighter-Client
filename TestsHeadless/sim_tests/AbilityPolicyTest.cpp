@@ -245,6 +245,49 @@ TEST_CASE("ability policy: INIT is new only and binding refresh retains nil whil
     }
 }
 
+TEST_CASE("ability policy: AfterHit samples new abilities after the ordinary Buff callbacks")
+{
+    buff_test::Harness h;
+    const int32_t abilityId = h.addAbility(policyAbility(TriggerPoint::AfterHit, 3));
+    auto child = buff_test::makeBuff(buff_test::nextBuffId());
+    child.lifecycle.executeType = 3;
+    child.activation.beginOn = TriggerPoint::AfterHit;
+    child.onBegin = {buff_test::resourceOp(ResourceId::Hp, buff_test::constVal("-7"_fx))};
+    const int32_t childId = h.add(child);
+    BuffOp grant;
+    grant.kind = BuffOpKind::Ability;
+    grant.i0 = abilityId;
+    auto parent = buff_test::makeBuff(buff_test::nextBuffId());
+    parent.lifecycle.executeType = 3;
+    parent.activation.beginOn = TriggerPoint::AfterHit;
+    parent.activation.oneShot = true;
+    parent.onBegin = {applyBuff(childId, ApplyTo::Self), grant};
+    h.admit(h.add(parent));
+
+    // 两个实例由同一次 Begin 创建。嵌套 AddBuff 的目标是自身，外层命中目标仍是对手。
+    BuffContext hit;
+    hit.target = h.other;
+    h.fire(TriggerPoint::AfterHit, hit);
+    REQUIRE(buff_test::findBuff(h.world, h.self, childId) != nullptr);
+    CHECK_FALSE(buff_test::findBuff(h.world, h.self, childId)->active);
+    const auto first = abilityFact(h.world, h.self, abilityId);
+    CHECK(first.active);
+    CHECK(first.target == h.other);
+    REQUIRE(h.world.ecs().singleton<EventQueue<HpEvent>>().items.size() == 1);
+    CHECK(h.world.ecs().singleton<EventQueue<HpEvent>>().items[0].delta == "-3"_fx);
+    CHECK(h.world.buffChain().depth == 0);
+    CHECK(h.world.buffChain().seen.empty());
+
+    h.fire(TriggerPoint::AfterHit, hit);
+    const auto& events = h.world.ecs().singleton<EventQueue<HpEvent>>().items;
+    REQUIRE(events.size() == 3);
+    CHECK(events[1].delta == "-7"_fx);
+    CHECK(events[2].delta == "-3"_fx);
+    CHECK(abilityFact(h.world, h.self, abilityId).serial == first.serial);
+    CHECK(h.world.buffChain().depth == 0);
+    CHECK(h.world.buffChain().seen.empty());
+}
+
 TEST_CASE("ability policy: active same rule priorities stop abort and keep equals with stop call target Buff cleanup")
 {
     buff_test::Harness h;

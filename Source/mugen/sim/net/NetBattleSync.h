@@ -16,11 +16,11 @@
 namespace mugen::sim::net
 {
 
-// 协议无关的客户端锁步同步逻辑：时钟同步、自适应输入领先量、预测帧目标、输入冗余、哈希对账与重同步决策。
-// 不依赖引擎与网络；NetBattleMode 把 protobuf 推送翻译成本类的调用，便于无头回环测试。
+// 客户端按服务器时钟安排本地输入，接收权威帧并协调回滚、对账和重同步。
 class NetBattleSync
 {
 public:
+    // 本地槽位用于预测和恢复采样基准，槽位总数用于核对整帧输入。
     NetBattleSync(uint32_t localSlot, uint32_t slotCount, NetBattleSyncConfig config = {});
 
     // 挂载已初始化世界，记录服务器帧 0 对应的墙钟时间戳，并以当前本地时钟建立首个偏移样本。
@@ -38,13 +38,8 @@ public:
     // 缩小时在 targetFrame 追上之前暂停推进。
     void onServerFeedback(const ServerInputFeedback& feedback, uint64_t localNowMs);
 
-    // 本地输入此刻是否应当采样（frame 为即将推进的帧号）。调用方在返回 false 时跳过输入采样并提交空输入，
-    // 按键状态保留（不丢失、不重复），放行后的第一帧照常发出。以下情况返回 false：
-    // 1) 首个 RTT 样本到达前：初始领先量远小于 RTT；
-    // 2) 领先量刚增大或刚从卡顿 / 重同步追帧期间：追帧生成的帧领先估计服务器帧不足（早已过去），
-    //    其输入必然迟到，被服务器顺延执行后客户端要回滚，表现为角色被拉回；
-    // 3) 本地输入延迟 D 刚减小：本帧的生效帧（frame + D）已被上一次采样占用，不能改写，留到下一帧采样。
-    // 校准超时后无条件放行 1)。
+    // 先检查 frame + D 是否已安排输入。空闲时，开局等待首次回显或校准超时，收到回显后再看追帧进度。
+    // 返回 false 时应跳过采样，传入空的可选值，把按键边沿留到下一次允许采样时。
     bool inputReady(uint64_t localNowMs, uint64_t frame) const;
     // 本地时钟下应预测到的目标帧号（估计服务器帧 + 当前输入领先量，受回滚窗口封顶）。
     uint64_t targetFrame(uint64_t localNowMs) const;
@@ -58,8 +53,9 @@ public:
     // D 增大时中间空出的帧补“状态不变”输入，D 减小时调用方因 inputReady 为 false 而不采样，本帧不安排新输入。
     // frame 自身的输入取自此前安排的结果（D = 0 时即本次提交）。
     void submitLocalInput(uint64_t frame, std::optional<PlayerInput> input);
-    // 服务器确认单帧输入 / 系统命令（委托给回滚会话）。
+    // 单独确认玩家输入只推进对应槽位的连续确认进度。
     void confirmInput(uint64_t frame, uint32_t slot, PlayerInput input);
+    // 逐条确认会去重，不能用它还原整帧内重复出现的命令。
     bool confirmSystem(uint64_t frame, SystemCommand command);
     // 只传入成功解码的整帧。核对包头、槽位与全部命令后一次确认，拒绝时不写入部分输入。
     // 此入口替代该帧的逐条 confirmInput / confirmSystem。仅逐槽确认不能证明命令已收齐。
@@ -68,17 +64,17 @@ public:
     uint64_t authoritativeThrough() const { return m_authoritativeThrough; }
     // 仅复制已模拟且连续确认的精确帧。失败时保持 out 不变，调用方不能用预测世界替代。
     [[nodiscard]] bool copyAuthoritativeWorldAt(uint64_t frame, World& out) const;
-    // 应用全部已提交确认后立即执行待回滚，刷新世界到一致状态（哈希对账前调用）。
+    // 同批确认共用一次纠错。成功后才可用重推结果核对服务器哈希。
     bool flushRollback() { return m_session.flushPendingRollback(); }
-    // 服务器哈希对账；与本地不一致时记录失步并返回 true（需重同步）。
+    // 仅在有可比哈希且不一致时记录失步并返回 true。返回 false 也可能是缺少本地哈希。
     bool reportHashCheck(uint64_t frame, uint64_t authHash);
-    // 服务器哈希对账；与本地不一致时返回 true（需重同步）。
+    // 下行对账结果指示是否需要重同步。
     bool checkServerHash(uint64_t frame, uint64_t hash) { return reportHashCheck(frame, hash); }
-    // 收集已确认哈希帧的客户端哈希（供 BattleInputPush.client_hashes，增量）。
+    // 按各槽位共同确认的进度采集上行哈希，跳过缺少本地哈希的采样点。
     void collectClientHashes(std::vector<std::pair<uint64_t, uint64_t>>& out);
     // 收集仍未确认的本地输入帧（供 BattleInputPush.inputs 冗余重发）。
     void collectPendingInputs(std::vector<std::pair<uint64_t, PlayerInput>>& out);
-    // 采用服务器快照复位到指定帧。
+    // 恢复成功后以快照实际帧重置整帧确认、输入安排与采样基准。时钟另由 resetClock 校准。
     bool resync(uint64_t frame, ByteBuffer& snapshot, InputSampler& sampler);
     // 以快照携带的服务器时间直接重置时钟偏移（不做 EMA 平滑）。重连时世界从帧 0 的开始参数
     // 引导、再由快照跳到远大于 0 的当前帧，必须立刻把估计服务器帧对齐到快照帧附近。
@@ -107,7 +103,7 @@ public:
     int32_t lastSlackFrames() const { return m_timing.lastSlackFrames(); }
     // 哈希对账累计匹配次数。
     uint64_t hashMatchCount() const { return m_hashMatchCount; }
-    // 最近一次对账是否发现失步。
+    // 本次启动以来是否发现过失步，后续匹配不会清除此标志。
     bool desynced() const { return m_desynced; }
     uint64_t desyncFrame() const { return m_desyncFrame; }
     uint64_t desyncLocalHash() const { return m_desyncLocalHash; }
@@ -118,15 +114,17 @@ public:
 private:
     // 计时与原始配置的唯一所有者。
     InputTiming m_timing;
+    // 本机控制的玩家槽位。
     uint32_t m_localSlot = 0;
+    // 保存预测世界和可供纠错的历史。
     rollback::RollbackSession m_session;
     // 乱序完成标记随会话的命令窗口保存和回收，这里只保留无缺口的进度。
     uint64_t m_authoritativeThrough = 0;
-    // 最近一次已发送客户端哈希的帧号。
+    // 已检查过的最后一个上行采样点，包含未能发送的帧。
     uint64_t m_lastSentHashFrame = 0;
     // 哈希对账累计匹配次数。
     uint64_t m_hashMatchCount = 0;
-    // 最近一次对账失步记录。
+    // 失步标志与最近一次不匹配的帧号、双方哈希。
     bool m_desynced = false;
     uint64_t m_desyncFrame = 0;
     uint64_t m_desyncLocalHash = 0;

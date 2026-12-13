@@ -1,3 +1,3 @@
 #pragma once
-// 施法纯查询的职责边界；公开声明继续由 SkillRules.h 唯一持有。
+// 施法查询只读战斗状态，准备与提交负责消耗资源和触发事件。
 #include "mugen/sim/skill/SkillRules.h"

@@ -19,7 +19,7 @@ namespace mugen::sim::combat::rules
 {
 namespace
 {
-// 发出顿帧事实。毫秒到帧的换算留给 DebugSinkSystem。
+// 顿帧事实记录写入的毫秒数，实际暂停帧数还取决于后续帧的时间步长。
 void emitHitStop(World& world, Entity entity, Fixed freezeMs)
 {
     HitStopEvent event;
@@ -27,7 +27,7 @@ void emitHitStop(World& world, Entity entity, Fixed freezeMs)
     event.freezeMs = freezeMs;
     world.ecs().singleton<EventQueue<HitStopEvent>>().push(event);
 }
-// 根据连击数返回公式固定参数 (M, N)。
+// 连击数达到分档阈值时取下一档的系数，最高档封顶。
 std::pair<Fixed, Fixed> formulaMN(int32_t comboNum)
 {
     constexpr size_t count = conf::kComboFormulaCombo.size();
@@ -54,7 +54,7 @@ void recomputeComboGrade(ComboMeterComponent& meter)
     }
     meter.grade = static_cast<int32_t>(conf::kComboStageExp.size());
 }
-// 将本次命中经验累加到最终主人的连击计。
+// 召唤物的连击计入仍有效的根主人。同一连击中，同一目标只奖励一次击杀经验。
 void addComboFromHit(World& world, const HitContext& ctx)
 {
     auto& ecs      = world.ecs();
@@ -108,7 +108,7 @@ void initHitProtect(World& world, Entity target, HitStateComponent& hitState)
 }
 }  // namespace
 
-// 初始死亡与受击关闭不消耗预算；状态和条件拒绝必须留到记录之后。
+// 死亡、关闭受击、次数或间隔限制会阻止记次。无敌、闪避与姿态限制在记次后判定。
 bool canHit(const World& world, const HitContext& ctx)
 {
     if (!ctx.hit)
@@ -130,15 +130,13 @@ bool canHit(const World& world, const HitContext& ctx)
     return true;
 }
 
-// 保留直接命中查询入口；独立接触尾段使用 routeContact。
+// 直接命中查询同时要求路由有效和允许命中，接触减益另行判断。
 bool gate(World& world, const ContactEvent& contact, HitContext& ctx)
 {
     return routeContact(world, contact, ctx) && canHit(world, ctx);
 }
 
-// 步骤 2：记一次命中。hitInterval 为 -1 时按目标去重。
-// hitCount 不在此清零：下一帧 PauseTick 布局新间隔窗口时清零，因此同帧多目标仍受 hit_counts 约束。
-// 命中间隔不在本步写入：旧实现把间隔推迟到帧末（下一帧初）才设置，同帧多个目标都能命中。
+// 同帧多个目标共享次数上限。间隔为 -1 时还需跨帧记住每个已命中目标。
 void recordHit(World& world, const HitContext& ctx)
 {
     auto& tracker = world.ecs().get<HitTrackerComponent>(ctx.effect);
@@ -147,7 +145,7 @@ void recordHit(World& world, const HitContext& ctx)
     ++tracker.hitCount;
 }
 
-// 帧末提交命中间隔：本帧发生过命中的特效从下一帧起进入间隔冷却。
+// 批末按特效当前配置设置间隔，避免提前挡住同批次后续目标。
 void commitHitInterval(World& world, Entity effect)
 {
     auto& tracker = world.ecs().get<HitTrackerComponent>(effect);
@@ -163,7 +161,7 @@ void commitHitInterval(World& world, Entity effect)
     }
 }
 
-// 步骤 5：非必中才抽样 Dodge。成功发出 Miss。
+// 只有 hitMust 为零才抽属性闪避，成功时先发 Miss 再由调用方触发回调。
 bool resolveDodge(World& world, const HitContext& ctx)
 {
     if (ctx.hit->hitMust != 0)
@@ -184,7 +182,7 @@ bool resolveDodge(World& world, const HitContext& ctx)
     return true;
 }
 
-// 步骤 8：先暴击再浮动。
+// BeforeHit 返回后读取双方属性。每次计算先抽暴击，再抽伤害浮动。
 void computeDamage(World& world, HitContext& ctx)
 {
     DamageInput input;
@@ -198,7 +196,7 @@ void computeDamage(World& world, HitContext& ctx)
     ctx.damage          = calculateDamage(input, critDraw, floatDraw, ctx.critical);
 }
 
-// 步骤 9：扣血即时生效。S2: trigger BeforeDeath（护盾、锁血、免死在 health::rules 写入前）。
+// 生命规则同步处理护盾、锁血和免死。合并改血后的死亡转变与机械次数耗尽的判死结果。
 void applyDamage(World& world, HitContext& ctx)
 {
     const bool wasDead = health::rules::isDead(world.ecs().get<HealthComponent>(ctx.target));
@@ -206,7 +204,7 @@ void applyDamage(World& world, HitContext& ctx)
     ctx.killed = ctx.killed || (!wasDead && health::rules::isDead(world.ecs().get<HealthComponent>(ctx.target)));
 }
 
-// 步骤 10：特效与攻击者覆盖写 PauseComponent（R18），受击者经 ScheduledActions 延迟写入（R13）。
+// 特效和攻击者按开关直接覆盖顿帧。目标先取消已有延迟动作，即使延迟为零也经调度表生效。
 void applyHitStop(World& world, const HitContext& ctx)
 {
     const Fixed freeze = Fixed::fromInt(ctx.hit->freezeTime);
@@ -229,7 +227,7 @@ void applyHitStop(World& world, const HitContext& ctx)
     }
 }
 
-// 步骤 10：写受击请求。状态转移留给下一帧 FSM。死亡与霸体不进本函数。
+// 非霸体目标立即更新朝向和硬直，受击状态转移留给角色状态机。
 void requestHitReaction(World& world, const HitContext& ctx)
 {
     auto& ecs              = world.ecs();
@@ -239,8 +237,7 @@ void requestHitReaction(World& world, const HitContext& ctx)
     const bool dead             = health::rules::isDead(ecs.get<HealthComponent>(ctx.target));
     const auto* roleRow =
         conf::Config::instance().find<conf::battle::RoleDef>(targetIdentity.configId);
-    // 受击族内再次被击中时，旧实现只对非英雄/非 Boss 或未死目标排队 hit_id；英雄和 Boss 已死时不排队，
-    // 因此不重启位移（对应 _hitReaction 的 isTobeHit 分支）。
+    // 已在受击状态的英雄或 Boss 死亡后不再排入新请求，避免重启受击位移。
     const bool heroOrBoss = targetIdentity.roleType == EntityRoleType::kHero ||
                             targetIdentity.roleType == EntityRoleType::kBoss;
     const bool skipHitQueue = inHitFamily && dead && heroOrBoss;
@@ -250,7 +247,7 @@ void requestHitReaction(World& world, const HitContext& ctx)
     const int32_t facing        = -effectTransform.towardX;
     ecs.get<TransformComponent>(ctx.target).towardX = facing;
     ecs.get<TransformComponent>(ctx.target).vectorX = Fixed::fromInt(facing);
-    // 硬直 = stiff_time × (1 + AddFloorTime)；倒地中不重置硬直，角色覆盖 hitStiffTime 时用它。
+    // 倒地且已有硬直时保留剩余时间，角色配置的硬直覆盖值仍优先。
     const Fixed floorScale =
         Fixed::fromInt(1) + ecs.get<StatsComponent>(ctx.target).finalStat(conf::battle::BuffStat::AddFloorTime);
     if (hitState.stiffTime == Fixed{} || roleState.state != RoleStateId::HitFloor)
@@ -267,7 +264,7 @@ void requestHitReaction(World& world, const HitContext& ctx)
         hitState.pendingHitType        = ctx.hit->hitType;
         hitState.pendingDisplacementId = displacementId;
         hitState.pendingTowardX        = facing;
-        // 浮空值已耗尽时，每次受击受击计数 +1（追击连段越长硬直越短、下落越快）。
+        // 有浮空值的角色耗尽浮空值后，追击次数影响硬直和下落速度。
         if (inHitFamily && hitState.rigidity <= Fixed{} && roleRow && roleRow->rigidity > 0)
             ++hitState.hitCounts;
     }
@@ -282,7 +279,7 @@ void requestHitReaction(World& world, const HitContext& ctx)
         skill::rules::forceInterrupt(world, ctx.target);
 }
 
-// 步骤 14：同目标已有同 id 时由 spawnHitEffect 复用。
+// 受击特效继承来源技能和交点，同目标的同种特效由生成规则决定是否复用。
 void spawnHitEffects(World& world, const HitContext& ctx)
 {
     for (const int32_t id : ctx.effectRow->hitEffectIds)
@@ -292,7 +289,7 @@ void spawnHitEffects(World& world, const HitContext& ctx)
                                           ctx.contact);
 }
 
-// 步骤 15：命中结果。音效 Cue 留给 S2。
+// 命中事实保留公式伤害。即使全部被护盾吸收或锁血抵消，仍记录命中和暴击结果。
 void emitHit(World& world, const HitContext& ctx)
 {
     HitEvent hitEvent;
@@ -309,7 +306,7 @@ void emitHit(World& world, const HitContext& ctx)
     world.ecs().singleton<EventQueue<HitEvent>>().push(hitEvent);
 }
 
-// 命中后按倍率回复 EP；曝气状态下不回复。
+// 命中后按倍率回复 EP，暴气期间不回复。
 void recoverEp(World& world, Entity entity, Fixed value)
 {
     auto& ecs = world.ecs();

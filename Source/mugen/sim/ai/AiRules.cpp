@@ -43,7 +43,7 @@ int campGroup(EntityCamp camp)
         return 0;
     }
 }
-// 缺失区间不产生随机运动。
+// 未配置的区间端点按零取值。
 Fixed bound(const std::vector<int32_t>& range, size_t index)
 {
     return index < range.size() ? Fixed::fromInt(range[index]) : Fixed{};
@@ -87,7 +87,7 @@ int32_t hpPercent(const HealthComponent& health)
         return 0;
     return static_cast<int32_t>((health.hp * Fixed::fromInt(100) / health.maxHp).toInt());
 }
-// 按角色配置与 1-based 难度下标解析 aiId；难度越界回退最后一项（与旧实现 RoleSpawner 一致）。
+// 难度从 1 起算，零或越界时使用最后一项。
 int32_t resolveAiId(const conf::battle::RoleDef& role, int32_t aiDifficulty)
 {
     if (role.aiId.empty())
@@ -97,7 +97,7 @@ int32_t resolveAiId(const conf::battle::RoleDef& role, int32_t aiDifficulty)
                                   : role.aiId.size() - 1;
     return role.aiId[difficulty];
 }
-// 目标是否存活：非死亡状态且生命未清空。
+// 角色状态与死亡标记共同决定存活，不按当前生命值推断。
 bool alive(World& world, Entity entity)
 {
     if (!world.ecs().has<RoleStateComponent>(entity))
@@ -116,7 +116,7 @@ bool hittable(World& world, Entity entity)
     return !(world.ecs().has<StatusFlagsComponent>(entity) &&
              world.ecs().get<StatusFlagsComponent>(entity).active(mugen::ExtraState::Stealth));
 }
-// 数值最高且有效的嘲讽施加者；没有则返回空句柄。
+// 取正权重最高的嘲讽来源，同权取首个，存活由调用方判断。
 Entity sneerTarget(World& world, Entity self)
 {
     if (!world.ecs().has<TauntTableComponent>(self))
@@ -184,7 +184,7 @@ Entity sightTarget(World& world, Entity self, const AiBrainComponent& brain, con
     }
     return self;
 }
-// 追击范围全零、重合或落在范围内时都不算范围外。
+// 全零范围或两点重合不追击。其余情况需两轴差值都非零且落入闭区间才算范围内。
 bool outsideChase(World& world, Entity self, Entity target, const conf::battle::AiDef& row)
 {
     const auto* other = world.ecs().tryGet<TransformComponent>(target);
@@ -244,9 +244,7 @@ AiFacts gather(World& world, Entity self, const AiBrainComponent& brain, const c
     facts.inAttack           = state.state == RoleStateId::Attack;
     return facts;
 }
-// 写入一条朝向 targetPos 的移动意图，怪物沿既有位移推进（与玩家共用路径）。
-// 怪物移动动作用行走态（"running" 动作，kWalkRate / kWalkScaleTime），与旧实现 AiMove 一致；
-// 跑动态（"walk" 动作）仅玩家普通移动使用，怪物 motion 通常不含该动作。
+// 怪物沿玩家共用的行走路径靠近目标，水平与纵深都重合时停止。
 void writeMoveIntent(World& world, Entity self, FixedVec3 to)
 {
     auto& intent        = world.ecs().get<IntentComponent>(self);
@@ -304,25 +302,27 @@ std::optional<int32_t> reserveCast(World& world, Entity self, SkillEntryKey entr
     intent.castSource = CastSource::AiDirect;
     return prepared->skillIndex;
 }
-// 通过技能槽预约醒/待机技能。first 为醒技能，否则待机技能。
-bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first, const conf::battle::AiDef& row)
+// 待机技能需要敌人，警觉技能可在尚未锁定目标时启动。
+bool castSpecial(World& world, Entity self, EnumMonsterSpecialSkill skill, const conf::battle::AiDef& row)
 {
     if (!canAct(world, self))
         return false;
-    if (!first && candidates(world, self).empty())
+    const bool wake = skill == EnumMonsterSpecialSkill::Wake;
+    if (!wake && candidates(world, self).empty())
         return false;
-    const size_t otherIndex = first ? 0 : 2;
+    const size_t otherIndex = wake ? 0 : 2;
     if (firstValue(row.otherSkillIds, otherIndex, -1) == -1)
         return false;
-    if (!reserveCast(world, self, monsterSpecialKey(first ? EnumMonsterSpecialSkill::Wake : EnumMonsterSpecialSkill::Idle)))
+    if (!reserveCast(world, self, monsterSpecialKey(skill)))
         return false;
-    if (first && brain.target == self)
+    const auto& brain = world.ecs().get<AiBrainComponent>(self);
+    if (wake && brain.target == self)
     {
         const Entity spotted = sightTarget(world, self, brain, row);
         if (spotted != self)
             faceTarget(world, self, spotted);
     }
-    else if (first || brain.target != self)
+    else if (wake || brain.target != self)
         faceTarget(world, self, brain.target);
     return true;
 }
@@ -407,7 +407,7 @@ Fixed drawMoveDelay(World& world, AiAction action, const conf::battle::AiDef& ro
         return Fixed::fromInt(delays[0]);
     return rng::drawF(world, rng::DrawKind::AiWander, Fixed::fromInt(delays[0]), Fixed::fromInt(delays[1]));
 }
-// 单帧行走步长；速度为 0 时取 1，避免永远到不了。
+// 到达判定的单轴容差至少为 1，低速也能结束移动。
 Fixed singleFrameWalkStep(World& world, Entity self)
 {
     const Fixed dt       = world.ecs().singleton<WorldClock>().dtMs;
@@ -420,101 +420,105 @@ Fixed singleFrameWalkStep(World& world, Entity self)
         step = "1"_fx;
     return step;
 }
-// 推进移动或到达后的停留等待；仍在进行返回 true。
-bool stepMoveOrStay(World& world, Entity self, AiBrainComponent& brain, const conf::battle::AiDef& row)
+// 只在本次移动尝试中借用大脑，目标和停留进度跨帧保存在组件中。
+class AgentMovement
 {
-    static_cast<void>(row);
-    const Fixed dt = world.ecs().singleton<WorldClock>().dtMs;
-    auto& intent   = world.ecs().get<IntentComponent>(self);
-    if (!brain.moveComplete)
+public:
+    // 移动过程不触发施法回调。
+    AgentMovement(World& world, Entity self, AiBrainComponent& brain, const conf::battle::AiDef& row)
+        : m_world(world), m_self(self), m_brain(brain), m_row(row)
+    {}
+
+    // 巡逻和游走按 X、Z 顺序各抽一次，偏移通过半径检查才抽延迟。追击直接取上界。
+    bool start(AiAction action)
     {
-        const auto* disp = world.ecs().tryGet<DisplacementComponent>(self);
-        const bool hitWall = disp && disp->wall;
-        auto& transform    = world.ecs().get<TransformComponent>(self);
-        const Fixed dx     = brain.moveGoal.x - transform.position.x;
-        const Fixed dz     = brain.moveGoal.z - transform.position.z;
-        const Fixed step   = singleFrameWalkStep(world, self);
-        if (hitWall || (absValue(dx) <= step && absValue(dz) <= step))
+        if (action == AiAction::Wander && m_brain.movingRule >= 0)
+            return false;
+        if (!canAct(m_world, m_self))
+            return false;
+        const bool patrol = action == AiAction::Patrol;
+        const bool chase = action == AiAction::Chase;
+        const auto& xs = patrol ? m_row.patrolScopeX : m_row.chaseScopeX;
+        const auto& zs = patrol ? m_row.patrolScopeZ : m_row.chaseScopeZ;
+        const Fixed x = chase ? bound(xs, 1) : rng::drawF(m_world, rng::DrawKind::AiWander, bound(xs, 0), bound(xs, 1));
+        const Fixed z = chase ? bound(zs, 1) : rng::drawF(m_world, rng::DrawKind::AiWander, bound(zs, 0), bound(zs, 1));
+        const auto* hitboxes = m_world.ecs().tryGet<HitboxesComponent>(m_self);
+        const Fixed radius = hitboxes ? hitboxes->radius : Fixed{};
+        if (!chase && absValue(x) < radius && absValue(z) < radius)
+            return false;
+
+        m_brain.moveDelayMs = drawMoveDelay(m_world, action, m_row);
+        m_brain.moveWaitMs = {};
+        m_brain.moveComplete = false;
+        setGoal(action, x, z);
+        return advance();
+    }
+
+    // 只有未到达的追击跟随目标重算落点，续行不重抽偏移和延迟。
+    bool resume()
+    {
+        if (!canAct(m_world, m_self))
+            return false;
+        constexpr int8_t kChaseRule = 5;
+        static_assert(kMonsterRules[kChaseRule].action == AiAction::Chase);
+        if (m_brain.movingRule == kChaseRule && !m_brain.moveComplete)
+            setGoal(AiAction::Chase, bound(m_row.chaseScopeX, 1), bound(m_row.chaseScopeZ, 1));
+        return advance();
+    }
+
+private:
+    // 目标点不在可移动区域时原地等待，不能吸附到区域外。
+    void setGoal(AiAction action, Fixed x, Fixed z)
+    {
+        m_brain.moveGoal = calcMoveGoal(m_world, m_self, m_brain.target, action, x, z);
+        if (!inMapMoveRange(m_world, m_brain.moveGoal))
+            m_brain.moveComplete = true;
+    }
+
+    // 撞墙或两轴均在一步以内时立即吸附，到达当帧即累计等待时间。
+    bool advance()
+    {
+        const Fixed dt = m_world.ecs().singleton<WorldClock>().dtMs;
+        auto& intent = m_world.ecs().get<IntentComponent>(m_self);
+        if (!m_brain.moveComplete)
         {
-            transform.position.x = brain.moveGoal.x;
-            transform.position.z = brain.moveGoal.z;
-            brain.moveComplete   = true;
-            brain.moveWaitMs     = {};
+            const auto* disp = m_world.ecs().tryGet<DisplacementComponent>(m_self);
+            const bool hitWall = disp && disp->wall;
+            auto& transform = m_world.ecs().get<TransformComponent>(m_self);
+            const Fixed dx = m_brain.moveGoal.x - transform.position.x;
+            const Fixed dz = m_brain.moveGoal.z - transform.position.z;
+            const Fixed step = singleFrameWalkStep(m_world, m_self);
+            if (!hitWall && (absValue(dx) > step || absValue(dz) > step))
+            {
+                writeMoveIntent(m_world, m_self, m_brain.moveGoal);
+                return true;
+            }
+            transform.position.x = m_brain.moveGoal.x;
+            transform.position.z = m_brain.moveGoal.z;
+            m_brain.moveComplete = true;
+            m_brain.moveWaitMs = {};
         }
-        else
-        {
-            writeMoveIntent(world, self, brain.moveGoal);
-            return true;
-        }
+        return waitAtGoal(intent.move, dt);
     }
-    intent.move.mode     = MoveMode::Stop;
-    intent.move.quadrant = ControlQuadrant::None;
-    intent.move.angle    = 0;
-    if (brain.alerted && brain.target != self)
-        faceTarget(world, self, brain.target);
-    brain.moveWaitMs += dt;
-    return brain.moveWaitMs <= brain.moveDelayMs;
-}
-// 巡逻和游走先抽 X 再抽 Z，过门槛后才抽延迟；追击只抽延迟。
-bool move(World& world, Entity self, AiBrainComponent& brain, AiAction action, const conf::battle::AiDef& row)
-{
-    if (action == AiAction::Wander && brain.movingRule >= 0)
-        return false;
-    if (!canAct(world, self))
-        return false;
-    const bool patrol = action == AiAction::Patrol;
-    const bool chase  = action == AiAction::Chase;
-    const auto& xs = patrol ? row.patrolScopeX : row.chaseScopeX;
-    const auto& zs = patrol ? row.patrolScopeZ : row.chaseScopeZ;
-    const Fixed x  = chase ? bound(xs, 1) : rng::drawF(world, rng::DrawKind::AiWander, bound(xs, 0), bound(xs, 1));
-    const Fixed z  = chase ? bound(zs, 1) : rng::drawF(world, rng::DrawKind::AiWander, bound(zs, 0), bound(zs, 1));
-    const Fixed radius = world.ecs().has<HitboxesComponent>(self) ? world.ecs().get<HitboxesComponent>(self).radius
-                                                                  : Fixed{};
-    if (!chase && absValue(x) < radius && absValue(z) < radius)
-        return false;
-    brain.moveDelayMs  = drawMoveDelay(world, action, row);
-    brain.moveWaitMs   = {};
-    brain.moveComplete = false;
-    brain.moveGoal     = calcMoveGoal(world, self, brain.target, action, x, z);
-    if (!inMapMoveRange(world, brain.moveGoal))
-        brain.moveComplete = true;
-    return stepMoveOrStay(world, self, brain, row);
-}
-// 延续既有移动或停留等待。
-bool continueMove(World& world, Entity self, AiBrainComponent& brain, const conf::battle::AiDef& row)
-{
-    if (!canAct(world, self))
-        return false;
-    if (brain.movingRule == 5 && !brain.moveComplete)
+
+    // 恰好达到停留时限仍占用移动规则，严格超过才结束。
+    bool waitAtGoal(MoveIntent& move, Fixed dtMs)
     {
-        brain.moveGoal = calcMoveGoal(world, self, brain.target, AiAction::Chase, bound(row.chaseScopeX, 1),
-                                     bound(row.chaseScopeZ, 1));
-        if (!inMapMoveRange(world, brain.moveGoal))
-            brain.moveComplete = true;
+        move.mode = MoveMode::Stop;
+        move.quadrant = ControlQuadrant::None;
+        move.angle = 0;
+        if (m_brain.alerted && m_brain.target != m_self)
+            faceTarget(m_world, m_self, m_brain.target);
+        m_brain.moveWaitMs += dtMs;
+        return m_brain.moveWaitMs <= m_brain.moveDelayMs;
     }
-    return stepMoveOrStay(world, self, brain, row);
-}
-// 执行命中规则的动作，返回动作是否真的启动。
-bool run(World& world, Entity self, AiBrainComponent& brain, AiAction action, const conf::battle::AiDef& row)
-{
-    switch (action)
-    {
-    case AiAction::Idle:
-        return false;
-    case AiAction::CastWakeSkill:
-        return castSpecial(world, self, brain, true, row);
-    case AiAction::CastIdleSkill:
-        return castSpecial(world, self, brain, false, row);
-    case AiAction::CastBestSkill:
-        return castBest(world, self, brain, row);
-    case AiAction::Patrol:
-    case AiAction::Chase:
-    case AiAction::Wander:
-        return move(world, self, brain, action, row);
-    }
-    MG_ASSERT(false && "Invalid AI action");
-    return false;
-}
+
+    World& m_world;                     // 地图、时钟与随机流。
+    Entity m_self;                      // 本次移动的角色。
+    AiBrainComponent& m_brain;          // 目标点与停留进度。
+    const conf::battle::AiDef& m_row;   // 移动区间与停留时限。
+};
+
 // 按警戒、激怒和候选者选择索敌目标。
 void selectTarget(World& world, Entity self, AiBrainComponent& brain, const conf::battle::AiDef& row)
 {
@@ -611,6 +615,176 @@ bool matches(const AiRule& rule, const AiFacts& facts, World& world)
             return false;
     return true;
 }
+// 单角色一次决策。施法准备会同步触发 Buff，后续步骤通过句柄重新取组件。
+class AgentDecision
+{
+public:
+    // 本次使用入口选定的配置和帧时长。
+    AgentDecision(World& world, Entity self, const conf::battle::AiDef& row)
+        : m_world(world), m_self(self), m_row(row), m_dtMs(world.ecs().singleton<WorldClock>().dtMs)
+    {}
+
+    // 先确定本帧意图目标，末尾的嘲讽和仇恨更新只影响后续决策。
+    void update()
+    {
+        beginFrame();
+        selectTarget(m_world, m_self, brain(), m_row);
+        m_world.ecs().get<IntentComponent>(m_self).target = brain().target;
+        if (canAct(m_world, m_self))
+        {
+            AiFacts facts = gather(m_world, m_self, brain(), m_row);
+            const bool handled = facts.inAttack ? continueCast(m_world, m_self, brain()) : tryRules(facts);
+            if (!handled)
+                resumeMoveOrIdle();
+        }
+        else
+            stopMove();
+        updateTarget();
+    }
+
+private:
+    AiBrainComponent& brain() { return m_world.ecs().get<AiBrainComponent>(m_self); }
+
+    // 当帧先扣间隔和冷却。缺省意图为停止，保留上次的目标点。
+    void beginFrame()
+    {
+        auto& agent = brain();
+        for (Fixed& interval : agent.skillIntervalMs)
+            interval = std::max(Fixed{}, interval - m_dtMs);
+        rules::tickRuleCooldowns(agent.ruleCooldownMs, m_dtMs);
+        auto& intent = m_world.ecs().get<IntentComponent>(m_self);
+        intent.buttons.clear();
+        intent.castSource = CastSource::PlayerKey;
+        intent.presetSkillIndex = -1;
+        intent.aiCastCandidates = {};
+        intent.aiCastCandidateCount = 0;
+        intent.move.mode = MoveMode::Stop;
+        intent.move.quadrant = ControlQuadrant::None;
+        intent.move.angle = 0;
+    }
+
+    // 首次警戒只刷新目标相关判断，其余判断继续用尝试动作前的采样。
+    void enterAlert(AiFacts& facts)
+    {
+        auto& agent = brain();
+        agent.alerted = true;
+        facts.alerted = true;
+        if (agent.target == m_self)
+            selectTarget(m_world, m_self, agent, m_row);
+        facts.hasTarget = agent.target != m_self && m_world.ecs().tryGet<TransformComponent>(agent.target) != nullptr;
+        facts.targetOutsideChase = facts.hasTarget && outsideChase(m_world, m_self, agent.target, m_row);
+        m_world.ecs().get<IntentComponent>(m_self).target = agent.target;
+    }
+
+    // 只有更高优先级的规则能抢占移动。警戒动作失败则解除限制，从下一行继续尝试。
+    bool tryRules(AiFacts& facts)
+    {
+        size_t limit = facts.movingRule >= 0 ? static_cast<size_t>(facts.movingRule) : kMonsterRules.size();
+        for (size_t index = 0; index < limit; ++index)
+        {
+            auto& agent = brain();
+            if (index < agent.ruleCooldownMs.size() && agent.ruleCooldownMs[index] > Fixed{})
+                continue;
+            const auto& rule = kMonsterRules[index];
+            if (!matches(rule, facts, m_world))
+                continue;
+            if (rule.setsAlert && !agent.alerted)
+                enterAlert(facts);
+            // 冷却从尝试开始计，动作失败也保留。
+            if (rule.cooldownMs > 0)
+                agent.ruleCooldownMs[index] = Fixed::fromInt(rule.cooldownMs);
+            if (tryAction(rule.action))
+            {
+                auto& updated = brain();
+                updated.lastAction = rule.action;
+                if (isMoveAction(rule.action))
+                    updated.movingRule = static_cast<int8_t>(index);
+                else
+                    stopMove();
+                return true;
+            }
+            if (rule.setsAlert)
+            {
+                stopMove();
+                facts.movingRule = -1;
+                limit = kMonsterRules.size();
+            }
+        }
+        return false;
+    }
+
+    // 命中规则仍可能启动失败，调用方据此继续尝试后续规则。
+    bool tryAction(AiAction action)
+    {
+        switch (action)
+        {
+        case AiAction::Idle:
+            return false;
+        case AiAction::CastWakeSkill:
+            return castSpecial(m_world, m_self, EnumMonsterSpecialSkill::Wake, m_row);
+        case AiAction::CastIdleSkill:
+            return castSpecial(m_world, m_self, EnumMonsterSpecialSkill::Idle, m_row);
+        case AiAction::CastBestSkill:
+            return castBest(m_world, m_self, brain(), m_row);
+        case AiAction::Patrol:
+        case AiAction::Chase:
+        case AiAction::Wander:
+            return AgentMovement(m_world, m_self, brain(), m_row).start(action);
+        }
+        MG_ASSERT(false && "Invalid AI action");
+        return false;
+    }
+
+    // 中断移动本身不改变最后动作。
+    void stopMove()
+    {
+        auto& agent = brain();
+        agent.movingRule = -1;
+        agent.moveComplete = false;
+    }
+
+    // 续招或规则尝试都未成功时，先让已有移动续行，等待结束不再额外转向。
+    void resumeMoveOrIdle()
+    {
+        auto& agent = brain();
+        if (agent.movingRule >= 0)
+        {
+            if (!AgentMovement(m_world, m_self, agent, m_row).resume())
+            {
+                stopMove();
+                agent.lastAction = AiAction::Idle;
+            }
+            return;
+        }
+        agent.lastAction = AiAction::Idle;
+        if (agent.alerted && agent.target != m_self)
+            faceTarget(m_world, m_self, agent.target);
+    }
+
+    // 有效嘲讽冻结换目标计时。每帧最多结算一个十秒周期，超出部分留到下帧。
+    void updateTarget()
+    {
+        const Entity taunt = sneerTarget(m_world, m_self);
+        if (alive(m_world, taunt))
+        {
+            brain().target = taunt;
+            return;
+        }
+        Fixed& elapsed = brain().changeTargetMs;
+        elapsed += m_dtMs;
+        if (elapsed >= Fixed::fromInt(10000))
+        {
+            elapsed -= Fixed::fromInt(10000);
+            changeTarget(m_world, brain());
+        }
+    }
+
+    World& m_world;                    // 本次决策所属的战斗。
+    Entity m_self;                     // 当前角色句柄。
+    const conf::battle::AiDef& m_row;  // 按角色难度选定的配置。
+    Fixed m_dtMs;                      // 冷却和换目标共用的帧时长。
+};
+
 // 按配置展开怪物技能簿：普通技能按配置下标标识，特殊技能按警觉/备用/待机标识。
 void buildMonsterSkillBook(World& world, Entity entity, const conf::battle::AiDef& ai)
 {
@@ -677,6 +851,7 @@ void buildMonsterSkillBook(World& world, Entity entity, const conf::battle::AiDe
 
 namespace rules
 {
+// 只选首条命中的规则，不执行动作。概率判断仍使用本场随机流。
 int8_t pickRule(World& world, const AiFacts& facts, std::span<const AiRule> rules,
                 std::span<const Fixed> ruleCooldownMs)
 {
@@ -694,6 +869,7 @@ int8_t pickRule(World& world, const AiFacts& facts, std::span<const AiRule> rule
     return -1;
 }
 
+// 冷却恰好归零的规则本帧即可尝试。
 void tickRuleCooldowns(std::span<Fixed> ruleCooldownMs, Fixed dtMs)
 {
     for (Fixed& remaining : ruleCooldownMs)
@@ -701,6 +877,7 @@ void tickRuleCooldowns(std::span<Fixed> ruleCooldownMs, Fixed dtMs)
             remaining = remaining > dtMs ? remaining - dtMs : Fixed{};
 }
 
+// 未启用、配置缺失或失控时，保留原意图与计时。
 void updateAgent(World& world, Entity entity)
 {
     auto& ecs      = world.ecs();
@@ -713,116 +890,10 @@ void updateAgent(World& world, Entity entity)
     if (ecs.has<StatusFlagsComponent>(entity) && !ecs.get<StatusFlagsComponent>(entity).canControl())
         return;
 
-    const Fixed dt = ecs.singleton<WorldClock>().dtMs;
-    for (Fixed& interval : brain->skillIntervalMs)
-        interval = std::max(Fixed{}, interval - dt);
-    tickRuleCooldowns(brain->ruleCooldownMs, dt);
-
-    // 每帧重写意图：清空上一帧的施法按键、候选与来源，默认停止移动。
-    auto& intent        = ecs.get<IntentComponent>(entity);
-    intent.buttons.clear();
-    intent.castSource       = CastSource::PlayerKey;
-    intent.presetSkillIndex = -1;
-    intent.aiCastCandidates = {};
-    intent.aiCastCandidateCount = 0;
-    intent.move.mode        = MoveMode::Stop;
-    intent.move.quadrant    = ControlQuadrant::None;
-    intent.move.angle       = 0;
-
-    selectTarget(world, entity, *brain, *row);
-    intent.target = brain->target;
-    if (canAct(world, entity))
-    {
-        AiFacts facts = gather(world, entity, *brain, *row);
-        size_t limit  = facts.movingRule >= 0 ? static_cast<size_t>(facts.movingRule) : kMonsterRules.size();
-        bool handled  = false;
-        if (facts.inAttack)
-        {
-            limit = 0;
-            handled = continueCast(world, entity, *brain);
-        }
-        for (size_t idx = 0; idx < limit; ++idx)
-        {
-            if (idx < brain->ruleCooldownMs.size() && brain->ruleCooldownMs[idx] > Fixed{})
-                continue;
-            const auto& rule = kMonsterRules[idx];
-            if (!matches(rule, facts, world))
-                continue;
-            if (rule.setsAlert && !brain->alerted)
-            {
-                brain->alerted = true;
-                facts.alerted  = true;
-                if (brain->target == entity)
-                    selectTarget(world, entity, *brain, *row);
-                facts.hasTarget          = brain->target != entity && ecs.tryGet<TransformComponent>(brain->target) != nullptr;
-                facts.targetOutsideChase = facts.hasTarget && outsideChase(world, entity, brain->target, *row);
-                intent.target            = brain->target;
-            }
-            if (rule.cooldownMs > 0)
-                brain->ruleCooldownMs[idx] = Fixed::fromInt(rule.cooldownMs);
-            const bool started = run(world, entity, *brain, rule.action, *row);
-            if (started)
-            {
-                brain->lastAction = rule.action;
-                if (isMoveAction(rule.action))
-                    brain->movingRule = static_cast<int8_t>(idx);
-                else
-                {
-                    brain->movingRule   = -1;
-                    brain->moveComplete = false;
-                }
-                handled = true;
-                break;
-            }
-            if (rule.setsAlert)
-            {
-                brain->movingRule   = -1;
-                brain->moveComplete = false;
-                facts.movingRule    = -1;
-                limit               = kMonsterRules.size();
-            }
-        }
-        if (!handled)
-        {
-            if (brain->movingRule >= 0)
-            {
-                if (!continueMove(world, entity, *brain, *row))
-                {
-                    brain->movingRule   = -1;
-                    brain->moveComplete = false;
-                    brain->lastAction   = AiAction::Idle;
-                }
-            }
-            else
-            {
-                brain->lastAction = AiAction::Idle;
-                if (brain->alerted && brain->target != entity)
-                    faceTarget(world, entity, brain->target);
-            }
-        }
-    }
-    else
-    {
-        // 死亡/受击/失控时不能决策，终止在跑的移动。
-        brain->movingRule   = -1;
-        brain->moveComplete = false;
-    }
-
-    const Entity taunt = sneerTarget(world, entity);
-    if (alive(world, taunt))
-    {
-        brain->target = taunt;
-        return;
-    }
-    Fixed& elapsed = brain->changeTargetMs;
-    elapsed += dt;
-    if (elapsed >= Fixed::fromInt(10000))
-    {
-        elapsed -= Fixed::fromInt(10000);
-        changeTarget(world, *brain);
-    }
+    AgentDecision(world, entity, *row).update();
 }
 
+// 普通技能准备成功后，同优先级的技能一起进入各自的间隔。
 void completeCastSelection(World& world, Entity entity, int32_t skillIndex)
 {
     auto* brain = world.ecs().tryGet<AiBrainComponent>(entity);
@@ -848,6 +919,7 @@ void completeCastSelection(World& world, Entity entity, int32_t skillIndex)
     }
 }
 
+// 按首次出现顺序累计仇恨，允许减少但不低于零。
 void addThreat(World& world, Entity entity, Entity source, Fixed damage)
 {
     auto* brain = world.ecs().tryGet<AiBrainComponent>(entity);
@@ -862,6 +934,7 @@ void addThreat(World& world, Entity entity, Entity source, Fixed damage)
     brain->threat.push_back({source, std::max(Fixed{}, damage)});
 }
 
+// 只为已配置 AI 的角色补齐决策与施法组件，已有技能簿不重建。
 void ensureBrain(World& world, Entity entity, int32_t aiDifficulty)
 {
     if (world.ecs().has<AiBrainComponent>(entity))
@@ -891,7 +964,7 @@ void ensureBrain(World& world, Entity entity, int32_t aiDifficulty)
     AiBrainComponent brain;
     brain.aiId   = aiId;
     brain.target = entity;
-    // 参考语义：首次决策即用 skill_priority_level_cd 初始化各槽施放间隔，随后逐帧递减。
+    // 首次决策开始时就要扣减各槽的初始间隔。
     for (const auto& values : ai->skillPriorityLevelCd)
         brain.skillIntervalMs.push_back(Fixed::fromInt(values.empty() ? ai->skillInterval : values.front()));
     world.ecs().add(entity, std::move(brain));

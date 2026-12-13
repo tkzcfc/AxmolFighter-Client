@@ -445,6 +445,7 @@ TEST_CASE("S6 room rules: natural completion buffers below Process and stale rev
     room.state = mugen::RoomState::Check;
     room.pending.clear();
     kill(world, own);
+    World queued = world.clone();
     for (int frame = 0; frame < 360 && !world.ecs().get<RoleStateComponent>(own).deathCompleted; ++frame)
     {
         tick(world);
@@ -456,6 +457,23 @@ TEST_CASE("S6 room rules: natural completion buffers below Process and stale rev
     REQUIRE(world.ecs().get<RoleStateComponent>(own).deathCompleted);
     CHECK(traceCount(world, "deathcompleted " + semantic) == 1);
     CHECK(room.roleDeaths == std::vector<Entity>{own});
+    // 用自然完成帧定位队列切换，不依赖死亡动作时长。消费资格取自切换前的 Check。
+    tick(queued, static_cast<int>(world.frame() - queued.frame()) - 1);
+    auto& entering = queued.ecs().singleton<Room>();
+    REQUIRE(entering.state == mugen::RoomState::Check);
+    REQUIRE(entering.roleDeaths.empty());
+    entering.pending = {mugen::RoomState::Process};
+    entering.waitMs = {};
+    tick(queued);
+    REQUIRE(entering.state == mugen::RoomState::Process);
+    CHECK(entering.roleDeaths == std::vector<Entity>{own});
+    CHECK_FALSE(entering.reviving);
+    CHECK(revivePrompts(queued) == 0);
+    tick(queued);
+    CHECK(entering.roleDeaths.empty());
+    CHECK(entering.reviving);
+    CHECK(revivePrompts(queued) == 1);
+
     tick(world, 2);
     CHECK(room.roleDeaths == std::vector<Entity>{own});
     CHECK_FALSE(room.reviving);

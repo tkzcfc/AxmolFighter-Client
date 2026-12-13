@@ -43,6 +43,7 @@ ClipCommon common(const conf::battle::EffectClipDef& row)
 }
 }  // namespace
 
+// 动作编号转为十进制名称，已配置的名称原样使用。
 std::string clipMotionName(const std::variant<int32_t, std::string>& motion)
 {
     if (const auto* name = std::get_if<std::string>(&motion))
@@ -50,11 +51,13 @@ std::string clipMotionName(const std::variant<int32_t, std::string>& motion)
     return std::to_string(std::get<int32_t>(motion));
 }
 
+// 按动作播放倍率换算每个提示帧的毫秒数。
 Fixed clipInterval(Fixed rate)
 {
     return "1000"_fx * kLogicDtSec / rate;
 }
 
+// 角色和特效按各自的片段表取副本，查找失败时不覆盖输出。
 bool loadClip(int32_t clipId, bool effect, ClipCommon& out)
 {
     if (effect)

@@ -18,6 +18,7 @@ int32_t axisSign(bool negativeDown, bool positiveDown, uint32_t negativeOrder, u
     return 0;
 }
 
+// 同一绑定的重复按下或松开不改变槽位，多个物理键可以共用逻辑键。
 template <typename Slot, typename Key>
 bool setPhysicalHold(std::array<Slot, kMaxKeyboardHolds>& slots, uint32_t physicalId, Key key, bool down)
 {
@@ -52,6 +53,7 @@ bool setPhysicalHold(std::array<Slot, kMaxKeyboardHolds>& slots, uint32_t physic
 }
 }  // namespace
 
+// 按下和松开分别累积，同一采样周期的点按保留两个边沿。
 void InputSampler::commitHeld(InputKeyMask nextHeld)
 {
     if (nextHeld == m_held)
@@ -63,6 +65,7 @@ void InputSampler::commitHeld(InputKeyMask nextHeld)
     m_released |= lost;
 }
 
+// 合并所有仍被键盘占用的逻辑键。
 InputKeyMask InputSampler::keyboardHeldKeys() const
 {
     InputKeyMask held = InputKey::None;
@@ -72,6 +75,7 @@ InputKeyMask InputSampler::keyboardHeldKeys() const
     return held;
 }
 
+// 同方向的最后一个物理键松开后，键盘才释放该方向。
 bool InputSampler::keyboardDirectionDown(DirectionKey key) const
 {
     for (const auto& slot : m_keyboardDirectionHolds)
@@ -80,6 +84,7 @@ bool InputSampler::keyboardDirectionDown(DirectionKey key) const
     return false;
 }
 
+// 另一来源重复按住同方向不会抢走对向键的优先级。
 void InputSampler::refreshDirection(DirectionKey key)
 {
     const size_t index = static_cast<size_t>(key);
@@ -91,6 +96,7 @@ void InputSampler::refreshDirection(DirectionKey key)
         m_directionOrder[index] = ++m_pressSerial;
 }
 
+// 触屏和键盘各自维护按住状态，任一来源按住即生效。
 void InputSampler::setKey(InputKey key, bool down, InputSource source, uint32_t physicalId)
 {
     if (source == InputSource::Touch)
@@ -107,6 +113,7 @@ void InputSampler::setKey(InputKey key, bool down, InputSource source, uint32_t 
     commitHeld(keyboardHeldKeys() | m_touchHeld);
 }
 
+// 只在来源状态变化时重新判定方向。
 void InputSampler::setDirectionKey(DirectionKey key, bool down, InputSource source, uint32_t physicalId)
 {
     if (source == InputSource::Touch)
@@ -121,6 +128,7 @@ void InputSampler::setDirectionKey(DirectionKey key, bool down, InputSource sour
     refreshDirection(key);
 }
 
+// 两轴独立裁决对向冲突，再组合为绝对方向。
 InputDirection InputSampler::direction() const
 {
     const auto down  = [&](DirectionKey key) { return m_directionDown[static_cast<size_t>(key)]; };
@@ -136,12 +144,14 @@ InputDirection InputSampler::direction() const
     return x > 0 ? InputDirection::Right : x < 0 ? InputDirection::Left : InputDirection::Neutral;
 }
 
+// 即使最终电平相同，点按也需要发送。
 bool InputSampler::hasChange() const
 {
     return m_pressed != InputKey::None || m_released != InputKey::None || m_held != m_lastHeld ||
            direction() != m_lastDirection;
 }
 
+// 合并累计边沿与基线差异，重同步后仍按住的键可重新产生按下。
 PlayerInput InputSampler::sample(uint32_t slot)
 {
     PlayerInput input;
@@ -157,6 +167,7 @@ PlayerInput InputSampler::sample(uint32_t slot)
     return input;
 }
 
+// 快照替换发送基线，物理按键继续由输入设备维护。
 void InputSampler::resetBaseline(InputDirection direction, InputKeyMask held)
 {
     m_lastDirection = direction;
@@ -165,6 +176,7 @@ void InputSampler::resetBaseline(InputDirection direction, InputKeyMask held)
     m_released      = InputKey::None;
 }
 
+// 失焦时释放全部来源，保留尚未采样的边沿。
 void InputSampler::releaseAll()
 {
     const InputKeyMask previousHeld = m_held;

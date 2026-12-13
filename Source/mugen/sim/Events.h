@@ -11,8 +11,7 @@
 #include <optional>
 #include <vector>
 
-// 本文件登记全部请求事件（XxxRequest）与事实事件（XxxEvent）。
-// 事件只存值与 Entity 句柄；请求由唯一所有者系统排空，事实只读，帧末由 FlushSystem 清空。
+// 帧内队列只保存值与实体句柄。请求由指定阶段处理，事实可供多个系统读取，帧末统一清理。
 namespace mugen::sim
 {
 // 生成请求的实体种类，与 IdentityComponent.kind 对应。
@@ -70,7 +69,7 @@ enum class ContactPhase : uint8_t
 // 命中结果。
 enum class HitResult : uint8_t
 {
-    // 命中。
+    // 命中，即使伤害为零也会产生受击表现。
     Hit = 0,
     // 被闪避。
     Evade = 1,
@@ -190,14 +189,14 @@ struct SourceContext
     int32_t artifactId = 0;
     // 神器序号。
     int32_t artifactIndex = 0;
-    // 创建类别的惰性表示，与根特效归属分开保存。
+    // 后继特效可继承创建类别，根特效归属另由能力实例记录。
     EffectCreatorKind creatorKind = EffectCreatorKind::Ordinary;
     MG_REFLECT(SourceContext, skillId, baseSkillId, slot, artifactId, artifactIndex, creatorKind)
 };
 
-// ---------------- 请求事件 ----------------
+// 帧内请求
 
-// 请求在下一个同步点生成实体。
+// 已解析的出生参数。排队时在下一个出生同步点使用，也可供直接装配实体使用。
 struct SpawnRequest
 {
     // 实体种类。
@@ -224,21 +223,21 @@ struct SpawnRequest
     int32_t level = 1;
     // 阵营覆盖；0 表示使用角色配置默认阵营。
     int32_t camp = 0;
-    // 玩家槽位；0 表示非玩家控制（配合 hasPlayerSlot 区分槽位 0）。
+    // 仅在 hasPlayerSlot 为真时有效，0 也是合法槽位。
     uint32_t playerSlot = 0;
-    // 是否有玩家槽位（槽位 0 也是有效槽位）。
+    // 是否将角色绑定到玩家槽位。
     bool hasPlayerSlot = false;
     // 是否由 AI 驱动。
     bool isAi = false;
     // AI 难度等级。
     int32_t aiDifficulty = 1;
-    // 受击特效要记住的目标。只有没有后继的特效才写入身份。
+    // 受击特效的目标，仅在没有后继时写入 EffectInfoComponent。
     Entity hitEntity;
     // 可选的怪物药品掉率；有值即在实体化时挂或覆盖 DropTable 掉率。
     std::optional<RoomMonsterDropRates> dropRates;
     // 可选的房间放置身份；缺省表示非配置放置。
     std::optional<RoomPlacement> placement;
-    // 能力根特效未来登记引用；当前不在实体化时消费。
+    // 实体化时凭此引用登记能力根特效，登记先于首片段和出生 Buff 回调。
     AbilityRef abilityRootCreator{};
     MG_REFLECT(SpawnRequest,
                kind,
@@ -305,7 +304,7 @@ struct RoomRequest
     MG_REFLECT(RoomRequest, kind, param)
 };
 
-// ---------------- 事实事件 ----------------
+// 帧内事实
 
 // 实体已生成。
 struct SpawnEvent
@@ -350,7 +349,7 @@ struct HitEvent
     int32_t effectId = 0;
     // 命中结果。
     HitResult result = HitResult::Hit;
-    // 最终伤害。
+    // 伤害公式结果，尚未扣除护盾吸收，也未受锁血下限约束。
     Fixed damage;
     // 是否暴击。
     bool critical = false;
@@ -361,12 +360,12 @@ struct HitEvent
     MG_REFLECT(HitEvent, attacker, effect, target, hitDefId, effectId, result, damage, critical,
                killed, contact)
 };
-// 生命值变化。
+// 生命变化与护盾吸收分别产生记录。
 struct HpEvent
 {
     // 变化的实体。
     Entity entity;
-    // 变化量，负为扣减。
+    // Shield 用正数记录吸收量，其余原因记录实际生命变化，负数表示扣血。
     Fixed delta;
     // 变化原因。
     HpCause cause = HpCause::Hit;
@@ -464,9 +463,9 @@ struct RoomEvent
 {
     // 事件种类。
     RoomEventKind kind = RoomEventKind::StateChanged;
-    // 载荷：状态变化时为房间状态编号；胜利/失败时为房间标识；警告时为警告编号。
+    // 按事件种类保存状态编号、房间标识、警告标识或决斗胜方阵营等。
     int32_t payload = 0;
-    // 附加参数：警告事件时为是否暂停推进（1 暂停）。
+    // 警告时标明是否阻塞角色更新，决斗结束时记录结束原因。
     int32_t param = 0;
     // 相关实体（英雄死亡进入复活/失败时指向该英雄；传送门拒绝时为接触英雄）。
     Entity entity;
@@ -476,7 +475,7 @@ struct RoomEvent
     Entity portalEntity{};
     MG_REFLECT(RoomEvent, kind, payload, param, entity, reason, portalEntity)
 };
-// 实体已销毁。
+// 回收时记录的实体信息，供后续阶段读取，无需再访问其组件。
 struct DespawnEvent
 {
     // 被销毁的实体。

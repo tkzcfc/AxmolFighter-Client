@@ -381,7 +381,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | 事件队列（§4.4） | 每种事件一个 `EventQueue<T>` | 见 §4.4 |
 | `PresentationEvents` | `events`、`nextSeq` | Present |
 
-`DrawPolicy`（测试用的 RNG 覆盖）和外部追踪输出不是单例，作为 `World` 的非序列化成员（与旧实现 `WorldHooks` 同类）。`World::clone()` 只复制 ECS 状态（组件与单例），不复制非序列化成员（抽样策略、追踪行、本帧输入指针）；克隆体需要时由调用方重新挂接。追踪行由 DebugSinkSystem 在帧初清空，玩法系统不碰。
+`World::clone()` 复制世界配置、初始化标记、实体分配状态、组件和单例。副本从遍历深度零开始，原世界的嵌套遍历仍受回收保护。测试抽样策略 `DrawPolicy`、外部追踪输出和本帧借用的输入都留在原世界。调用方需要在副本上继续抽样或追踪时，须重新挂接。
 
 ### 4.4 事件类型
 

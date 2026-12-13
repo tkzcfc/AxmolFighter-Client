@@ -9,7 +9,7 @@ namespace mugen::sim::net
 {
 LockstepAuthority::LockstepAuthority(const WorldSetup& setup)
 {
-    // 槽位容器先按槽位数建好：即便引导失败，所有按槽位访问的接口也不会越界。
+    // 槽位编号用作数组下标，调用方须保证从零开始连续分配。
     m_slotCount = static_cast<uint32_t>(setup.players.size());
     m_submitted.resize(m_slotCount);
     m_lastSubmittedFrame.assign(m_slotCount, 0);
@@ -85,12 +85,12 @@ bool LockstepAuthority::submitInput(uint32_t slot, uint64_t frame, PlayerInput i
         return true;
     }
 
-    // 迟到：目标帧已被权威 tick（当时按状态不变处理）。
+    // 权威世界不回滚。迟到输入只能并入下一帧，达到补发上限时只保留最终状态。
     ++stats.lateInputs;
     const bool hasEdges = input.pressed != InputKey::None || input.released != InputKey::None;
     if (m_lastTickedFrame - frame >= kMaxLateCarryFrames)
     {
-        // 过期太久：按下/松开边沿丢弃，方向与按住是电平状态，丢掉会让角色永久停在旧状态，继续并入下一帧。
+        // 即使松开边沿过期，按住状态也要更新，否则角色会继续执行先前的操作。
         m_carry[slot].emplace(frame, unchangedInput(input));
         if (!hasEdges)
             return true;
@@ -195,6 +195,7 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
                 usedFrom       = sourceFrame;
             }
         };
+        // 最终方向和按住状态按来源帧更新，边沿则从已执行的状态依次重放。两者可能因过期而不同。
         for (const auto& [lateFrame, late] : m_carry[slot])
         {
             updateState(lateFrame, late);
@@ -260,6 +261,7 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
             m_hashes.erase(m_hashes.begin(), m_hashes.upper_bound(frame - kHashHistoryFrames));
     }
 
+    // 本帧的结算事件在下次推进时会清空，先保存权威胜方和结束原因。
     if (!m_outcome)
         for (const auto& event : m_world.ecs().singleton<PresentationEvents>().events)
             if (const auto* end = std::get_if<PvpRoundEnd>(&event.payload))

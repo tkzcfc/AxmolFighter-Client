@@ -81,7 +81,7 @@ std::vector<Entity> childTargets(const World& world, Entity holder, Entity event
 }
 }  // namespace
 
-// 路由目标不构成孩子的事件历史；绑定与事件技能事实沿用调用方已有约定。
+// 事件目标只用于选择接收者。子效果以父实例的持有者为施加者，保留传入的技能信息。
 void admitChild(World& world, Entity holder, Entity eventTarget, int32_t id, BuffContext context)
 {
     const auto* def = buffDef(id);
@@ -171,7 +171,7 @@ int32_t removeLayers(World& world, Entity entity, uint32_t serial, int32_t count
     return removed;
 }
 
-// 默认掉层仍按配置去一层或全部层；非末层不额外发出行为脉冲。
+// 默认掉层按配置去一层或全部层，非末层不额外触发移除事件。
 void dropLayer(World& world, Entity entity, uint32_t serial)
 {
     removeLayers(world, entity, serial, 1, false);
@@ -224,22 +224,20 @@ namespace mugen::sim::buff::rules
 namespace
 {
 using namespace conf::battle;
-using detail::Exec;
 using detail::buffDef;
 using detail::destroySerial;
 using detail::dropLayer;
 using detail::evalPredicate;
-using detail::execOp;
-using detail::findAbility;
 using detail::findInstance;
 using detail::onHook;
-using detail::runOps;
 using detail::triggerAbility;
 
+// 创建、重置和有限周期共用进入钩子。
 int32_t constexpr kEnter = static_cast<int32_t>(BuffHook::Enter);
+// 无限次周期通过内置冷却后使用更新钩子。
 int32_t constexpr kTick   = static_cast<int32_t>(BuffHook::Tick);
 
-// 区域过滤。空或首项 −1 表示全部通过。
+// 首项 0 排除列出的战斗类型，1 只接收列出的类型。空表或首项 −1 不限制。
 bool areaOk(const std::vector<int32_t>& mask, int32_t fightType)
 {
     if (mask.empty() || mask.front() == -1)
@@ -255,63 +253,199 @@ bool areaOk(const std::vector<int32_t>& mask, int32_t fightType)
     return true;
 }
 
-// 准入条件。监视类条件在 Watch 上，这里只看激活条件。
-bool conditionsOk(World& world, Entity entity, uint32_t serial, const BuffDef& def)
+// 只检查激活条件。监视条件有独立的更新时间和撤销规则。
+bool conditionsOk(const World& world, Entity entity, uint32_t serial, const BuffDef& def)
 {
-    Exec exec;
-    exec.world  = &world;
-    exec.self   = entity;
-    exec.serial = serial;
     for (const auto& pred : def.activation.conditions)
-        if (!evalPredicate(detail::Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, pred))
+        if (!evalPredicate(detail::Query{world, entity, serial, {}, false}, pred))
             return false;
     return true;
 }
 
-// 重复添加。优先级不够则保持旧实例。
-void resetInstance(World& world, Entity entity, uint32_t serial, const BuffDef& incoming)
+// 准入按规则与子类型复用首个有效实例。未指定子类型时每次独立创建。
+const BuffInstance* matchingInstance(const BuffListComponent& list, const BuffDef& def)
 {
-    auto* inst = findInstance(world, entity, serial);
-    const auto* oldDef = inst ? buffDef(inst->id) : nullptr;
-    if (!inst || !oldDef)
-        return;
-    if (oldDef->admission.priority > incoming.admission.priority)
-        return;
-    const int32_t oldId = inst->id;
-    const auto* initial = buffDef(inst->initialId);
-    const bool sustain  = oldDef->admission.ruleBuffType == 1;
-    if (oldId != incoming.id)
-        onHook(world, entity, serial, static_cast<int32_t>(BuffHook::Exit));
-    inst = findInstance(world, entity, serial);
-    if (!inst)
-        return;
-    if (incoming.admission.resetType == 0)
-        return;
-    const int32_t reset = incoming.admission.resetType;
-    const int32_t cap   = initial ? initial->admission.maxStacks : oldDef->admission.maxStacks;
-    if (reset >= 4 && inst->stacks < cap)
-        ++inst->stacks;
-    if (reset == 1 || reset == 2 || reset == 6 || reset == 7)
-        inst->times = 0;
-    if (reset == 1 || reset == 3 || reset == 5 || reset == 7)
-        inst->interval = {};
-    if (!sustain || incoming.lifecycle.times == -1 ||
-        (inst->maxTimes != -1 && inst->maxTimes - inst->times < incoming.lifecycle.times))
+    if (def.admission.subType == -1)
+        return nullptr;
+    for (const auto& row : list.instances)
     {
-        inst->maxTimes    = incoming.lifecycle.times;
-        inst->maxInterval = incoming.lifecycle.intervalSec;
+        const auto* old = buffDef(row.id);
+        if (!row.removing && old && old->admission.ruleId == def.admission.ruleId &&
+            old->admission.subType == def.admission.subType)
+            return &row;
     }
-    inst->id = incoming.id;
-    if (oldId != incoming.id || reset >= 4)
-    {
-        const bool dead = world.ecs().has<HealthComponent>(entity) && world.ecs().get<HealthComponent>(entity).dead;
-        if ((incoming.admission.addType == 1 || !dead) && conditionsOk(world, entity, serial, incoming))
-            onHook(world, entity, serial, kEnter);
-    }
+    return nullptr;
 }
 
-// 与本次事件匹配的实例。
-bool accepts(World& world, Entity entity, BuffInstance& inst, const BuffDef& initial, const BuffDef& current,
+// 免疫和添加冷却都在抽样之前拦截，冷却恰好归零即放行。
+bool blocksAdmission(const BuffListComponent& list, int32_t buffId, const BuffDef& def)
+{
+    for (const auto& immune : list.immunity)
+    {
+        if (immune.sel == static_cast<int32_t>(ImmuneSel::All))
+            return true;
+        if (immune.sel == static_cast<int32_t>(ImmuneSel::Rules) &&
+            (immune.key == -1 || immune.key == def.admission.ruleId))
+            return true;
+        if (immune.sel == static_cast<int32_t>(ImmuneSel::BuffTypes) && immune.key == def.admission.buffType)
+            return true;
+    }
+    for (const auto& cd : list.cooldowns)
+        if (cd.id == buffId && cd.left > Fixed{})
+            return true;
+    return false;
+}
+
+// 一次准入只保留接收者和请求身份。嵌套钩子可以改变持有者的实例列表。
+class BuffController
+{
+public:
+    // 添加通知使用请求的配置标识，重置未生效时仍以本次请求为准。
+    BuffController(World& world, Entity entity, int32_t buffId) : m_world(world), m_entity(entity), m_buffId(buffId) {}
+
+    // 先筛选和抽样，再创建或重置。重置的早退只结束实例修改。
+    void admit(const BuffContext& context)
+    {
+        if (!m_world.ecs().alive(m_entity) || m_world.ecs().has<InactiveComponent>(m_entity) ||
+            m_world.ecs().has<DespawningComponent>(m_entity))
+            return;
+        if (!m_world.ecs().has<BuffListComponent>(m_entity))
+            return;
+        const auto* def = buffDef(m_buffId);
+        if (!def || def->status == LowerStatus::Unsupported)
+            return;
+        auto& list = m_world.ecs().get<BuffListComponent>(m_entity);
+        if (blocksAdmission(list, m_buffId, *def) || !areaOk(def->admission.areaMask, m_world.setup().fightType))
+            return;
+        if (!rollAdmission(list, *def))
+            return;
+
+        uint32_t serial;
+        if (const auto* existing = matchingInstance(list, *def))
+        {
+            serial = existing->serial;
+            resetInstance(serial, *def);
+        }
+        else
+            serial = createInstance(list, *def, context);
+        publishAdmission(serial, *def);
+    }
+
+private:
+    // 重复概率取抽样前的层数。必中也消耗一次随机数，抽到 100 时仍通过。
+    bool rollAdmission(const BuffListComponent& list, const BuffDef& def)
+    {
+        Fixed probability = def.admission.probability;
+        if (def.admission.probabilityRepeat == 1 && def.admission.subType != -1)
+            if (const auto* row = matchingInstance(list, def))
+                probability *= Fixed::fromInt(row->stacks);
+        const Fixed draw = rng::draw(m_world, rng::DrawKind::BuffProbability);
+        if (probability < Fixed::fromInt(100) && !(draw < probability))
+            return false;
+        return true;
+    }
+
+    // 施加者、绑定技能和前置技能只在创建时捕获。内置冷却初始已满，首次周期可立即通过。
+    uint32_t createInstance(BuffListComponent& list, const BuffDef& def, const BuffContext& context)
+    {
+        BuffInstance created;
+        created.serial       = list.nextSerial++;
+        created.id           = m_buffId;
+        created.initialId    = m_buffId;
+        created.applicator   = context.applicator.value != 0 ? context.applicator : m_entity;
+        created.boundSkill   = def.admission.binding == 1 ? context.boundSkill : -1;
+        created.frontSkillId = context.frontSkillId;
+        created.maxTimes     = def.lifecycle.times;
+        created.maxInterval  = def.lifecycle.intervalSec;
+        created.innerCd      = def.lifecycle.innerCdSec;
+        created.innerElapsed = def.lifecycle.innerCdSec;
+        const uint32_t serial = created.serial;
+        list.instances.push_back(created);
+        auto* added = findInstance(m_world, m_entity, serial);
+        if (def.lifecycle.executeType == 1)
+        {
+            added->active = true;
+            if (added->maxTimes > 0)
+                ++added->times;
+            enterIfPermitted(serial, def);
+        }
+        else if (def.lifecycle.executeType == 2)
+            added->active = true;
+        return serial;
+    }
+
+    // 异配置先退出旧效果。即使禁止重置，也要等退出回调完成后按原序号确认实例。
+    void resetInstance(uint32_t serial, const BuffDef& incoming)
+    {
+        auto* inst = findInstance(m_world, m_entity, serial);
+        const auto* oldDef = inst ? buffDef(inst->id) : nullptr;
+        if (!inst || !oldDef)
+            return;
+        if (oldDef->admission.priority > incoming.admission.priority)
+            return;
+        const int32_t oldId = inst->id;
+        const auto* initial = buffDef(inst->initialId);
+        const bool sustain  = oldDef->admission.ruleBuffType == 1;
+        if (oldId != incoming.id)
+            onHook(m_world, m_entity, serial, static_cast<int32_t>(BuffHook::Exit));
+        inst = findInstance(m_world, m_entity, serial);
+        if (!inst)
+            return;
+        if (incoming.admission.resetType == 0)
+            return;
+        // 初始定义决定层数上限。满层仍可刷新次数、间隔及进入效果。
+        const int32_t reset = incoming.admission.resetType;
+        const int32_t cap   = initial ? initial->admission.maxStacks : oldDef->admission.maxStacks;
+        if (reset >= 4 && inst->stacks < cap)
+            ++inst->stacks;
+        if (reset == 1 || reset == 2 || reset == 6 || reset == 7)
+            inst->times = 0;
+        if (reset == 1 || reset == 3 || reset == 5 || reset == 7)
+            inst->interval = {};
+        // 持续型用重置后的剩余次数比较。无限次或延长次数时一起换用新间隔。
+        if (!sustain || incoming.lifecycle.times == -1 ||
+            (inst->maxTimes != -1 && inst->maxTimes - inst->times < incoming.lifecycle.times))
+        {
+            inst->maxTimes    = incoming.lifecycle.times;
+            inst->maxInterval = incoming.lifecycle.intervalSec;
+        }
+        inst->id = incoming.id;
+        if (oldId != incoming.id || reset >= 4)
+            enterIfPermitted(serial, incoming);
+    }
+
+    // 允许死亡时施加的效果仍须满足激活条件。
+    void enterIfPermitted(uint32_t serial, const BuffDef& def)
+    {
+        const bool dead = m_world.ecs().has<HealthComponent>(m_entity) && m_world.ecs().get<HealthComponent>(m_entity).dead;
+        if ((def.admission.addType == 1 || !dead) && conditionsOk(m_world, m_entity, serial, def))
+            onHook(m_world, m_entity, serial, kEnter);
+    }
+
+    // 先登记添加冷却和 Added 事实，嵌套 AddBuff 才能看到本次准入的结果。
+    void publishAdmission(uint32_t serial, const BuffDef& def)
+    {
+        const Fixed cd = m_world.setup().pvp ? def.admission.cdPvp : def.admission.cd;
+        if (cd > Fixed{})
+            m_world.ecs().get<BuffListComponent>(m_entity).cooldowns.push_back({m_buffId, cd});
+        BuffEvent event;
+        event.entity = m_entity;
+        event.buffId = m_buffId;
+        event.serial = serial;
+        event.phase  = BuffPhase::Added;
+        m_world.ecs().singleton<EventQueue<BuffEvent>>().push(event);
+        BuffContext added;
+        added.target = m_entity;
+        fire(m_world, m_entity, TriggerPoint::AddBuff, added);
+    }
+
+    World& m_world;    // 本次准入所属的战斗。
+    Entity m_entity;   // 接收者，可能与施加者不同。
+    int32_t m_buffId;  // 本次请求的配置标识。
+};
+
+// 初始定义决定监听的触发点，当前定义决定目标和绑定过滤。目标未变时跳过阵营判断。
+bool accepts(const World& world, Entity entity, const BuffInstance& inst, const BuffDef& initial, const BuffDef& current,
              TriggerPoint point, const BuffContext& context)
 {
     const bool begin = initial.activation.beginOn == point;
@@ -361,7 +495,100 @@ void writeEvent(BuffInstance& inst, const BuffContext& context)
     inst.artifactIndex    = context.artifactIndex;
 }
 
-// 同类状态的 End/Start 保留未完成时间，其他状态的 Start 重置各类别。
+// 只冻结这一轮的候选序号。回调新增的实例留给下次采样，删除的实例在执行前跳过。
+std::vector<uint32_t> buffSerials(const BuffListComponent& list)
+{
+    std::vector<uint32_t> serials;
+    for (const auto& inst : list.instances)
+        if (!inst.removing)
+            serials.push_back(inst.serial);
+    return serials;
+}
+
+// 一次同步派发。各层共用世界中的去重记录，只有最外层返回时才清空。
+class BuffDispatcher
+{
+public:
+    // 嵌套派发可以切换持有者和触发点。
+    BuffDispatcher(World& world, Entity entity, TriggerPoint point) : m_world(world), m_entity(entity), m_point(point) {}
+
+    // 能力读取进入派发时的上下文，候选能力却要等普通 Buff 回调完成后才确定。
+    void dispatchEvent(const BuffContext& context, bool includeAbilities)
+    {
+        const BuffContext abilityContext = context;
+        auto& chain = m_world.buffChain();
+        if (chain.depth >= 8)
+        {
+            MG_LOG_E("Buff trigger chain exceeded depth 8");
+            return;
+        }
+        ++chain.depth;
+        if (receivesBuffEvent() && m_world.ecs().has<BuffListComponent>(m_entity))
+        {
+            const auto serials = buffSerials(m_world.ecs().get<BuffListComponent>(m_entity));
+            for (const uint32_t serial : serials)
+                dispatchBuff(chain, serial, context);
+        }
+        if (includeAbilities && m_world.ecs().has<AbilityListComponent>(m_entity))
+            dispatchAbilities(abilityContext);
+        if (--chain.depth == 0)
+            chain.seen.clear();
+    }
+
+private:
+    // 状态起止和计时达标通知不进入普通 Buff 的 Begin/End 路径。
+    bool receivesBuffEvent() const
+    {
+        return m_point != TriggerPoint::BehaviorStateStart && m_point != TriggerPoint::BehaviorStateEnd &&
+               m_point != TriggerPoint::GetUp && m_point != TriggerPoint::HitRepel && m_point != TriggerPoint::HitFly;
+    }
+
+    // 去重只看序号和触发点。接受事件就记入同步链，即使随后激活条件失败。
+    void dispatchBuff(BuffDispatch& chain, uint32_t serial, const BuffContext& context)
+    {
+        const uint64_t key = (static_cast<uint64_t>(serial) << 32) | static_cast<uint32_t>(m_point);
+        if (std::find(chain.seen.begin(), chain.seen.end(), key) != chain.seen.end())
+            return;
+        auto* inst = findInstance(m_world, m_entity, serial);
+        if (!inst)
+            return;
+        const auto* current = buffDef(inst->id);
+        const auto* initial = buffDef(inst->initialId == 0 ? inst->id : inst->initialId);
+        if (!current || !initial || !accepts(m_world, m_entity, *inst, *initial, *current, m_point, context))
+            return;
+        chain.seen.push_back(key);
+        writeEvent(*inst, context);
+        // End 仍求值，但条件和死亡只拦截 Begin。一次性效果的移除决定在回调前取值。
+        const bool ended = initial->activation.endOn == m_point;
+        const bool dead  = m_world.ecs().has<HealthComponent>(m_entity) && m_world.ecs().get<HealthComponent>(m_entity).dead;
+        const bool permitted = conditionsOk(m_world, m_entity, serial, *current);
+        if (!ended && (!permitted || (current->admission.addType != 1 && dead)))
+            return;
+        const bool retire = current->activation.oneShot && (ended || initial->activation.endOn == TriggerPoint::None);
+        inst->active = true;
+        onHook(m_world, m_entity, serial, ended ? static_cast<int32_t>(BuffHook::End)
+                                               : static_cast<int32_t>(BuffHook::Begin));
+        inst = findInstance(m_world, m_entity, serial);
+        if (inst && retire)
+            destroySerial(m_world, m_entity, serial);
+    }
+
+    // 能力回调可再授予能力，当前轮只遍历进入能力阶段时的列表。
+    void dispatchAbilities(const BuffContext& abilityContext)
+    {
+        std::vector<uint32_t> serials;
+        for (const auto& ability : m_world.ecs().get<AbilityListComponent>(m_entity).instances)
+            serials.push_back(ability.serial);
+        for (const uint32_t serial : serials)
+            triggerAbility(m_world, m_entity, serial, m_point, abilityContext);
+    }
+
+    World& m_world;        // 同步链所属的战斗。
+    Entity m_entity;       // 本层接收事件的持有者。
+    TriggerPoint m_point;  // 本层事件类型。
+};
+
+// 击退和浮空各自共享计时，同类状态切换时保留未完成时间。
 StateKind stateTimerCategory(RoleStateId state)
 {
     if (state == RoleStateId::GetUp)
@@ -373,7 +600,7 @@ StateKind stateTimerCategory(RoleStateId state)
     return StateKind::None;
 }
 
-// 状态通知不运行回调，也不借用激活条件或写入事件上下文。
+// Start 清零其他类别，End 只停同类表。状态切换本身不检查激活条件，也不派发钩子。
 void updateStateTimers(World& world, Entity entity, RoleStateId state, bool started)
 {
     auto* list = world.ecs().tryGet<BuffListComponent>(entity);
@@ -429,247 +656,267 @@ TriggerPoint stateTimerPoint(StateKind category)
     return TriggerPoint::None;
 }
 
-// 只接收基础推进已通过门控的更新；每个监视条件在本次子回调前求值一次。
-void runWatches(World& world, Entity entity, uint32_t serial, Fixed seconds)
+// 一次实例推进只保存身份与本帧秒数。周期回调和监视器可能删除或重置自身。
+class BuffUpdate
 {
-    std::vector<BuffOp> watches;
+public:
+    // 同一帧的基础间隔、内置冷却和状态计时共用同一个秒数。
+    BuffUpdate(World& world, Entity entity, uint32_t serial, Fixed seconds)
+        : m_world(world), m_entity(entity), m_serial(serial), m_seconds(seconds)
+    {}
+
+    // 先处理死亡链接，再检查自主计时资格。召唤绑定重试由持有者在本次推进后独立执行。
+    void advance()
     {
-        const auto* inst = findInstance(world, entity, serial);
+        auto* inst = findInstance(m_world, m_entity, m_serial);
+        const auto* def = inst ? buffDef(inst->id) : nullptr;
+        if (!inst || !def || inst->removing)
+            return;
+        const bool dead = m_world.ecs().has<HealthComponent>(m_entity) && m_world.ecs().get<HealthComponent>(m_entity).dead;
+        const Entity applicator = inst->applicator;
+        if (def->admission.addType == 2 &&
+            (dead || (m_world.ecs().alive(applicator) && m_world.ecs().has<HealthComponent>(applicator) &&
+                      m_world.ecs().get<HealthComponent>(applicator).dead)))
+        {
+            destroySerial(m_world, m_entity, m_serial);
+            return;
+        }
+        if (dead && def->admission.addType != 1)
+            return;
+        if (!inst->active || inst->maxTimes < -1 || inst->maxInterval < Fixed{} ||
+            (inst->maxTimes == 0 && inst->maxInterval == Fixed{}))
+            return;
+        if (inst->maxInterval > Fixed{})
+        {
+            // 先比较再累加。本帧刚达到间隔要等下次推进，首次 Enter 已计满则本帧就掉层。
+            if (inst->interval < inst->maxInterval)
+            {
+                inst->interval += m_seconds;
+                dropIfExhausted(*inst);
+                return;
+            }
+            inst->interval -= inst->maxInterval;
+        }
+        if (inst->maxTimes == -1)
+            advanceContinuous(*inst);
+        else if (inst->maxTimes == 0)
+            dropLayer(m_world, m_entity, m_serial);
+        else
+            advanceFinite(*def);
+    }
+
+private:
+    // 掉层前清次数，退出回调可重新叠层或修改当前实例。
+    void dropIfExhausted(BuffInstance& inst)
+    {
+        if (inst.maxTimes > 0 && inst.times >= inst.maxTimes)
+        {
+            inst.times = 0;
+            dropLayer(m_world, m_entity, m_serial);
+        }
+    }
+
+    // 有限周期先计次，条件未通过也消耗一次。回调后按当前次数上限判定掉层。
+    void advanceFinite(const BuffDef& def)
+    {
+        auto* inst = findInstance(m_world, m_entity, m_serial);
+        if (!inst)
+            return;
+        ++inst->times;
+        if (conditionsOk(m_world, m_entity, m_serial, def))
+            onHook(m_world, m_entity, m_serial, kEnter);
+        inst = findInstance(m_world, m_entity, m_serial);
+        if (!inst)
+            return;
+        dropIfExhausted(*inst);
+    }
+
+    // 内置冷却达到阈值即通过。首次已满时跳过累加，避免饱和值再加帧长溢出。
+    void advanceContinuous(BuffInstance& current)
+    {
+        if (current.innerCd > Fixed{})
+        {
+            if (current.innerElapsed < current.innerCd)
+            {
+                current.innerElapsed += m_seconds;
+                if (current.innerElapsed < current.innerCd)
+                    return;
+            }
+            current.innerElapsed = {};
+        }
+        // 监视器不受通用激活条件限制。其子回调可能已经替换当前定义。
+        runWatches();
+        auto* inst = findInstance(m_world, m_entity, m_serial);
         const auto* def = inst ? buffDef(inst->id) : nullptr;
         if (!inst || inst->removing || !def)
             return;
-        watches = def->watch;
+        if (conditionsOk(m_world, m_entity, m_serial, *def))
+            onHook(m_world, m_entity, m_serial, kTick);
     }
-    Exec exec;
-    exec.world  = &world;
-    exec.self   = entity;
-    exec.serial = serial;
-    for (size_t i = 0; i < watches.size(); ++i)
+
+    // 固定操作顺序，每条操作前重新确认父实例仍在。
+    void runWatches()
     {
+        std::vector<BuffOp> watches;
         {
-            const auto* inst = findInstance(world, entity, serial);
+            const auto* inst = findInstance(m_world, m_entity, m_serial);
+            const auto* def = inst ? buffDef(inst->id) : nullptr;
+            if (!inst || inst->removing || !def)
+                return;
+            watches = def->watch;
+        }
+        for (size_t i = 0; i < watches.size(); ++i)
+        {
+            const auto* inst = findInstance(m_world, m_entity, m_serial);
             if (!inst || inst->removing)
                 return;
-        }
-        const auto& op = watches[i];
-        if (op.kind == BuffOpKind::Watch)
-        {
-            bool pass = true;
-            for (const auto& pred : op.predicates)
-                if (!evalPredicate(detail::Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, pred))
-                    pass = false;
-            Entity target;
-            BuffContext child;
+            const auto& op = watches[i];
+            if (op.kind == BuffOpKind::Watch)
             {
-                auto* inst = findInstance(world, entity, serial);
-                if (!inst || inst->removing)
+                if (!updateWatch(op, i))
                     return;
-                const uint32_t mask = 1u << static_cast<uint32_t>(i);
-                const bool prev = (inst->watchBits & mask) != 0;
-                if (op.watch == WatchMode::Latched && pass == prev)
-                    continue;
-                if (pass)
-                    inst->watchBits |= mask;
-                else
-                    inst->watchBits &= ~mask;
-                target = inst->eventTarget;
-                child.boundSkill = inst->boundSkill;
-                child.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
             }
-            for (const int32_t id : op.ids)
+            else if (op.kind == BuffOpKind::StateTimer && op.state != StateKind::None)
             {
-                {
-                    const auto* inst = findInstance(world, entity, serial);
-                    if (!inst || inst->removing)
-                        return;
-                }
-                if (pass)
-                    detail::admitChild(world, entity, target, id, child);
-                else
-                    detail::removeChild(world, entity, target, id);
-            }
-        }
-        else if (op.kind == BuffOpKind::StateTimer && op.state != StateKind::None)
-        {
-            const StateKind category = op.state;
-            const auto ids = op.ids;
-            const TriggerPoint point = stateTimerPoint(category);
-            Entity target;
-            BuffContext child;
-            {
-                auto* inst = findInstance(world, entity, serial);
-                if (!inst || inst->removing)
+                if (!advanceStateTimer(op, i))
                     return;
-                bool& valid = category == StateKind::GetUp      ? inst->getUpValid
-                              : category == StateKind::HitRepel ? inst->repelValid
-                                                                : inst->flyValid;
-                if (!valid)
-                    continue;
-                Fixed& elapsed = category == StateKind::GetUp      ? inst->getUpSec
-                                 : category == StateKind::HitRepel ? inst->repelSec
-                                                                   : inst->flySec;
-                elapsed += seconds;
-                if (elapsed < detail::evalValue(
-                                  detail::Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, op.value))
-                    continue;
-                target = inst->eventTarget;
-                child.boundSkill = inst->boundSkill;
-                child.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
-                // 先提交停表与清理所有权；子回调中的新 Start 不可被事后重置。
-                valid = false;
-                elapsed = {};
-                inst->watchBits |= 1u << static_cast<uint32_t>(i);
             }
-            for (const int32_t id : ids)
-            {
-                {
-                    const auto* inst = findInstance(world, entity, serial);
-                    if (!inst || inst->removing)
-                        break;
-                }
-                detail::admitChild(world, entity, target, id, child);
-            }
-            // 已提交的类别脉冲属于持有者，父效果在子回调中移除也不撤回它。
-            if (world.ecs().alive(entity))
-                fire(world, entity, point, BuffContext{});
         }
     }
-}
 
-// 周期推进。语义与旧的秒制生命周期一致。
-void advanceOne(World& world, Entity entity, uint32_t serial, Fixed seconds)
+    // Latched 仅在真假切换时增删，其他模式每次都执行。父实例失效时终止整组监视。
+    bool updateWatch(const BuffOp& op, size_t i)
+    {
+        bool pass = true;
+        for (const auto& pred : op.predicates)
+            if (!evalPredicate(detail::Query{m_world, m_entity, m_serial, {}, false}, pred))
+                pass = false;
+        Entity target;
+        BuffContext child;
+        {
+            auto* inst = findInstance(m_world, m_entity, m_serial);
+            if (!inst || inst->removing)
+                return false;
+            const uint32_t mask = 1u << static_cast<uint32_t>(i);
+            const bool prev = (inst->watchBits & mask) != 0;
+            if (op.watch == WatchMode::Latched && pass == prev)
+                return true;
+            if (pass)
+                inst->watchBits |= mask;
+            else
+                inst->watchBits &= ~mask;
+            target = inst->eventTarget;
+            child.boundSkill = inst->boundSkill;
+            child.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
+        }
+        for (const int32_t id : op.ids)
+        {
+            {
+                const auto* inst = findInstance(m_world, m_entity, m_serial);
+                if (!inst || inst->removing)
+                    return false;
+            }
+            if (pass)
+                detail::admitChild(m_world, m_entity, target, id, child);
+            else
+                detail::removeChild(m_world, m_entity, target, id);
+        }
+        return true;
+    }
+
+    // 状态秒数先累加再比较，相等即触发。未达标时继续处理后面的监视项。
+    bool advanceStateTimer(const BuffOp& op, size_t i)
+    {
+        const StateKind category = op.state;
+        const auto ids = op.ids;
+        const TriggerPoint point = stateTimerPoint(category);
+        Entity target;
+        BuffContext child;
+        {
+            auto* inst = findInstance(m_world, m_entity, m_serial);
+            if (!inst || inst->removing)
+                return false;
+            bool& valid = category == StateKind::GetUp      ? inst->getUpValid
+                          : category == StateKind::HitRepel ? inst->repelValid
+                                                            : inst->flyValid;
+            if (!valid)
+                return true;
+            Fixed& elapsed = category == StateKind::GetUp      ? inst->getUpSec
+                             : category == StateKind::HitRepel ? inst->repelSec
+                                                               : inst->flySec;
+            elapsed += m_seconds;
+            if (elapsed < detail::evalValue(detail::Query{m_world, m_entity, m_serial, {}, false}, op.value))
+                return true;
+            target = inst->eventTarget;
+            child.boundSkill = inst->boundSkill;
+            child.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
+            // 先提交停表与清理所有权；子回调中的新 Start 不可被事后重置。
+            valid = false;
+            elapsed = {};
+            inst->watchBits |= 1u << static_cast<uint32_t>(i);
+        }
+        for (const int32_t id : ids)
+        {
+            {
+                const auto* inst = findInstance(m_world, m_entity, m_serial);
+                if (!inst || inst->removing)
+                    break;
+            }
+            detail::admitChild(m_world, m_entity, target, id, child);
+        }
+        // 已提交的类别脉冲属于持有者，父效果在子回调中移除也不撤回它。
+        if (m_world.ecs().alive(m_entity))
+            fire(m_world, m_entity, point, BuffContext{});
+        return true;
+    }
+
+    World& m_world;     // 回调与计时共用的战斗。
+    Entity m_entity;    // 当前持有者。
+    uint32_t m_serial;  // 捕获的实例身份。
+    Fixed m_seconds;    // 本帧逻辑秒数。
+};
+
+// Boss 警告或非 PvP 剧情阻塞角色自主计时，仍按清理开始时双方的生命状态批量撤销死亡链接。
+void expireDeadLinks(World& world, Entity entity)
 {
-    auto* inst = findInstance(world, entity, serial);
-    const auto* def = inst ? buffDef(inst->id) : nullptr;
-    if (!inst || !def || inst->removing)
-        return;
     const bool dead = world.ecs().has<HealthComponent>(entity) && world.ecs().get<HealthComponent>(entity).dead;
-    const Entity applicator = inst->applicator;
-    if (def->admission.addType == 2 &&
-        (dead || (world.ecs().alive(applicator) && world.ecs().has<HealthComponent>(applicator) &&
-                  world.ecs().get<HealthComponent>(applicator).dead)))
+    std::vector<uint32_t> expiredLinks;
+    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
     {
+        const auto* def = buffDef(inst.id);
+        if (!inst.removing && def && def->admission.addType == 2 &&
+            (dead || (world.ecs().alive(inst.applicator) && world.ecs().has<HealthComponent>(inst.applicator) &&
+                      world.ecs().get<HealthComponent>(inst.applicator).dead)))
+            expiredLinks.push_back(inst.serial);
+    }
+    for (const uint32_t serial : expiredLinks)
         destroySerial(world, entity, serial);
-        return;
-    }
-    if (dead && def->admission.addType != 1)
-        return;
-    if (!inst->active || inst->maxTimes < -1 || inst->maxInterval < Fixed{} ||
-        (inst->maxTimes == 0 && inst->maxInterval == Fixed{}))
-        return;
-    if (inst->maxInterval > Fixed{})
-    {
-        if (inst->interval < inst->maxInterval)
-        {
-            inst->interval += seconds;
-            // 初次 Enter 已把次数计满，本帧就掉一层（旧实现 finishEnter 在每次推进后都查）。
-            if (inst->maxTimes > 0 && inst->times >= inst->maxTimes)
-            {
-                inst->times = 0;
-                dropLayer(world, entity, serial);
-            }
-            return;
-        }
-        inst->interval -= inst->maxInterval;
-    }
-    if (inst->maxTimes == -1)
-    {
-        if (inst->innerCd > Fixed{})
-        {
-            // 超大内置冷却在定点里饱和到最大值。累加器已等于上限时再加 dt 会溢出；
-            // 已达上限即视为本次到期，与先加后比且加法不溢出时的结果相同。
-            if (inst->innerElapsed < inst->innerCd)
-            {
-                inst->innerElapsed += seconds;
-                if (inst->innerElapsed < inst->innerCd)
-                    return;
-            }
-            inst->innerElapsed = {};
-        }
-        runWatches(world, entity, serial, seconds);
-        inst = findInstance(world, entity, serial);
-        def = inst ? buffDef(inst->id) : nullptr;
-        if (!inst || inst->removing || !def)
-            return;
-        if (conditionsOk(world, entity, serial, *def))
-            onHook(world, entity, serial, kTick);
-        return;
-    }
-    if (inst->maxTimes == 0)
-    {
-        dropLayer(world, entity, serial);
-        return;
-    }
-    inst = findInstance(world, entity, serial);
-    if (!inst)
-        return;
-    ++inst->times;
-    if (conditionsOk(world, entity, serial, *def))
-        onHook(world, entity, serial, kEnter);
-    inst = findInstance(world, entity, serial);
-    if (!inst)
-        return;
-    if (inst->maxTimes > 0 && inst->times >= inst->maxTimes)
-    {
-        inst->times = 0;
-        dropLayer(world, entity, serial);
-    }
 }
 
-// 能力按实例推进；同步触发前后只保留值和序号，不借用列表存储。
-void advanceAbility(World& world, Entity holder, uint32_t serial, Fixed seconds)
+// 先逐个推进并重试绑定，最后扣除添加冷却。本轮回调新登记的冷却也参与扣减。
+void advanceHolder(World& world, Entity entity, Fixed seconds)
 {
-    if (world.ecs().has<DespawningComponent>(holder) || world.ecs().has<InactiveComponent>(holder) ||
-        room::rules::roleUpdatesBlocked(world, holder))
+    if (!world.ecs().has<BuffListComponent>(entity))
         return;
-    // 死亡门控只依赖当前规范事实，不依赖表现层是否采样过死亡变化。
-    if (const auto* health = world.ecs().tryGet<HealthComponent>(holder); health && health->dead)
+    if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
         return;
-    Fixed interval;
-    int32_t spineInterval = 0;
-    bool ready = false;
+    if (room::rules::roleUpdatesBlocked(world, entity))
     {
-        auto* ability = findAbility(world, holder, serial);
-        if (!ability)
-            return;
-        if (ability->cdLeft > Fixed{})
-            ability->cdLeft = std::max(Fixed{}, ability->cdLeft - seconds);
-        if (const auto* def = conf::Config::instance().find<AbilityDef>(ability->id))
-        {
-            interval = def->intervalSec;
-            spineInterval = def->presentation.spineInterval;
-        }
-        if (interval > Fixed{})
-        {
-            ability->elapsed += seconds;
-            ready = ability->elapsed >= interval;
-        }
-    }
-    if (ready)
-    {
-        triggerAbility(world, holder, serial, TriggerPoint::AbilityTime);
-        auto* ability = findAbility(world, holder, serial);
-        if (!ability)
-            return;
-        // 无 TIME 成员也消耗一次间隔，超额保留到后续更新，不循环补发。
-        ability->elapsed -= interval;
-    }
-    detail::recoverAbilityRoots(world, holder, serial);
-    auto* ability = findAbility(world, holder, serial);
-    if (!ability)
+        expireDeadLinks(world, entity);
         return;
-    if (ability->active && spineInterval > 0)
-    {
-        ability->spineElapsed += seconds;
-        if (ability->spineElapsed >= Fixed::fromInt(spineInterval))
-        {
-            // 自然播放结束只退出活动状态，不执行显式停止的 Buff 清理。
-            ability->active = false;
-            ability->spineElapsed = {};
-        }
     }
-    if (ability->endLeft >= Fixed{})
-        ability->endLeft -= seconds;
+    const auto serials = buffSerials(world.ecs().get<BuffListComponent>(entity));
+    for (const uint32_t serial : serials)
+    {
+        BuffUpdate(world, entity, serial, seconds).advance();
+        detail::retrySummonBinding(world, entity, serial);
+    }
+    if (!world.ecs().has<BuffListComponent>(entity))
+        return;
+    auto& cds = world.ecs().get<BuffListComponent>(entity).cooldowns;
+    for (auto& cd : cds)
+        cd.left = std::max(Fixed{}, cd.left - seconds);
+    std::erase_if(cds, [](const BuffCd& cd) { return cd.left <= Fixed{}; });
 }
 
 // 英雄挂受击保护标记，随后挂白框。
@@ -694,6 +941,7 @@ void stateEnded(World& world, Entity entity, RoleStateId state)
     updateStateTimers(world, entity, state, false);
 }
 
+// 未激活的实例也算持有，正在退出的实例不参与判断。
 bool hasBuff(const World& world, Entity entity, int32_t id, int32_t minStacks)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
@@ -704,6 +952,7 @@ bool hasBuff(const World& world, Entity entity, int32_t id, int32_t minStacks)
     return false;
 }
 
+// 绑定按配置标识判断，槽位按技能簿条目键匹配。神器槽不属于角色技能簿。
 bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, const SkillMod& mod, int32_t bound)
 {
     switch (mod.scope)
@@ -725,184 +974,13 @@ bool skillInScope(const SkillBookComponent& book, const SkillRuntime& skill, con
     return false;
 }
 
-// 准入一个 Buff。
+// 所有来源共用准入检查、实例修改和添加通知。
 void admit(World& world, Entity entity, int32_t buffId, const BuffContext& context)
 {
-    if (!world.ecs().alive(entity) || world.ecs().has<InactiveComponent>(entity) || world.ecs().has<DespawningComponent>(entity))
-        return;
-    if (!world.ecs().has<BuffListComponent>(entity))
-        return;
-    const auto* def = buffDef(buffId);
-    if (!def || def->status == LowerStatus::Unsupported)
-        return;
-    auto& list = world.ecs().get<BuffListComponent>(entity);
-    for (const auto& immune : list.immunity)
-    {
-        if (immune.sel == static_cast<int32_t>(ImmuneSel::All))
-            return;
-        if (immune.sel == static_cast<int32_t>(ImmuneSel::Rules) &&
-            (immune.key == -1 || immune.key == def->admission.ruleId))
-            return;
-        if (immune.sel == static_cast<int32_t>(ImmuneSel::BuffTypes) && immune.key == def->admission.buffType)
-            return;
-    }
-    for (const auto& cd : list.cooldowns)
-        if (cd.id == buffId && cd.left > Fixed{})
-            return;
-    if (!areaOk(def->admission.areaMask, world.setup().fightType))
-        return;
-
-    Fixed probability = def->admission.probability;
-    if (def->admission.probabilityRepeat == 1 && def->admission.subType != -1)
-        for (const auto& row : list.instances)
-        {
-            const auto* old = buffDef(row.id);
-            if (!row.removing && old && old->admission.ruleId == def->admission.ruleId &&
-                old->admission.subType == def->admission.subType)
-            {
-                probability *= Fixed::fromInt(row.stacks);
-                break;
-            }
-        }
-    const Fixed draw = rng::draw(world, rng::DrawKind::BuffProbability);
-    // 概率到 100 一定通过。抽样闭区间含 100，严格小于会让必中行偶尔失败。
-    if (probability < Fixed::fromInt(100) && !(draw < probability))
-        return;
-
-    uint32_t serial = 0;
-    BuffInstance* existing = nullptr;
-    if (def->admission.subType != -1)
-        for (auto& row : list.instances)
-        {
-            const auto* old = buffDef(row.id);
-            if (!row.removing && old && old->admission.ruleId == def->admission.ruleId &&
-                old->admission.subType == def->admission.subType)
-            {
-                existing = &row;
-                break;
-            }
-        }
-    if (!existing)
-    {
-        BuffInstance created;
-        created.serial       = list.nextSerial++;
-        created.id           = buffId;
-        created.initialId    = buffId;
-        created.applicator   = context.applicator.value != 0 ? context.applicator : entity;
-        // 准入身份只捕获一次，事件技能保持未触发的默认值。
-        created.boundSkill   = def->admission.binding == 1 ? context.boundSkill : -1;
-        created.frontSkillId = context.frontSkillId;
-        created.maxTimes     = def->lifecycle.times;
-        created.maxInterval  = def->lifecycle.intervalSec;
-        created.innerCd      = def->lifecycle.innerCdSec;
-        created.innerElapsed = def->lifecycle.innerCdSec;
-        serial                 = created.serial;
-        list.instances.push_back(created);
-        auto* added = findInstance(world, entity, serial);
-        if (def->lifecycle.executeType == 1)
-        {
-            added->active = true;
-            if (added->maxTimes > 0)
-                ++added->times;
-            const bool dead = world.ecs().has<HealthComponent>(entity) && world.ecs().get<HealthComponent>(entity).dead;
-            if ((def->admission.addType == 1 || !dead) && conditionsOk(world, entity, serial, *def))
-                onHook(world, entity, serial, kEnter);
-        }
-        else if (def->lifecycle.executeType == 2)
-            added->active = true;
-    }
-    else
-    {
-        serial = existing->serial;
-        resetInstance(world, entity, serial, *def);
-    }
-
-    const Fixed cd = world.setup().pvp ? def->admission.cdPvp : def->admission.cd;
-    if (cd > Fixed{})
-        world.ecs().get<BuffListComponent>(entity).cooldowns.push_back({buffId, cd});
-    BuffEvent event;
-    event.entity = entity;
-    event.buffId = buffId;
-    event.serial = serial;
-    event.phase  = BuffPhase::Added;
-    world.ecs().singleton<EventQueue<BuffEvent>>().push(event);
-    BuffContext added;
-    added.target = entity;
-    fire(world, entity, TriggerPoint::AddBuff, added);
+    BuffController(world, entity, buffId).admit(context);
 }
 
-// 准入一条特殊能力。Buff op 与特效实体共用此入口，保证去重、PVP 替换和 InitAbility 语义一致。
-void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator, std::optional<int32_t> boundSkill)
-{
-    if (!world.ecs().alive(entity) || world.ecs().has<InactiveComponent>(entity) ||
-        world.ecs().has<DespawningComponent>(entity) || !world.ecs().has<AbilityListComponent>(entity))
-        return;
-    const auto* ability = conf::Config::instance().find<AbilityDef>(abilityId);
-    if (!ability)
-        return;
-    if (world.setup().pvp)
-    {
-        if (ability->pvpSetting == 0)
-            return;
-        if (ability->pvpSetting > 1)
-            ability = conf::Config::instance().find<AbilityDef>(ability->pvpSetting);
-    }
-    if (!ability || ability->status == LowerStatus::Unsupported)
-        return;
-
-    const AbilityDef def = *ability;
-    uint32_t serial = 0;
-    bool created = false;
-    {
-        auto& list = world.ecs().get<AbilityListComponent>(entity);
-        if (def.subType != -1)
-            for (const auto& row : list.instances)
-                if (row.id == def.id)
-                {
-                    serial = row.serial;
-                    break;
-                }
-        if (serial == 0)
-        {
-            AbilityInstance added;
-            added.serial     = list.nextSerial++;
-            added.id         = def.id;
-            added.endLeft    = def.endedType == 1 ? def.endedValue : Fixed::fromInt(-1);
-            added.applicator = applicator.value != 0 ? applicator : entity;
-            serial = added.serial;
-            list.instances.push_back(added);
-            created = true;
-        }
-    }
-    if (created)
-        triggerAbility(world, entity, serial, TriggerPoint::InitAbility);
-    // INIT 中的同步回调可以扩容或移除列表；显式绑定只写回原来的序号。
-    if (boundSkill && def.bindSkillType == 1)
-        if (auto* admitted = findAbility(world, entity, serial))
-            admitted->boundSkill = *boundSkill;
-}
-
-// 只触发指定能力，供特效的正面命中配置选择对应能力事件。
-void fireAbility(World& world, Entity entity, int32_t abilityId, TriggerPoint point)
-{
-    if (!world.ecs().alive(entity) || world.ecs().has<InactiveComponent>(entity) ||
-        world.ecs().has<DespawningComponent>(entity) || !world.ecs().has<AbilityListComponent>(entity))
-        return;
-    uint32_t serial = 0;
-    {
-        const auto& list = world.ecs().get<AbilityListComponent>(entity);
-        for (const auto& instance : list.instances)
-            if (instance.id == abilityId)
-            {
-                serial = instance.serial;
-                break;
-            }
-    }
-    if (serial != 0)
-        triggerAbility(world, entity, serial, point);
-}
-
-// 移除指定 id 的全部实例。
+// 只移除本次选中的同配置实例，退出回调新增的实例保留。
 void remove(World& world, Entity entity, int32_t buffId)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
@@ -943,7 +1021,7 @@ void grantHitProtect(World& world, Entity entity, HitProtectRole role)
     }
 }
 
-// 按规则移除。
+// 先选出规则匹配的序号，逐个销毁或按各自配置掉层。
 void removeRule(World& world, Entity entity, int32_t ruleId, bool all)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
@@ -964,71 +1042,10 @@ void removeRule(World& world, Entity entity, int32_t ruleId, bool all)
     }
 }
 
-namespace
-{
-// Buff 与能力共用原有同步链；创建类别只选择是否分派本次能力事件。
-void dispatchEvent(World& world, Entity entity, TriggerPoint point, const BuffContext& context, bool includeAbilities)
-{
-    const BuffContext abilityContext = context;
-    auto& chain = world.buffChain();
-    if (chain.depth >= 8)
-    {
-        MG_LOG_E("Buff trigger chain exceeded depth 8");
-        return;
-    }
-    ++chain.depth;
-    if (point != TriggerPoint::BehaviorStateStart && point != TriggerPoint::BehaviorStateEnd &&
-        point != TriggerPoint::GetUp && point != TriggerPoint::HitRepel && point != TriggerPoint::HitFly &&
-        world.ecs().has<BuffListComponent>(entity))
-    {
-        std::vector<uint32_t> serials;
-        for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-            if (!inst.removing)
-                serials.push_back(inst.serial);
-        for (const uint32_t serial : serials)
-        {
-            const uint64_t key = (static_cast<uint64_t>(serial) << 32) | static_cast<uint32_t>(point);
-            if (std::find(chain.seen.begin(), chain.seen.end(), key) != chain.seen.end())
-                continue;
-            auto* inst = findInstance(world, entity, serial);
-            if (!inst)
-                continue;
-            const auto* current = buffDef(inst->id);
-            const auto* initial = buffDef(inst->initialId == 0 ? inst->id : inst->initialId);
-            if (!current || !initial || !accepts(world, entity, *inst, *initial, *current, point, context))
-                continue;
-            chain.seen.push_back(key);
-            writeEvent(*inst, context);
-            const bool ended = initial->activation.endOn == point;
-            const bool dead  = world.ecs().has<HealthComponent>(entity) && world.ecs().get<HealthComponent>(entity).dead;
-            const bool permitted = conditionsOk(world, entity, serial, *current);
-            if (!ended && (!permitted || (current->admission.addType != 1 && dead)))
-                continue;
-            const bool retire = current->activation.oneShot && (ended || initial->activation.endOn == TriggerPoint::None);
-            inst->active = true;
-            onHook(world, entity, serial, ended ? static_cast<int32_t>(BuffHook::End) : static_cast<int32_t>(BuffHook::Begin));
-            inst = findInstance(world, entity, serial);
-            if (inst && retire)
-                destroySerial(world, entity, serial);
-        }
-    }
-    if (includeAbilities && world.ecs().has<AbilityListComponent>(entity))
-    {
-        std::vector<uint32_t> serials;
-        for (const auto& ability : world.ecs().get<AbilityListComponent>(entity).instances)
-            serials.push_back(ability.serial);
-        for (const uint32_t serial : serials)
-            triggerAbility(world, entity, serial, point, abilityContext);
-    }
-    if (--chain.depth == 0)
-        chain.seen.clear();
-}
-}  // namespace
-
 // 普通事件仍分派全部消费者，不从事件载荷推断命中作用域。
 void fire(World& world, Entity entity, TriggerPoint point, const BuffContext& context)
 {
-    dispatchEvent(world, entity, point, context, true);
+    BuffDispatcher(world, entity, point).dispatchEvent(context, true);
 }
 
 // 安装槽是唯一分派依据；死亡者的当前主人或配置不能替代保留的实例身份。
@@ -1046,82 +1063,16 @@ void notifySummonDeath(World& world, Entity dying)
     detail::summonBye(world, installed.holder, installed.serial);
 }
 
-// 每帧推进 Buff 与特殊能力。
+// 所有普通 Buff 推进完才收集能力持有者，本轮新授予的能力也能参与计时。
 void tick(World& world)
 {
-    // 与旧实现一致：dtMs/1000。dtSec 是另一个字面量，120 帧会提前跨过整秒门槛。
+    // 毫秒转秒与直接读取 dtSec 的定点舍入不同，会改变跨整秒的帧号。
     const Fixed seconds = world.ecs().singleton<WorldClock>().dtMs / "1000"_fx;
     std::vector<Entity> holders;
     world.ecs().each<BuffListComponent>([&](Entity entity, const BuffListComponent&) { holders.push_back(entity); });
     for (const Entity entity : holders)
-    {
-        if (!world.ecs().has<BuffListComponent>(entity))
-            continue;
-        if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
-            continue;
-        if (room::rules::roleUpdatesBlocked(world, entity))
-        {
-            // 死亡链接仍需撤销；警告只阻塞持有者的自主计时。
-            const bool dead = world.ecs().has<HealthComponent>(entity) && world.ecs().get<HealthComponent>(entity).dead;
-            std::vector<uint32_t> expiredLinks;
-            for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-            {
-                const auto* def = buffDef(inst.id);
-                if (!inst.removing && def && def->admission.addType == 2 &&
-                    (dead || (world.ecs().alive(inst.applicator) && world.ecs().has<HealthComponent>(inst.applicator) &&
-                              world.ecs().get<HealthComponent>(inst.applicator).dead)))
-                    expiredLinks.push_back(inst.serial);
-            }
-            for (const uint32_t serial : expiredLinks)
-                destroySerial(world, entity, serial);
-            continue;
-        }
-        std::vector<uint32_t> serials;
-        for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
-            if (!inst.removing)
-                serials.push_back(inst.serial);
-        for (const uint32_t serial : serials)
-        {
-            advanceOne(world, entity, serial, seconds);
-            detail::retrySummonBinding(world, entity, serial);
-        }
-        if (!world.ecs().has<BuffListComponent>(entity))
-            continue;
-        auto& cds = world.ecs().get<BuffListComponent>(entity).cooldowns;
-        for (auto& cd : cds)
-            cd.left = std::max(Fixed{}, cd.left - seconds);
-        std::erase_if(cds, [](const BuffCd& cd) { return cd.left <= Fixed{}; });
-    }
-    std::vector<Entity> abilityHolders;
-    world.ecs().each<AbilityListComponent>([&](Entity entity, const AbilityListComponent&) {
-        abilityHolders.push_back(entity);
-    });
-    for (const Entity entity : abilityHolders)
-    {
-        if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
-            continue;
-        if (room::rules::roleUpdatesBlocked(world, entity))
-            continue;
-        std::vector<uint32_t> serials;
-        {
-            const auto* list = world.ecs().tryGet<AbilityListComponent>(entity);
-            if (!list)
-                continue;
-            for (const auto& ability : list->instances)
-                serials.push_back(ability.serial);
-        }
-        for (const uint32_t serial : serials)
-        {
-            advanceAbility(world, entity, serial, seconds);
-            bool expired = false;
-            {
-                const auto* ability = findAbility(world, entity, serial);
-                expired = ability && ability->endLeft <= Fixed{} && ability->endLeft != Fixed::fromInt(-1);
-            }
-            if (expired)
-                detail::finishAbility(world, entity, serial, detail::AbilityEnd::Dispose);
-        }
-    }
+        advanceHolder(world, entity, seconds);
+    detail::tickAbilities(world, seconds);
 }
 }  // namespace mugen::sim::buff::rules
 
@@ -1130,6 +1081,6 @@ namespace mugen::sim::buff::detail
 // 只改变攻击者 AfterHit 的能力选择；Buff 回调及其嵌套 INIT 沿用同一条同步链。
 void fireHitEnded(World& world, Entity holder, const BuffContext& context, bool includeAbilities)
 {
-    rules::dispatchEvent(world, holder, conf::battle::TriggerPoint::AfterHit, context, includeAbilities);
+    rules::BuffDispatcher(world, holder, conf::battle::TriggerPoint::AfterHit).dispatchEvent(context, includeAbilities);
 }
 }  // namespace mugen::sim::buff::detail

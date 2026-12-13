@@ -5,7 +5,7 @@ namespace mugen::sim::input::history
 {
 namespace
 {
-// 历史记录的键顺序：全部合法单键。
+// 同一步内按键位顺序记入历史，包含不生成施法请求的预留键。
 constexpr std::array<InputKey, 20> kHistoryKeyOrder = {
     InputKey::Attack,  InputKey::Jump,    InputKey::Skill,    InputKey::Dodge,    InputKey::Crazy,    InputKey::Awaken,
     InputKey::Artifact1, InputKey::Artifact2,
@@ -14,6 +14,7 @@ constexpr std::array<InputKey, 20> kHistoryKeyOrder = {
 };
 }  // namespace
 
+// 环形覆盖只回绕写入位置，按下序号仍单调递增。
 void appendEntry(PlayerInputStateComponent& state, const InputHistoryEntry& entry)
 {
     ++state.nextHistorySerial;
@@ -23,6 +24,7 @@ void appendEntry(PlayerInputStateComponent& state, const InputHistoryEntry& entr
         ++state.historyCount;
 }
 
+// 同一步的按下共用方向和朝向，各自占用一条历史。
 void appendPressed(PlayerInputStateComponent& state, InputKeyMask pressed, uint64_t frame, int32_t facing,
                    InputDirection direction)
 {

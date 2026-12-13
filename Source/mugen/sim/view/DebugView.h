@@ -13,7 +13,7 @@ class World;
 
 namespace view
 {
-// 调试碰撞框，字段与世界轴对齐盒一致。
+// 逻辑碰撞框，轴序为横向、纵深、高度。
 struct DebugBox
 {
     // 三轴最小角。
@@ -52,7 +52,7 @@ struct RoleDebugView
     FixedVec3 position;
 };
 
-// 地图可移动区域（字段与 MapRegion 一致，避免头文件依赖 sim/motion）。
+// 地图平面上的可移动矩形，纵坐标对应世界纵深。
 struct MapMoveRangeView
 {
     // 矩形左下角 X。

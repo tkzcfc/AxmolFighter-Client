@@ -1,7 +1,7 @@
 // [11.2] DebugSinkSystem
-// 读：全部事实队列、`TransformComponent`（位移终点）、`WorldClock`（顿帧毫秒换帧）
-// 写：追踪行（本系统拥有生命周期，帧初清空）
-// 消费：—
+// 读：实体身份、变换、WorldClock 的帧时长
+// 写：World 的本帧追踪行，进入本系统时清空
+// 消费：只读施法、出生、命中、生命、顿帧、Buff、位移、死亡、死亡完成和房间事实
 // 产生：—
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
@@ -20,7 +20,7 @@ std::string entityKey(World& world, Entity entity)
     return std::string(stem) + ':' + std::to_string(identity.configId) + '#' +
            std::to_string(identity.ordinal);
 }
-// 定点转毫单位整数。
+// 位置以千分之一为单位，负数也向下取整。
 int64_t toMilli(Fixed value)
 {
     const int64_t scaled = value.raw * 1000;
@@ -52,7 +52,7 @@ int32_t stopFrames(Fixed freezeMs, Fixed dtMs)
 }
 }  // namespace
 
-// 系统 DebugSinkSystem：11.2 行，见 DESIGN.md §3.2。把事实队列翻译成追踪行。
+// 按事实类别输出追踪，位移终点取此时位置，包含后续跟随造成的移动。
 void runDebugSink(World& world)
 {
     world.clearTraceLines();
@@ -132,7 +132,6 @@ void runDebugSink(World& world)
         world.appendTrace("death " + entityKey(world, event.entity));
     for (const DeathCompletedEvent& event : ecs.singleton<EventQueue<DeathCompletedEvent>>().items)
         world.appendTrace("deathcompleted " + entityKey(world, event.entity));
-    // 房间流程事实：状态切换、胜负、警告。摘要导出按这些追踪行还原成 roomstate/victory/failure/warning 行。
     for (const RoomEvent& event : ecs.singleton<EventQueue<RoomEvent>>().items)
     {
         switch (event.kind)

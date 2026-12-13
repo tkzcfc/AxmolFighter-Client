@@ -1,8 +1,8 @@
 // [3.1] AiSystem
-// 读：`AiBrain`、`TransformComponent`、`HealthComponent`、`RoleStateComponent`、`SkillBookComponent`、`TauntTableComponent`、`HitStateComponent`(受击记录)
-// 写：`IntentComponent`、`AiBrain`、`SkillBookComponent`（AI 尝试）；准备 Buff 的同步副作用；RNG
+// 读：角色身份与状态、位置、生命、嘲讽、技能、移动边界、世界时长、Boss 警告与非 PvP 剧情阻塞
+// 写：AI 决策与意图、位置和朝向、技能簿与尝试计数、随机流，按需补齐施法与时间轴组件
 // 消费：—
-// 产生：—
+// 产生：施法准备时同步触发 BeforePrepareSkill
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/ai/AiRules.h"
@@ -10,8 +10,7 @@
 
 namespace mugen::sim
 {
-// 系统 AiSystem：3.1 行，见 DESIGN.md §3.2。AI 关闭时完全跳过。
-// AI 在选择阶段准备施法，写入单个已准备意图；提交与移动仍走公共路径，不直接改 FSM。
+// 怪物每帧至多预约一个准备成功的技能，由施法系统提交。
 void runAi(World& world)
 {
     if (!world.setup().aiEnabled || world.setup().mode == WorldMode::Town)
@@ -20,14 +19,14 @@ void runAi(World& world)
         [&](Entity entity, const IdentityComponent& identity, const TransformComponent&) {
             if (identity.kind != SpawnKind::Role)
                 return;
-            // 玩家槽位角色（含离线玩家）由输入驱动，不参与怪物 AI；与旧实现 isAi=false 语义一致。
+            // 离线玩家同样由玩家槽位的输入驱动。
             if (identity.playerSlot.has_value())
                 return;
             if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
                 return;
             if (room::rules::roleUpdatesBlocked(world, entity))
                 return;
-            // 难度已随 SpawnRequest 落盘到 IdentityComponent（出生时写），这里按实体的难度解析 AiDef。
+            // 召唤物也使用出生时记录的难度。
             ai::rules::ensureBrain(world, entity, identity.aiDifficulty);
             ai::rules::updateAgent(world, entity);
         });

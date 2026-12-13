@@ -1,7 +1,12 @@
 #include "doctest.h"
+#include "../support/ContentVfs.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/anim/HitboxRules.h"
+#include "mugen/sim/life/EntityFactory.h"
 #include "mugen/core/math/DamageBox.h"
 
 using namespace mugen;
@@ -54,6 +59,52 @@ TEST_CASE("placeCombatBox keeps height off the depth axis and centers an overrid
     const WorldBox fromFile = placeCombatBox(box, transform, {});
     CHECK(fromFile.pos.y == Fixed::fromInt(500));
     CHECK(fromFile.size.y == Fixed::fromInt(20));
+}
+
+TEST_CASE("hitboxes follow a stopped motion at its saved time and retain the last sample while paused")
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& assets = *AvatarAssetCache::getInstance();
+    if (!assets.isLoaded())
+        REQUIRE(assets.load("/mugen/config/avatar.bin"));
+    World world;
+    WorldSetup setup;
+    setup.aiEnabled = false;
+    REQUIRE(world.init(setup));
+    SpawnRequest request;
+    request.kind = SpawnKind::Role;
+    request.configId = 101;
+    request.level = 1;
+    request.camp = static_cast<int32_t>(EntityCamp::Our);
+    const Entity role = life::rules::materialize(world, request, SpawnStage::Room);
+    REQUIRE(world.ecs().alive(role));
+    REQUIRE(world.tick(FrameInput{1, {}, {}, {}}));
+    const auto& boxes = world.ecs().get<HitboxesComponent>(role);
+    REQUIRE_FALSE(boxes.damage.empty());
+    const auto before = boxes.damage.front().pos;
+    world.ecs().get<MotionStateComponent>(role).playing = false;
+    auto& position = world.ecs().get<TransformComponent>(role).position;
+    position.x += "11"_fx;
+    position.y += "7"_fx;
+    position.z -= "3"_fx;
+    ++world.ecs().singleton<WorldClock>().frame;
+    runHitbox(world);
+    REQUIRE_FALSE(boxes.damage.empty());
+    CHECK(boxes.sampledFrame == world.frame());
+    CHECK(boxes.damage.front().pos.x == before.x + "11"_fx);
+    CHECK(boxes.damage.front().pos.y == before.y - "3"_fx);
+    CHECK(boxes.damage.front().pos.z == before.z + "7"_fx);
+
+    const auto saved = hashCanonical(boxes);
+    world.ecs().get<PauseComponent>(role).paused = true;
+    position.x += "17"_fx;
+    ++world.ecs().singleton<WorldClock>().frame;
+    runHitbox(world);
+    CHECK(boxes.sampledFrame == world.frame() - 1);
+    CHECK(hashCanonical(boxes) == saved);
 }
 
 TEST_CASE("collision hits a short box across a deep gap and misses a screen-aligned jumper")

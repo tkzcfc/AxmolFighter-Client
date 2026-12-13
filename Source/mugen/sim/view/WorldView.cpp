@@ -80,7 +80,7 @@ bool clipGhostActive(const WorldECS& ecs, Entity entity, SpawnKind kind)
     });
 }
 
-// 门闩记录该来源真正取得过曝气；查询不重算条件，也不把施法标记当作所有权。
+// 爆气残影只认已生效且未移除的 Buff，施法标记本身不能开启残影。
 bool acquiredCrazyGhostActive(const WorldECS& ecs, Entity entity)
 {
     const auto* list = ecs.tryGet<BuffListComponent>(entity);
@@ -105,7 +105,7 @@ bool acquiredCrazyGhostActive(const WorldECS& ecs, Entity entity)
 
 namespace view
 {
-// 读取权威入口帧与当前房间，保留地图配置键的既有形式。
+// 战斗取当前房间，城镇取初始房间。同图重入靠地图进入帧区分。
 MapPresentationView readMapPresentation(const World& world)
 {
     const auto& region = world.ecs().singleton<MapRegion>();
@@ -115,7 +115,7 @@ MapPresentationView readMapPresentation(const World& world)
     return {region.mapKey, roomId, region.enteredFrame};
 }
 
-// 经过帧数不写入快照，保留到期后的经过时间供独立表现尾段绑定。
+// 按当前帧计算警告进度，阻塞到期后继续计时，供表现尾段使用。
 BossWarningView readBossWarning(const World& world)
 {
     const auto& room = world.ecs().singleton<RoomState>();
@@ -133,31 +133,28 @@ BossWarningView readBossWarning(const World& world)
     return result;
 }
 
-// 当前已推进的逻辑帧号。
 uint64_t worldFrame(const World& world)
 {
     return world.frame();
 }
 
-// 当前逻辑帧的毫秒时长。
 Fixed worldDtMs(const World& world)
 {
     return world.ecs().singleton<WorldClock>().dtMs;
 }
 
-// 固定逻辑帧的毫秒数。
 Fixed logicDtMs()
 {
     return kLogicDtMs;
 }
 
-// 上一帧产生的表现事件。
+// 借用世界当前事件队列，跨帧交付需由调用方保存副本。
 const std::vector<PresentationEvent>& worldEvents(const World& world)
 {
     return world.ecs().singleton<PresentationEvents>().events;
 }
 
-// 观察者只影响本次投影，不改变实体状态或死亡表现的收集范围。
+// 观察者决定敌对隐身过滤。实体死亡后只要仍在场，就能继续显示死亡动作。
 void collectVisualEntities(const World& world, std::vector<VisualEntityView>& out, ViewerContext viewer)
 {
     size_t count = 0;
@@ -279,6 +276,7 @@ void collectBuffPresentation(const World& world, Entity entity, std::vector<Buff
         out.push_back({instance.serial, instance.id, instance.removing});
 }
 
+// 按实例顺序收集全部生效来源，首个来源决定样式和开场缩放。
 ProtectionOutlineView readProtectionOutline(const World& world, Entity entity)
 {
     ProtectionOutlineView result;
@@ -308,7 +306,6 @@ ProtectionOutlineView readProtectionOutline(const World& world, Entity entity)
             if (kind == ProtectionOutlineKind::None)
                 continue;
             result.sourceSerials.push_back(instance.serial);
-            // 共享画布已显示时，后来的来源不会覆盖最先存活来源的样式。
             if (result.kind == ProtectionOutlineKind::None)
             {
                 result.kind = kind;
@@ -324,7 +321,7 @@ ProtectionOutlineView readProtectionOutline(const World& world, Entity entity)
     return result;
 }
 
-// 返回槽位对应的玩家实体；越界或不存在时返回空实体。
+// 槽位未绑定或句柄已失效时返回空实体。
 Entity playerEntity(const World& world, uint32_t slot)
 {
     const auto& slots = world.ecs().singleton<PlayerSlots>().entities;
@@ -363,7 +360,7 @@ bool readEntityPosition(const World& world, Entity entity, FixedVec3& outPos)
     return true;
 }
 
-// 读取实体角色身份。
+// 召唤物也可提供角色身份。
 EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity)
 {
     EntityRoleInfoView view;
@@ -383,7 +380,7 @@ EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity)
     return view;
 }
 
-// 读取城镇实体移动状态。
+// 走跑状态取自状态机，位移速度单独提供。
 TownMovementView readTownMovement(const World& world, Entity entity)
 {
     TownMovementView view;

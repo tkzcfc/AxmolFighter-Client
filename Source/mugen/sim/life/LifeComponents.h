@@ -6,18 +6,18 @@
 
 namespace mugen::sim
 {
-// 召唤物归属与寿命。标准伤害递归取 root。
+// 限时召唤物的归属与寿命。
 struct SummonComponent
 {
     // 直接主人。
     Entity owner;
     // 最终主人（主人也是召唤时取其根）。
     Entity root;
-    // 剩余寿命（毫秒）。
+    // 剩余毫秒数。负值标识寿命到期，死亡不再受空中霸体延迟。
     Fixed remainingMs;
     MG_REFLECT(SummonComponent, owner, root, remainingMs)
 };
-// 攻击变身各形态实体的链接。每个成员持有一份成员表与自身下标。
+// 变身组共享死亡与回收请求，每个形态各自保存成员表。
 struct TransformLinkComponent
 {
     // 全部形态实体（创建顺序）。

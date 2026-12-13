@@ -7,6 +7,7 @@ SnapshotHistory::SnapshotHistory(uint32_t depth) : m_depth(depth), m_snapshots(d
 
 uint32_t SnapshotHistory::index(uint64_t afterFrame) const
 {
+    // 相隔一个窗口的帧共用环槽，仅凭下标无法判断快照是否仍可用。
     return static_cast<uint32_t>(afterFrame % m_depth);
 }
 

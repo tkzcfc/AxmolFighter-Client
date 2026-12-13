@@ -10,11 +10,11 @@ namespace mugen::sim
 // 地图上一块矩形可移动区域。
 struct MoveRange
 {
-    // 矩形左下角和尺寸。
+    // 地图平面的左下角和尺寸，分别对应世界横向与纵深。
     Fixed x, y, width, height;
     MG_REFLECT(MoveRange, x, y, width, height)
 };
-// 每场世界独有的地图可移动区域集合（移植自旧实现 MapRegion）。
+// 当前世界的地图入口与可移动区域。
 struct MapRegion
 {
     // 已加载的地图配置键。

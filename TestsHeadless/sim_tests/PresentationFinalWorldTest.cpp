@@ -129,6 +129,7 @@ TEST_CASE("slot confirmations cannot bridge a missing system frame and identical
     second.systemCommands = {RemoveParticipantCommand{0}, ReviveCommand{}, RemoveParticipantCommand{0}};
     FrameInput decoded;
     REQUIRE(net::decodeFrameInput(net::encodeFrameInput(second), decoded));
+    REQUIRE(decoded.systemCommands.size() == 3);
     const auto third = authoritativeInput(3);
     REQUIRE(sync.confirmAuthoritativeFrame(1, first));
     sync.confirmInput(2, 0, PlayerInput{});
@@ -158,8 +159,20 @@ TEST_CASE("slot confirmations cannot bridge a missing system frame and identical
     const auto mispredictions = sync.session().stats().mispredictions;
     REQUIRE(sync.confirmAuthoritativeFrame(2, decoded));
     CHECK(sync.session().stats().mispredictions == mispredictions);
-    std::swap(decoded.systemCommands[0], decoded.systemCommands[1]);
-    CHECK_FALSE(sync.confirmAuthoritativeFrame(2, decoded));
+    auto reordered = decoded;
+    std::swap(reordered.systemCommands[0], reordered.systemCommands[1]);
+    CHECK_FALSE(sync.confirmAuthoritativeFrame(2, reordered));
+    auto fewer = decoded;
+    fewer.systemCommands.pop_back();
+    CHECK_FALSE(sync.confirmAuthoritativeFrame(2, fewer));
+    auto differentSlot = decoded;
+    // 移除不存在的槽位是合法空操作，重发仍须匹配原命令的参数。
+    differentSlot.systemCommands.back() = RemoveParticipantCommand{1};
+    REQUIRE(isValidFrameInput(differentSlot));
+    CHECK_FALSE(sync.confirmAuthoritativeFrame(2, differentSlot));
+    REQUIRE(sync.confirmAuthoritativeFrame(2, second));
+    CHECK(sync.session().stats().mispredictions == mispredictions);
+    CHECK(sync.authoritativeThrough() == 3);
     CHECK_FALSE(sync.confirmSystem(3, ReviveCommand{}));
     REQUIRE(sync.copyAuthoritativeWorldAt(3, out));
     CHECK(out.frame() == 3);
@@ -201,7 +214,13 @@ TEST_CASE("incomplete or rejected frames leave every slot and the authoritative 
     CHECK(sync.session().confirmedFrame() == 1);
     REQUIRE(sync.confirmSystem(2, ReviveCommand{}));
     CHECK_FALSE(sync.confirmAuthoritativeFrame(2, authoritativeInput(2, 2)));
+    CHECK(sync.session().confirmedFrame() == 1);
     CHECK(sync.authoritativeThrough() == 1);
+    auto retry = authoritativeInput(2, 2);
+    retry.players[0].direction = InputDirection::Left;
+    retry.systemCommands = {ReviveCommand{}};
+    REQUIRE(sync.confirmAuthoritativeFrame(2, retry));
+    CHECK(sync.authoritativeThrough() == 2);
 }
 
 TEST_CASE("resync and restart use actual baselines and discard obsolete completion markers")

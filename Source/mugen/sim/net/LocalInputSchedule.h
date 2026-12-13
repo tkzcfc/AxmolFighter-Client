@@ -14,7 +14,7 @@ class RollbackSession;
 
 namespace mugen::sim::net
 {
-// 本地输入的不可改写安排与有序冗余历史；调用时传入会话及当前策略值。
+// 本地输入按生效帧排队，预测与冗余重发共用同一份已安排的输入。
 class LocalInputSchedule
 {
 public:
@@ -36,7 +36,7 @@ private:
     std::deque<std::pair<uint64_t, PlayerInput>> m_pendingInputs;
     // 未采样帧继承的最近安排状态。
     PlayerInput m_lastScheduledInput;
-    // 此前每个帧号均已恰好安排一次的最大帧号。
+    // 从最近一次重置起已连续安排到的生效帧，可能领先当前模拟。
     uint64_t m_scheduledThrough = 0;
 };
 }  // namespace mugen::sim::net

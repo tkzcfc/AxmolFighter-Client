@@ -9,7 +9,7 @@ struct SpawnRequest;
 
 namespace life::rules
 {
-// 根在首个可重入片段之前登记；配置和请求负载不跨回调借用。
+// 装配并登记特效。出生回调中止后仍返回已创建的句柄，由调用方检查存活状态。
 Entity materializeEffect(World& world, const SpawnRequest& request, SpawnStage stage);
 }  // namespace life::rules
 }  // namespace mugen::sim

@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
@@ -9,6 +10,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/ClipDef.h"
+#include "mugen/conf/battle/SkillDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/sim/motion/DisplacementRules.h"
 #include <string>
@@ -108,6 +110,69 @@ TEST_CASE("free-move clip control faces the stick and writes control velocity")
     timeline.clipMs       = world.ecs().singleton<WorldClock>().dtMs;
     timeline::rules::applyClipControl(world, hero);
     CHECK(world.ecs().get<DisplacementComponent>(hero).velocity.x < Fixed{});
+}
+
+TEST_CASE("Normal and extra cancel windows open together only past the shared threshold")
+{
+    auto world = makeWorld();
+    const Entity hero = roleByConfig(world, 101);
+    REQUIRE(hero.value != 0);
+    auto& clock = world.ecs().singleton<WorldClock>();
+    clock.frame = 1;
+    const auto& book = world.ecs().get<SkillBookComponent>(hero);
+    const int32_t attack = book.find(basicActionKey(conf::EnumBasicAction::Attack), 1);
+    const int32_t dodge = book.find(basicActionKey(conf::EnumBasicAction::Dodge), 1);
+    REQUIRE(attack != kNoSkill);
+    REQUIRE(dodge != kNoSkill);
+    auto& config = conf::Config::instance();
+    const int32_t dodgeId = book.skills[static_cast<size_t>(dodge)].configId;
+    test::ScopedConfigOverride dodgeDef(config.getById<conf::battle::SkillDef>(dodgeId));
+    dodgeDef.value().sorder = -1;
+    test::ScopedConfigOverride clip(config.getById<conf::battle::ClipDef>(930780));
+    clip.value().rate = "1"_fx;
+    clip.value().cancel.normalFrame = 2;
+    clip.value().cancel.extraFrame = 2;
+    const Fixed threshold = "1000"_fx * kLogicDtSec * "2"_fx;
+
+    world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Attack;
+    world.ecs().get<IntentComponent>(hero).move.quadrant = ControlQuadrant::DownLeft;
+    auto& transform = world.ecs().get<TransformComponent>(hero);
+    transform.towardX = 1;
+    auto& cast = world.ecs().get<SkillCastComponent>(hero);
+    cast.skill = attack;
+    cast.nextSkill = dodge;
+    cast.allowInterrupt = false;
+    auto& timeline = world.ecs().get<ActionTimelineComponent>(hero);
+    // 留一个后续片段，避免施法结束重置刚打开的许可。
+    timeline.clips = {930780, 930780};
+    REQUIRE(timeline::rules::enterClip(world, hero, 930780, false, false));
+    timeline.clipMs = threshold - clock.dtMs;
+    const auto& velocity = world.ecs().get<DisplacementComponent>(hero).velocity;
+    SUBCASE("exactly at the threshold the current clip still controls movement")
+    {
+        runTimelineRoles(world);
+        CHECK(timeline.clipMs == threshold);
+        CHECK_FALSE(cast.allowInterrupt);
+        CHECK_FALSE(cast.allowExtraInterrupt);
+        CHECK_FALSE(cast.switched);
+        CHECK(timeline.index == 0);
+        CHECK(transform.towardX == -1);
+        CHECK(velocity.x < Fixed{});
+    }
+    SUBCASE("one fixed unit later both permissions are set and the clip advances once")
+    {
+        timeline.clipMs += Fixed::fromRaw(1);
+        runTimelineRoles(world);
+        CHECK(cast.allowInterrupt);
+        CHECK(cast.allowExtraInterrupt);
+        CHECK(cast.switched);
+        CHECK(timeline.index == 1);
+        CHECK(timeline.clipMs == Fixed{});
+        CHECK(transform.towardX == 1);
+        CHECK(velocity.x == Fixed{});
+    }
+    CHECK(cast.skill == attack);
+    CHECK(cast.nextSkill == dodge);
 }
 
 TEST_CASE("key request during attack keeps sticky stick")

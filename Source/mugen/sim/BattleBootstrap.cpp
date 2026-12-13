@@ -34,7 +34,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         return {};
     }
 
-    // 出生玩家：按配置写入 SpawnRequest，随后立即在出生阶段实体化。
+    // 按配置顺序排入玩家，全部实体化后才能按玩家槽位查询入场位置。
     for (const auto& playerSetup : setup.players)
     {
         if (playerSetup.camp == static_cast<int32_t>(EntityCamp::Neutral))
@@ -93,7 +93,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         }
     }
 
-    // PVP 决斗按出生生命倍率统一缩放玩家生命与上限。
+    // PvP 只缩放基础生命，再计入扩展属性。出生时当前生命和变化前基准都取新上限。
     if (setup.pvp)
     {
         for (const auto& [slot, hero] : world.ecs().singleton<PlayerSlots>().entities)
@@ -111,7 +111,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
     room::rules::enter(world, *room, spawns);
     life::rules::spawnFlush(world, SpawnStage::Room);
 
-    // 按出生顺序收集玩家实体。
+    // PlayerSlots 按槽位号升序返回，可能与配置中的出生顺序不同。
     std::vector<Entity> heroes;
     for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
         heroes.push_back(entity);

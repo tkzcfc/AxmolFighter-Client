@@ -61,7 +61,7 @@ Fixed absFixed(Fixed value)
     return value < Fixed{} ? -value : value;
 }
 
-// 检查自动施放闸门；未绑定配置时放行。
+// 只读 AI 技能的冷却、次数和战场条件。概率抽样留到准备阶段。
 bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
 {
     if (skill.aiConfigId <= 0)
@@ -196,10 +196,8 @@ int32_t boundSkillForMod(const World& world, Entity entity, const SkillMod& mod)
     return -1;
 }
 
-// 计算一次技能施放实际消耗的资源，预检与扣费必须共用这条规则。
-// MP：技能倍率与实体倍率按增量相加；rate = (技能-1)+(实体-1)+(连携? 连锁倍率-1 : 0)，cost = mp*(1+rate)。
-// 连携下标是 SkillRuntime::link（1 起的槽内连携序号）；step 是同链 next 段，不参与此倍率。
-// EP：ep * 技能倍率 * 实体倍率 + 范围内 EpPlus（技能附加与全局附加合并为同一 SkillMod 字段）。
+// 预检和扣费共用此计算。魔力倍率按增量相加，连携加成看 link，不看链内步骤。
+// 能量倍率相乘后再加范围内的固定修正。
 SkillCost skillCost(const World& world, Entity entity, const SkillBookComponent& book, const SkillRuntime& skill,
                     const conf::battle::SkillDef& def)
 {
@@ -273,12 +271,13 @@ bool isBaseSkill(const SkillRuntime& skill)
     return skill.leafId != conf::SkillLeafId::None && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).baseSkill;
 }
 
+// 受击施放权限由来源条目授予，连段沿用同一权限。
 bool canCastWhileHit(const SkillRuntime& skill)
 {
     return skill.leafId != conf::SkillLeafId::None && conf::Config::instance().getById<conf::SkillLeafConfig>(skill.leafId).castWhileHit;
 }
 
-// 只读身份、角色难度与已降低的摇杆技能集合。
+// 按角色难度查摇杆技能组，难度越界时使用最后一组 AI 配置。
 bool isJoystickSkill(const World& world, Entity entity, int32_t configSkillId)
 {
     if (configSkillId <= 0 || !conf::Config::instance().find<conf::battle::SkillDef>(configSkillId))
@@ -313,7 +312,7 @@ int32_t linkFirstSkillId(const World& world, Entity entity, int32_t skillIndex)
     return first == kNoSkill ? -1 : book->skills[static_cast<size_t>(first)].configId;
 }
 
-// 由输入槽位解析下一个可施放技能下标。
+// 同槽多次技能尚有次数时保留当前步骤，否则先续段再换链。爆气普攻缺少对应招式时查普通模式。
 int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot)
 {
     const auto& book = world.ecs().get<SkillBookComponent>(entity);
@@ -351,7 +350,7 @@ int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot)
     return book.find(slot, step, link, mode);
 }
 
-// 检查技能是否可施放。晶体消耗首批不做，不拦、不扣。
+// 按条目、状态、冷却、禁用、资源和 AI 条件返回首个拒绝原因，不触发准备回调。
 CastAvailability queryCastAvailability(const World& world, Entity entity, int32_t index, CastSource source)
 {
     const auto entry = queryCastEntry(world, entity, index);
@@ -407,7 +406,7 @@ CastAvailability queryCastAvailability(const World& world, Entity entity, int32_
 
 namespace
 {
-// 查询当前施法条目；公开入口保留既有可变 World 签名。
+// 无当前招或下标越界时不匹配任何条目。
 bool isCastingEntryQuery(const World& world, Entity entity, SkillEntryKey slot)
 {
     if (!world.ecs().has<SkillCastComponent>(entity) || !world.ecs().has<SkillBookComponent>(entity))
@@ -485,7 +484,7 @@ bool isSuperPriority(World& mutableWorld, Entity entity, int32_t next, int32_t c
     return isSuperPriorityQuery(world, entity, next, current);
 }
 
-// 取消判定：普通窗同槽或 isPriority；至尊窗走 isSuperPriority（同槽需控制 2）。
+// 额外窗口的同槽切招还要求招式不同且下一招带控制 2。
 bool canCancel(World& mutableWorld, Entity entity, int32_t next, int32_t current, bool extra)
 {
     const World& world = mutableWorld;

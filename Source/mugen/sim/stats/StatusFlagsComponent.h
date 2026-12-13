@@ -42,7 +42,7 @@ constexpr std::optional<mugen::ExtraState> extraStateForBuffFlag(mugen::conf::ba
     return std::nullopt;
 }
 
-// 控制限制状态的引用计数（沿用旧实现 ExtraState 的引用计数语义，枚举见 mugen::ExtraState）。
+// 同一状态可由多个来源同时施加，最后一个来源解除后才失效。
 struct StatusFlagsComponent
 {
     // 各限制状态的引用计数，下标由 extraStateIndex 生成。
@@ -53,21 +53,21 @@ struct StatusFlagsComponent
         const auto index = mugen::extraStateIndex(state);
         return index >= 0 && index < static_cast<int32_t>(refs.size()) && refs[static_cast<size_t>(index)] > 0;
     }
-    // 限制状态引用计数 +1。
+    // 为有效的额外状态登记一个来源。
     void add(mugen::ExtraState state)
     {
         const auto index = mugen::extraStateIndex(state);
         if (index >= 0 && index < static_cast<int32_t>(refs.size()))
             ++refs[static_cast<size_t>(index)];
     }
-    // 限制状态引用计数 -1（不越界）。
+    // 解除一个来源，重复解除不会把计数减成负数。
     void remove(mugen::ExtraState state)
     {
         const auto index = mugen::extraStateIndex(state);
         if (index >= 0 && index < static_cast<int32_t>(refs.size()) && refs[static_cast<size_t>(index)] > 0)
             --refs[static_cast<size_t>(index)];
     }
-    // Buff 标记引用 +1。禁疗和免晶体不在 ExtraState 里。
+    // 登记 Buff 标记，禁疗和免晶体消耗单独计数。
     void addFlag(mugen::conf::battle::BuffFlag flag)
     {
         if (flag == mugen::conf::battle::BuffFlag::NoHeal)
@@ -77,7 +77,7 @@ struct StatusFlagsComponent
         else if (const auto state = extraStateForBuffFlag(flag))
             add(*state);
     }
-    // Buff 标记引用 -1。
+    // 撤销 Buff 标记时沿用施加时的计数归属。
     void removeFlag(mugen::conf::battle::BuffFlag flag)
     {
         if (flag == mugen::conf::battle::BuffFlag::NoHeal)

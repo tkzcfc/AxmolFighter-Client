@@ -1,5 +1,6 @@
 #include "BuffTestSupport.h"
 #include "../support/ScopedConfigOverride.h"
+#include "mugen/conf/battle/ClipDef.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/ai/AiRules.h"
@@ -300,6 +301,129 @@ TEST_CASE("cast API query never triggers preparation and prepare queries after b
     const auto& events = h.world.ecs().singleton<EventQueue<CastEvent>>().items;
     REQUIRE_FALSE(events.empty());
     CHECK(events.front().phase == CastPhase::Began);
+}
+
+TEST_CASE("cast API: a queued HoldRelease tap starts only on natural attack end, including after restore")
+{
+    buff_test::Harness h;
+    SkillDefScope attack;
+    addSkill(h.world, h.self, attack.id());
+    const auto& config = conf::Config::instance();
+    test::ScopedConfigOverride leaf(config.getById<conf::SkillLeafConfig>(buff_test::baseSkillLeafId()));
+    leaf.value().castMode = conf::EnumSkillCastMode::HoldRelease;
+    test::ScopedConfigOverride opener(config.get<SkillDef>(attack.id()));
+    test::ScopedConfigOverride followup(config.getById<SkillDef>(leaf.value().skillId));
+
+    // 只借用三个不同的片段 ID，隔离原配置的位移、提示和 Buff。
+    const auto& clips = config.table<ClipDef>();
+    REQUIRE(clips.size() >= 3);
+    test::ScopedConfigOverride first(clips[0]);
+    test::ScopedConfigOverride hold(clips[1]);
+    test::ScopedConfigOverride release(clips[2]);
+    for (auto* clip : {&first.value(), &hold.value(), &release.value()})
+    {
+        const int32_t id = clip->id;
+        *clip = ClipDef{};
+        clip->id = id;
+        clip->rate = clip->loops = "1"_fx;
+        clip->displacementId = -1;
+    }
+    const int32_t buffId = h.add(buff_test::makeBuff(buff_test::nextBuffId()));
+    first.value().clipBuffs = {buffId};
+    opener.value().sequences = {{first.value().id}};
+    followup.value().sequences = {{hold.value().id}};
+    followup.value().releaseSequences = {{release.value().id}};
+    followup.value().cdMs = 600;
+    followup.value().costMp = 12;
+    followup.value().costEp = 15;
+    auto& book = h.world.ecs().get<SkillBookComponent>(h.self);
+    book.entries.push_back(hotbarEntryKeyAtIndex(0));
+    auto& queued = book.skills.emplace_back();
+    queued.slot = 1;
+    queued.configId = followup.value().id;
+    queued.leafId = leaf.value().id;
+
+    REQUIRE(skill::rules::resolveKeyPress(h.world, h.self, InputKey::Attack, KeyEdge::Pressed));
+    REQUIRE(buff_test::findBuff(h.world, h.self, buffId) != nullptr);
+    const auto afterAttack = h.world.ecs().get<HealthComponent>(h.self);
+    REQUIRE(skill::rules::resolveKeyPress(h.world, h.self, InputKey::Hotbar1, KeyEdge::Pressed));
+    skill::rules::resolveKeyPress(h.world, h.self, InputKey::Hotbar1, KeyEdge::Released);
+    REQUIRE(h.world.ecs().get<SkillCastComponent>(h.self).nextKeyReleased);
+    REQUIRE(queued.releaseCount == 1);
+    REQUIRE_FALSE(queued.timing);
+    REQUIRE(h.world.ecs().get<HealthComponent>(h.self).mp == afterAttack.mp);
+    REQUIRE(h.world.ecs().get<HealthComponent>(h.self).ep == afterAttack.ep);
+
+    // 从排队完成处开始记录事件，保留正在生效的片段 Buff。
+    h.world.ecs().singleton<EventQueue<CastEvent>>().clear();
+    h.world.ecs().singleton<EventQueue<ActionEvent>>().clear();
+    ByteBuffer snapshot;
+    h.world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    bool interrupt = false;
+    SUBCASE("natural end") {}
+    SUBCASE("forced interruption") { interrupt = true; }
+    for (World* branch : {&h.world, &restored})
+    {
+        CAPTURE((branch == &restored));
+        auto& ecs = branch->ecs();
+        const auto& cast = ecs.get<SkillCastComponent>(h.self);
+        REQUIRE(cast.nextSkill == 1);
+        REQUIRE(cast.nextKeyReleased);
+        if (interrupt)
+            skill::rules::forceInterrupt(*branch, h.self);
+        else
+            skill::rules::endCast(*branch, h.self);
+        const auto& casts = ecs.singleton<EventQueue<CastEvent>>().items;
+        const auto& actions = ecs.singleton<EventQueue<ActionEvent>>().items;
+        const auto& timeline = ecs.get<ActionTimelineComponent>(h.self);
+        const auto& health = ecs.get<HealthComponent>(h.self);
+        const auto& next = ecs.get<SkillBookComponent>(h.self).skills[1];
+        CHECK(cast.nextSkill == kNoSkill);
+        CHECK(cast.nextCastKey == InputKey::None);
+        CHECK_FALSE(cast.nextKeyReleased);
+        CHECK(cast.castKey == InputKey::None);
+        CHECK(buff_test::findBuff(*branch, h.self, buffId) == nullptr);
+        CHECK(buff_test::eventCount(*branch, BuffPhase::Removed, buffId) == 1);
+        REQUIRE(casts.size() == (interrupt ? 1 : 2));
+        CHECK(casts[0].skillId == attack.id());
+        REQUIRE(actions.size() == (interrupt ? 1 : 4));
+        CHECK(actions[0].actionId == first.value().id);
+        CHECK(actions[0].phase == ActionPhase::End);
+        if (interrupt)
+        {
+            CHECK(casts[0].phase == CastPhase::Cancelled);
+            CHECK(cast.skill == kNoSkill);
+            CHECK(cast.interrupted);
+            CHECK(timeline.finished);
+            CHECK(next.releaseCount == 1);
+            CHECK_FALSE(next.timing);
+            CHECK(next.cd == Fixed{});
+            CHECK(health.mp == afterAttack.mp);
+            CHECK(health.ep == afterAttack.ep);
+            continue;
+        }
+        CHECK(casts[0].phase == CastPhase::Ended);
+        CHECK(casts[1].skillId == next.configId);
+        CHECK(casts[1].phase == CastPhase::Began);
+        CHECK(cast.skill == 1);
+        CHECK(actions[1].actionId == hold.value().id);
+        CHECK(actions[1].phase == ActionPhase::Begin);
+        CHECK(actions[2].actionId == hold.value().id);
+        CHECK(actions[2].phase == ActionPhase::End);
+        CHECK(actions[3].actionId == release.value().id);
+        CHECK(actions[3].phase == ActionPhase::Begin);
+        CHECK(timeline.clipId == release.value().id);
+        CHECK(timeline.deferAdvance);
+        CHECK(next.releaseCount == 0);
+        CHECK(next.timing);
+        CHECK(next.cd == "600"_fx);
+        CHECK(health.mp == afterAttack.mp - "12"_fx);
+        CHECK(health.ep == afterAttack.ep - "15"_fx);
+    }
+    CHECK(restored.hash() == h.world.hash());
 }
 
 TEST_CASE("cast API only AI direct applies SkillAi and player requests prepare in the request system")

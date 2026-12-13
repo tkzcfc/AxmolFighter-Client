@@ -11,6 +11,7 @@
 
 namespace mugen::loadout
 {
+// 先核对职业与栏位数量，再按栏位顺序报告首个不合法的技能条目。
 LoadoutError validate(const sim::PlayerSetup& setup)
 {
     const auto& config     = conf::Config::instance();
@@ -44,6 +45,7 @@ LoadoutError validate(const sim::PlayerSetup& setup)
     return LoadoutError::Ok;
 }
 
+// 返回供客户端和战斗服记录的装配错误名。
 std::string_view toString(LoadoutError error)
 {
     switch (error)
@@ -68,6 +70,7 @@ std::string_view toString(LoadoutError error)
     return "Unknown";
 }
 
+// 指定职业必须与角色的基础职业一致，否则无法构造默认装配。
 sim::PlayerSetup defaultSetup(int32_t roleId, conf::ProfessionId professionId)
 {
     sim::PlayerSetup setup;
@@ -93,6 +96,7 @@ sim::PlayerSetup defaultSetup(int32_t roleId, conf::ProfessionId professionId)
     return setup;
 }
 
+// 未指定转职时使用基础职业的默认装配。
 sim::PlayerSetup defaultSetup(int32_t roleId)
 {
     const auto characterClass = character_class::fromRoleId(roleId);
@@ -105,6 +109,7 @@ sim::PlayerSetup defaultSetup(int32_t roleId)
     return defaultSetup(roleId, profession::baseProfession(*characterClass).id);
 }
 
+// 战斗玩家必须有对应的建房装配，城镇和非玩家角色取默认装配。
 sim::PlayerSetup classRoleLoadout(const sim::WorldSetup& world, int32_t roleId, std::optional<uint32_t> playerSlot)
 {
     if (playerSlot && world.mode == sim::WorldMode::Battle)

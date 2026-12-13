@@ -21,11 +21,11 @@ struct WorldClock
 {
     // 已推进的逻辑帧序号。
     uint64_t frame = 0;
-    // 从世界开始累计的逻辑毫秒。
+    // 累计每帧缩放后的毫秒数，慢放时不能用帧号换算。
     Fixed elapsedMs;
-    // 当前逻辑帧的秒时长。
+    // 本帧按秒缩放的时长。
     Fixed dtSec = kLogicDtSec;
-    // 当前逻辑帧的毫秒时长。
+    // 本帧按毫秒独立缩放的时长。
     Fixed dtMs = kLogicDtMs;
     MG_REFLECT(WorldClock, frame, elapsedMs, dtSec, dtMs)
 };
@@ -36,14 +36,14 @@ struct RngState
     Random random;
     MG_REFLECT(RngState, random)
 };
-// 当前世界的慢动作控制状态：外部定长慢放 + 房间 KO 曲线。
+// 慢放只缩放逻辑时长，帧号仍逐帧递增。
 struct SlowMotion
 {
     // 应用于逻辑时间的缩放倍率。
     Fixed scale = Fixed::fromInt(1);
     // 仍需保持缩放的逻辑帧数。
     uint32_t remainingFrames = 0;
-    // 房间 KO 曲线独立于外部指定的定长慢放。
+    // KO 期间由曲线更新倍率，剩余帧数仍照常递减。
     room::KoSlowMotion ko;
     MG_REFLECT(SlowMotion, scale, remainingFrames, ko)
 };
@@ -61,35 +61,39 @@ struct RoomState
     int32_t roomId = 0;
     // 是否启用房间流程。
     bool enabled = false;
-    // 是否暂停推进世界。
+    // 暂停房间流程，世界时钟仍继续推进。
     bool paused = false;
-    // 是否已触发 KO（首波怪物清空后进入慢放结算）。
+    // 本房间已触发 KO，曲线是否仍在播放由 SlowMotion 记录。
     bool ko = false;
-    // 是否已检测到 Boss 清空、等待下一帧真正启动 KO 慢放（对齐旧实现「房间导演先于碰撞」的一帧延迟）。
+    // 检测到 Boss 清空后先登记，下一次进入对应房间分支时才启动慢放。
     bool pendingKo = false;
-    // 房间是否包含 Boss（roleType 4）。
+    // 本房间是否生成过 Boss。
     bool haveBoss = false;
     // 房间类型（Normal 房间胜利直接结束且无 KO 慢放）。
     mugen::EnumRoomType roomType = mugen::EnumRoomType::Normal;
-    // 战斗规则类型（< 2 时才触发 KO 慢放）。
+    // 房间战斗规则。PvE 仅 None 和 Clear 规则允许 Boss 清空触发 KO 慢放。
     EnumBattleRule battleRuleType = EnumBattleRule::None;
     // 本场房间配置（波次、限时、掉落率等运行时读取）。
     conf::RoomConfig config;
     // Boss 警告发生事实与确定性阻塞期限。
     BossWarningState warning;
-    // 当前状态与去重的待切换队列。
+    // 房间当前所处的流程阶段。
     mugen::RoomState state = mugen::RoomState::None;
+    // 等待切换的状态，每次推进最多取队首一项。
     std::vector<mugen::RoomState> pending;
+    // 已安排过的状态，出队后仍用于去重。
     std::vector<mugen::RoomState> recorded;
-    // 状态等待毫秒。
+    // 队首状态的剩余等待时间，按缩放后的毫秒递减。
     Fixed waitMs;
     // PvP 回合经过秒数。
     Fixed gameSeconds;
-    // 当前房间规则的限时。
+    // PvE 副本限时，按累计副本秒数判断。
     Fixed limitSeconds;
-    // 当前波次下标、波次倒计时毫秒与到期标记。
+    // 当前波次下标。
     int32_t wave = 0;
+    // 距离下一波的缩放毫秒数，等待复活期间不递减。
     Fixed waveTimerMs;
+    // 倒计时到期后保留，供后续波次判定消费。
     bool waveReady = false;
     // 等待复活标记。
     bool reviving = false;
@@ -97,19 +101,22 @@ struct RoomState
     bool victory = false;
     bool failure = false;
     bool returnToTown = false;
-    // 供场景逻辑消费的角色死亡事件，保留发生顺序。
+    // 待房间流程消费的死亡完成句柄，按发生顺序去重。实体可能已经回收。
     std::vector<Entity> roleDeaths;
-    // 房间切换请求延迟到帧末，避免使遍历句柄失效。
+    // 本帧末登记、下一帧末处理的目标房间，0 表示没有换房请求。
     int32_t transferRoom = 0;
+    // 进入目标房间后的朝向和落点。
     int32_t transferToward = 1;
     FixedVec3 transferPosition;
-    // 已准入换房请求的钥匙消耗。
+    // 准入时记录钥匙消耗，成功进入目标房间后才扣除。
     int32_t transferKeyCost = 0;
-    // 是否为 PVP 决斗（进入房间时由 WorldSetup 写入；本切片仅保留字段）。
+    // 决斗使用独立的淘汰和超时判定。
     bool pvp = false;
+    // 回合经过秒数严格超过此值才判超时。
     Fixed pvpTimeLimit;
+    // 决斗获胜阵营，0 表示没有胜方。
     int32_t winnerCamp = 0;
-    // 自动拾取剩余毫秒；-1 表示空闲。
+    // 自动拾取剩余毫秒，按未缩放帧时长递减，-1 表示空闲。
     Fixed autoPickRemainingMs = Fixed::fromInt(-1);
     MG_REFLECT(RoomState, roomId, enabled, paused, ko, pendingKo, haveBoss, roomType,
                battleRuleType, config, warning, state, pending, recorded, waitMs, gameSeconds, limitSeconds,
@@ -144,22 +151,22 @@ struct SpawnRegistry
     }
     MG_REFLECT(SpawnRegistry, ordinalCounts)
 };
-// 一条延迟动作（B2 仅顿帧延迟）。
+// 受击者的延迟顿帧，等待时间和生效时长分别保存。
 struct ScheduledAction
 {
     // 唯一标识。
     uint64_t id = 0;
-    // 所属实体（销毁时一并取消）。
+    // 受击者句柄，到期时按世代核对有效性。
     Entity owner;
     // 到期剩余毫秒。
     Fixed dueMs;
-    // 登记序号（到期时间相同时按序号稳定排序）。
+    // 登记序号，同帧到期的动作按列表中的登记顺序处理。
     uint64_t seq = 0;
     // 顿帧延迟：到期时写入受击者的顿帧时长。
     Fixed freezeMs;
     MG_REFLECT(ScheduledAction, id, owner, dueMs, seq, freezeMs)
 };
-// 有序延迟动作表（取代旧 LogicTimers 的受击顿帧延迟）。
+// 跨帧保存尚未到期的动作，回滚后从各自的剩余时间继续。
 struct ScheduledActions
 {
     // 按登记顺序保存的活动动作。
@@ -183,7 +190,7 @@ struct ScheduledActions
 };
 }  // namespace mugen::sim
 
-// 新 sim 单例唯一登记表：时钟、随机数、全部事件队列、表现缓冲、地图、槽位、房间与生成登记。
+// 单例登记顺序决定快照类型编号。新增帧内队列时需同时核对帧末清理。
 // clang-format off
 #define MG_SINGLETON_LIST(X)         \
     X(WorldClock)                    \

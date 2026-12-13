@@ -171,6 +171,52 @@ TEST_CASE("buff resetType 0..7")
     }
 }
 
+TEST_CASE("buff lower priority keeps the instance but still records cooldown and notifies AddBuff")
+{
+    Harness h;
+    // 用回调准入的标记区分 Added 事实和同步 AddBuff 通知，并观察两者的先后。
+    const int32_t marker = h.add(makeBuff(nextBuffId()));
+    BuffOp notify;
+    notify.kind = BuffOpKind::Apply;
+    notify.to = ApplyTo::Self;
+    notify.ids = {marker};
+    auto high = makeBuff(nextBuffId());
+    high.admission.priority = 2;
+    high.persistent = {flagOp(BuffFlag::SuperArmor)};
+    high.activation.beginOn = TriggerPoint::AddBuff;
+    high.onBegin = {notify};
+    auto low = makeBuff(nextBuffId());
+    low.admission.ruleId = high.admission.ruleId;
+    low.admission.priority = 1;
+    low.admission.resetType = 4;
+    low.admission.cd = "5"_fx;
+    h.add(low);
+    h.admit(h.add(high));
+    REQUIRE(findBuff(h.world, h.self, high.id) != nullptr);
+    const uint32_t serial = findBuff(h.world, h.self, high.id)->serial;
+    REQUIRE(eventCount(h.world, BuffPhase::Added, marker) == 1);
+    h.world.ecs().singleton<EventQueue<BuffEvent>>().clear();
+
+    h.admit(low.id);
+    const auto* kept = findBuff(h.world, h.self, high.id);
+    REQUIRE(kept != nullptr);
+    CHECK(kept->serial == serial);
+    CHECK(kept->stacks == 1);
+    CHECK(hasFlag(h.world, h.self, ExtraState::SuperArmor));
+    CHECK(findBuff(h.world, h.self, low.id) == nullptr);
+    const auto& cds = h.world.ecs().get<BuffListComponent>(h.self).cooldowns;
+    REQUIRE(cds.size() == 1);
+    CHECK(cds[0].id == low.id);
+    CHECK(cds[0].left == "5"_fx);
+    const auto& events = h.world.ecs().singleton<EventQueue<BuffEvent>>().items;
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].phase == BuffPhase::Added);
+    CHECK(events[0].buffId == low.id);
+    CHECK(events[0].serial == serial);
+    CHECK(events[1].phase == BuffPhase::Added);
+    CHECK(events[1].buffId == marker);
+}
+
 TEST_CASE("buff latch does not reapply Flag on stacking")
 {
     Harness h;
@@ -184,6 +230,35 @@ TEST_CASE("buff latch does not reapply Flag on stacking")
     CHECK(h.world.ecs().get<StatusFlagsComponent>(h.self).refs[static_cast<size_t>(ExtraState::SuperArmor) - 1] == 1);
     h.remove(id);
     CHECK_FALSE(hasFlag(h.world, h.self, ExtraState::SuperArmor));
+}
+
+TEST_CASE("buff capped resetType 5 refreshes duration and runs Enter again")
+{
+    Harness h;
+    h.setTickSeconds(1);
+    auto def = makeBuff(nextBuffId());
+    def.admission.resetType = 5;
+    def.admission.maxStacks = 2;
+    def.lifecycle.times = 0;
+    def.lifecycle.intervalSec = "3"_fx;
+    def.onEnter = {resourceOp(ResourceId::Mp, constVal("-3"_fx))};
+    const int32_t id = h.add(def);
+    h.admit(id);
+    h.admit(id);
+    h.tickBuff(2);
+    REQUIRE(stackOf(h.world, h.self, id) == 2);
+    const uint32_t serial = findBuff(h.world, h.self, id)->serial;
+    CHECK(findBuff(h.world, h.self, id)->interval == "2"_fx);
+    CHECK(h.world.ecs().get<HealthComponent>(h.self).mp == "94"_fx);
+
+    h.admit(id);
+    const auto* capped = findBuff(h.world, h.self, id);
+    REQUIRE(capped != nullptr);
+    CHECK(capped->serial == serial);
+    CHECK(capped->stacks == 2);
+    CHECK(capped->interval == Fixed{});
+    CHECK(h.world.ecs().get<HealthComponent>(h.self).mp == "91"_fx);
+    CHECK(eventCount(h.world, BuffPhase::Added, id) == 3);
 }
 
 TEST_CASE("buff R7 new instance skips the in-flight AfterHit dispatch")

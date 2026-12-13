@@ -1,5 +1,5 @@
 // [7.1] CollisionSystem
-// 读：`HitboxesComponent`、`IdentityComponent`(阵营)、`ContactMemoryComponent`
+// 读：帧号、`IdentityComponent`、`HitboxesComponent`、`EffectInfoComponent`、特效与命中配置、`InactiveComponent`、`DespawningComponent`、`ContactMemoryComponent`
 // 写：`ContactMemoryComponent`
 // 消费：—
 // 产生：`ContactEvent`
@@ -11,6 +11,7 @@
 #include "mugen/conf/battle/HitDef.h"
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace mugen::sim
@@ -32,18 +33,18 @@ bool isContacting(const HitboxesComponent& first, const HitboxesComponent& secon
     return false;
 }
 
-// 一组盒的 X 轴并集（半开），用于广阶筛。
+// 一组盒的 X 轴包围区间，初筛时允许盒间空隙也成为候选。
 struct XSpan
 {
     // 是否已纳入任意盒。
     bool any = false;
-    // 并集左端。
+    // 左端（含）。
     Fixed minX;
-    // 并集右端（不含）。
+    // 右端（不含）。
     Fixed maxX;
 };
 
-// 把一个世界盒的 X 区间并进 span。
+// 宽度为负时交换端点，保证左右边界有序。
 void includeBoxX(XSpan& span, const WorldBox& box)
 {
     Fixed lo = box.pos.x;
@@ -67,19 +68,19 @@ void includeBoxX(XSpan& span, const WorldBox& box)
         span.maxX = hi;
 }
 
-// 并入一组盒的 X 并集。
+// 攻击框和受击框分别计算包围区间。
 void includeBoxesX(XSpan& span, const std::vector<WorldBox>& boxes)
 {
     for (const WorldBox& box : boxes)
         includeBoxX(span, box);
 }
 
-// 创建序位阶：按实体索引存代数与行走下标，避免回收槽串号。
+// 按槽位查询创建顺序时还需核对世代，避免旧接触指向复用槽位的新实体。
 struct RankSlot
 {
     // 该槽当前活实体的代数。
     uint32_t generation = 0;
-    // Identity 行走下标；与旧 std::find 结果一致。
+    // 实体在身份组件遍历中的序号。
     size_t rank = 0;
     // 该索引当前是否挂着 Identity 实体。
     bool occupied = false;
@@ -90,7 +91,7 @@ enum class SweepKind : uint8_t
 {
     // 区间右端离开扫描线。
     End = 0,
-    // 区间左端踩上扫描线。
+    // 区间左端进入扫描线。
     Start = 1
 };
 
@@ -107,7 +108,7 @@ struct SweepEvent
     size_t index = 0;
 };
 
-// 先按 x，同 x 上 End 先于 Start，再按攻击/受击与下标，保证广阶确定。
+// 同类端点重合时先处理受击框，再按碰撞体下标打破平局。
 bool operator<(const SweepEvent& left, const SweepEvent& right)
 {
     if (left.x != right.x)
@@ -137,8 +138,7 @@ void addCandidate(std::vector<std::vector<size_t>>& candidates, size_t attacker,
     candidates[attacker].push_back(target);
 }
 
-// 按 X 轴排序扫描，收集攻击并集与受击并集互相重叠的有向对。
-// 返回的每个攻击体候选表按 colliders 下标升序，与旧嵌套循环的内层走访顺序一致。
+// X 轴扫描只筛选候选对。按碰撞体下标排序去重，恢复目标创建顺序。
 std::vector<std::vector<size_t>> queryXPairs(const std::vector<XSpan>& attacks, const std::vector<XSpan>& damages)
 {
     const size_t count = attacks.size();
@@ -193,12 +193,10 @@ std::vector<std::vector<size_t>> queryXPairs(const std::vector<XSpan>& attacks, 
     }
     return candidates;
 }
-}  // namespace
 
-// 系统 CollisionSystem：7.1 行，见 DESIGN.md §3.2。
-void runCollision(World& world)
+// 传送门可作为接触目标。特效只有配置了有效命中行才参与碰撞。
+std::vector<Entity> collectColliders(World& world)
 {
-    const uint64_t frame = world.frame();
     std::vector<Entity> colliders;
     world.ecs().each<IdentityComponent, HitboxesComponent>([&](Entity entity, const IdentityComponent& identity, const HitboxesComponent&) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
@@ -214,7 +212,12 @@ void runCollision(World& world)
         }
         colliders.push_back(entity);
     });
+    return colliders;
+}
 
+// 特效和角色使用同一批碰撞体下标，区分攻击方向。
+std::vector<std::vector<size_t>> collectCandidates(const World& world, const std::vector<Entity>& colliders)
+{
     std::vector<XSpan> attacks(colliders.size());
     std::vector<XSpan> damages(colliders.size());
     for (size_t index = 0; index < colliders.size(); ++index)
@@ -223,55 +226,62 @@ void runCollision(World& world)
         includeBoxesX(attacks[index], boxes.attack);
         includeBoxesX(damages[index], boxes.damage);
     }
-    const std::vector<std::vector<size_t>> candidates = queryXPairs(attacks, damages);
+    return queryXPairs(attacks, damages);
+}
 
-    for (size_t index = 0; index < colliders.size(); ++index)
+// 结束接触时已没有交点，点坐标留空。
+void emitContact(World& world, Entity source, Entity target, ContactPhase phase, FixedVec3 point = {})
+{
+    ContactEvent event;
+    event.a     = source;
+    event.b     = target;
+    event.phase = phase;
+    event.point = point;
+    world.ecs().singleton<EventQueue<ContactEvent>>().push(event);
+}
+
+// 每个攻击体先报告本帧接触，再按上次记录补发 End。候选为空也要清理旧接触。
+void updateContacts(World& world, uint64_t frame, Entity collider, const std::vector<Entity>& colliders,
+                    const std::vector<size_t>& candidates)
+{
+    auto& ecs = world.ecs();
+    const auto& sourceIdent = ecs.get<IdentityComponent>(collider);
+    if (sourceIdent.kind == SpawnKind::Portal)
+        return;
+    const auto& source = ecs.get<HitboxesComponent>(collider);
+    if (!ecs.has<ContactMemoryComponent>(collider))
+        ecs.add(collider, ContactMemoryComponent{});
+    auto& memory = ecs.get<ContactMemoryComponent>(collider);
+    std::vector<Entity> active;
+    for (const size_t otherIndex : candidates)
     {
-        const Entity collider = colliders[index];
-        const auto& sourceIdent = world.ecs().get<IdentityComponent>(collider);
-        if (sourceIdent.kind == SpawnKind::Portal)
+        const Entity other = colliders[otherIndex];
+        const auto& target      = ecs.get<HitboxesComponent>(other);
+        const auto& targetIdent = ecs.get<IdentityComponent>(other);
+        // 出生帧即使已采到碰撞框，双方也不能建立接触。
+        if (sourceIdent.born.frame == frame || targetIdent.born.frame == frame)
             continue;
-        const auto& source = world.ecs().get<HitboxesComponent>(collider);
-        if (!world.ecs().has<ContactMemoryComponent>(collider))
-            world.ecs().add(collider, ContactMemoryComponent{});
-        auto& memory = world.ecs().get<ContactMemoryComponent>(collider);
-        std::vector<Entity> active;
-        for (const size_t otherIndex : candidates[index])
-        {
-            const Entity other = colliders[otherIndex];
-            const auto& target      = world.ecs().get<HitboxesComponent>(other);
-            const auto& targetIdent = world.ecs().get<IdentityComponent>(other);
-            // 出生帧内实体不参与碰撞（R3）。
-            if (sourceIdent.born.frame == frame || targetIdent.born.frame == frame)
-                continue;
-            if (!inHostileMasks(sourceIdent, targetIdent))
-                continue;
-            FixedVec3 point;
-            if (!isContacting(source, target, point))
-                continue;
-            active.push_back(other);
-            const bool began = std::find(memory.contacts.begin(), memory.contacts.end(), other) ==
-                               memory.contacts.end();
-            ContactEvent event;
-            event.a     = collider;
-            event.b     = other;
-            event.phase = began ? ContactPhase::Began : ContactPhase::Continue;
-            event.point = point;
-            world.ecs().singleton<EventQueue<ContactEvent>>().push(event);
-        }
-        for (const Entity old : memory.contacts)
-        {
-            if (std::find(active.begin(), active.end(), old) != active.end())
-                continue;
-            ContactEvent event;
-            event.a     = collider;
-            event.b     = old;
-            event.phase = ContactPhase::End;
-            world.ecs().singleton<EventQueue<ContactEvent>>().push(event);
-        }
-        memory.contacts = std::move(active);
+        if (!inHostileMasks(sourceIdent, targetIdent))
+            continue;
+        FixedVec3 point;
+        if (!isContacting(source, target, point))
+            continue;
+        active.push_back(other);
+        const bool began = std::find(memory.contacts.begin(), memory.contacts.end(), other) == memory.contacts.end();
+        emitContact(world, collider, other, began ? ContactPhase::Began : ContactPhase::Continue, point);
     }
-    // R5：接触按（攻击实体创建序，目标创建序）排序，与 CombatSystem 微管线一致。
+    for (const Entity old : memory.contacts)
+    {
+        if (std::find(active.begin(), active.end(), old) != active.end())
+            continue;
+        emitContact(world, collider, old, ContactPhase::End);
+    }
+    memory.contacts = std::move(active);
+}
+
+// 先按攻击体再按目标创建顺序稳定排序。失效句柄排在所有当前实体之后。
+void sortContacts(World& world)
+{
     std::vector<RankSlot> rankByIndex;
     size_t createdCount = 0;
     uint32_t maxIndex   = 0;
@@ -305,5 +315,17 @@ void runCollision(World& world)
             return attacker < other;
         return rankOf(a.b) < rankOf(b.b);
     });
+}
+}  // namespace
+
+// 只对候选对做三轴相交检测，所有攻击体更新完记忆后再统一排序。
+void runCollision(World& world)
+{
+    const uint64_t frame = world.frame();
+    const auto colliders = collectColliders(world);
+    const auto candidates = collectCandidates(world, colliders);
+    for (size_t index = 0; index < colliders.size(); ++index)
+        updateContacts(world, frame, colliders[index], colliders, candidates[index]);
+    sortContacts(world);
 }
 }  // namespace mugen::sim

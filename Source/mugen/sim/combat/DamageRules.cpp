@@ -6,7 +6,7 @@
 
 namespace mugen::sim::combat::rules
 {
-// 召唤物的标准伤害递归取最终主人，其它角色按自身类型计算。
+// 召唤物沿根主人取标准伤害。英雄用攻击力和自身等级，其他角色用基础伤害和折算等级。
 Fixed standardHurt(const World& world, Entity attacker)
 {
     const auto& ecs      = world.ecs();
@@ -26,6 +26,7 @@ Fixed standardHurt(const World& world, Entity attacker)
     if (!stats)
         return {};
     const bool hero     = identity->roleType == mugen::EntityRoleType::kHero;
+    // 非英雄的等级先做整数除法，再将查表等级限制为至少一级。
     const int32_t level = hero ? identity->level : std::max(1, identity->level / 10);
     const auto* row     = conf::Config::instance().find<conf::SkillHurtConfig>(level);
     if (!row)

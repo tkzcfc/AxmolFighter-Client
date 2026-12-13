@@ -1,8 +1,8 @@
 // [2.1] CooldownSystem
-// 读：`SkillBookComponent`、`WorldClock`
-// 写：`SkillBookComponent`（CD、次数）
+// 读：技能簿、世界帧时长、房间阻断、待回收和停用标记
+// 写：技能冷却、可用次数、AI 加载和检查倒计时
 // 消费：—
-// 产生：—
+// 产生：首次恢复可用次数时同步触发 SkillColdEnd
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffRules.h"
@@ -10,7 +10,7 @@
 
 namespace mugen::sim
 {
-// 系统 CooldownSystem：2.1 行，见 DESIGN.md §3.2。递减技能冷却并恢复次数。
+// 冷却按世界时钟的毫秒数递减，角色顿帧期间仍计时。
 void runCooldown(World& world)
 {
     const Fixed dt = world.ecs().singleton<WorldClock>().dtMs;
@@ -28,7 +28,7 @@ void runCooldown(World& world)
             skill.cd = std::max(Fixed{}, skill.cd - dt);
             if (skill.cd == Fixed{})
             {
-                // 次数用尽才算冷却结束；未满则立刻进入下一轮充能。
+                // 充能前没有可用次数才通知冷却结束。回调可见恢复后的次数和下一轮倒计时。
                 const bool exhausted = skill.releaseCount == 0;
                 skill.releaseCount   = std::min(skill.releaseCount + 1, skill.releaseMax);
                 const bool recharging = skill.releaseCount < skill.releaseMax && skill.coldMaxTime > Fixed{};

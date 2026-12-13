@@ -33,7 +33,7 @@ struct PlayerSetup
 {
     // 玩家槽位，须在世界内唯一。
     uint32_t slot = 0;
-    // 玩家角色配置标识；职业一律由 roleId 推出。
+    // 玩家角色配置标识，用于确定创角时的基础职业。
     int32_t roleId = 0;
     // 玩家等级。
     int32_t level = 1;
@@ -51,7 +51,6 @@ struct PlayerSetup
     ClickRunMode clickRunMode = ClickRunMode::Run;
     // 神器活动槽位，下标 0/1 对应槽位 1/2；仅本地 PvE 战斗可用，空槽 armamentId 为 0。
     std::vector<ArtifactSlotSetup> artifactSlots;
-    // 参与世界配置归档的字段。
     MG_REFLECT(PlayerSetup, slot, roleId, level, camp, aiDifficulty, isAi, professionId, hotbarLeafIds, clickRunMode,
                artifactSlots)
 };
@@ -70,7 +69,7 @@ struct WorldSetup
     int32_t fightType = 0;
     // PVP 决斗限时（秒），超时按剩余生命比例判定胜负。
     Fixed pvpTimeLimit = Fixed::fromInt(100);
-    // PVP 玩家出生生命倍率，作用于基础生命与生命上限。
+    // PvP 出生时用于缩放基础生命，扩展生命不乘此倍率。
     Fixed pvpHpScale = Fixed::fromInt(1);
     // 为假时角色更新跳过怪物 AI。写入回放与快照，保证重放一致。
     bool aiEnabled = true;
@@ -80,7 +79,6 @@ struct WorldSetup
     int32_t copyId = 0;
     // 为真时，调用方应使用 ScenarioHarness 的房间钩子驱动。
     bool useScenarioHooks = false;
-    // 参与世界配置归档的字段。
     MG_REFLECT(WorldSetup,
                seed,
                mode,
@@ -102,6 +100,6 @@ const PlayerSetup* findPlayerSetup(const WorldSetup& setup, uint32_t slot);
 inline constexpr Fixed kLogicDtSec = "0.03333332"_fx;
 // 固定逻辑帧的毫秒数。
 inline constexpr Fixed kLogicDtMs = "33.33332"_fx;
-// 一场战斗允许的最大玩家槽位数（当前 1v1 决斗为 2，后续合作副本扩展至 4）。
+// 一场战斗允许的最大玩家槽位数。
 inline constexpr int32_t kMaxBattlePlayers = 4;
 }  // namespace mugen::sim

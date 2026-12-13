@@ -1,8 +1,8 @@
 // [4.3a] TimelineSystem(roles) / [4.3b] TimelineSystem(effects)
-// 读：`ActionTimelineComponent`、`SkillCastComponent`、`RoleStateComponent`、`MotionStateComponent` 完成位、`EffectInfoComponent`、`DisplacementComponent` 事件位、`IntentComponent`、`WorldClock`
-// 写：`ActionTimelineComponent`、`MotionStateComponent`、`DisplacementComponent`、`SkillCastComponent`、`TransformComponent`（片段控制朝向）
+// 读：房间阻断、出生阶段、暂停、角色状态、动作循环数、位移事件、控制意图、世界时钟、动作倍率和命中记录
+// 写：时间轴、动作、位移、朝向、定身、角色状态、施法与接招消耗、特效后继及回收标记
 // 消费：—
-// 产生：`CastEvent`、`BuffEvent`、`DespawnRequest`、`TransformRequest`；后继特效由 DespawnSystem 派生；位移事实由 displacement::rules 产生
+// 产生：ActionEvent、CastEvent、CueEvent、BuffEvent、SpawnRequest、TransformRequest、DespawnRequest，位移和状态转换由对应规则发布事实
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/combat/CombatRules.h"
@@ -18,7 +18,18 @@ namespace mugen::sim
 {
 namespace
 {
-// 位移策略在 P5 当帧写事件位，时间轴下一帧读取（R11）。
+// 暂停时保留首帧推迟标记。恢复后首次到达时间轴只消费标记，不计时也不写控制速度。
+bool skipAdvance(World& world, Entity entity, ActionTimelineComponent& timeline)
+{
+    if (const auto* pause = world.ecs().tryGet<PauseComponent>(entity); pause && pause->paused)
+        return true;
+    if (!timeline.deferAdvance)
+        return false;
+    timeline.deferAdvance = false;
+    return true;
+}
+
+// 位移晚于时间轴推进，本次读取的是上次位移留下的事件位。
 bool displacementEndsClip(const DisplacementComponent& disp)
 {
     if (disp.endOnBrake && disp.brake)
@@ -30,7 +41,45 @@ bool displacementEndsClip(const DisplacementComponent& disp)
         return true;
     return false;
 }
-// 当前片段放完或取消窗口打开后，切下一片段或结束施法。
+
+// 有排队招式时只检查切招资格，没有排队招式才允许跑动取消。
+bool acceptsCancel(World& world, Entity entity, const SkillCastComponent& cast, bool extra)
+{
+    if (cast.nextSkill != kNoSkill)
+        return skill::rules::canCancel(world, entity, cast.nextSkill, cast.skill, extra);
+    return cast.nextRun;
+}
+
+// 计时严格越过配置帧才开放窗口。两个窗口可同帧生效，额外窗口要看到普通窗口的结果。
+bool checkCancelWindows(World& world, Entity entity, const conf::battle::ClipDef& row, Fixed clipMs,
+                        SkillCastComponent& cast)
+{
+    const Fixed interval = "1000"_fx * kLogicDtSec / row.rate;
+    const bool normalOpen = row.cancel.normalFrame != -1 && clipMs > interval * Fixed::fromInt(row.cancel.normalFrame);
+    const bool extraOpen = row.cancel.extraFrame != -1 && clipMs > interval * Fixed::fromInt(row.cancel.extraFrame);
+    bool done = false;
+    if (normalOpen)
+    {
+        cast.allowInterrupt = true;
+        if (acceptsCancel(world, entity, cast, false))
+        {
+            done = true;
+            cast.switched = true;
+        }
+    }
+    if (extraOpen)
+    {
+        cast.allowExtraInterrupt = true;
+        if (acceptsCancel(world, entity, cast, true))
+        {
+            done = true;
+            cast.switched = true;
+        }
+    }
+    return done;
+}
+
+// 播放结束或取消获准后才切片段。只有耗尽片段且没有接招时才立即退出攻击状态。
 void finishRoleClip(World& world, Entity entity, ActionTimelineComponent& timeline, SkillCastComponent& cast)
 {
     timeline::rules::exitClip(world, entity);
@@ -38,7 +87,6 @@ void finishRoleClip(World& world, Entity entity, ActionTimelineComponent& timeli
     if (timeline.index >= static_cast<int32_t>(timeline.clips.size()))
     {
         skill::rules::endCast(world, entity);
-        // 施法结束且无缓存下一招：同帧回到待机/跑动（旧实现攻击分支结束即清 Attack 位）。
         if (cast.skill == kNoSkill)
             role::rules::exitAttack(world, entity, world.ecs().get<RoleStateComponent>(entity), cast,
                                     world.ecs().get<MotionStateComponent>(entity),
@@ -49,9 +97,31 @@ void finishRoleClip(World& world, Entity entity, ActionTimelineComponent& timeli
     if (!timeline::rules::enterClip(world, entity, nextId, false, false))
         skill::rules::endCast(world, entity);
 }
+
+// 退出会清除位移策略，先记录撞墙事实。只有最后一个片段撞墙结束才禁止后继特效。
+void finishEffectClip(World& world, Entity entity, ActionTimelineComponent& timeline)
+{
+    const auto& disp = world.ecs().get<DisplacementComponent>(entity);
+    const bool endedAtWall = disp.wallPolicy == static_cast<int32_t>(conf::battle::ClipWallPolicy::EndClip) && disp.wall;
+    timeline::rules::exitClip(world, entity);
+    ++timeline.index;
+    if (timeline.index >= static_cast<int32_t>(timeline.clips.size()))
+    {
+        timeline.finished = true;
+        auto& info = world.ecs().get<EffectInfoComponent>(entity);
+        if (endedAtWall)
+            info.next = false;
+        // 后继由 P9 回收阶段生成，不参与本帧位移。
+        life::rules::despawn(world, entity, DespawnReason::ClipEnd);
+        return;
+    }
+    const int32_t nextId = timeline.clips[static_cast<size_t>(timeline.index)];
+    if (!timeline::rules::enterClip(world, entity, nextId, true, false))
+        timeline.finished = true;
+}
 }  // namespace
 
-// 系统 TimelineSystem(roles)：4.3a 行。只有 Attack 推进角色时间轴。
+// 角色只在攻击状态推进。先结算到期提示和位移结束，再决定能否取消或继续控制。
 void runTimelineRoles(World& world)
 {
     world.ecs().each<ActionTimelineComponent, SkillCastComponent, MotionStateComponent, RoleStateComponent>(
@@ -72,15 +142,8 @@ void runTimelineRoles(World& world)
                 return;
             if (cast.skill == kNoSkill || timeline.finished)
                 return;
-            if (const PauseComponent* pause = world.ecs().tryGet<PauseComponent>(entity))
-                if (pause->paused)
-                    return;
-            // 本帧刚进入的片段不推进、不写控制速度，与旧的懒进入同一帧不计时一致。
-            if (timeline.deferAdvance)
-            {
-                timeline.deferAdvance = false;
+            if (skipAdvance(world, entity, timeline))
                 return;
-            }
             if (timeline.clips.empty() || timeline.clipId == 0)
             {
                 skill::rules::endCast(world, entity);
@@ -91,45 +154,7 @@ void runTimelineRoles(World& world)
                 done = true;
             const auto* row = conf::Config::instance().find<conf::battle::ClipDef>(timeline.clipId);
             if (!done && row)
-            {
-                const Fixed interval = "1000"_fx * kLogicDtSec / row->rate;
-                const bool normalOpen =
-                    row->cancel.normalFrame != -1 &&
-                    timeline.clipMs > interval * Fixed::fromInt(row->cancel.normalFrame);
-                const bool extraOpen =
-                    row->cancel.extraFrame != -1 &&
-                    timeline.clipMs > interval * Fixed::fromInt(row->cancel.extraFrame);
-                if (normalOpen)
-                {
-                    cast.allowInterrupt = true;
-                    if (cast.nextSkill != kNoSkill &&
-                        skill::rules::canCancel(world, entity, cast.nextSkill, cast.skill, false))
-                    {
-                        done          = true;
-                        cast.switched = true;
-                    }
-                    else if (cast.nextSkill == kNoSkill && cast.nextRun)
-                    {
-                        done          = true;
-                        cast.switched = true;
-                    }
-                }
-                if (extraOpen)
-                {
-                    cast.allowExtraInterrupt = true;
-                    if (cast.nextSkill != kNoSkill &&
-                        skill::rules::canCancel(world, entity, cast.nextSkill, cast.skill, true))
-                    {
-                        done          = true;
-                        cast.switched = true;
-                    }
-                    else if (cast.nextSkill == kNoSkill && cast.nextRun)
-                    {
-                        done          = true;
-                        cast.switched = true;
-                    }
-                }
-            }
+                done = checkCancelWindows(world, entity, *row, timeline.clipMs, cast);
             if (done)
                 finishRoleClip(world, entity, timeline, cast);
             else
@@ -137,7 +162,7 @@ void runTimelineRoles(World& world)
         });
 }
 
-// 系统 TimelineSystem(effects)：4.3b 行。片段在出生时已同步进入。
+// 特效出生时已进入首片段。剧情阻断跳过片段推进，遍历后的命中数检查仍执行。
 void runTimelineEffects(World& world)
 {
     const bool storyBlocked = room::rules::storyDoing(world);
@@ -152,14 +177,8 @@ void runTimelineEffects(World& world)
                 return;
             if (timeline.finished)
                 return;
-            if (const PauseComponent* pause = world.ecs().tryGet<PauseComponent>(entity))
-                if (pause->paused)
-                    return;
-            if (timeline.deferAdvance)
-            {
-                timeline.deferAdvance = false;
+            if (skipAdvance(world, entity, timeline))
                 return;
-            }
             if (timeline.clipId == 0)
             {
                 timeline.finished = true;
@@ -168,32 +187,12 @@ void runTimelineEffects(World& world)
             bool done = timeline::rules::advanceClip(world, entity);
             if (displacementEndsClip(world.ecs().get<DisplacementComponent>(entity)))
                 done = true;
-            if (!done)
-            {
+            if (done)
+                finishEffectClip(world, entity, timeline);
+            else
                 timeline::rules::applyClipControl(world, entity);
-                return;
-            }
-            const auto& disp = world.ecs().get<DisplacementComponent>(entity);
-            // 退出会清理策略；保留本次撞墙事实，只在最后一个片段耗尽时禁止后继。
-            const bool endedAtWall =
-                disp.wallPolicy == static_cast<int32_t>(conf::battle::ClipWallPolicy::EndClip) && disp.wall;
-            timeline::rules::exitClip(world, entity);
-            ++timeline.index;
-            if (timeline.index >= static_cast<int32_t>(timeline.clips.size()))
-            {
-                timeline.finished = true;
-                auto& info = world.ecs().get<EffectInfoComponent>(entity);
-                if (endedAtWall)
-                    info.next = false;
-                // 后继特效留给 DespawnSystem（P9）派生，避免子特效在出生帧跑位移。
-                life::rules::despawn(world, entity, DespawnReason::ClipEnd);
-                return;
-            }
-            const int32_t nextId = timeline.clips[static_cast<size_t>(timeline.index)];
-            if (!timeline::rules::enterClip(world, entity, nextId, true, false))
-                timeline.finished = true;
         });
-    // 命中数达标在上一帧碰撞写入 hitTargets 之后、本帧碰撞之前回收，对齐旧实现特效更新顺序。
+    // 上一帧碰撞写入命中记录，本帧碰撞前回收命中次数已满的特效。
     combat::rules::expireByHitCount(world);
 }
 }  // namespace mugen::sim

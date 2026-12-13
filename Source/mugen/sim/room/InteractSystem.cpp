@@ -1,8 +1,8 @@
 // [8.3] InteractSystem
-// 读：`GoodsStateComponent`、`PortalStateComponent`、`HitboxesComponent`、`TransformComponent`、`HealthComponent`、`RoomState`
-// 写：`GoodsStateComponent`、`MotionStateComponent`、`PortalStateComponent`、房间规则拥有的放置释放与钥匙事实、`BuffListComponent`、`AbilityListComponent`
+// 读：房间与副本进度、物品与传送门配置、角色身份与生死、受击盒、动作、位置和逻辑时钟
+// 写：物品位置与收集状态、动作、传送门阶段与接触记录、推开位移请求、放置释放与钥匙、Buff 与能力
 // 消费：—
-// 产生：`SpawnRequest`(召唤)、`DespawnRequest`(收集完成)、`CueEvent`
+// 产生：SpawnRequest（召唤）、DespawnRequest（收集完成）、CueEvent、RoomEvent（拒绝传送）
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleSpawn.h"
@@ -36,7 +36,7 @@ void playGoodsMotion(MotionStateComponent& motion, const char* name, bool loop)
     motion.completedThisFrame = false;
 }
 
-// 推进掉落物抛射：重力积分并在落地时转入待机。
+// 落地时下落速度超过阈值才反弹，恰好等于阈值则转为待机。
 void updateSpurt(World& world, Entity entity, GoodsStateComponent& state)
 {
     auto& position          = world.ecs().get<TransformComponent>(entity).position;
@@ -90,7 +90,7 @@ void collectGoods(World& world, Entity goods, GoodsStateComponent& state, Entity
 }
 }  // namespace
 
-// 系统 InteractSystem：8.3 行，见 DESIGN.md §3.2。
+// 战斗中先处理拾取再检查传送门，当帧拾取的钥匙可立即用于通行。
 void runInteract(World& world)
 {
     if (world.setup().mode == WorldMode::Town)
@@ -133,8 +133,7 @@ void runInteract(World& world)
                 });
         });
 
-    // 传送门触发：传送门与角色阵营掩码互不敌对，ContactEvent 不覆盖这一对，
-    // 改由本系统按半径盒与玩家受击盒求交（对齐旧实现 CollisionSystem 的 interaction 分支）。
+    // 门与角色无需敌对。只在首次重叠时检查准入，被拒后离开再接触才能重试。
     world.ecs().each<PortalStateComponent, TransformComponent, HitboxesComponent>(
         [&](Entity portal, PortalStateComponent& state, const TransformComponent& portalTransform,
             const HitboxesComponent& portalHitboxes) {
@@ -184,7 +183,7 @@ void runInteract(World& world)
                     if (!admission.keyCost)
                         return;
 
-                    // 只切阶段，换房请求由 RoomTransferSystem 下一帧读取（对齐旧实现延迟一帧）。
+                    // 本帧末采集传送请求，下一帧复核费用后再换房。
                     state.phase = PortalPhase::Transfer;
                     const auto* row = conf::Config::instance().find<conf::PortalConfig>(state.configId);
                     if (row && world.ecs().has<MotionStateComponent>(portal))

@@ -5,7 +5,7 @@
 
 namespace mugen::sim::debug
 {
-// 调试面板 Cast：对空闲或可移动角色按槽位开始施法。
+// 只允许待机或移动中的角色预选技能，准备和提交仍由技能请求阶段执行。
 bool debugCastEntry(World& world, Entity player, SkillEntryKey entry)
 {
     auto& ecs = world.ecs();

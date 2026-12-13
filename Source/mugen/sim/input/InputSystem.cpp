@@ -1,6 +1,6 @@
 // [1.1] InputSystem
-// 读：`FrameInput`、`PlayerSlots`、`TransformComponent`(towardX)、`input_rule`、房间 Boss 警告
-// 写：`PlayerInputStateComponent`、`PlayerControlComponent.requests`、木偶请求位；退场规则拥有的活动槽位与回收标签
+// 读：帧输入、玩家槽位、世界时长、角色朝向、普攻间隔、Boss 警告与非 PvP 剧情阻塞
+// 写：玩家输入状态与请求、木偶位置与动作及状态请求、退场槽位与回收标签
 // 消费：—
 // 产生：`RoomRequest`、`DespawnRequest`（权威成员退场）
 #include "mugen/sim/Systems.h"
@@ -19,6 +19,7 @@ namespace mugen::sim
 {
 namespace
 {
+// 两次同侧点按的间隔上限，剩余时间归零后重新起算。
 constexpr Fixed kMoveIntervalMs = Fixed::fromInt(400);
 
 // 走跑连点计时器每个世界帧只递减一次，输入迟到步骤不重复消耗时间。
@@ -28,7 +29,7 @@ void tickMoveInterval(PlayerInputStateComponent& state, Fixed dtMs)
         state.moveIntervalMs = state.moveIntervalMs > dtMs ? state.moveIntervalMs - dtMs : Fixed{};
 }
 
-// 只把可由最终方向电平表达的 Neutral -> 方向视为一次新的点按。
+// 每步从静止切到有方向才算点按，普攻按下会取消跑步。
 void updateMoveTap(PlayerInputStateComponent& state, const PlayerInput& input)
 {
     if (input.direction == InputDirection::Neutral)
@@ -45,7 +46,7 @@ void updateMoveTap(PlayerInputStateComponent& state, const PlayerInput& input)
         state.inRunning = false;
 }
 
-// 把一帧木偶同步写成变换、动作和 FSM 请求。RoleStateComponent 本身只由 RoleFsmSystem 改。
+// 木偶立即同步位置和动作，状态切换留给角色状态机。
 void applyPuppet(World& world, const PuppetUpdate& update)
 {
     auto& ecs = world.ecs();
@@ -66,7 +67,7 @@ void applyPuppet(World& world, const PuppetUpdate& update)
         motion->loop    = true;
         motion->playing = true;
     }
-    auto& state             = ecs.get<RoleStateComponent>(update.entity);
+    auto& state           = ecs.get<RoleStateComponent>(update.entity);
     state.puppetState     = role::stateFromStatus(update.status);
     state.puppetRequested = true;
 }
@@ -78,8 +79,7 @@ constexpr std::array<InputKey, 19> kRequestKeyOrder = {
     InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12, InputKey::Jump, InputKey::Skill,
     InputKey::Artifact1, InputKey::Artifact2,
 };
-// 把一帧输入写入按键状态：方向变化生成方向请求（施法中改向的依据；移动本身由 PlayerIntentSystem 按当前方向电平决定），
-// 方向变化与按下边沿记入历史；警告只更新协议电平，不生成玩法请求或历史。
+// 每步先记方向再记按下。角色受阻时仍同步电平，不发方向请求，也不记录指令历史。
 void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, PlayerInputStateComponent& state,
                       PlayerControlComponent& control, bool gameplayEnabled)
 {
@@ -104,98 +104,120 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
     state.held = input.held;
 }
 
-// 按当前按住状态与本帧边沿生成按键请求：普攻按住每 attackRepeatFrames 帧一次（按下当帧第一次），
-// 其他键按住每帧一次；同帧点按（按下且已松开）请求一次；Skill 只在按下边沿请求（单独按住无动作）。
-// 迟到步骤只发边沿；连发相位每个世界帧只在主体推进一次，警告期间也照常推进。本帧松开的键另发 Released 请求。
-void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& control, InputKeyMask pressed,
-                     InputKeyMask released, uint32_t attackRepeatFrames, bool frameBody, bool gameplayEnabled,
-                     InputKeyMask earlierPressed = InputKey::None)
+// 输入来源决定本次是否推进按住连发。
+enum class InputPhase
 {
+    LateStep,  // 迟到步只处理边沿。
+    FrameBody  // 主体按最终电平处理连发。
+};
+
+// 迟到步可重置连发相位。角色受阻时帧主体仍推进一次，迟到按下不重复触发普攻。
+bool advanceAttackRepeat(PlayerInputStateComponent& state, InputKeyMask pressed, InputKeyMask latePressed,
+                         uint32_t attackRepeatFrames, InputPhase phase)
+{
+    const bool frameBody = phase == InputPhase::FrameBody;
     const bool attackDown = hasAny(pressed, InputKey::Attack);
     const bool attackHeld = hasAny(state.held, InputKey::Attack);
     if (attackDown)
         state.attackHeldFrames = 0;
-    const bool repeatAttack = frameBody && attackHeld && !hasAny(earlierPressed, InputKey::Attack) &&
+    const bool repeatAttack = frameBody && attackHeld && !hasAny(latePressed, InputKey::Attack) &&
                               state.attackHeldFrames == 0;
     if (!attackHeld)
         state.attackHeldFrames = 0;
     else if (frameBody)
         state.attackHeldFrames = (state.attackHeldFrames + 1) % attackRepeatFrames;
-    if (!gameplayEnabled)
-        return;
+    return repeatAttack;
+}
 
+// 同帧可能多次按下同键，每次请求绑定此刻最近的按下序号。
+uint64_t latestPressSerial(const PlayerInputStateComponent& state, InputKey key)
+{
+    for (uint32_t age = 0; age < state.historyCount; ++age)
+    {
+        const auto index = (state.historyHead + kInputHistoryCapacity - 1 - age) % kInputHistoryCapacity;
+        if (state.history[index].key == key)
+            return state.nextHistorySerial - 1 - age;
+    }
+    return 0;
+}
+
+// 迟到步只发边沿。帧主体按住时，普攻按间隔连发，指令键不连发。
+void emitKeyRequests(const PlayerInputStateComponent& state, PlayerControlComponent& control, InputKeyMask pressed,
+                     InputKeyMask released, InputPhase phase, bool repeatAttack)
+{
     for (const InputKey key : kRequestKeyOrder)
     {
         const bool down = hasAny(pressed, key);
         const bool held = hasAny(state.held, key);
-        const KeyEdge edge = down ? KeyEdge::Pressed : KeyEdge::Held;
         // 松开后又按下且帧末仍按住：松开必须先结束上一轮蓄力，再解释新的按下。
         if (hasAny(released, key) && held)
             control.requests.push_back({InputDirection::Neutral, key, KeyEdge::Released});
-        uint64_t serial = 0;
+        const bool repeat = key == InputKey::Attack ? repeatAttack
+                                                    : key != InputKey::Skill && phase == InputPhase::FrameBody && held;
         if (down)
-            for (uint32_t age = 0; age < state.historyCount; ++age)
-            {
-                const auto index = (state.historyHead + kInputHistoryCapacity - 1 - age) % kInputHistoryCapacity;
-                if (state.history[index].key == key)
-                {
-                    serial = state.nextHistorySerial - 1 - age;
-                    break;
-                }
-            }
-        if (key == InputKey::Attack)
-        {
-            if (down || repeatAttack)
-                control.requests.push_back({InputDirection::Neutral, key, edge, serial});
-        }
-        else if (key == InputKey::Skill)
-        {
-            if (down)
-                control.requests.push_back({InputDirection::Neutral, key, edge, serial});
-        }
-        else if (down || (frameBody && held))
-            control.requests.push_back({InputDirection::Neutral, key, edge, serial});
+            control.requests.push_back({InputDirection::Neutral, key, KeyEdge::Pressed, latestPressSerial(state, key)});
+        else if (repeat)
+            control.requests.push_back({InputDirection::Neutral, key, KeyEdge::Held});
         if (hasAny(released, key) && !held)
             control.requests.push_back({InputDirection::Neutral, key, KeyEdge::Released});
     }
 }
-}  // namespace
 
-// 系统 InputSystem：1.1 行，见 DESIGN.md §3.2。把帧输入写入按键状态，并按状态生成移动/按键请求。
-void runInput(World& world)
+// 一个槽位留到帧主体处理的边沿。
+struct FrameEdges
 {
-    const auto& input = view::readTickInput(world);
-    // 权威退场先于本帧输入及战斗，缺席槽位随后自然忽略迟到输入。
-    for (const auto& command : input.systemCommands)
-        if (const auto* removal = std::get_if<RemoveParticipantCommand>(&command))
-            room::rules::removeParticipant(world, removal->slot);
-    auto& slots       = world.ecs().singleton<PlayerSlots>().entities;
-    const Fixed dtMs   = world.ecs().singleton<WorldClock>().dtMs;
-    world.ecs().each<PlayerInputStateComponent>([&](Entity, PlayerInputStateComponent& state) {
-        tickMoveInterval(state, dtMs);
-    });
-    for (const auto& update : input.puppetUpdates)
-        applyPuppet(world, update);
-    const uint32_t attackRepeatFrames = static_cast<uint32_t>(
-        conf::Config::instance().getById<conf::InputRuleConfig>(conf::kInputRuleId).attackRepeatFrames);
-    // 本帧各实体的按下边沿；缺输入的槽位没有边沿，状态保持。
-    std::map<uint32_t, InputKeyMask> pressedBySlot;
-    std::map<uint32_t, InputKeyMask> releasedBySlot;
-    // 迟到按下已经生成请求；主体只推进一次连发相位，不在同帧再补一次普攻。
-    std::map<uint32_t, InputKeyMask> latePressedBySlot;
-    for (const auto& player : input.players)
+    InputKeyMask pressed = InputKey::None;      // 主体按下。
+    InputKeyMask released = InputKey::None;     // 主体松开。
+    InputKeyMask latePressed = InputKey::None;  // 已在迟到步处理的按下。
+};
+
+// 一帧内按输入顺序回放迟到步，再按角色创建顺序发出主体请求。
+class PlayerInputPass
+{
+public:
+    // 普攻间隔对本帧所有玩家相同。
+    PlayerInputPass(World& world, uint32_t attackRepeatFrames)
+        : m_world(world), m_attackRepeatFrames(attackRepeatFrames)
+    {}
+
+    // 缺输入的角色沿用电平，仍要参与主体连发。
+    void consume(const FrameInput& input, const PlayerSlots& slots)
+    {
+        for (const auto& player : input.players)
+            applyPlayer(player, slots);
+        m_world.ecs().each<PlayerControlComponent, PlayerInputStateComponent>(
+            [&](Entity entity, PlayerControlComponent& control, PlayerInputStateComponent& state) {
+                const auto found = m_edges.find(control.slot);
+                const FrameEdges edges = found == m_edges.end() ? FrameEdges{} : found->second;
+                const bool enabled = !room::rules::roleUpdatesBlocked(m_world, entity);
+                processEdges(state, control, edges, InputPhase::FrameBody, enabled);
+            });
+    }
+
+private:
+    // 角色受阻时跳过按键请求，仍更新普攻连发相位。
+    void processEdges(PlayerInputStateComponent& state, PlayerControlComponent& control, const FrameEdges& edges,
+                      InputPhase phase, bool enabled)
+    {
+        const bool repeat = advanceAttackRepeat(state, edges.pressed, edges.latePressed, m_attackRepeatFrames, phase);
+        if (enabled)
+            emitKeyRequests(state, control, edges.pressed, edges.released, phase, repeat);
+    }
+
+    // 双边沿的先后由上一步电平决定，不能直接套用帧末按住状态。
+    void applyPlayer(const PlayerInput& player, const PlayerSlots& slots)
     {
         MG_ASSERT(isValidPlayerInput(player) && "PlayerInput must be validated at the boundary");
-        const auto found = slots.find(player.slot);
-        if (found == slots.end())
-            continue;
+        const auto found = slots.entities.find(player.slot);
+        if (found == slots.entities.end())
+            return;
         const Entity entity = found->second;
-        auto* state         = world.ecs().tryGet<PlayerInputStateComponent>(entity);
-        auto* control       = world.ecs().tryGet<PlayerControlComponent>(entity);
+        auto* state         = m_world.ecs().tryGet<PlayerInputStateComponent>(entity);
+        auto* control       = m_world.ecs().tryGet<PlayerControlComponent>(entity);
         if (!state || !control)
-            continue;
-        const bool gameplayEnabled = !room::rules::roleUpdatesBlocked(world, entity);
-        // 只从前一个已应用状态向前回放；双边沿按前态决定按放或松按。
+            return;
+        const bool enabled = !room::rules::roleUpdatesBlocked(m_world, entity);
+        auto& edges = m_edges[player.slot];
         for (const auto& step : player.lateSteps)
         {
             MG_ASSERT(isValidInputStep(step, state->held) && "Late input step must match the previous held state");
@@ -204,25 +226,23 @@ void runInput(World& world)
             late.held = inputHeldAfter(state->held, step.pressed, step.released);
             late.pressed = step.pressed;
             late.released = step.released;
-            applyPlayerInput(world, entity, late, *state, *control, gameplayEnabled);
-            emitKeyRequests(*state, *control, late.pressed, late.released, attackRepeatFrames, false, gameplayEnabled);
-            latePressedBySlot[player.slot] |= late.pressed;
+            applyPlayerInput(m_world, entity, late, *state, *control, enabled);
+            processEdges(*state, *control, {late.pressed, late.released}, InputPhase::LateStep, enabled);
+            edges.latePressed |= late.pressed;
         }
-        applyPlayerInput(world, entity, player, *state, *control, gameplayEnabled);
-        pressedBySlot[player.slot] |= player.pressed;
-        releasedBySlot[player.slot] |= player.released;
+        applyPlayerInput(m_world, entity, player, *state, *control, enabled);
+        edges.pressed |= player.pressed;
+        edges.released |= player.released;
     }
-    world.ecs().each<PlayerControlComponent, PlayerInputStateComponent>(
-        [&](Entity entity, PlayerControlComponent& control, PlayerInputStateComponent& state) {
-            const auto pressed  = pressedBySlot.find(control.slot);
-            const auto released = releasedBySlot.find(control.slot);
-            const auto latePressed = latePressedBySlot.find(control.slot);
-            emitKeyRequests(state, control, pressed == pressedBySlot.end() ? InputKey::None : pressed->second,
-                             released == releasedBySlot.end() ? InputKey::None : released->second, attackRepeatFrames, true,
-                             !room::rules::roleUpdatesBlocked(world, entity),
-                             latePressed == latePressedBySlot.end() ? InputKey::None : latePressed->second);
-        });
-    // 房间级系统命令转成 RoomRequest，由 RoomDirectorSystem 统一消费（移植旧实现 World::tick 的分发）。
+
+    World& m_world;                          // 当前战斗的输入状态与角色阻塞条件。
+    uint32_t m_attackRepeatFrames;           // 普攻连发间隔帧数。
+    std::map<uint32_t, FrameEdges> m_edges;  // 仅在两轮遍历间保留槽位边沿。
+};
+
+// 剧情开始请求保留原命令下标，房间推进时据此读取完整故事标识。
+void queueRoomCommands(World& world, const FrameInput& input)
+{
     auto& requests = world.ecs().singleton<EventQueue<RoomRequest>>();
     for (size_t index = 0; index < input.systemCommands.size(); ++index)
     {
@@ -236,5 +256,28 @@ void runInput(World& world)
         else if (std::get_if<StoryResumeCommand>(&command))
             requests.push({RoomRequestKind::StoryResume, 0});
     }
+}
+}  // namespace
+
+// 权威退场先于玩家输入，移出的槽位连同迟到步一起忽略。
+void runInput(World& world)
+{
+    const auto& input = view::readTickInput(world);
+    for (const auto& command : input.systemCommands)
+        if (const auto* removal = std::get_if<RemoveParticipantCommand>(&command))
+            room::rules::removeParticipant(world, removal->slot);
+
+    const auto& slots = world.ecs().singleton<PlayerSlots>();
+    const Fixed dtMs = world.ecs().singleton<WorldClock>().dtMs;
+    world.ecs().each<PlayerInputStateComponent>([&](Entity, PlayerInputStateComponent& state) {
+        tickMoveInterval(state, dtMs);
+    });
+    for (const auto& update : input.puppetUpdates)
+        applyPuppet(world, update);
+
+    const uint32_t attackRepeatFrames = static_cast<uint32_t>(
+        conf::Config::instance().getById<conf::InputRuleConfig>(conf::kInputRuleId).attackRepeatFrames);
+    PlayerInputPass(world, attackRepeatFrames).consume(input, slots);
+    queueRoomCommands(world, input);
 }
 }  // namespace mugen::sim

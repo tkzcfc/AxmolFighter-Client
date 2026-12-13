@@ -9,9 +9,9 @@ class World;
 struct HealthComponent;
 namespace health::rules
 {
-// 扣血或回血：统一执行受击保护与 hitRestrain，夹到 [0, maxHp]，发出 HpEvent。
-// Cost 不受受击许可限制；护盾、锁血与免死仍按普通资源变化处理。
-// 机械单位跳过免死与生命归零判死，仍触发生命变化钩子。
+// 负值扣血，正值回血。护盾吸收量和锁血、上限修正后的实际生命变化分别记录。
+// Cost 只绕过受击许可，ignoreShield 单独控制是否绕过护盾。
+// 机械单位跳过免死与生命归零判死，存活时仍可触发生命变化回调。
 void applyDelta(World& world, Entity entity, Fixed delta, HpCause cause, Entity source, Entity effect = {},
                    bool ignoreShield = false);
 // 机械单位每次消耗一个正受击次数；仅本次耗尽并判死时返回 true，非正次数与已死状态不变。

@@ -21,13 +21,11 @@ struct InputStep
     InputKeyMask pressed = InputKey::None;
     // 该步发生的松开边沿。
     InputKeyMask released = InputKey::None;
-    // 步骤的网络与回放字段。
     MG_REFLECT(InputStep, direction, pressed, released)
     // 回滚比较步骤的全部字段。
     bool operator==(const InputStep&) const = default;
 };
-// 单个玩家槽位在一帧结束时的按键状态与本帧边沿。某槽位本帧没有输入 = 状态不变（方向、按住保持，无边沿）。
-// 同帧“按下又松开”= pressed 与 released 都置位、held 不置位。
+// 缺席槽位沿用方向和按住状态，无新边沿。显式输入的双边沿按前态区分点按和松开重按。
 struct PlayerInput
 {
     // 输入所属的玩家槽位。
@@ -36,13 +34,12 @@ struct PlayerInput
     InputDirection direction = InputDirection::Neutral;
     // 本帧结束时按住的键。
     InputKeyMask held = InputKey::None;
-    // 本帧内发生过按下的键。
+    // 帧主体按下的键，不含迟到步。
     InputKeyMask pressed = InputKey::None;
-    // 本帧内发生过松开的键。
+    // 帧主体松开的键，不含迟到步。
     InputKeyMask released = InputKey::None;
     // 本帧主体之前补发的有序迟到输入；不进入组件或世界快照。
     std::vector<InputStep> lateSteps;
-    // 参与帧输入归档的玩家字段。
     MG_REFLECT(PlayerInput, slot, direction, held, pressed, released, lateSteps)
 };
 // 单边沿改变电平；双边沿按前态解释为按放或松按，电平保持不变。
@@ -58,8 +55,7 @@ constexpr bool isValidInputStep(const InputStep& step, InputKeyMask previousHeld
            !hasAny(step.pressed & ~step.released, previousHeld) &&
            !hasAny(step.released & ~step.pressed, ~previousHeld);
 }
-// 边界校验：方向在枚举范围内、无未知键位，且边沿与按住状态自洽
-// （按下后未按住必须松开过；松开后仍按住必须重新按下过）。违反即拒绝，不修正。
+// 未知前态时只接受合法方向和键位，并检查边沿与最终按住状态能否同时成立。
 inline bool isValidPlayerInput(const PlayerInput& input)
 {
     if (static_cast<uint8_t>(input.direction) > static_cast<uint8_t>(kLastInputDirection))
@@ -120,28 +116,25 @@ struct ReviveCommand
 {
     // 要复活的玩家槽位。
     uint32_t slot = 0;
-    // 参与系统命令归档的字段。
     MG_REFLECT(ReviveCommand, slot)
 };
-// 请求暂停或继续世界。
+// 保留暂停命令的归档编号，外部输入不接受该命令。
 struct PauseCommand
 {
     // 目标暂停状态。
     bool paused = true;
-    // 参与系统命令归档的字段。
     MG_REFLECT(PauseCommand, paused)
 };
-// 请求指定时长的慢动作。
+// 保留慢动作命令的归档编号，外部输入不接受该命令。
 struct SlowMotionCommand
 {
     // 逻辑时间缩放倍率。
     Fixed scale = Fixed::fromInt(1);
     // 缩放持续的逻辑帧数。
     uint32_t frames = 0;
-    // 参与系统命令归档的字段。
     MG_REFLECT(SlowMotionCommand, scale, frames)
 };
-// 一帧可提交的房间级系统命令。
+// 请求指定玩家返回城镇。
 struct ReturnToTownCommand
 {
     // 返回命令所属玩家槽位。
@@ -160,7 +153,7 @@ struct StoryResumeCommand
 {
     MG_REFLECT(StoryResumeCommand)
 };
-// 权威帧移除当前地图成员；退队和断线的 party 归属由上层分别处理。
+// 权威帧移除当前地图成员，队伍归属由上层处理。
 struct RemoveParticipantCommand
 {
     // 当前活动玩家槽位；重复或无效槽位不产生效果。
@@ -197,7 +190,6 @@ struct PuppetUpdate
     EntityRoleStatus status = EntityRoleStatus::None;
     // 目标动作名称。
     std::string motionName;
-    // 参与帧输入归档的受控角色字段。
     MG_REFLECT(PuppetUpdate, entity, position, towardX, status, motionName)
 };
 // 驱动世界推进一次的完整确定性输入。
@@ -211,7 +203,6 @@ struct FrameInput
     std::vector<SystemCommand> systemCommands;
     // 本帧的受控角色同步数据。
     std::vector<PuppetUpdate> puppetUpdates;
-    // 参与回放和快照的帧字段。
     MG_REFLECT(FrameInput, frame, players, systemCommands, puppetUpdates)
 };
 // 所有玩家条目必须满足有界、有序步骤的边沿契约；同槽位只允许一个主体。

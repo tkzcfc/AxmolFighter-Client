@@ -27,7 +27,7 @@ Fixed spineScale(int32_t resSpineId)
     const auto* spine = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
     return spine ? spine->scale : Fixed::fromInt(1);
 }
-// 召唤根：主人若也是召唤则取其根，否则主人自己。
+// 优先沿用召唤链记录的根，再看身份中的归属。没有根时保留直接主人。
 Entity summonRoot(World& world, Entity owner)
 {
     if (owner.value == 0 || !world.ecs().alive(owner))
@@ -40,7 +40,7 @@ Entity summonRoot(World& world, Entity owner)
     return owner;
 }
 
-// 由 SpawnRequest 装配一个角色实体（原型装配，移植旧实现 RoleSpawner::spawnRole）。
+// 受控角色必须先找到玩家设置，验证通过后才分配实体和出生序号。
 Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage stage)
 {
     const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(request.configId);
@@ -155,11 +155,11 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
         control.clickMode = playerSetup->clickRunMode;
         ecs.add(entity, control);
         ecs.add(entity, PlayerInputStateComponent{});
-        // 神器活动槽固定两槽装配；空槽 identity 为 0，请求排空逻辑仍统一生效。
+        // 空槽也参与神器请求的消费。
         ecs.add(entity, artifact::rules::buildSlots(*playerSetup));
         ecs.singleton<PlayerSlots>().entities[playerSetup->slot] = entity;
     }
-    // 职业角色按装配构建技能簿；怪物无技能簿，仅挂施法状态。
+    // 职业角色按装配构建技能簿，其余角色先挂施法状态和时间轴。
     std::optional<PlayerSetup> loadout;
     if (character_class::fromRoleId(request.configId))
     {
@@ -178,13 +178,13 @@ Entity materializeRole(World& world, const SpawnRequest& request, SpawnStage sta
     for (const int32_t buffId : row->buffIds)
         if (buffId > 0)
             buff::rules::admit(world, entity, buffId, spawnBuff);
-    // 职业链已学会的被动条目在出生时接入其 buff，顺序为学习顺序。
+    // 角色自带 Buff 先于按学习顺序生效的职业被动。
     if (loadout)
     {
         for (const int32_t buffId : profession::learnedPassiveBuffIds(loadout->professionId))
             buff::rules::admit(world, entity, buffId, spawnBuff);
     }
-    // 神器星级技能的作者 buff 在出生时准入玩法链；specialAbilityIds 不准入。
+    // 神器星级技能只在这里加入出生 Buff，不授予特殊能力。
     if (playerSetup)
         artifact::rules::admitSpawnBuffs(world, entity, *playerSetup);
 
@@ -218,7 +218,7 @@ void attachRoomSpawnMetadata(World& world, Entity entity, const SpawnRequest& re
     auto& ecs = world.ecs();
     if (request.dropRates)
     {
-        // 构造阶段若已写入 DropTable（当前只有障碍 spawnObstacle 会加空表），只覆盖掉率并保留已有 goods。
+        // 已有掉落表只覆盖药品掉率，保留固定掉落物。
         if (auto* existingTable = ecs.tryGet<DropTableComponent>(entity))
         {
             existingTable->hpRate = request.dropRates->hpRate;
@@ -239,18 +239,27 @@ void attachRoomSpawnMetadata(World& world, Entity entity, const SpawnRequest& re
         ecs.add(entity, component);
     }
 }
+
+// 每次只取走队首，出生回调仍能取消余项或在队尾追加请求。
+SpawnRequest takeNextSpawn(World& world)
+{
+    auto& items = world.ecs().singleton<EventQueue<SpawnRequest>>().items;
+    SpawnRequest request = std::move(items.front());
+    items.erase(items.begin());
+    return request;
+}
 }  // namespace
 
 namespace life::rules
 {
-// 准入 inherit 列表是否含指定标记（1 召唤 / 2 变身）。
+// 继承标记 1 表示召唤，2 表示变身。
 bool inheritHas(const conf::battle::BuffDef& def, int32_t flag)
 {
     return std::find(def.admission.inherit.begin(), def.admission.inherit.end(), flag) !=
            def.admission.inherit.end();
 }
 
-// 把来源身上 inherit 含 flag 的 Buff 同步准入到目标。
+// 先收集可继承的 Buff，避免准入回调改变本次继承范围。
 void inheritBuffs(World& world, Entity from, Entity to, int32_t flag)
 {
     if (!world.ecs().has<BuffListComponent>(from) || !world.ecs().has<BuffListComponent>(to))
@@ -271,7 +280,7 @@ void inheritBuffs(World& world, Entity from, Entity to, int32_t flag)
         buff::rules::admit(world, to, id, ctx);
 }
 
-// 按请求装配一个实体，再挂上请求携带的掉落率与放置身份。
+// 装配使用请求副本。出生回调后仍存活的实体才挂接房间信息。
 Entity materialize(World& world, const SpawnRequest& incoming, SpawnStage stage)
 {
     const SpawnRequest request = incoming;
@@ -291,29 +300,22 @@ Entity materialize(World& world, const SpawnRequest& incoming, SpawnStage stage)
     return entity;
 }
 
-// 排空 SpawnRequest 队列并按出生阶段实体化。
+// 失败只跳过当前请求。成功后按实际分配的出生序号记录事件。
 void spawnFlush(World& world, SpawnStage stage)
 {
     while (!world.ecs().singleton<EventQueue<SpawnRequest>>().empty())
     {
-        SpawnRequest request;
-        {
-            auto& items = world.ecs().singleton<EventQueue<SpawnRequest>>().items;
-            request = std::move(items.front());
-            items.erase(items.begin());
-        }
-        // 只移出当前一项，余项始终可被出生回调取消，新请求也按队尾继续交付。
+        const SpawnRequest request = takeNextSpawn(world);
         const Entity entity = materialize(world, request, stage);
-        if (entity.value != 0)
-        {
-            SpawnEvent event;
-            event.entity   = entity;
-            event.kind     = request.kind;
-            event.configId = request.configId;
-            event.owner    = request.owner;
-            event.ordinal  = world.ecs().get<IdentityComponent>(entity).ordinal;
-            world.ecs().singleton<EventQueue<SpawnEvent>>().push(event);
-        }
+        if (entity.value == 0)
+            continue;
+        SpawnEvent event;
+        event.entity   = entity;
+        event.kind     = request.kind;
+        event.configId = request.configId;
+        event.owner    = request.owner;
+        event.ordinal  = world.ecs().get<IdentityComponent>(entity).ordinal;
+        world.ecs().singleton<EventQueue<SpawnEvent>>().push(event);
     }
 }
 

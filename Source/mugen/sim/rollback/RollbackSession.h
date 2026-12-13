@@ -26,30 +26,25 @@ struct RollbackStats
     uint64_t resimFrames = 0;
     // 因预测超前超过窗口深度被阻塞的次数。
     uint64_t stalls = 0;
-    // 累计发现的错误预测（确认输入与已用输入不一致）次数。
+    // 玩家输入分歧和迟到系统命令的总次数，同一次回滚可合并多处分歧。
     uint64_t mispredictions = 0;
-    // 其中本地槽位的错误预测次数：本地输入被服务器改写（迟到被补空等），不应在正常网络下出现。
+    // 本地预测与权威输入不符的次数，例如迟到边沿被顺延。
     uint64_t localMispredictions = 0;
-    // 其中远端槽位的错误预测次数：远端边沿或状态变化与“状态不变”预测不符，属预期行为。
+    // 远端输入与沿用上一帧状态的预测不符的次数。
     uint64_t remoteMispredictions = 0;
 };
 
-// 单槽位单帧的输入条目：实际使用的命令及是否已由服务器确认。
+// 一个槽位在指定帧的预测或权威输入。
 struct SlotFrameEntry
 {
-    // 该帧实际推入世界的玩家输入。
+    // 确认可以早于模拟到达，也可以覆盖已用预测，供纠错重推。
     PlayerInput input;
     // 该输入是否来自服务器确认。
     bool confirmed = false;
 };
 
-// 整个世界的输入预测与回滚会话，编译进客户端与战斗服。
-//
-// 服务器权威：服务器按帧广播各槽位的确认输入。会话对缺失输入做本地预测
-// （本地槽位用 addLocalInput 提交的输入，缺失或远端槽位预测为“状态不变”：方向与按住保持、无边沿），
-// 当确认输入与已用预测不一致时，回滚到最早不一致帧之前的快照并按新输入重推。
-// 预测只保持电平状态、不复制边沿，避免重复触发按下（如攻击按键）。
-// 预测帧数受 m_depth 限制，超前过多时停止推进，避免快照被覆盖而无法回滚。
+// 会话优先使用权威输入，其次使用本地已安排的输入，缺失时沿用上一帧的方向和按住状态。
+// 预测最多领先所有槽位共同确认的进度一个窗口，确保最早分歧帧之前的快照仍可用于重推。
 class RollbackSession
 {
 public:
@@ -65,7 +60,7 @@ public:
     uint32_t localSlot() const { return m_localSlot; }
     uint32_t slotCount() const { return m_slotCount; }
 
-    // 本地槽位提交一帧预测输入；若该帧已确认则忽略本地预测。
+    // 保存本地预测，组装该帧时已确认的输入优先。
     void addLocalInput(uint64_t frame, PlayerInput input);
     // 服务器确认一帧某槽位的输入；重复输入幂等，冲突记录错误，允许乱序到达。
     void addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInput input);
@@ -76,9 +71,9 @@ public:
     // 仅查询保留窗口内经整帧入口确认的帧，独立于逐槽确认进度。
     bool hasCompleteFrame(uint64_t frame) const;
 
-    // 推进世界到指定帧；预测缺失时按规则补齐。预测超前超过窗口深度时返回 false 且不推进。
+    // 逐帧追至目标。已到达时不触发纠错，中途受阻时保留已完成的推进。
     bool advanceTo(uint64_t frame);
-    // 推进一帧；预测超前超过窗口深度时返回 false 且不推进。
+    // 先处理待回滚，再检查下一帧能否推进。
     bool tick();
     // 只查询下一帧是否仍在预测窗口内，不改变统计。
     bool canAdvance() const;
@@ -87,28 +82,29 @@ public:
     // 立即执行待回滚（若有），不推进新帧；供哈希对账前把世界刷新到一致状态。
     bool flushPendingRollback();
 
-    // 已模拟到的最新帧号。
+    // 本地已模拟到的帧号，可能包含预测输入。
     uint64_t currentFrame() const { return m_currentFrame; }
-    // 全部槽位均已确认到的最晚帧号。
+    // 各槽位连续确认帧号的最小值。该进度可领先模拟，系统命令是否收齐需另查整帧标记。
     uint64_t confirmedFrame() const;
     // 当前世界确定性哈希。
     uint64_t hash() const { return m_world.hash(); }
-    // 返回指定帧之后的世界快照哈希；快照已被覆盖时返回 0。
+    // 读取指定帧末的哈希。尚未模拟到或历史不可用时返回 0，调用前需自行处理待回滚。
     uint64_t hashAt(uint64_t frame) const;
     // 只复制该帧结束后的状态，可能是预测帧。待回滚或快照不可用时保持 out 不变。
     [[nodiscard]] bool copyWorldAt(uint64_t frame, World& out) const;
-    // 采用服务器快照复位到指定帧，丢弃旧输入与快照历史，继续匹配后续确认输入。
+    // 成功后从快照实际帧重新累计确认，清除旧输入和表现交付记录。解码失败时会话保持不变。
     bool resync(uint64_t frame, ByteBuffer& snapshot);
 
-    // 自上次 clearEventsToPresent 以来新产生且去重后的表现事件。
+    // 借用待交付批次。重推可替换未交付的后缀，表现尚未就绪时保留批次供重试。
     const std::vector<PresentationEvent>& eventsToPresent() const { return m_delivery.events(); }
-    // 确认表现层已消费待表现事件；保留去重键，避免回滚后再次交付。
+    // 仅在表现层返回 Presented 后确认整批，保留去重键以免回滚后重复交付。
     void clearEventsToPresent() { m_delivery.clearPending(); }
 
     // 回滚统计。
     const RollbackStats& stats() const { return m_stats; }
     // 可选的客户端快照测量探针；计时由调用端完成，不进入世界、快照或哈希。
     using SnapshotProbe = void (*)(void* context, bool begin);
+    // 在保存快照前后同步通知调用方，探针不接管上下文。
     void setSnapshotProbe(void* context, SnapshotProbe probe)
     {
         m_snapshotProbeContext = context;
@@ -124,7 +120,7 @@ private:
     void markMisprediction(uint64_t frame);
     // 回滚到指定帧之前并重推到回滚前的最新帧。
     bool rollbackTo(uint64_t frame);
-    // 内部推进一帧：存快照、构造输入、tick、收集事件。
+    // 直推和重推共用一次推进。校验输入后保存前一帧快照，成功后才记录预测与表现事件。
     bool advanceOneFrame();
     // 保存“指定帧之后”的世界快照（用于回滚到该帧的下一帧）。
     void storeSnapshot(uint64_t afterFrame);
@@ -135,10 +131,14 @@ private:
     // 丢弃已落出回滚窗口（不可能再被回滚到）的输入与系统命令，避免历史无限增长。
     void pruneHistory();
 
+    // 本地预测所属槽位。
     uint32_t m_localSlot = 0;
+    // 整帧须覆盖的槽位数。
     uint32_t m_slotCount = 1;
+    // 预测最多可领先槽位确认的帧数。
     uint32_t m_depth = kDefaultRollbackDepth;
 
+    // 当前模拟世界，由会话独占。
     World m_world;
     // world() 可写，单独初始化它并未建立会话快照基线。
     bool m_mounted = false;
@@ -153,12 +153,15 @@ private:
     std::map<uint64_t, PlayerInput> m_localInputs;
     // 每槽位连续确认到的最晚帧号。
     std::vector<uint64_t> m_confirmedUpTo;
+    // 系统命令与整帧确认标记一起随输入窗口淘汰。
     struct FrameCommands
     {
+        // 按执行顺序保存，整帧中的相同命令可出现多次。
         std::vector<SystemCommand> commands;
         // 空命令列表也需区分已完整收到与尚未收到。
         bool complete = false;
     };
+    // 按帧保留逐条确认和整帧确认的命令列表。
     std::map<uint64_t, FrameCommands> m_systemCommands;
 
     // 待回滚到的最早错误预测帧；0 表示无。
@@ -167,9 +170,11 @@ private:
     // 表现交付只拥有键环与待消费事件，不参与会话推进。
     PresentationDelivery m_delivery;
 
+    // 挂载世界时清零，重同步时继续累计。
     RollbackStats m_stats;
     // 表现端拥有探针上下文，会话只在克隆边界通知。
     void* m_snapshotProbeContext = nullptr;
+    // 可选的快照测量回调。
     SnapshotProbe m_snapshotProbe = nullptr;
 };
 }  // namespace mugen::sim::rollback

@@ -149,6 +149,39 @@ TEST_CASE("hit family: hitType 0 stays Hit and later enters HitSwitch")
     CHECK(world.ecs().get<RoleStateComponent>(h).state != RoleStateId::HitUp);
 }
 
+TEST_CASE("hit family: lethal damage during HitFloor waits for thaw before announcing death")
+{
+    World world = makeWorld();
+    const Entity h = hero(world);
+    REQUIRE(h.value != 0);
+    placeHit(world, h, RoleStateId::HitFloor, false);
+    auto& hit = world.ecs().get<HitStateComponent>(h);
+    hit.animationEnd = true;
+    hit.displacementEnd = true;
+    hit.stiffTime = {};
+    world.ecs().get<PauseComponent>(h).freezeMs = kLogicDtMs + kLogicDtMs;
+    const Fixed hp = world.ecs().get<HealthComponent>(h).hp;
+    health::rules::applyDelta(world, h, -hp, HpCause::Hit, h, {});
+
+    // 受击族在顿帧中保留自身出口，死亡请求先由本帧末的死亡系统采纳。
+    REQUIRE(world.tick(FrameInput{world.frame() + 1, {}, {}, {}}));
+    const auto& frozen = world.ecs().get<RoleStateComponent>(h);
+    REQUIRE(world.ecs().get<PauseComponent>(h).paused);
+    CHECK(frozen.state == RoleStateId::HitFloor);
+    CHECK(frozen.deathRequested);
+    CHECK(frozen.deathKiller == h);
+    CHECK_FALSE(frozen.deathAnnounced);
+    CHECK_FALSE(world.ecs().get<HitStateComponent>(h).enterPending);
+
+    REQUIRE(world.tick(FrameInput{world.frame() + 1, {}, {}, {}}));
+    const auto& thawed = world.ecs().get<RoleStateComponent>(h);
+    CHECK_FALSE(world.ecs().get<PauseComponent>(h).paused);
+    CHECK(thawed.state == RoleStateId::Death);
+    CHECK(thawed.deathAnnounced);
+    CHECK_FALSE(thawed.deathCompleted);
+    CHECK(world.ecs().get<MotionStateComponent>(h).motionName == role::motionName(RoleStateId::Death));
+}
+
 // 倒地死亡不套死亡位移（原版 ActionHitFloor → dealWithStatus(Death) 无位移参数）。
 TEST_CASE("hit family: HitFloor death applies no death displacement")
 {
@@ -399,6 +432,9 @@ TEST_CASE("hit family: airborne super-armor monster killed mid-air dies and desp
     world.tick(FrameInput{world.frame() + 1, {}, {}, {}});
     REQUIRE(world.ecs().alive(monster));
     CHECK_FALSE(world.ecs().get<RoleStateComponent>(monster).deathRequested);
+    CHECK(world.ecs().get<HealthComponent>(monster).dead);
+    CHECK_FALSE(world.ecs().get<RoleStateComponent>(monster).deathAnnounced);
+    CHECK(world.ecs().get<RoleStateComponent>(monster).deathKiller == hero(world));
     tickUntilGone(world, monster, 300);
     CHECK_FALSE(world.ecs().alive(monster));
 }

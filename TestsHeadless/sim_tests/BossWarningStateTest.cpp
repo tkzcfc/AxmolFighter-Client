@@ -509,15 +509,12 @@ TEST_CASE("boss warning state: entry and preexpiry clone snapshot restores repla
     CHECK(view::readBossWarning(world) == savedView);
 }
 
-TEST_CASE("boss warning state: snapshot v29 rejects v28 without replacing the warning")
+TEST_CASE("boss warning state: snapshot v29 rejects older versions without replacing the warning")
 {
     WarningFixture fixture(false, true, 4);
     World world = fixture.makeWorld();
     RoomFacts facts;
-    enterReadySpine(world, facts);
-    tick(world, facts);
-    const auto before = view::readBossWarning(world);
-    const auto beforeHash = world.hash();
+    const auto entered = enterReadySpine(world, facts);
     ByteBuffer snapshot;
     world.serialize(snapshot);
     BinaryReader header(snapshot);
@@ -525,12 +522,21 @@ TEST_CASE("boss warning state: snapshot v29 rejects v28 without replacing the wa
     REQUIRE(header.read(version));
     CHECK(kWorldSnapshotVersion == 29);
     CHECK(version == 29);
-    snapshot.resetPosition();
-    snapshot.writeUint32(27);
-    snapshot.resetPosition();
-    CHECK_FALSE(world.deserialize(snapshot));
-    CHECK(world.hash() == beforeHash);
-    CHECK(view::readBossWarning(world) == before);
+
+    tick(world, facts);
+    const auto before = view::readBossWarning(world);
+    REQUIRE(before.elapsedFrames > entered.elapsedFrames);
+    const auto beforeHash = world.hash();
+    for (const uint32_t rejected : {27u, kWorldSnapshotVersion - 1})
+    {
+        CAPTURE(rejected);
+        snapshot.resetPosition();
+        snapshot.writeUint32(rejected);
+        snapshot.resetPosition();
+        CHECK_FALSE(world.deserialize(snapshot));
+        CHECK(world.hash() == beforeHash);
+        CHECK(view::readBossWarning(world) == before);
+    }
 }
 
 TEST_CASE("boss warning state: public queries preserve hash and snapshot bytes in every phase")

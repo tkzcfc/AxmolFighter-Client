@@ -8,7 +8,7 @@ namespace combat::rules
 {
 struct HitContext;
 
-// 接触路由只校验结构、逻辑可用性和阵营；缺少命中行仍可走配置的接触 Buff。
+// 路由成功时填充接触上下文，命中次数与间隔不影响接触 Buff 的路由。
 bool routeContact(World& world, const ContactEvent& contact, HitContext& ctx);
 }  // namespace combat::rules
 }  // namespace mugen::sim

@@ -7,14 +7,14 @@ namespace mugen::sim
 class World;
 namespace rng
 {
-// 命中与触发的抽样种类。一次命中的顺序固定为 Dodge → 触发概率 → Crit → Float（R15）。
+// 各种抽样共用世界随机序列，实际消耗顺序取决于命中判定和同步触发路径。
 enum class DrawKind : uint8_t
 {
     // 属性闪避，返回 0–100。
     Dodge = 0,
     // 暴击。
     Crit,
-    // 伤害浮动，R15 里暴击之后的那一次抽样。
+    // 计算伤害时紧接暴击抽样的伤害浮动。
     DamageFloat,
     // Buff 准入概率。
     BuffProbability,
@@ -31,11 +31,11 @@ enum class DrawKind : uint8_t
     // AI 规则概率。
     AiChance
 };
-// 唯一随机入口。设了 DrawPolicy 时用覆盖值且不消耗 RngState，否则从本场随机数抽 0–100。
+// 百分比抽样取整数 0–100，含两端。指定 DrawPolicy 时直接用覆盖值，不消耗 RngState。
 Fixed draw(World& world, DrawKind kind);
 // 整数均匀抽样 [min,max]；DrawPolicy 存在时固定取 min（对应摘要 choice=first）。
 int32_t drawN(World& world, DrawKind kind, int32_t min, int32_t max);
-// 定点均匀抽样 [min,max]；DrawPolicy 存在时固定取 min。
+// 定点抽样区间为 [min,max)，上下界相等或指定 DrawPolicy 时直接取 min。
 Fixed drawF(World& world, DrawKind kind, Fixed min, Fixed max);
 }  // namespace rng
 }  // namespace mugen::sim

@@ -10,6 +10,7 @@
 #include "mugen/sim/rollback/RollbackSession.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/skill/LoadoutRules.h"
+#include "mugen/sim/view/WorldView.h"
 
 #include <algorithm>
 #include <tuple>
@@ -75,6 +76,20 @@ std::vector<EventIdentity> eventIdentities(const RollbackSession& session, uint6
         if (event.frame < beforeFrame)
             result.emplace_back(event.frame, event.entity.value, event.ordinal, hashCanonical(event.payload));
     return result;
+}
+
+// 完整反射编码包含 seq；前缀与重推后的事件都按原顺序比较。
+std::vector<uint8_t> bytes(const std::vector<PresentationEvent>& events, uint64_t before = UINT64_MAX)
+{
+    std::vector<PresentationEvent> selected;
+    for (const auto& event : events)
+        if (event.frame < before)
+            selected.push_back(event);
+    ByteBuffer buffer;
+    BinaryWriter writer(buffer);
+    REQUIRE(writer.write(selected));
+    writer.finish();
+    return {buffer.data(), buffer.data() + buffer.len()};
 }
 }  // namespace
 
@@ -211,18 +226,6 @@ TEST_CASE("Rollback pending events resync clears pending and delivered dedup his
 
 TEST_CASE("Rollback delivery extraction preserves ring reuse and reset probe ordering")
 {
-    // 完整反射编码包含 seq；前缀与重推后的事件都按原顺序比较。
-    const auto bytes = [](const std::vector<PresentationEvent>& events, uint64_t before = UINT64_MAX) {
-        std::vector<PresentationEvent> selected;
-        for (const auto& event : events)
-            if (event.frame < before)
-                selected.push_back(event);
-        ByteBuffer buffer;
-        BinaryWriter writer(buffer);
-        writer.write(selected);
-        writer.finish();
-        return std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len());
-    };
     World initial = makeWorld(3);
     ByteBuffer snapshot;
     initial.serialize(snapshot);
@@ -291,11 +294,7 @@ TEST_CASE("Rollback delivery extraction preserves ring reuse and reset probe ord
     } probe{&session, {}, {}, {}, {}, {}, {}};
     const auto observe = [](void* context, bool begin) {
         auto& state = *static_cast<ProbeState*>(context);
-        ByteBuffer buffer;
-        BinaryWriter writer(buffer);
-        writer.write(state.session->eventsToPresent());
-        writer.finish();
-        state.pending.emplace_back(buffer.data(), buffer.data() + buffer.len());
+        state.pending.push_back(bytes(state.session->eventsToPresent()));
         state.boundaries.push_back(begin);
         state.current.push_back(state.session->currentFrame());
         state.world.push_back(state.session->world().frame());
@@ -379,7 +378,7 @@ TEST_CASE("Rollback pending events retract a predicted portal transfer branch")
     {
         FrameInput input;
         input.frame = frame;
-        world.tick(input);
+        REQUIRE(world.tick(input));
     }
     const Entity hero = world.ecs().singleton<PlayerSlots>().entities.at(0);
     auto& room = world.ecs().singleton<mugen::sim::RoomState>();
@@ -402,19 +401,82 @@ TEST_CASE("Rollback pending events retract a predicted portal transfer branch")
     RollbackSession predicted(0, 1);
     reference.setWorld(world.clone());
     predicted.setWorld(std::move(world));
+    // 只有第一批按 Presented 确认。第二批停在 Preparing，跨过纠错边界仍须保留。
+    for (auto* session : {&reference, &predicted})
+    {
+        session->addConfirmedInput(session->currentFrame() + 1, 0, inputtest::tapInput(0, InputKey::Attack));
+        REQUIRE(session->tick());
+        REQUIRE(rejectedCount(*session, hero, InputKey::Attack) == 1);
+        session->clearEventsToPresent();
+        REQUIRE(session->eventsToPresent().empty());
+        session->addConfirmedInput(session->currentFrame() + 1, 0, inputtest::tapInput(0, InputKey::Dodge));
+        REQUIRE(session->tick());
+        REQUIRE(rejectedCount(*session, hero, InputKey::Dodge) == 1);
+    }
+    const auto prefix = bytes(predicted.eventsToPresent());
+    const auto origin = view::readMapPresentation(reference.world());
+    REQUIRE(origin.roomId == 2010101);
     const uint64_t start = predicted.currentFrame() + 1;
-    predicted.addLocalInput(start, inputtest::dirInput(0, InputDirection::Right));
-    reference.addConfirmedInput(start, 0, inputtest::dirInput(0, InputDirection::Left));
-    REQUIRE(predicted.advanceTo(start + 39));
-    REQUIRE(reference.advanceTo(start + 39));
-    REQUIRE(predicted.world().ecs().singleton<mugen::sim::RoomState>().roomId == destination);
-    REQUIRE(reference.world().ecs().singleton<mugen::sim::RoomState>().roomId == 2010101);
-    REQUIRE_FALSE(predicted.eventsToPresent().empty());
+    const uint64_t end = start + 39;
+    // F 帧两条分支都有拒绝事件，纠错必须重新收集一次，随后仅预测分支进门。
+    const auto authority = [start](uint64_t frame) {
+        const auto input = frame == start ? inputtest::tapInput(0, InputKey::Attack, InputDirection::Left)
+                                          : inputtest::dirInput(0, InputDirection::Left);
+        return inputtest::frameWith(frame, input);
+    };
+    predicted.addLocalInput(start, inputtest::tapInput(0, InputKey::Attack, InputDirection::Right));
+    for (uint64_t frame = start; frame <= end; ++frame)
+        REQUIRE(reference.addConfirmedFrame(authority(frame)));
+    REQUIRE(reference.advanceTo(end));
+    REQUIRE(predicted.advanceTo(end));
+    const auto entry = view::readMapPresentation(predicted.world());
+    REQUIRE(entry.roomId == destination);
+    REQUIRE(entry.enteredFrame >= start);
+    REQUIRE(entry.enteredFrame <= end);
+    REQUIRE(rejectedCount(predicted, hero, InputKey::Attack) == 1);
+    REQUIRE(bytes(predicted.eventsToPresent(), start) == prefix);
     REQUIRE(eventIdentities(predicted) != eventIdentities(reference));
 
-    predicted.addConfirmedInput(start, 0, inputtest::dirInput(0, InputDirection::Left));
-    predicted.flushPendingRollback();
-    CHECK(predicted.stats().rollbacks == 1);
-    CHECK(predicted.hash() == reference.hash());
-    CHECK(eventIdentities(predicted) == eventIdentities(reference));
+    World baseline;
+    REQUIRE(predicted.copyWorldAt(start - 1, baseline));
+    REQUIRE(baseline.hash() == reference.hashAt(start - 1));
+    for (uint64_t frame = start; frame <= end; ++frame)
+        REQUIRE(predicted.addConfirmedFrame(authority(frame)));
+
+    // 保存下一帧的起点时可观察 F-1 至 N-1 的真实待交付批次，N 在重推返回后读取。
+    struct PendingProbe
+    {
+        const RollbackSession& session;
+        std::vector<std::vector<uint8_t>> batches;
+    } probe{predicted, {}};
+    predicted.setSnapshotProbe(&probe, [](void* context, bool begin) {
+        auto& state = *static_cast<PendingProbe*>(context);
+        if (begin)
+            state.batches.push_back(bytes(state.session.eventsToPresent()));
+    });
+    REQUIRE(predicted.flushPendingRollback());
+    predicted.setSnapshotProbe(nullptr, nullptr);
+    probe.batches.push_back(bytes(predicted.eventsToPresent()));
+    REQUIRE(predicted.stats().rollbacks == 1);
+    REQUIRE(predicted.stats().resimFrames == end - start + 1);
+    REQUIRE(predicted.currentFrame() == end);
+    REQUIRE(probe.batches.size() == end - start + 2);
+    CHECK(probe.batches.front() == prefix);
+    CHECK(rejectedCount(predicted, hero, InputKey::Attack) == 1);
+    for (uint64_t frame = start - 1; frame <= end; ++frame)
+    {
+        CAPTURE(frame);
+        World actual, expected;
+        REQUIRE(predicted.copyWorldAt(frame, actual));
+        REQUIRE(reference.copyWorldAt(frame, expected));
+        CHECK(actual.frame() == frame);
+        CHECK(actual.hash() == expected.hash());
+        CHECK(predicted.hashAt(frame) == reference.hashAt(frame));
+        CHECK(view::playerEntity(actual, 0) == hero);
+        CHECK(actual.ecs().singleton<mugen::sim::RoomState>().transferRoom == 0);
+        CHECK(view::readMapPresentation(expected) == origin);
+        CHECK(view::readMapPresentation(actual) == origin);
+        CHECK(bytes(view::worldEvents(actual)) == bytes(view::worldEvents(expected)));
+        CHECK(probe.batches[frame - (start - 1)] == bytes(reference.eventsToPresent(), frame + 1));
+    }
 }

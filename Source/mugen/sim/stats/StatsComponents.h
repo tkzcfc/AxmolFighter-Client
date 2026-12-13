@@ -8,7 +8,7 @@
 
 namespace mugen::sim
 {
-// 属性槽位：16 个基础属性（与旧实现 Attributes.basic 顺序一致）。
+// 基础属性编号同时用作 base、overlay 的数组下标和属性修正的匹配键。
 enum class StatId : int32_t
 {
     SourceForce = 0,   // 力量
@@ -48,7 +48,7 @@ struct StatMod
     bool live = false;
     MG_REFLECT(StatMod, stat, value, source, live)
 };
-// 角色基础、叠加和扩展属性（与旧实现 Attributes 一致）。
+// 角色属性按基础槽和扩展槽存储，查询时叠加各来源仍生效的修正。
 struct StatsComponent
 {
     // 基础属性。
@@ -71,7 +71,7 @@ struct StatsComponent
     }
     // 生命上限由基础生命和扩展生命组成。
     Fixed maxHp() const { return value(StatId::Hp) + extended(conf::battle::BuffStat::AddMaxHp); }
-    // 倍率类基础为 1，治疗效率与锁血为基础 0，其余走基础槽。
+    // 基础和扩展属性读取对应槽。倍率通常从 1 起算，治疗效率和锁血只取修正之和。
     Fixed finalStat(conf::battle::BuffStat stat) const
     {
         const int32_t id = static_cast<int32_t>(stat);

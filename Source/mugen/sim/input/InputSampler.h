@@ -26,12 +26,11 @@ enum class InputSource : uint8_t
     Touch,     // 触屏按钮与虚拟摇杆。
 };
 
-// 单个采样器同时记录的键盘物理按住上限（默认整套键位 22 个）。
+// 逻辑键与方向键分别使用该数量的物理按住槽。
 inline constexpr size_t kMaxKeyboardHolds = 32;
 
-// 客户端输入采样器：记录逻辑键与方向键的按下/松开，每帧产出带边沿的 PlayerInput。
-// 只采样状态，不解释（连发、连招、事件码都由 sim 负责）。本地、联网、城镇三处共用。
-// 每帧只保留采样时的最终方向；帧内方向往返不会进入指令历史，因此方向指令需跨采样帧输入。
+// 采样器收集按键边沿和最终方向，连发与指令识别由战斗逻辑处理。
+// 两次采样间的方向往返不会进入指令历史。
 class InputSampler
 {
 public:
@@ -54,6 +53,7 @@ public:
     InputDirection direction() const;
 
 private:
+    // 单个物理键对逻辑按键的占用。
     struct KeyboardKeyHold
     {
         // 物理键标识（引擎键码或测试用整数）。
@@ -63,6 +63,7 @@ private:
         // 槽位是否占用。
         bool used = false;
     };
+    // 单个物理键对方向的占用。
     struct KeyboardDirectionHold
     {
         // 物理键标识。
@@ -73,9 +74,13 @@ private:
         bool used = false;
     };
 
+    // 只记录合并所有来源后产生的边沿。
     void commitHeld(InputKeyMask nextHeld);
+    // 方向实际从松开变为按下时才更新优先级。
     void refreshDirection(DirectionKey key);
+    // 键盘当前按住的全部逻辑键。
     InputKeyMask keyboardHeldKeys() const;
+    // 是否仍有物理键按住该方向。
     bool keyboardDirectionDown(DirectionKey key) const;
 
     // 当前按住的逻辑键（所有来源的并集）。

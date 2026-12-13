@@ -7,7 +7,7 @@
 
 namespace mugen::sim::rollback
 {
-// 表现交付状态独立于世界快照；消费事件不撤销已交付身份。
+// 待交付事件和去重键由会话持有，恢复世界快照不会撤销已交付的记录。
 class PresentationDelivery
 {
 public:
@@ -19,7 +19,7 @@ public:
     void retractFrom(uint64_t frame);
     // 消费确认保留键与帧标签。
     void clearPending() { m_eventsToPresent.clear(); }
-    // 复位依次清空键集合、帧标签与待交付事件，保留环槽。
+    // 重新挂载或重同步后，原世界的待交付事件和去重键全部失效。
     void reset();
     // 只读借用保持到下一次交付状态修改。
     const std::vector<PresentationEvent>& events() const { return m_eventsToPresent; }
@@ -30,7 +30,7 @@ private:
     {
         return static_cast<uint32_t>(afterFrame % m_depth);
     }
-    // 全局 seq 不参与回滚重推时的稳定身份。
+    // 纠错可能改变此前帧的事件数量。用帧号、实体、帧内序号和载荷去重，避开全局 seq 的偏移。
     static uint64_t eventKey(const PresentationEvent& event);
 
     // 固定交付键环深度。

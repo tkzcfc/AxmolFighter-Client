@@ -3,7 +3,6 @@
 #include "mugen/sim/combat/DamageRules.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/effect/EffectRules.h"
-#include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/sim/motion/MotionComponents.h"
 #include "mugen/conf/BattleConst.h"
@@ -18,7 +17,7 @@ namespace
 {
 using namespace conf::battle;
 
-// 登记或替换一条属性修正。
+// 动态属性只覆盖同一来源的同项修正，独立加成保留各自的记录。
 void putStat(World& world, Entity entity, int32_t stat, Fixed value, uint32_t source, bool replace)
 {
     if (!world.ecs().has<StatsComponent>(entity))
@@ -70,7 +69,7 @@ void bindSummon(World& world, Entity holder, uint32_t serial, int32_t roleId)
         rules::notifySummonDeath(world, summoned);
 }
 
-// 表现开关。inkSpineId 只在全屏墨渍合上时携带声明的资源编号。
+// 将配置中的表现效果转换为角色提示，未支持的种类不产生事件。
 void visualCue(World& world, Entity entity, VisualKind kind, int32_t on, int32_t inkSpineId)
 {
     CueKind cue = CueKind::FightTip;
@@ -94,18 +93,19 @@ void visualCue(World& world, Entity entity, VisualKind kind, int32_t on, int32_t
     world.ecs().singleton<EventQueue<CueEvent>>().push(event);
 }
 
-// 阵营关系。
+// 敌对关系由持有者的敌对掩码决定。
 bool hostile(const IdentityComponent& self, const IdentityComponent& other)
 {
     return hasAny(self.hostileMask, other.camp);
 }
 
+// 友方要求阵营相等。
 bool sameCamp(const IdentityComponent& self, const IdentityComponent& other)
 {
     return self.camp == other.camp;
 }
 
-// 按选择器收集角色。
+// 每次直接施加都从父实例读取当前事件目标，按角色创建顺序收集接收者。
 std::vector<Entity> selectTargets(Exec& exec, int32_t selector)
 {
     auto& world = *exec.world;
@@ -172,7 +172,7 @@ std::vector<Entity> selectTargets(Exec& exec, int32_t selector)
     return out;
 }
 
-// 在矩形内。
+// 范围按地面横向和纵深计算，矩形边界也算命中。
 bool inArea(World& world, Entity origin, Entity other, Fixed rx, Fixed rz)
 {
     if (!world.ecs().has<TransformComponent>(origin) || !world.ecs().has<TransformComponent>(other))
@@ -184,7 +184,7 @@ bool inArea(World& world, Entity origin, Entity other, Fixed rx, Fixed rz)
     return dx <= rx && dz <= rz;
 }
 
-// 按权重选一个下标。DrawPolicy 下固定取 0。
+// 正权重参与抽样。总权重非正时直接取首项，抽到区间上界时取末项。
 int32_t pickWeighted(World& world, const std::vector<Fixed>& weights)
 {
     if (weights.empty())
@@ -250,7 +250,7 @@ void resetBaseSkillCooldowns(World& world, Entity entity, const BuffOp& op)
     }
 }
 
-// 冷却目标技能。
+// 按需修改时优先绑定技能，再看事件技能。两者都没有时作用于全部技能。
 void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, int32_t eventSkill, const auto& fn)
 {
     if (!world.ecs().has<SkillBookComponent>(entity))
@@ -290,7 +290,7 @@ void eachCdSkill(World& world, Entity entity, const BuffOp& op, int32_t bound, i
     }
 }
 
-// 按槽改 CD：先按随机/顺序取 n 个槽，再用对应阈值/基准/增量。
+// 先确定槽位顺序，按原槽下标读取阈值和增量。剩余时间恰等于阈值时不修改。
 void applyPerSlotCd(World& world, Entity entity, const BuffOp& op)
 {
     if (!world.ecs().has<SkillBookComponent>(entity) || op.targets.empty())
@@ -367,126 +367,9 @@ void applyPerSlotCd(World& world, Entity entity, const BuffOp& op)
     }
 }
 
-// 队列引用只表示尚未交付的根；取消发生在任何清理回调之前。
-void cancelAbilityRoots(World& world, Entity holder, uint32_t serial)
-{
-    std::erase_if(world.ecs().singleton<EventQueue<SpawnRequest>>().items, [holder, serial](const SpawnRequest& request) {
-        return request.abilityRootCreator.holder == holder && request.abilityRootCreator.serial == serial;
-    });
-}
-
-// 激活与恢复共用放置入口；分类与未来登记引用不改变战斗主人。
-void queueAbilityRoots(World& world, Entity holder, uint32_t serial, const BuffOp& op, Entity target)
-{
-    if (op.i0 == 2)
-        return;
-    Entity base = holder;
-    if (op.i0 == 3)
-    {
-        base = target;
-        if (base == holder)
-        {
-            if (auto* ability = findAbility(world, holder, serial))
-                ability->cdLeft = {};
-            return;
-        }
-    }
-    else if (op.i0 != 1)
-    {
-        MG_LOG_E("Unsupported ability effect placement type {}", op.i0);
-        MG_ASSERT(false && "Ability effect placement type must be 1, 2 or 3");
-        return;
-    }
-    SourceContext source;
-    source.skillId = -1;
-    source.creatorKind = EffectCreatorKind::Capability;
-    for (const int32_t id : op.ids)
-        effect::rules::spawnFromBase(world, holder, base, id, source, {holder, serial});
-}
 }  // namespace
 
-// 世代检查由 tryGet 完成，返回的实例只在下一次回调之前借用。
-AbilityInstance* findAbility(World& world, Entity holder, uint32_t serial)
-{
-    auto* list = world.ecs().tryGet<AbilityListComponent>(holder);
-    if (!list)
-        return nullptr;
-    for (auto& ability : list->instances)
-        if (ability.serial == serial)
-            return &ability;
-    return nullptr;
-}
-
-// 所有旧根和负载先取值；回调产生的同序号新请求不再被外层停止清理。
-void finishAbility(World& world, Entity holder, uint32_t serial, AbilityEnd end, Entity stopTarget)
-{
-    std::vector<Entity> roots;
-    std::vector<BuffOp> ops;
-    {
-        auto* ability = findAbility(world, holder, serial);
-        if (!ability || (end == AbilityEnd::Stop && !ability->active))
-            return;
-        roots = ability->rootEffects;
-        if (end == AbilityEnd::Stop)
-            if (const auto* def = conf::Config::instance().find<AbilityDef>(ability->id))
-                ops = def->ops;
-        ability->active = false;
-    }
-    cancelAbilityRoots(world, holder, serial);
-    for (const Entity root : roots)
-    {
-        if (auto* info = world.ecs().tryGet<EffectInfoComponent>(root))
-        {
-            if (end == AbilityEnd::Stop)
-                info->next = false;
-            life::rules::despawn(world, root, DespawnReason::Interrupted);
-        }
-    }
-    if (end == AbilityEnd::Dispose)
-    {
-        if (auto* list = world.ecs().tryGet<AbilityListComponent>(holder))
-            std::erase_if(list->instances, [serial](const AbilityInstance& ability) { return ability.serial == serial; });
-        return;
-    }
-    // 保留根历史；配置 Buff 按停止调用的目标清理，不回溯激活时的目标。
-    for (const auto& op : ops)
-    {
-        if (op.effect != OpEffect::Active || op.kind != BuffOpKind::Apply)
-            continue;
-        const Entity base = op.to == ApplyTo::Self ? holder : stopTarget;
-        if (!world.ecs().alive(base))
-            continue;
-        for (const int32_t id : op.ids)
-            removeChild(world, base, {}, id);
-    }
-}
-
-// 任意历史根消失即放弃整组，不销毁仍存活的旧根，也不把待交付当作丢失。
-void recoverAbilityRoots(World& world, Entity holder, uint32_t serial)
-{
-    std::vector<BuffOp> ops;
-    Entity target;
-    {
-        auto* ability = findAbility(world, holder, serial);
-        const auto* def = ability ? conf::Config::instance().find<AbilityDef>(ability->id) : nullptr;
-        if (!ability || !ability->active || ability->cdLeft > Fixed{} || !def ||
-            (world.setup().pvp ? def->cdPvp : def->cd) != "-1"_fx || def->intervalSec != "-1"_fx)
-            return;
-        const bool missing = std::any_of(ability->rootEffects.begin(), ability->rootEffects.end(),
-                                         [&](Entity root) { return !world.ecs().alive(root); });
-        if (!missing)
-            return;
-        ops = def->ops;
-        target = ability->target;
-        ability->rootEffects.clear();
-    }
-    cancelAbilityRoots(world, holder, serial);
-    for (const auto& op : ops)
-        if (op.effect == OpEffect::Active && op.kind == BuffOpKind::SpawnEffect)
-            queueAbilityRoots(world, holder, serial, op, target);
-}
-
-// 仅首次取得且未退休的实例可重试，基础推进的周期、激活或死亡早退不取消等待。
+// 只重试已生效、未绑定且尚未收到结束通知的链接。基础计时早退不取消等待。
 void retrySummonBinding(World& world, Entity entity, uint32_t serial)
 {
     const auto* inst = findInstance(world, entity, serial);
@@ -537,7 +420,7 @@ void summonBye(World& world, Entity entity, uint32_t serial)
     }
 }
 
-// 一个真正的层 Exit 只在嵌套操作前清理一次；通用效果撤销不再触碰回调槽。
+// 每层退出先清回调槽。嵌套操作可能装入新回调，常驻效果撤销时不能再清一次。
 void exitSummonCallbacks(World& world, Entity entity, uint32_t serial)
 {
     const auto* inst = findInstance(world, entity, serial);
@@ -558,7 +441,7 @@ void exitSummonCallbacks(World& world, Entity entity, uint32_t serial)
     }
 }
 
-// 状态清理以已触发标记为准；普通监视器退出保留孩子，分层 Kids 遵循 Exit 掩码。
+// 退出时只清理已触发的状态子效果。普通监视器保留子效果，分层 Kids 遵循 Exit 掩码。
 void exitChildren(World& world, Entity entity, uint32_t serial, bool layerExit)
 {
     auto* inst = findInstance(world, entity, serial);
@@ -609,8 +492,10 @@ void syncMoveScale(World& world, Entity entity)
     scale = {x, Fixed::fromInt(1), z};
 }
 
-// 撤销该实例登记的常驻效果。
-void revoke(World& world, Entity entity, uint32_t serial, bool removeKids)
+namespace
+{
+// 按来源撤销属性、技能、免疫和嘲讽登记。即使当前定义缺失，这些记录也要清掉。
+void eraseSourceModifiers(World& world, Entity entity, uint32_t serial)
 {
     if (world.ecs().has<StatsComponent>(entity))
     {
@@ -632,6 +517,383 @@ void revoke(World& world, Entity entity, uint32_t serial, bool removeKids)
         auto& entries = world.ecs().get<TauntTableComponent>(entity).entries;
         std::erase_if(entries, [serial](const TauntEntry& row) { return row.source == serial; });
     }
+}
+
+// 指定槽位可随机取一项，其他作用域只登记一条修正。退出时用实例序号统一撤销。
+void applySkillMod(World& world, Entity self, uint32_t serial, const BuffOp& op, Fixed value)
+{
+    if (world.ecs().has<SkillBookComponent>(self))
+    {
+        auto& book = world.ecs().get<SkillBookComponent>(self);
+        if (op.scope == SkillScope::Slots)
+        {
+            if (op.random && !op.targets.empty())
+            {
+                const int32_t index = rng::drawN(world, rng::DrawKind::Choice, 0,
+                                                static_cast<int32_t>(op.targets.size()) - 1);
+                book.mods.push_back({op.field, op.scope, op.targets[static_cast<size_t>(index)], value, serial});
+            }
+            else
+                for (const auto target : op.targets)
+                    book.mods.push_back({op.field, op.scope, target, value, serial});
+        }
+        else
+            book.mods.push_back({op.field, op.scope, {}, value, serial});
+    }
+}
+
+// 先对单层伤害向下取整再乘层数，生命结算仍使用准入时捕获的施加者。
+void applyPeriodicHp(World& world, Entity self, const BuffInstance* inst, Fixed value)
+{
+    const Entity attacker = inst->applicator.value != 0 ? inst->applicator : self;
+    Fixed addition{};
+    if (const auto* identity = world.ecs().tryGet<IdentityComponent>(attacker))
+        addition = std::max(Fixed{}, Fixed::fromInt(identity->level)) *
+                   conf::kBuffHurtDefaultAddition;
+    const Fixed hurt =
+        (combat::rules::standardHurt(world, attacker) * (value * (Fixed::fromInt(1) + addition))).floor() *
+        Fixed::fromInt(std::max(1, inst->stacks));
+    if (hurt != Fixed{} && world.ecs().has<HealthComponent>(self))
+        health::rules::applyDelta(world, self, hurt, hurt < Fixed{} ? HpCause::Dot : HpCause::Heal,
+                                  inst->applicator, {});
+}
+
+// 生命变更走统一结算，能量和法力限制在上限内，怒气只限制下限。
+void applyResource(Exec& exec, const BuffOp& op, const BuffInstance* inst, Fixed value)
+{
+    auto& world = *exec.world;
+    const Entity self = exec.self;
+    if (op.res == ResourceId::Hp && world.ecs().has<HealthComponent>(self))
+    {
+        const HpCause cause = value >= Fixed{} ? HpCause::Heal : HpCause::Dot;
+        const Entity applicator = exec.fromAbility ? exec.abilityApplicator : inst->applicator;
+        health::rules::applyDelta(world, self, value, cause, applicator, {}, op.ignoreShield);
+    }
+    else if (op.res == ResourceId::Mp && world.ecs().has<HealthComponent>(self))
+    {
+        auto& health = world.ecs().get<HealthComponent>(self);
+        health.mp  = std::clamp(health.mp + value, Fixed{}, health.maxMp);
+    }
+    else if (op.res == ResourceId::Ep && world.ecs().has<HealthComponent>(self))
+    {
+        auto& health = world.ecs().get<HealthComponent>(self);
+        health.ep  = std::clamp(health.ep + value, Fixed{}, health.maxEp);
+    }
+    else if (op.res == ResourceId::Anger && world.ecs().has<AngerComponent>(self))
+    {
+        auto& anger = world.ecs().get<AngerComponent>(self);
+        anger.value = std::max(Fixed{}, anger.value + value);
+    }
+}
+
+// 子效果共享本次钩子捕获的目标和技能。每次准入前确认父实例仍在。
+void applyKids(World& world, Entity self, uint32_t serial, const BuffInstance& parent, const BuffOp& op)
+{
+    const Entity target = parent.eventTarget;
+    BuffContext child;
+    child.boundSkill = parent.boundSkill;
+    child.frontSkillId = parent.skillId > 0 ? parent.skillId : 0;
+    const auto ids = op.ids;
+    for (const int32_t id : ids)
+    {
+        if (!findInstance(world, self, serial))
+            return;
+        admitChild(world, self, target, id, child);
+    }
+}
+
+// 能力先选择持有者或事件目标，子效果再按自身选择器分派，接收者使用独立的准入上下文。
+void applyAbilityBuffs(Exec& exec, const BuffOp& op)
+{
+    auto& world = *exec.world;
+    const Entity self = exec.self;
+    MG_ASSERT(op.pick == PickMode::All && "Ability Apply requires PickMode::All");
+    MG_ASSERT((op.to == ApplyTo::Self || op.to == ApplyTo::EventTarget) &&
+              "Ability Apply requires a holder or event target pool");
+    const Entity base = op.to == ApplyTo::EventTarget ? exec.abilityContext.target : self;
+    if (!world.ecs().alive(base) || !world.ecs().has<BuffListComponent>(base))
+        return;
+    const auto ids = op.ids;
+    for (const int32_t id : ids)
+    {
+        const auto* ability = findAbility(world, self, exec.abilitySerial);
+        if (!ability || !ability->active)
+            break;
+        admitEntityBuff(world, base, id);
+    }
+}
+
+// 普通施加每次操作只选一次配置，所有副本共用结果。顺序选择在子回调前推进游标。
+std::vector<int32_t> pickBuffIds(World& world, BuffInstance& inst, const BuffOp& op)
+{
+    std::vector<int32_t> ids = op.ids;
+    if (op.pick == PickMode::Weighted || op.pick == PickMode::RandomOne)
+    {
+        int32_t index;
+        if (op.pick == PickMode::Weighted)
+            index = pickWeighted(world, op.table);
+        else
+            index = static_cast<int32_t>(rng::draw(world, rng::DrawKind::Choice).toInt()) %
+                    std::max(1, static_cast<int32_t>(ids.size()));
+        if (!ids.empty())
+            ids = {ids[static_cast<size_t>(std::clamp(index, 0, static_cast<int32_t>(ids.size()) - 1))]};
+    }
+    else if (op.pick == PickMode::Sequential && !ids.empty())
+    {
+        const int32_t index = inst.cursor % static_cast<int32_t>(ids.size());
+        inst.cursor++;
+        ids = {ids[static_cast<size_t>(index)]};
+    }
+    return ids;
+}
+
+// 对每个子配置重新选取接收者。直接指定施加者时保留原句柄，其他选择器从当前世界取目标。
+void applyToTargets(Exec& exec, const BuffOp& op, Entity applicator, int32_t id, const BuffContext& context)
+{
+    auto& world = *exec.world;
+    const Entity self = exec.self;
+    int32_t selector  = 1;
+    if (op.to == ApplyTo::Applicator)
+        selector = 0;
+    else if (op.to == ApplyTo::EventTarget)
+        selector = 2;
+    else if (op.to == ApplyTo::Self)
+        selector = 1;
+    else if (op.to == ApplyTo::Area)
+        selector = op.i0;
+    std::vector<Entity> targets;
+    if (selector == 0)
+        targets = {applicator};
+    else
+        targets = selectTargets(exec, selector);
+    for (Entity target : targets)
+    {
+        if (op.to == ApplyTo::Area && !inArea(world, self, target, op.f0, op.f1))
+            continue;
+        if (!world.ecs().alive(target) || !world.ecs().has<BuffListComponent>(target))
+            continue;
+        rules::admit(world, target, id, context);
+    }
+}
+
+// 先固定副本数、配置和父技能信息。每个副本按配置顺序同步准入，父实例消失时停止后续配置。
+void applyBuffs(Exec& exec, const BuffOp& op, Fixed value)
+{
+    auto& world = *exec.world;
+    const Entity self = exec.self;
+    const uint32_t serial = exec.serial;
+    auto* inst = findInstance(world, self, serial);
+    if (!inst)
+        return;
+    const int32_t copies = op.value.kind == ValueKind::None ? 1 : static_cast<int32_t>(value.toInt());
+    if (copies <= 0)
+        return;
+    const auto ids = pickBuffIds(world, *inst, op);
+    const Entity eventTarget = inst->eventTarget;
+    const Entity applicator = inst->applicator;
+    BuffContext context;
+    context.applicator = applicator.value != 0 ? applicator : self;
+    context.boundSkill = inst->boundSkill;
+    context.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
+    context.target = eventTarget;
+    for (int32_t n = 0; n < copies; ++n)
+        for (const int32_t id : ids)
+        {
+            if (!findInstance(world, self, serial))
+                return;
+            if (op.to == ApplyTo::ByChildTarget || op.to == ApplyTo::None)
+            {
+                admitChild(world, self, eventTarget, id, context);
+                continue;
+            }
+            applyToTargets(exec, op, applicator, id, context);
+        }
+}
+
+// 先记录匹配实例与指定层数。全部移除时按执行时的层数处理，允许前序退出回调补层。
+int32_t removeMatchingLayers(World& world, Entity self, const BuffOp& removal)
+{
+    std::vector<std::pair<uint32_t, int32_t>> matches;
+    for (const auto& row : world.ecs().get<BuffListComponent>(self).instances)
+    {
+        if (row.removing)
+            continue;
+        const auto* def = buffDef(row.id);
+        auto found = removal.ids.end();
+        if (removal.by == RemoveBy::Id)
+            found = std::find(removal.ids.begin(), removal.ids.end(), row.id);
+        else if (removal.by == RemoveBy::Rule && def)
+            found = std::find(removal.ids.begin(), removal.ids.end(), def->admission.ruleId);
+        else if (removal.by == RemoveBy::Type && def)
+            found = std::find(removal.ids.begin(), removal.ids.end(), def->admission.buffType);
+        if (found == removal.ids.end())
+            continue;
+        const int32_t count = removal.stacks == StackSel::All
+                                  ? row.stacks
+                                  : removal.ids2[static_cast<size_t>(found - removal.ids.begin())];
+        if (count > 0)
+            matches.emplace_back(row.serial, count);
+    }
+    int32_t removed = 0;
+    const RemovalPulse pulse = removal.stacks == StackSel::All ? RemovalPulse::Emit : RemovalPulse::Silent;
+    for (const auto& [targetSerial, count] : matches)
+    {
+        const auto* current = findInstance(world, self, targetSerial);
+        if (!current)
+            continue;
+        const int32_t layers = removal.stacks == StackSel::All ? current->stacks : count;
+        if (removeLayers(world, self, targetSerial, layers, true, pulse) > 0)
+            ++removed;
+    }
+    return removed;
+}
+
+// 表达式按次数静默移除子效果，列表按指定层数静默处理，全部移除保留末层的行为通知。
+void executeRemoval(Exec& exec, const BuffOp& op, Fixed value, const BuffInstance* inst)
+{
+    auto& world = *exec.world;
+    const Entity self = exec.self;
+    // 退出回调可能删除执行者，先复制本次移除所需的参数。
+    const BuffOp removal = op;
+    const bool expr = removal.stacks == StackSel::Expr;
+    const bool supported =
+        (removal.by == RemoveBy::Id || removal.by == RemoveBy::Rule || removal.by == RemoveBy::Type) &&
+        (removal.stacks == StackSel::All || removal.stacks == StackSel::Listed || expr) &&
+        (expr ? removal.by == RemoveBy::Id && removal.to == ApplyTo::ByChildTarget
+              : removal.to == ApplyTo::None || removal.to == ApplyTo::Self) &&
+        (removal.stacks != StackSel::Listed ||
+         (removal.by == RemoveBy::Id && removal.ids.size() == removal.ids2.size()));
+    if (!supported)
+    {
+        MG_LOG_E("Unsupported buff removal operands");
+        MG_ASSERT(supported && "Buff removal routing and layer operands must be supported");
+        return;
+    }
+    int32_t removed = 0;
+    if (expr)
+    {
+        const int32_t calls = static_cast<int32_t>(value.toInt());
+        const Entity target = inst ? inst->eventTarget : exec.abilityContext.target;
+        for (int32_t pass = 0; pass < calls; ++pass)
+            for (const int32_t id : removal.ids)
+                removed += removeChild(world, self, target, id, RemovalPulse::Silent);
+    }
+    else
+    {
+        if (!world.ecs().has<BuffListComponent>(self))
+            return;
+        removed = removeMatchingLayers(world, self, removal);
+    }
+    // 寄存器计实例而不计层数；正上限只封顶结果，不截断移除工作。
+    exec.reg = Fixed::fromInt(removal.i0 > 0 && removed > removal.i0 ? removal.i0 : removed);
+}
+
+// 同一实例满足层数筛选后只计一次，不按层数加权。
+int32_t countMatchingBuffs(const World& world, Entity self, const BuffOp& op)
+{
+    int32_t count = 0;
+    if (world.ecs().has<BuffListComponent>(self))
+        for (const auto& row : world.ecs().get<BuffListComponent>(self).instances)
+        {
+            if (row.removing)
+                continue;
+            const auto* def = buffDef(row.id);
+            bool match      = false;
+            if (op.countBy == CountBy::Id)
+                match = row.id == op.i0;
+            else if (op.countBy == CountBy::Rule && def)
+                match = def->admission.ruleId == op.i0;
+            else if (op.countBy == CountBy::Type && def)
+                match = def->admission.buffType == op.i0;
+            if (!match)
+                continue;
+            const bool stacks = op.stackCmp == StackCmp::None ||
+                                (op.stackCmp == StackCmp::AtLeast && row.stacks >= op.i1) ||
+                                (op.stackCmp == StackCmp::Equal && row.stacks == op.i1) ||
+                                (op.stackCmp == StackCmp::NotEqual && row.stacks != op.i1) ||
+                                (op.stackCmp == StackCmp::Below && row.stacks < op.i1);
+            if (stacks)
+                ++count;
+        }
+    return count;
+}
+
+// 技能冷却以毫秒保存。固定增减量由秒换算，基础比例直接使用当前战斗模式的配置毫秒数。
+void modifyCooldown(World& world, Entity self, const BuffOp& op, Fixed value, const BuffInstance* inst)
+{
+    if (op.cdMode == CdMode::Reset && op.cdTarget == CdTarget::BaseSkills)
+    {
+        resetBaseSkillCooldowns(world, self, op);
+        return;
+    }
+    if (op.cdMode == CdMode::PerSlot)
+    {
+        applyPerSlotCd(world, self, op);
+        return;
+    }
+    eachCdSkill(world, self, op, inst->boundSkill, inst->skillId, [&](SkillRuntime& skill) {
+        switch (op.cdMode)
+        {
+        case CdMode::Reset:
+            resetCooldown(skill);
+            break;
+        case CdMode::SetRatio:
+            skill.cd = skill.coldMaxTime * value;
+            break;
+        case CdMode::Add:
+            skill.cd += value * Fixed::fromInt(1000);
+            break;
+        case CdMode::Reduce:
+            skill.cd = std::max(Fixed{}, skill.cd - value * Fixed::fromInt(1000));
+            break;
+        case CdMode::AddBaseRatio:
+        {
+            const auto& def = conf::Config::instance().get<SkillDef>(skill.configId);
+            const int64_t baseMs = world.setup().pvp ? def.pvpCdMs : def.cdMs;
+            skill.cd += Fixed::fromInt(baseMs) * value;
+            break;
+        }
+        case CdMode::None:
+        case CdMode::PerSlot:
+            break;
+        }
+    });
+}
+
+// 首次选择后实例固定使用该分支，嵌套操作与外层共享寄存器。
+void executeChoice(Exec& exec, const BuffOp& op, BuffInstance& inst)
+{
+    auto& world = *exec.world;
+    if (inst.choice < 0)
+    {
+        const int32_t count = static_cast<int32_t>(op.ids2.size());
+        if (count == 0)
+            inst.choice = 0;
+        else if (op.pick == PickMode::RandomOne)
+            inst.choice = rng::drawN(world, rng::DrawKind::Choice, 0, count - 1);
+        else
+            inst.choice = pickWeighted(world, op.table) % count;
+    }
+    const auto* def = buffDef(inst.id);
+    if (!def || inst.choice < 0 || static_cast<size_t>(inst.choice) >= op.ids2.size())
+        return;
+    int32_t begin = op.choiceBegin;
+    for (int32_t i = 0; i < inst.choice; ++i)
+        begin += op.ids2[static_cast<size_t>(i)];
+    const int32_t length = op.ids2[static_cast<size_t>(inst.choice)];
+    for (int32_t i = 0; i < length; ++i)
+    {
+        const size_t index = static_cast<size_t>(begin + i);
+        if (index < def->choicePool.size())
+            execOp(exec, def->choicePool[index]);
+    }
+}
+}  // namespace
+
+// 常驻效果按配置顺序撤销。子效果退出可能重入，因此先固定事件目标和操作列表。
+void revoke(World& world, Entity entity, uint32_t serial, bool removeKids)
+{
+    eraseSourceModifiers(world, entity, serial);
     auto* inst = findInstance(world, entity, serial);
     const auto* def = inst ? buffDef(inst->id) : nullptr;
     if (!def || !world.ecs().has<StatusFlagsComponent>(entity))
@@ -660,7 +922,7 @@ void revoke(World& world, Entity entity, uint32_t serial, bool removeKids)
     syncMoveScale(world, entity);
 }
 
-// 执行一条 op。
+// 操作先检查条件和首次生效限制，再按当前寄存器求值。能力操作没有对应的普通 Buff 实例。
 void execOp(Exec& exec, const BuffOp& op)
 {
     if (op.effect != OpEffect::Active)
@@ -697,25 +959,7 @@ void execOp(Exec& exec, const BuffOp& op)
             syncMoveScale(world, self);
         break;
     case BuffOpKind::SkillMod:
-        if (world.ecs().has<SkillBookComponent>(self))
-        {
-            auto& book = world.ecs().get<SkillBookComponent>(self);
-            if (op.scope == SkillScope::Slots)
-            {
-                if (op.random && !op.targets.empty())
-                {
-                    const int32_t index = rng::drawN(world, rng::DrawKind::Choice, 0,
-                                                    static_cast<int32_t>(op.targets.size()) - 1);
-                    book.mods.push_back({op.field, op.scope, op.targets[static_cast<size_t>(index)], value, serial});
-                }
-                else
-                    for (const auto target : op.targets)
-                        book.mods.push_back({op.field, op.scope, target, value, serial});
-            }
-            else
-                book.mods.push_back(
-                    {op.field, op.scope, {}, value, serial});
-        }
+        applySkillMod(world, self, serial, op, value);
         break;
     case BuffOpKind::Immune:
         if (world.ecs().has<BuffListComponent>(self))
@@ -740,284 +984,32 @@ void execOp(Exec& exec, const BuffOp& op)
             world.ecs().get<TauntTableComponent>(self).entries.push_back({inst->applicator, value, serial});
         break;
     case BuffOpKind::Kids:
-    {
-        const Entity target = inst->eventTarget;
-        BuffContext child;
-        child.boundSkill = inst->boundSkill;
-        child.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
-        const auto ids = op.ids;
-        for (const int32_t id : ids)
-        {
-            if (!findInstance(world, self, serial))
-                return;
-            admitChild(world, self, target, id, child);
-        }
+        applyKids(world, self, serial, *inst, op);
         break;
-    }
     case BuffOpKind::Visual:
         visualCue(world, self, op.visual, 1, op.inkSpineId);
         break;
     case BuffOpKind::Dot:
-    {
-        const Entity attacker = inst->applicator.value != 0 ? inst->applicator : self;
-        Fixed addition{};
-        if (const auto* identity = world.ecs().tryGet<IdentityComponent>(attacker))
-            addition = std::max(Fixed{}, Fixed::fromInt(identity->level)) *
-                       conf::kBuffHurtDefaultAddition;
-        const Fixed hurt =
-            (combat::rules::standardHurt(world, attacker) * (value * (Fixed::fromInt(1) + addition))).floor() *
-            Fixed::fromInt(std::max(1, inst->stacks));
-        if (hurt != Fixed{} && world.ecs().has<HealthComponent>(self))
-            health::rules::applyDelta(world, self, hurt, hurt < Fixed{} ? HpCause::Dot : HpCause::Heal,
-                                      inst->applicator, {});
+        applyPeriodicHp(world, self, inst, value);
         break;
-    }
     case BuffOpKind::Resource:
-    {
-        if (op.res == ResourceId::Hp && world.ecs().has<HealthComponent>(self))
-        {
-            const HpCause cause = value >= Fixed{} ? HpCause::Heal : HpCause::Dot;
-            const Entity applicator = exec.fromAbility ? exec.abilityApplicator : inst->applicator;
-            health::rules::applyDelta(world, self, value, cause, applicator, {}, op.ignoreShield);
-        }
-        else if (op.res == ResourceId::Mp && world.ecs().has<HealthComponent>(self))
-        {
-            auto& health = world.ecs().get<HealthComponent>(self);
-            health.mp  = std::clamp(health.mp + value, Fixed{}, health.maxMp);
-        }
-        else if (op.res == ResourceId::Ep && world.ecs().has<HealthComponent>(self))
-        {
-            auto& health = world.ecs().get<HealthComponent>(self);
-            health.ep  = std::clamp(health.ep + value, Fixed{}, health.maxEp);
-        }
-        else if (op.res == ResourceId::Anger && world.ecs().has<AngerComponent>(self))
-        {
-            auto& anger = world.ecs().get<AngerComponent>(self);
-            anger.value = std::max(Fixed{}, anger.value + value);
-        }
+        applyResource(exec, op, inst, value);
         break;
-    }
     case BuffOpKind::Apply:
-    {
         if (exec.fromAbility)
-        {
-            // 能力先选择基础池，子 Buff 再按自己的 target 从该池分派。
-            MG_ASSERT(op.pick == PickMode::All && "Ability Apply requires PickMode::All");
-            MG_ASSERT((op.to == ApplyTo::Self || op.to == ApplyTo::EventTarget) &&
-                      "Ability Apply requires a holder or event target pool");
-            const Entity base = op.to == ApplyTo::EventTarget ? exec.abilityContext.target : self;
-            if (!world.ecs().alive(base) || !world.ecs().has<BuffListComponent>(base))
-                break;
-            const auto ids = op.ids;
-            for (const int32_t id : ids)
-            {
-                const auto* ability = findAbility(world, self, exec.abilitySerial);
-                if (!ability || !ability->active)
-                    break;
-                admitEntityBuff(world, base, id);
-            }
-            break;
-        }
-        inst                = findInstance(world, self, serial);
-        if (!inst)
-            break;
-        const int32_t copies = op.value.kind == ValueKind::None ? 1 : static_cast<int32_t>(value.toInt());
-        if (copies <= 0)
-            break;
-        std::vector<int32_t> ids = op.ids;
-        if (op.pick == PickMode::Weighted || op.pick == PickMode::RandomOne)
-        {
-            const int32_t index = op.pick == PickMode::Weighted ? pickWeighted(world, op.table)
-                                                                  : static_cast<int32_t>(rng::draw(world, rng::DrawKind::Choice).toInt()) %
-                                                                        std::max(1, static_cast<int32_t>(ids.size()));
-            if (!ids.empty())
-                ids = {ids[static_cast<size_t>(std::clamp(index, 0, static_cast<int32_t>(ids.size()) - 1))]};
-        }
-        else if (op.pick == PickMode::Sequential && !ids.empty())
-        {
-            const int32_t index = inst->cursor % static_cast<int32_t>(ids.size());
-            inst->cursor++;
-            ids = {ids[static_cast<size_t>(index)]};
-        }
-        const Entity eventTarget = inst->eventTarget;
-        const Entity applicator = inst->applicator;
-        BuffContext context;
-        context.applicator = applicator.value != 0 ? applicator : self;
-        context.boundSkill = inst->boundSkill;
-        context.frontSkillId = inst->skillId > 0 ? inst->skillId : 0;
-        context.target = eventTarget;
-        for (int32_t n = 0; n < copies; ++n)
-            for (const int32_t id : ids)
-            {
-                if (!findInstance(world, self, serial))
-                    return;
-                if (op.to == ApplyTo::ByChildTarget || op.to == ApplyTo::None)
-                {
-                    admitChild(world, self, eventTarget, id, context);
-                    continue;
-                }
-                int32_t selector  = 1;
-                if (op.to == ApplyTo::Applicator)
-                    selector = 0;
-                else if (op.to == ApplyTo::EventTarget)
-                    selector = 2;
-                else if (op.to == ApplyTo::Self)
-                    selector = 1;
-                else if (op.to == ApplyTo::Area)
-                    selector = op.i0;
-                std::vector<Entity> targets;
-                if (selector == 0)
-                    targets = {applicator};
-                else
-                    targets = selectTargets(exec, selector);
-                for (Entity target : targets)
-                {
-                    if (op.to == ApplyTo::Area && !inArea(world, self, target, op.f0, op.f1))
-                        continue;
-                    if (!world.ecs().alive(target) || !world.ecs().has<BuffListComponent>(target))
-                        continue;
-                    rules::admit(world, target, id, context);
-                }
-            }
-        break;
-    }
-    case BuffOpKind::Remove:
-    {
-        // 操作负载独立于可能在 Exit 中销毁的执行者与配置观察。
-        const BuffOp removal = op;
-        const bool expr = removal.stacks == StackSel::Expr;
-        const bool supported =
-            (removal.by == RemoveBy::Id || removal.by == RemoveBy::Rule || removal.by == RemoveBy::Type) &&
-            (removal.stacks == StackSel::All || removal.stacks == StackSel::Listed || expr) &&
-            (expr ? removal.by == RemoveBy::Id && removal.to == ApplyTo::ByChildTarget
-                  : removal.to == ApplyTo::None || removal.to == ApplyTo::Self) &&
-            (removal.stacks != StackSel::Listed ||
-             (removal.by == RemoveBy::Id && removal.ids.size() == removal.ids2.size()));
-        if (!supported)
-        {
-            MG_LOG_E("Unsupported buff removal operands");
-            MG_ASSERT(supported && "Buff removal routing and layer operands must be supported");
-            break;
-        }
-        int32_t removed = 0;
-        if (expr)
-        {
-            const int32_t calls = static_cast<int32_t>(value.toInt());
-            const Entity target = inst ? inst->eventTarget : exec.abilityContext.target;
-            for (int32_t pass = 0; pass < calls; ++pass)
-                for (const int32_t id : removal.ids)
-                    removed += removeChild(world, self, target, id, RemovalPulse::Silent);
-        }
+            applyAbilityBuffs(exec, op);
         else
-        {
-            if (!world.ecs().has<BuffListComponent>(self))
-                break;
-            std::vector<std::pair<uint32_t, int32_t>> matches;
-            for (const auto& row : world.ecs().get<BuffListComponent>(self).instances)
-            {
-                if (row.removing)
-                    continue;
-                const auto* def = buffDef(row.id);
-                auto found = removal.ids.end();
-                if (removal.by == RemoveBy::Id)
-                    found = std::find(removal.ids.begin(), removal.ids.end(), row.id);
-                else if (removal.by == RemoveBy::Rule && def)
-                    found = std::find(removal.ids.begin(), removal.ids.end(), def->admission.ruleId);
-                else if (removal.by == RemoveBy::Type && def)
-                    found = std::find(removal.ids.begin(), removal.ids.end(), def->admission.buffType);
-                if (found == removal.ids.end())
-                    continue;
-                const int32_t count = removal.stacks == StackSel::All ? row.stacks
-                    : removal.ids2[static_cast<size_t>(found - removal.ids.begin())];
-                if (count > 0)
-                    matches.emplace_back(row.serial, count);
-            }
-            const RemovalPulse pulse = removal.stacks == StackSel::All ? RemovalPulse::Emit : RemovalPulse::Silent;
-            for (const auto& [targetSerial, count] : matches)
-            {
-                const auto* current = findInstance(world, self, targetSerial);
-                if (!current)
-                    continue;
-                // 此前实例的 Exit 可能补层，全部移除在轮到该序号时取现有层数。
-                const int32_t layers = removal.stacks == StackSel::All ? current->stacks : count;
-                if (removeLayers(world, self, targetSerial, layers, true, pulse) > 0)
-                    ++removed;
-            }
-        }
-        // 寄存器计实例而不计层数；正上限只封顶结果，不截断移除工作。
-        exec.reg = Fixed::fromInt(removal.i0 > 0 && removed > removal.i0 ? removal.i0 : removed);
+            applyBuffs(exec, op, value);
         break;
-    }
+    case BuffOpKind::Remove:
+        executeRemoval(exec, op, value, inst);
+        break;
     case BuffOpKind::Count:
-    {
-        int32_t count = 0;
-        if (world.ecs().has<BuffListComponent>(self))
-            for (const auto& row : world.ecs().get<BuffListComponent>(self).instances)
-            {
-                if (row.removing)
-                    continue;
-                const auto* def = buffDef(row.id);
-                bool match      = false;
-                if (op.countBy == CountBy::Id)
-                    match = row.id == op.i0;
-                else if (op.countBy == CountBy::Rule && def)
-                    match = def->admission.ruleId == op.i0;
-                else if (op.countBy == CountBy::Type && def)
-                    match = def->admission.buffType == op.i0;
-                if (!match)
-                    continue;
-                const bool stacks = op.stackCmp == StackCmp::None ||
-                                    (op.stackCmp == StackCmp::AtLeast && row.stacks >= op.i1) ||
-                                    (op.stackCmp == StackCmp::Equal && row.stacks == op.i1) ||
-                                    (op.stackCmp == StackCmp::NotEqual && row.stacks != op.i1) ||
-                                    (op.stackCmp == StackCmp::Below && row.stacks < op.i1);
-                if (stacks)
-                    ++count;
-            }
-        exec.reg = Fixed::fromInt(count);
+        exec.reg = Fixed::fromInt(countMatchingBuffs(world, self, op));
         break;
-    }
     case BuffOpKind::Cooldown:
-    {
-        if (op.cdMode == CdMode::Reset && op.cdTarget == CdTarget::BaseSkills)
-        {
-            resetBaseSkillCooldowns(world, self, op);
-            break;
-        }
-        if (op.cdMode == CdMode::PerSlot)
-        {
-            applyPerSlotCd(world, self, op);
-            break;
-        }
-        eachCdSkill(world, self, op, inst->boundSkill, inst->skillId, [&](SkillRuntime& skill) {
-            switch (op.cdMode)
-            {
-            case CdMode::Reset:
-                resetCooldown(skill);
-                break;
-            case CdMode::SetRatio:
-                skill.cd = skill.coldMaxTime * value;
-                break;
-            case CdMode::Add:
-                skill.cd += value * Fixed::fromInt(1000);
-                break;
-            case CdMode::Reduce:
-                skill.cd = std::max(Fixed{}, skill.cd - value * Fixed::fromInt(1000));
-                break;
-            case CdMode::AddBaseRatio:
-            {
-                const auto& def = conf::Config::instance().get<SkillDef>(skill.configId);
-                const int64_t baseMs = world.setup().pvp ? def.pvpCdMs : def.cdMs;
-                skill.cd += Fixed::fromInt(baseMs) * value;
-                break;
-            }
-            case CdMode::None:
-            case CdMode::PerSlot:
-                break;
-            }
-        });
+        modifyCooldown(world, self, op, value, inst);
         break;
-    }
     case BuffOpKind::Extend:
         if (world.ecs().has<BuffListComponent>(self))
             for (auto& row : world.ecs().get<BuffListComponent>(self).instances)
@@ -1080,32 +1072,8 @@ void execOp(Exec& exec, const BuffOp& op)
         destroySerial(world, self, serial);
         break;
     case BuffOpKind::Choice:
-    {
-        if (inst->choice < 0)
-        {
-            const int32_t count = static_cast<int32_t>(op.ids2.size());
-            if (count == 0)
-                inst->choice = 0;
-            else if (op.pick == PickMode::RandomOne)
-                inst->choice = rng::drawN(world, rng::DrawKind::Choice, 0, count - 1);
-            else
-                inst->choice = pickWeighted(world, op.table) % count;
-        }
-        const auto* def = buffDef(inst->id);
-        if (!def || inst->choice < 0 || static_cast<size_t>(inst->choice) >= op.ids2.size())
-            break;
-        int32_t begin = op.choiceBegin;
-        for (int32_t i = 0; i < inst->choice; ++i)
-            begin += op.ids2[static_cast<size_t>(i)];
-        const int32_t length = op.ids2[static_cast<size_t>(inst->choice)];
-        for (int32_t i = 0; i < length; ++i)
-        {
-            const size_t index = static_cast<size_t>(begin + i);
-            if (index < def->choicePool.size())
-                execOp(exec, def->choicePool[index]);
-        }
+        executeChoice(exec, op, *inst);
         break;
-    }
     case BuffOpKind::SummonLink:
         if (!exec.fromAbility)
         {
@@ -1124,7 +1092,7 @@ void execOp(Exec& exec, const BuffOp& op)
     }
 }
 
-// 一组 op 共用一个从零开始的寄存器。
+// 每组瞬时操作独享从零开始的寄存器。实例消失或能力停止时也恢复调用方的值。
 void runOps(Exec& exec, const std::vector<BuffOp>& ops)
 {
     const Fixed saved = exec.reg;
@@ -1144,95 +1112,62 @@ void runOps(Exec& exec, const std::vector<BuffOp>& ops)
     exec.reg = saved;
 }
 
-// 成员事件先保留目标，再按概率、冷却、条件、绑定与活动优先级门控。
-void triggerAbility(World& world, Entity holder, uint32_t serial, TriggerPoint point,
-                    const BuffContext& context)
+namespace
 {
-    const BuffContext event = context;
-    AbilityDef def;
-    Entity applicator;
-    int32_t boundSkill = -1;
-    Fixed cdLeft;
-    {
-        auto* ability = findAbility(world, holder, serial);
-        const auto* configured = ability ? conf::Config::instance().find<AbilityDef>(ability->id) : nullptr;
-        if (!configured || std::find(configured->events.begin(), configured->events.end(), point) == configured->events.end())
-            return;
-        if (configured->status != LowerStatus::Lowered)
-            return;
-        def = *configured;
-        ability->target = event.target;
-        applicator = ability->applicator;
-        boundSkill = ability->boundSkill;
-        cdLeft = ability->cdLeft;
-    }
-    const Fixed draw = rng::draw(world, rng::DrawKind::AbilityProb);
-    if (draw > def.probability || cdLeft > Fixed{})
-        return;
-    Exec exec;
-    exec.world       = &world;
-    exec.self        = holder;
-    exec.fromAbility = true;
-    exec.abilityApplicator = applicator;
-    exec.abilityContext = event;
-    exec.abilitySerial = serial;
-    for (const auto& pred : def.conditions)
-    {
-        // 类型化载荷只接受能力的三个条件，不能借用普通 Buff 条件命名空间。
-        const bool supported =
-            (pred.sourceId == 1 && pred.kind == PredKind::Event &&
-             pred.subKind == static_cast<int32_t>(EventCheck::AbilityCrit)) ||
-            (pred.sourceId == 2 && pred.kind == PredKind::Misc &&
-             pred.subKind == static_cast<int32_t>(MiscCheck::ComboEval)) ||
-            (pred.sourceId == 3 && pred.kind == PredKind::HasFlag && pred.id == static_cast<int32_t>(BuffFlag::Crazy));
-        if (!supported ||
-            !evalPredicate(Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, pred))
-            return;
-    }
-    if (def.bindSkillType == 1 && event.skillId > 0 && boundSkill != event.skillId)
-        return;
-
-    std::vector<uint32_t> siblings;
-    {
-        const auto* list = world.ecs().tryGet<AbilityListComponent>(holder);
-        if (!list)
-            return;
-        for (const auto& ability : list->instances)
-        {
-            const auto* other = conf::Config::instance().find<AbilityDef>(ability.id);
-            if (ability.serial != serial && other && other->ruleId == def.ruleId)
-                siblings.push_back(ability.serial);
-        }
-    }
-    for (const uint32_t sibling : siblings)
-    {
-        int32_t priority = 0;
-        {
-            const auto* ability = findAbility(world, holder, sibling);
-            const auto* other = ability ? conf::Config::instance().find<AbilityDef>(ability->id) : nullptr;
-            if (!ability || !ability->active || !other || other->ruleId != def.ruleId)
-                continue;
-            priority = other->priority;
-        }
-        if (priority > def.priority)
-            return;
-        if (priority < def.priority)
-            finishAbility(world, holder, sibling, AbilityEnd::Stop, event.target);
-        if (!findAbility(world, holder, serial))
-            return;
-    }
-    {
-        auto* ability = findAbility(world, holder, serial);
-        if (!ability)
-            return;
-        ability->cdLeft = world.setup().pvp ? def.cdPvp : def.cd;
-        ability->active = true;
-        ability->spineElapsed = {};
-    }
-    runOps(exec, def.ops);
+// 首次生效时移除和计数先写寄存器，常驻修正才能读到本次结果。
+bool writesRegister(BuffOpKind kind)
+{
+    return kind == BuffOpKind::Remove || kind == BuffOpKind::Count;
 }
 
-// 钩子：首次合闩时先跑写入 r0 的瞬时 op，再合常驻，最后跑其余瞬时；已合闩则按需重施常驻后再瞬时。
+// 三段操作共用寄存器。任一回调删除本实例后，不再处理后续操作或释放钩子。
+bool applyFirstLatch(Exec& exec, const std::vector<BuffOp>& ops, const std::vector<BuffOp>& persistent)
+{
+    exec.justLatched = true;
+    for (const auto& op : ops)
+    {
+        if (!findInstance(*exec.world, exec.self, exec.serial))
+            return false;
+        if (writesRegister(op.kind))
+            execOp(exec, op);
+    }
+    if (!findInstance(*exec.world, exec.self, exec.serial))
+        return false;
+    for (const auto& op : persistent)
+    {
+        if (!findInstance(*exec.world, exec.self, exec.serial))
+            return false;
+        execOp(exec, op);
+    }
+    for (const auto& op : ops)
+    {
+        if (!findInstance(*exec.world, exec.self, exec.serial))
+            return false;
+        if (!writesRegister(op.kind))
+            execOp(exec, op);
+    }
+    return true;
+}
+
+// 重复生效仅重施显式刷新项、动态属性以及 Tick 或 Begin 触发的子效果。
+bool reapplyPersistent(Exec& exec, const std::vector<BuffOp>& persistent, int32_t hook)
+{
+    const int32_t childHooks = static_cast<int32_t>(BuffHook::Tick) | static_cast<int32_t>(BuffHook::Begin);
+    for (const auto& op : persistent)
+    {
+        if (op.reapply || (op.kind == BuffOpKind::Kids && (hook & childHooks) != 0) ||
+            (op.kind == BuffOpKind::Stat && op.live))
+        {
+            if (!findInstance(*exec.world, exec.self, exec.serial))
+                return false;
+            execOp(exec, op);
+        }
+    }
+    return true;
+}
+}  // namespace
+
+// Exit 先撤回调和状态子效果，再按重取的定义选择操作。执行后的释放仍使用这次捕获的掩码。
 void onHook(World& world, Entity entity, uint32_t serial, int32_t hook)
 {
     auto* inst = findInstance(world, entity, serial);
@@ -1270,57 +1205,16 @@ void onHook(World& world, Entity entity, uint32_t serial, int32_t hook)
         ops = def->onEnd;
     else if (hook == static_cast<int32_t>(BuffHook::Exit))
         ops = def->onExit;
-    auto stillHere = [&]() {
-        return findInstance(*exec.world, exec.self, exec.serial) != nullptr;
-    };
-    auto writesReg = [](BuffOpKind kind) {
-        return kind == BuffOpKind::Remove || kind == BuffOpKind::Count;
-    };
     if (latchNow)
     {
-        inst->latched    = true;
-        exec.justLatched = true;
-        // Remove/Count 先写入 r0，常驻 Stat(Reg) 才能读到；其余瞬时仍在常驻之后。
-        for (const auto& op : ops)
-        {
-            if (!stillHere())
-                return;
-            if (writesReg(op.kind))
-                execOp(exec, op);
-        }
-        if (!stillHere())
+        inst->latched = true;
+        if (!applyFirstLatch(exec, ops, persistent))
             return;
-        for (const auto& op : persistent)
-        {
-            if (!stillHere())
-                return;
-            execOp(exec, op);
-        }
-        for (const auto& op : ops)
-        {
-            if (!stillHere())
-                return;
-            if (!writesReg(op.kind))
-                execOp(exec, op);
-        }
     }
     else
     {
-        if (was && (def->activation.latchOn & hook) != 0)
-        {
-            for (const auto& op : persistent)
-            {
-                if (op.reapply ||
-                    (op.kind == BuffOpKind::Kids &&
-                     (hook & (static_cast<int32_t>(BuffHook::Tick) | static_cast<int32_t>(BuffHook::Begin))) != 0) ||
-                    (op.kind == BuffOpKind::Stat && op.live))
-                {
-                    if (!stillHere())
-                        return;
-                    execOp(exec, op);
-                }
-            }
-        }
+        if (was && (def->activation.latchOn & hook) != 0 && !reapplyPersistent(exec, persistent, hook))
+            return;
         inst = findInstance(world, entity, serial);
         if (!inst)
             return;
@@ -1336,7 +1230,7 @@ void onHook(World& world, Entity entity, uint32_t serial, int32_t hook)
     }
 }
 
-// 立即删除。退出钩子里若再次删除，序号已经不在。
+// Exit 期间仍能按序号查到实例，removing 拦截重复删除。擦除后先写事实，再按需触发移除事件。
 void destroySerial(World& world, Entity entity, uint32_t serial, RemovalPulse pulse)
 {
     auto* inst = findInstance(world, entity, serial);

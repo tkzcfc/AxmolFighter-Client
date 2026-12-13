@@ -27,7 +27,7 @@ void LocalInputSchedule::submit(uint64_t frame, std::optional<PlayerInput> input
                                uint32_t redundantInputFrames, rollback::RollbackSession& session)
 {
     const uint64_t slot = frame + delay;
-    // 已发出的内容不再改写。
+    // 延迟减小时，前一次采样可能已占用本次的生效帧，继续沿用原输入。
     if (slot <= m_scheduledThrough)
         return;
     // 延迟增大后补齐状态不变的帧，不重复边沿与迟到步骤。

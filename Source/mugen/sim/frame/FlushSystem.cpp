@@ -1,6 +1,6 @@
 // [12.2] FlushSystem
-// 读：—
-// 写：`flushDestroyed()`；清空全部请求/事实队列（Debug 断言请求队列已排空）
+// 读：待销毁实体、`SpawnRequest` 队列
+// 写：回收待销毁实体，清空帧内请求与事实队列
 // 消费：—
 // 产生：—
 #include "mugen/sim/Systems.h"
@@ -38,10 +38,10 @@ void clearEventQueues(World& world)
 }
 }  // namespace
 
-// 系统 FlushSystem：12.2 行，见 DESIGN.md §3.2。
+// 换房和调试追踪完成后，帧内事实不再有读者。
 void runFlush(World& world)
 {
-    // 请求队列中只有 SpawnRequest 在 S0 已有消费者，必须已被同步点排空。
+    // 出生请求应已在同步点排空。回收等请求处理完仍可保留记录到帧末，只断言出生队列。
     MG_ASSERT(world.ecs().singleton<EventQueue<SpawnRequest>>().empty() && "SpawnRequest queue must be drained");
     world.ecs().flushDestroyed();
     clearEventQueues(world);

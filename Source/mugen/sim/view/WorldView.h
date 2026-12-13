@@ -17,7 +17,7 @@ namespace mugen::sim
 class World;
 struct PresentationEvent;
 
-// 地图入口的权威只读身份；回退恢复也应按不相等判定入口变化。
+// 地图、房间与进入帧共同标识一次入场。
 struct MapPresentationView
 {
     // 已加载的地图配置键。
@@ -27,7 +27,7 @@ struct MapPresentationView
     // 最近一次成功换房的逻辑帧；初始进入为 0。
     uint64_t enteredFrame = 0;
 
-    // 同时比较地图、房间与入口帧，不依赖帧号递增。
+    // 回滚可能恢复到更早的入口，比较时不依赖帧号递增。
     bool operator==(const MapPresentationView&) const = default;
 };
 
@@ -53,7 +53,7 @@ struct BossWarningView
     // 本房间配置的 Boss Spine 资源标识。
     int32_t bossSpineId = 0;
 
-    // 比较完整投影，便于验证回退恢复与查询纯度。
+    // 警告进度和资源绑定都参与比较。
     bool operator==(const BossWarningView&) const = default;
 };
 
@@ -108,11 +108,11 @@ struct VisualEntityView
     std::string entryId;
     // 是否循环播放。
     bool loop = true;
-    // 当前动作播放时间。
+    // 当前动作播放时间（毫秒）。
     Fixed timeMs;
     // 动作播放倍率；顿帧或定身时为 0。
     Fixed actionScale = Fixed::fromInt(1);
-    // 当前绑定片段或已取得的曝气门闩要求残影持续开启。
+    // 当前片段带有残影提示，或已有生效的爆气 Buff。
     bool ghostActive = false;
     // 顿帧或定身暂停残影采样，与动作倍率及房间警告无关。
     bool ghostSamplingPaused = false;
@@ -204,7 +204,7 @@ uint64_t worldFrame(const World& world);
 Fixed worldDtMs(const World& world);
 // 固定逻辑帧的毫秒数。
 Fixed logicDtMs();
-// 上一帧产生的表现事件。
+// 当前世界的表现事件，保留至下一逻辑帧开始。
 const std::vector<PresentationEvent>& worldEvents(const World& world);
 // 跳过待回收、休眠和对观察者隐身的敌对实体，保留仍活动的死亡角色。
 // 空观察者保留所有隐身实体，不推断当前玩家或跟随目标。
@@ -212,7 +212,7 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
                            ViewerContext viewer = std::nullopt);
 // 收集实体的 Buff Spine 所需只读事实，包括等待移除的实例。
 void collectBuffPresentation(const World& world, Entity entity, std::vector<BuffPresentationView>& out);
-// 只读取真正合闩的当前描边来源，不执行条件或依赖历史表现事件。
+// 只读已生效的描边来源，无需重放历史事件。
 ProtectionOutlineView readProtectionOutline(const World& world, Entity entity);
 // 返回槽位对应的玩家实体；越界或不存在时返回空实体。
 Entity playerEntity(const World& world, uint32_t slot);

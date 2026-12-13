@@ -15,8 +15,8 @@ namespace mugen::sim
 enum class KeyEdge : uint8_t
 {
     Pressed  = 0,  // 本帧按下（含同帧点按）；只有按下边沿能触发指令识别。
-    Held     = 1,  // 按住期间的重复请求（普攻连发、其他键每帧）。
-    Released = 2,  // 本帧松开；只用于 HoldRelease 技能切到松开段。
+    Held     = 1,  // 按住期间的重复请求，不触发指令识别。
+    Released = 2,  // 松开边沿，供蓄力技能结束或记录提前松开。
 };
 // 由按键状态生成、等待 PlayerIntentSystem 消费的一条请求：key 为 None 时是方向变化，否则是一次按键请求。
 struct InputRequest
@@ -31,20 +31,20 @@ struct InputRequest
     uint64_t historySerial = 0;
     MG_REFLECT(InputRequest, direction, key, edge, historySerial)
 };
-// 玩家控制组件：帧内请求保持顺序，暂停期间仅保留最后一次施法预输入。
+// 帧内请求保持顺序，暂停期间只缓存一个施法请求。
 struct PlayerControlComponent
 {
     // 玩家槽位。
     uint32_t slot = 0;
-    // 本帧请求；PlayerIntentSystem 每帧排空，不跨暂停帧积累。
+    // 神器先消费对应按键，玩家意图系统排空剩余请求。
     std::vector<InputRequest> requests;
-    // 暂停期间最新施法请求；key 为 None 表示空。
+    // 按下可覆盖，按住只填空槽。key 为 None 表示空。
     InputRequest pending;
     // 暂停期间松开的键，保证已开始的蓄力在恢复时收到松开。
     InputKeyMask pendingReleases = InputKey::None;
     // 暂停期间方向发生过变化；恢复时使用输入状态的最终方向。
     bool pendingDirection = false;
-    // 方向点按走跑选项；当前不驱动移动。
+    // 决定首次点按方向时走路还是跑步。
     ClickRunMode clickMode = ClickRunMode::Run;
     MG_REFLECT(PlayerControlComponent, slot, requests, pending, pendingReleases, pendingDirection, clickMode)
 };
@@ -55,7 +55,7 @@ struct InputHistoryEntry
 {
     // 发生的逻辑帧。
     uint64_t frame = 0;
-    // 方向变化后的绝对方向（key 为 None 时有效）。
+    // 方向变化或按键按下时的绝对方向。
     InputDirection direction = InputDirection::Neutral;
     // 按下的键；None 表示方向变化条目。
     InputKey key = InputKey::None;
@@ -63,7 +63,7 @@ struct InputHistoryEntry
     int32_t facing = 1;
     MG_REFLECT(InputHistoryEntry, frame, direction, key, facing)
 };
-// 玩家按键状态：由 InputSystem 按帧输入更新，缺输入的帧保持不变。
+// 缺输入时方向与按住状态保持，连发和连点计时照常推进。
 struct PlayerInputStateComponent
 {
     // 当前方向。
@@ -80,7 +80,7 @@ struct PlayerInputStateComponent
     uint32_t historyCount = 0;
     // 下一条历史序号；不随环形缓冲覆盖归零，同帧不同按键也能分别消费。
     uint64_t nextHistorySerial = 1;
-    // 移动间隔毫秒。
+    // 同侧连点窗口剩余毫秒数。
     Fixed moveIntervalMs;
     // 最近一次移动横向符号。
     int8_t lastMoveSide = 0;
@@ -103,7 +103,7 @@ enum class MoveMode : uint8_t
     // 移动到目标点。
     MoveTo
 };
-// 单帧移动意图。
+// 攻击期间可保留上一帧的方向象限和角度。
 struct MoveIntent
 {
     // 移动模式。
@@ -121,7 +121,7 @@ struct ButtonIntent
 {
     // 请求的键。
     InputKey key = InputKey::None;
-    // 请求的边沿；AI 生成的请求一律为 Pressed。
+    // 原始或合成的按键边沿。
     KeyEdge edge = KeyEdge::Pressed;
     // 原始按下边沿的历史序号。
     uint64_t historySerial = 0;

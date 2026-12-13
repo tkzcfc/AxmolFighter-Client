@@ -4,9 +4,11 @@
 #include "mugen/avatar/MotionPlayer.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/battle/ClipDef.h"
 #include "mugen/conf/battle/EffectDef.h"
 #include "mugen/conf/battle/HitDef.h"
 #include "mugen/core/serialize/Hash.h"
+#include "mugen/sim/Systems.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/life/EntityFactory.h"
 
@@ -611,6 +613,69 @@ TEST_CASE("ability effects: birth callbacks register before stop and cleanup ret
         for (const Entity root : born)
             CHECK(h.world.ecs().alive(root));
     }
+}
+
+TEST_CASE("ability effects: birth stop preserves queued work ahead of cleanup and recycles roots in registration order")
+{
+    auto rows = effectRows();
+    buff_test::Harness h;
+    auto low = ability(TriggerPoint::AfterHit);
+    auto high = ability(TriggerPoint::InitAbility);
+    high.ruleId = low.ruleId;
+    high.priority = 2;
+    high.ops = {roots({rows[2].id})};
+    auto cleanup = buff_test::makeBuff(buff_test::nextBuffId());
+    cleanup.admission.target = 1;
+    cleanup.onExit = {roots({rows[3].id})};
+    const int32_t cleanupId = h.add(cleanup);
+    low.ops = {apply(cleanupId), roots({rows[1].id, rows[0].id, rows[1].id})};
+    auto birth = buff_test::makeBuff(buff_test::nextBuffId());
+    birth.onEnter = {grant(high.id)};
+    const int32_t tailId = h.add(buff_test::makeBuff(buff_test::nextBuffId()));
+    // 特效片段没有 clipBuffs，首片段进入后由第一个出生 Buff 同步抢停。
+    const auto& clips = conf::Config::instance().table<EffectClipDef>();
+    REQUIRE_FALSE(clips.empty());
+    rows[0].clips = {clips.front().id};
+    rows[0].buffId = {h.add(birth), tailId};
+    rows[0].nextEffectId = rows[1].nextEffectId = rows[2].nextEffectId = rows[3].id;
+    EffectOverrides overrides(rows);
+    h.addAbility(low);
+    h.addAbility(high);
+    buff::rules::admitAbility(h.world, h.self, low.id, h.other);
+    h.fire(TriggerPoint::AfterHit);
+    REQUIRE(buff::rules::hasBuff(h.world, h.self, cleanupId));
+    effect::rules::spawnFromRole(h.world, h.self, rows[2].id, {});
+    life::rules::spawnFlush(h.world, SpawnStage::RoleTimeline);
+
+    auto& ecs = h.world.ecs();
+    const auto born = ecs.singleton<EventQueue<SpawnEvent>>().items;
+    REQUIRE(born.size() == 5);
+    CHECK(born[0].configId == rows[1].id);
+    CHECK(born[1].configId == rows[0].id);
+    CHECK(born[2].configId == rows[2].id);
+    CHECK(born[2].ordinal == 1);
+    CHECK(born[3].configId == rows[3].id);
+    CHECK(born[4].configId == rows[2].id);
+    CHECK(born[4].ordinal == 2);
+    CHECK(fact(h.world, h.self, low.id).rootEffects == (std::vector<Entity>{born[0].entity, born[1].entity}));
+    CHECK(fact(h.world, h.self, high.id).rootEffects == std::vector<Entity>{born[4].entity});
+    CHECK_FALSE(buff::rules::hasBuff(h.world, h.self, tailId));
+    CHECK_FALSE(buff::rules::hasBuff(h.world, h.self, cleanupId));
+
+    // 普通请求和新根同配置，仅普通请求在这里回收并派生一个后继。
+    life::rules::despawn(h.world, born[2].entity, DespawnReason::Interrupted);
+    runDespawn(h.world);
+    const auto& retired = ecs.singleton<EventQueue<DespawnEvent>>().items;
+    REQUIRE(retired.size() == 3);
+    for (size_t i = 0; i < retired.size(); ++i)
+        CHECK(retired[i].entity == born[i].entity);
+    CHECK(retired[1].clipId == rows[0].clips.front());
+    const auto& children = ecs.singleton<EventQueue<SpawnRequest>>().items;
+    REQUIRE(children.size() == 1);
+    CHECK(children.front().configId == rows[3].id);
+    CHECK(children.front().source.creatorKind == EffectCreatorKind::Ordinary);
+    CHECK(ecs.alive(born[3].entity));
+    CHECK(ecs.alive(born[4].entity));
 }
 
 TEST_CASE("ability effects: expiry disposes roots and pending work while natural spine timeout preserves both and Buffs")

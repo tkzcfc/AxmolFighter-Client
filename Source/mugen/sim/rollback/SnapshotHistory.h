@@ -5,24 +5,24 @@
 
 namespace mugen::sim::rollback
 {
-// 非反射的快照环；复位只改变可用范围，保留各槽位已有分配。
+// 环形存储各帧结束后的世界副本。挂载和重同步时存入基线，逐帧推进时在 tick 前留档。
 class SnapshotHistory
 {
 public:
     // 深度由会话归一化，与预测和表现环使用相同窗口。
     explicit SnapshotHistory(uint32_t depth);
     uint64_t minimumFrame() const { return m_minimumFrame; }
-    // 不清空槽位，保持两种会话复位路径各自的存储顺序。
+    // 挂载或重同步时重设下界，旧槽位即使仍有数据也不再可读。
     void setMinimumFrame(uint64_t frame) { m_minimumFrame = frame; }
     // 保存排除瞬态状态的世界克隆。
     void store(uint64_t afterFrame, const World& world);
-    // 推进窗口下界，但不越过最近的复位点。
+    // 取环内最早保留帧和已有下界中的较晚者，防止读到复位前的世界。
     void advanceMinimum(uint64_t currentFrame);
-    // 可用性仅由会话当前帧和窗口下界决定。
+    // 可读区间为 [minimumFrame, currentFrame)，不含会话持有的当前帧。
     bool available(uint64_t afterFrame, uint64_t currentFrame) const;
     // 调用方先确认可用性，再读取保留状态。
     uint64_t hashAt(uint64_t afterFrame) const;
-    // 从已有克隆复制恢复，保留原来的 World 复制语义。
+    // 调用方先确认可用性。恢复按值复制，同一份历史仍可重复读取。
     void restore(uint64_t afterFrame, World& world) const;
 
 private:

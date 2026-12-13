@@ -23,12 +23,12 @@ struct DamageInput
     const conf::battle::HitDef* hit;
     // 已解析的标准伤害。
     Fixed standardHurt;
-    // 已解析的非负等级加成（B2 无技能属性系统，恒为 0）。
+    // 技能等级加成，命中结算时默认为零。
     Fixed addition;
     // 是否 PVP。
     bool pvp = false;
 };
-// 属性闪避判定（必中跳过；抽样 draw 返回 0-100）。
+// 属性闪避率最高为一半，百分比恰好等于抽样值时也算闪避。
 inline bool attributeDodge(const DamageInput& input, Fixed draw)
 {
     if (input.hit->hitMust != 0)
@@ -39,7 +39,7 @@ inline bool attributeDodge(const DamageInput& input, Fixed draw)
     const Fixed rate     = std::clamp((dodge - accuracy) / "100"_fx, "0"_fx, "0.5"_fx);
     return rate * "100"_fx >= draw;
 }
-// 按攻防、倍率、暴击、增减伤、浮动的顺序计算伤害（crit 与 float 各抽样一次）。
+// 按攻防、技能倍率、暴击、增减伤、浮动的顺序计算。定点乘除会截断，最终伤害向下取整。
 inline Fixed calculateDamage(const DamageInput& input, Fixed critDraw, Fixed floatDraw, bool& critical)
 {
     const StatsComponent& attack = *input.attacker;
@@ -49,6 +49,7 @@ inline Fixed calculateDamage(const DamageInput& input, Fixed critDraw, Fixed flo
         hit.hurtType == 0 || (hit.hurtType == 2 && attack.value(StatId::Atk) >= attack.value(StatId::Matk));
     Fixed atk = attack.value(physical ? StatId::Atk : StatId::Matk);
     Fixed def = target.value(physical ? StatId::Def : StatId::Mdef);
+    // 对战中参与攻防比的属性先向下取整。类型 3 跳过攻防比。
     if (input.pvp && hit.hurtType != 3)
     {
         atk = atk.floor();

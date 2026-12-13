@@ -50,9 +50,9 @@ struct BasicActionRow
 // 调试面板在没有技能簿（非职业角色或实体缺失）时显示的英文提示。
 inline constexpr std::string_view kNoProfessionTree = "no profession loadout";
 
-// 按 hotbar_slot 表顺序读取实体装配栏；非职业角色返回空。
+// 按 hotbar_slot 表顺序读取装配栏，保留空栏位。实体不可见或缺少技能簿时返回空列表。
 std::vector<HotbarRow> hotbarRows(const World& world, Entity entity);
-// 按学习顺序读取实体的固定按键动作；非职业角色返回空。
+// 按技能簿顺序读取固定按键动作。
 std::vector<BasicActionRow> basicActionRows(const World& world, Entity entity);
 
 // 玩家 HUD 资源只读摘要。
@@ -95,38 +95,38 @@ struct SkillCooldownView
 // 读取技能池槽位的第一条技能冷却。
 SkillCooldownView readSlotCooldown(const World& world, Entity player, SkillEntryKey entry);
 
-// 神器活动槽 HUD 只读摘要；只投影事实，不重算任何规则。
+// 神器槽位的施法资格与显示计时。
 struct ArtifactSlotView
 {
     // 是否占用（armamentId != 0）。
     bool occupied = false;
-    // 1-based 槽位。
+    // 从 1 开始的槽号。
     int32_t index = 0;
     // 武装配置标识；空槽为 0。
     int32_t armamentId = 0;
     // 职业槽位。
     int32_t occupation = 0;
-    // 1-based 星级。
+    // 从 1 开始的星级。
     int32_t star = 0;
     // item_artifact_skill 元数据标识；不是 SkillDef。
     int32_t skillId = 0;
-    // 剩余冷却秒数；作者未写 skill_cd 时保持 0。
+    // 剩余冷却秒数，未配置 skill_cd 时为 0。
     Fixed cdLeft;
     // 施法前剩余延迟秒数。
     Fixed delayLeft;
     // 是否被禁用。
     bool disabled = false;
-    // 是否可施放；只取 artifact::rules::canCast 的结果，不重算任何门。
+    // 神器规则给出的当前施放资格。
     bool castReady = false;
-    // 作者 skill_ai_auto 首个正数标识在 SkillAiDef 表中存在；不评估组合、概率或次数门槛。
+    // skill_ai_auto 首项是否为有效的 SkillAiDef 编号。
     bool skillAiAutoPermitted = false;
-    // UI 显示的剩余秒数：延迟优先于冷却；UI 不自行挑选。
+    // 显示剩余秒数，施法延迟优先于冷却。
     Fixed displayRemain;
-    // 是否有剩余量在走（displayRemain > 0）。
+    // 显示计时是否仍为正。
     bool displayActive = false;
 };
 
-// 读取玩家两行神器槽事实；无 ArtifactSlotsComponent 时返回空，组件存在时恒为两行。
+// 实体不可见或缺少神器槽组件时返回空列表，否则保留两个槽位。
 std::vector<ArtifactSlotView> artifactRows(const World& world, Entity player);
 
 // 生效中的 Buff 图标。
@@ -166,7 +166,7 @@ struct TargetBarView
     Fixed currentSegmentHp;
     // 单段生命上限；段数、倍率或生命上限非正时为 0。
     Fixed currentSegmentMax;
-    // 当前段下方显示的完整层数；整段边界不显示下层。
+    // 当前段下方的完整层数，恰好整段时最上方的一层算作当前段。
     int64_t remainingLayers = 0;
 };
 

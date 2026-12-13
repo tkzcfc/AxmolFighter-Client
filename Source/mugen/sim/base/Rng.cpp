@@ -5,7 +5,7 @@ namespace mugen::sim::rng
 {
 namespace
 {
-// DrawPolicy 覆盖值。Choice / AI 抽样在策略下固定取 0（首选），与摘要头部 choice=first 一致。
+// 百分比抽样按用途取覆盖值，技能 AI 与 Buff、能力共用概率值，怪物 AI 决策固定取零。
 Fixed policyValue(const DrawPolicy& policy, DrawKind kind)
 {
     switch (kind)
@@ -38,7 +38,7 @@ Fixed draw(World& world, DrawKind kind)
     return Fixed::fromInt(world.ecs().singleton<RngState>().random.randomN(0, 100));
 }
 
-// 整数均匀抽样：策略存在时返回 min（首选），否则消耗一次本场随机数。
+// 整数抽样包含上界。固定策略或上下界相等时不推进随机序列。
 int32_t drawN(World& world, DrawKind kind, int32_t min, int32_t max)
 {
     if (world.drawPolicy())
@@ -46,7 +46,7 @@ int32_t drawN(World& world, DrawKind kind, int32_t min, int32_t max)
     return world.ecs().singleton<RngState>().random.randomN(min, max);
 }
 
-// 定点均匀抽样：策略存在时返回 min，否则消耗一次本场随机数。
+// 定点抽样在区间非空时排除上界，固定策略始终取下界。
 Fixed drawF(World& world, DrawKind kind, Fixed min, Fixed max)
 {
     if (world.drawPolicy())

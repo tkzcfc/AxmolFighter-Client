@@ -2,6 +2,7 @@
 #include "../support/ContentVfs.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/BuffDef.h"
+#include "mugen/conf/battle/SkillDef.h"
 #include "mugen/conf/tables/ArtifactTables.h"
 #include "mugen/conf/tables/ArmamentTables.h"
 #include "mugen/conf/tables/InputTables.h"
@@ -672,6 +673,79 @@ TEST_CASE("P6aArtifact input requests are drained by ArtifactSystem and cast via
     release.players[0].released = InputKey::Artifact1;
     h.world.tick(release);
     CHECK(h.slot(1).uses == 2);
+}
+
+TEST_CASE("P6aArtifact and ordinary skill taps observe different cooldown and hitstop boundaries")
+{
+    ArtifactWorld h({3}, {1});
+    auto& ecs = h.world.ecs();
+    ecs.add(h.player, HitStateComponent{});
+
+    // 普通技能绑定固定动作键，保持合成世界独立于装配栏配置。
+    RowGuard<SkillDef, int32_t (*)(const SkillDef&)> skills([](const SkillDef& row) { return row.id; });
+    SkillDef skill;
+    skill.id = nextTestSkillId();
+    skill.type = -1;
+    skill.cdMs = 500;
+    skill.costEp = 20;
+    auto& book = ecs.get<SkillBookComponent>(h.player);
+    book.entries = {basicActionKey(EnumBasicAction::Attack)};
+    auto& runtime = book.skills.emplace_back();
+    runtime.configId = skills.add(skill);
+    runtime.releaseCount = 0;
+    runtime.timing = true;
+    runtime.coldMaxTime = Fixed::fromInt(skill.cdMs);
+    runtime.cd = kLogicDtMs;
+    const int32_t coldEnd = addAngerProbe(h.buffs, TriggerPoint::SkillColdEnd);
+    buff::rules::admit(h.world, h.player, coldEnd);
+
+    auto& slot = h.slot(1);
+    auto& pause = ecs.get<PauseComponent>(h.player);
+    SUBCASE("both cooldowns have exactly one step left")
+    {
+        slot.cdLeft = kLogicDtSec;
+    }
+    SUBCASE("both ready on the last paused step")
+    {
+        // 顿帧中先补完普通技能次数并扣完神器延迟，下一帧只剩暂停门。
+        slot.delayLeft = kLogicDtSec;
+        pause.freezeMs = kLogicDtMs + kLogicDtMs;
+        REQUIRE(h.world.tick(FrameInput{1, {}, {}, {}}));
+        REQUIRE(pause.paused);
+        REQUIRE(pause.freezeMs == kLogicDtMs);
+        CHECK(angerOf(h.world, h.player) == "1"_fx);
+        CHECK(runtime.releaseCount == 1);
+        CHECK_FALSE(runtime.timing);
+        CHECK(runtime.cd == Fixed{});
+        CHECK(slot.delayLeft == Fixed{});
+        REQUIRE(artifact::rules::canCast(h.world, h.player, slot));
+    }
+
+    REQUIRE(h.world.tick(tapFrame(h.world, 0, InputKey::Attack | InputKey::Artifact1)));
+    CHECK_FALSE(pause.paused);
+    CHECK(angerOf(h.world, h.player) == "1"_fx);
+    const auto& health = ecs.get<HealthComponent>(h.player);
+    CHECK(health.ep == health.maxEp - "20"_fx);
+    CHECK(runtime.timing);
+    CHECK(runtime.cd == "500"_fx);
+    CHECK(runtime.releaseCount == 0);
+    CHECK(slot.uses == 0);
+    CHECK(slot.cdLeft == Fixed{});
+    CHECK(artifact::rules::canCast(h.world, h.player, slot));
+    const auto& buttons = ecs.get<IntentComponent>(h.player).buttons;
+    REQUIRE(buttons.size() == 2);
+    CHECK(buttons[0].key == InputKey::Attack);
+    CHECK(buttons[0].edge == KeyEdge::Pressed);
+    CHECK(buttons[1].key == InputKey::Attack);
+    CHECK(buttons[1].edge == KeyEdge::Released);
+
+    REQUIRE(h.world.tick(FrameInput{h.world.frame() + 1, {}, {}, {}}));
+    CHECK(angerOf(h.world, h.player) == "1"_fx);
+    CHECK(slot.uses == 0);
+    REQUIRE(h.world.tick(tapFrame(h.world, 0, InputKey::Artifact1)));
+    CHECK(slot.uses == 1);
+    CHECK(slot.cdLeft == "3"_fx - kLogicDtSec);
+    CHECK(slot.delayLeft == "1"_fx - kLogicDtSec);
 }
 
 TEST_CASE("P6aArtifact slot fields participate in clone, snapshot and hash")

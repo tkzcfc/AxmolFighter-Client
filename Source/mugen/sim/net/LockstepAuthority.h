@@ -15,9 +15,9 @@ namespace mugen::sim::net
 // 单槽位输入到达质量的统计，仅作反馈用途，不参与世界哈希。
 struct SlotInputStats
 {
-    // 累计首次到达时目标帧已 tick 的输入帧数（含空输入）。
+    // 统计窗口内首次到达时目标帧已推进的累计帧数，含无边沿输入。
     uint64_t lateInputs = 0;
-    // 其中带边沿且边沿并入下一帧执行的帧数。
+    // 迟到且带边沿的输入入队时计入，组帧时若无法执行再转计 droppedInputs。
     uint64_t carriedInputs = 0;
     // 带边沿、因过期或无法从世界前态执行而只保留方向与按住的帧数。
     uint64_t droppedInputs = 0;
@@ -37,8 +37,7 @@ struct BattleOutcome
     PvpRoundEndReason reason = PvpRoundEndReason::Ko;
 };
 
-// 服务器权威的锁步世界：持有唯一世界实例，按帧接受各槽位输入，
-// 广播每帧确认输入，并记录确定性哈希供客户端校验。纯逻辑、确定性、无网络依赖。
+// 服务器按槽位接收输入，每帧生成一份可广播的权威输入，并定期保存世界哈希供对账。
 class LockstepAuthority
 {
 public:
@@ -56,7 +55,7 @@ public:
     // 首次到达时目标帧已 tick 的输入记为迟到：不足 kMaxLateCarryFrames 时按来源帧号顺序补发；
     // 迟到更久时只保留方向与按住；返回 true 表示已接受（含丢弃边沿），false 才表示拒收。
     bool submitInput(uint32_t slot, uint64_t frame, PlayerInput input);
-    // 提交指定帧的房间级系统命令；与输入采用相同的领先限制。
+    // 系统命令只接受尚未推进且未超出领先上限的帧，同帧按提交顺序保留所有重复项。
     bool submitSystem(uint64_t frame, SystemCommand command);
 
     // 槽位失联时调用：丢弃该槽位已排队的全部输入，并在下一帧排入“全部松开 + Neutral”，
@@ -71,7 +70,7 @@ public:
     // 清空该槽位的富余帧数统计窗口（累计计数不变）。
     void resetSlackWindow(uint32_t slot);
 
-    // 构建并执行下一帧的确认输入，返回该帧确认输入。
+    // 组装并执行下一帧。返回的权威输入由会话持有，下次推进时会被覆盖。
     const FrameInput& step();
 
     // 已确认到的最新帧号。

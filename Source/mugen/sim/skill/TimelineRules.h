@@ -13,9 +13,9 @@ namespace timeline::rules
 bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool deferAdvance);
 // 退出当前片段：移除片段 Buff，并清掉位移策略。没有当前片段时直接返回。
 void exitClip(World& world, Entity entity);
-// 推进当前片段时间并触发到点的 cue。片段完成（动画完成且尾延时结束）时返回 true。
+// 推进计时并派发到期提示。配置缺失或动作完成且尾延时到期时返回 true。
 bool advanceClip(World& world, Entity entity);
-// 按当前片段 control 写朝向与控制速度（SteerAtEnter 在 enterClip；其余每帧）。
+// 未结束的片段按控制模式调整朝向和速度，进入时转向的模式不重复处理。
 void applyClipControl(World& world, Entity entity);
 }  // namespace timeline::rules
 }  // namespace mugen::sim

@@ -1,5 +1,5 @@
 // [6.1] AnimationSystem
-// 读：`MotionStateComponent`、`WorldClock`
+// 读：动作状态与资源、WorldClock、出生时点、激活与暂停状态、房间阻断、动作倍率
 // 写：`MotionStateComponent`（时间、循环、完成位）
 // 消费：—
 // 产生：—
@@ -10,7 +10,7 @@
 
 namespace mugen::sim
 {
-// 系统 AnimationSystem：6.1 行，见 DESIGN.md §3.2。绑定 MotionPlayer 推进时间并写完成位（R10）。
+// 暂停、房间阻断或出生过晚时保留完成标记。通过检查后，停播动作也会清除标记。
 void runAnimation(World& world)
 {
     const Fixed dtMs = world.ecs().singleton<WorldClock>().dtMs;
@@ -32,6 +32,7 @@ void runAnimation(World& world)
                                       ? world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::ActionScale)
                                       : Fixed::fromInt(1);
         MotionPlayer player;
+        // 指定了文件却无法播放时，非循环动作首次推进即完成。未指定文件时只累计时间。
         if (!motion.motionFile.empty() &&
             (!player.bind(motion.motionFile) || !player.play(motion.motionName, motion.entryId, motion.loop)))
         {
@@ -52,6 +53,7 @@ void runAnimation(World& world)
         motion.timeMs += dtMs * motion.rate * actionScale;
         if (duration > Fixed{})
         {
+            // 恰好到达结尾也算完成。循环动作可在一步内跨过多轮，非循环动作停在末尾。
             if (motion.timeMs >= duration && (motion.loop || motion.completedLoops == 0))
             {
                 motion.completedLoops += motion.loop ? motion.timeMs.raw / duration.raw : 1;

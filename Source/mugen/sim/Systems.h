@@ -3,10 +3,9 @@
 
 namespace mugen::sim
 {
-// 声明世界类型，系统入口只依赖它。
 class World;
 
-// 全部系统入口，对应 DESIGN.md §3.2 调度表的每一行。
+// 系统由 kSchedule 依次调用，跨阶段通过世界状态和事件队列传递结果。
 // [0.1] ClockSystem
 void runClock(World&);
 // [0.2] ScheduledActionSystem

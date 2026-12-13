@@ -24,7 +24,7 @@ bool sameCommands(const std::vector<SystemCommand>& left, const std::vector<Syst
     return a.len() == b.len() && std::equal(a.data(), a.data() + a.len(), b.data());
 }
 
-// 槽位当前的按键状态（世界停在上一帧末），作为缺失输入的“状态不变”预测。
+// 缺帧时只沿用上一帧末的方向与按住状态，重放按键边沿或迟到步会重复触发动作。
 PlayerInput unchangedPrediction(const World& world, uint32_t slot)
 {
     PlayerInput input;
@@ -88,7 +88,7 @@ void RollbackSession::addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInp
         MG_ASSERT(frame != 0 && slot < m_slotCount);
         return;
     }
-    // 已落出回滚窗口的确认输入既不可能被回滚到也无需记录（其效果已包含在快照 / 已丢弃的历史里）。
+    // 修正第 F 帧需要 F-1 帧快照。窗口下界本身不能再改，已完整确认的帧也不接受单槽覆盖。
     if (frame <= m_history.minimumFrame() || hasCompleteFrame(frame))
         return;
     input.slot = slot;
@@ -99,7 +99,7 @@ void RollbackSession::addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInp
             MG_LOG_E("conflicting confirmed inputs for slot {} frame {}", slot, frame);
         return;
     }
-    // 该帧已用预测输入模拟过且与确认不一致时，记录错误预测并回滚。
+    // 收包时只标记最早的分歧帧，同批确认写完后再统一重推。
     if (frame <= m_currentFrame && !samePlayerInput(entry.input, input))
     {
         markMisprediction(frame);
@@ -125,6 +125,7 @@ bool RollbackSession::addConfirmedSystem(uint64_t frame, SystemCommand command)
     if (frame <= m_history.minimumFrame())
         return false;
     auto& entry = m_systemCommands[frame];
+    // 逐条确认把相同命令视为重发。整帧命令可有重复项，须通过 addConfirmedFrame 一次提交。
     const uint64_t key = hashCanonical(command);
     for (const auto& existing : entry.commands)
         if (hashCanonical(existing) == key)
@@ -160,15 +161,17 @@ bool RollbackSession::addConfirmedFrame(const FrameInput& input)
     const auto existing = m_systemCommands.find(frame);
     if (existing != m_systemCommands.end())
     {
+        // 即使此前只逐条确认过命令，也要求整份列表一致，避免覆盖已经生效的顺序和次数。
         if (!sameCommands(existing->second.commands, input.systemCommands))
             return false;
         if (existing->second.complete)
             return true;
     }
 
-    // 帧号、每个玩家及系统命令均已通过准入。整份命令按原顺序写入，避免逐条去重改变帧内容。
+    // 所有冲突都在首次写入前拒绝，避免部分槽位提前推进确认进度。
     for (const auto& player : input.players)
         addConfirmedInput(frame, player.slot, player);
+    // 模拟时缺省为空命令。补到非空列表才需要纠错，空列表仍要登记整帧已收齐。
     if (existing == m_systemCommands.end() && !input.systemCommands.empty() && frame <= m_currentFrame)
         markMisprediction(frame);
     m_systemCommands[frame] = {input.systemCommands, true};
@@ -249,6 +252,7 @@ uint64_t RollbackSession::hashAt(uint64_t frame) const
 
 bool RollbackSession::copyWorldAt(uint64_t frame, World& out) const
 {
+    // 纠错前当前世界和历史都可能来自错误预测，统一拒绝导出。读取副本不能替调用方触发重推。
     if (!m_mounted || &out == &m_world || !m_world.initialized() || m_world.frame() != m_currentFrame ||
         m_pendingRollback != 0)
         return false;
@@ -274,6 +278,7 @@ bool RollbackSession::resync(uint64_t frame, ByteBuffer& snapshot)
         MG_LOG_E("resync snapshot deserialize failed");
         return false;
     }
+    // 包头帧号不一致时只告警，后续确认与回滚下界均以实际恢复的世界为准。
     const uint64_t restoredFrame = m_world.frame();
     if (restoredFrame != frame)
         MG_LOG_W("resync frame {} does not match snapshot frame {}", frame, restoredFrame);
@@ -308,7 +313,6 @@ FrameInput RollbackSession::buildInput(uint64_t frame) const
         }
         else
         {
-            // 远端槽位预测：状态不变，不复制边沿，避免重复触发按下（如攻击按键）。
             used = unchangedPrediction(m_world, slot);
         }
         input.players.push_back(std::move(used));
@@ -334,6 +338,7 @@ bool RollbackSession::rollbackTo(uint64_t frame)
         MG_LOG_E("rollback target {} beyond snapshot depth (min {})", frame, m_history.minimumFrame());
         return false;
     }
+    // 先确认 F-1 可恢复，再撤回从 F 开始尚未交付的事件。重推时保留已交付事件的去重键。
     m_delivery.retractFrom(frame);
     m_history.restore(frame - 1, m_world);
     m_currentFrame    = frame - 1;
@@ -368,7 +373,7 @@ bool RollbackSession::advanceOneFrame()
             entries[nextFrame] = {used, false};
     }
     m_currentFrame = nextFrame;
-    // 环形快照覆盖的最早帧号，受快照深度与最近一次复位点共同约束（不复位点之后不得回退）。
+    // 只在推进成功后淘汰旧输入，并在下一帧清空世界队列前复制表现事件。
     m_history.advanceMinimum(m_currentFrame);
     pruneHistory();
     m_delivery.collect(nextFrame, m_world.ecs().singleton<PresentationEvents>().events);

@@ -4,11 +4,10 @@
 
 namespace mugen::sim
 {
-// 出生阶段（R3）：记录实体由哪个同步点创建，用于出生帧内的行动门控。
-// 数值越大越晚；大于 RoleTimeline 的实体在出生帧内不参与逐实体推进。
+// 同步点按执行先后编号。晚于 RoleTimeline 出生的实体要到下一帧才推进位移、动画和碰撞框采样。
 enum class SpawnStage : uint8_t
 {
-    // 角色时间轴之后的同步点：本帧参与特效遍、位移、动画。
+    // 角色时间轴结束，新特效仍参与本帧特效时间轴。
     RoleTimeline = 0,
     // 特效时间轴之后的同步点：下一帧起行动。
     EffectTimeline = 1,
@@ -25,11 +24,11 @@ enum class EffectCreatorKind : uint8_t
 {
     // 普通创建来源。
     Ordinary = 0,
-    // 特殊能力创建来源；当前仅保留反射表示。
+    // 能力来源的特效命中后跳过能力的 AfterHit，普通 Buff 的 AfterHit 仍可触发。
     Capability = 1
 };
 
-// 排队根特效的未来登记引用，不替代实例上的根句柄历史。
+// 根特效排队期间用持有者和实例序号定位能力，实体化后由能力实例保存根句柄。
 struct AbilityRef
 {
     // 能力持有者，保留世代以区分槽位复用。

@@ -9,20 +9,19 @@ namespace mugen::sim
 class World;
 namespace artifact::rules
 {
-// 由（武装、职业、星级）查找作者星级行；找不到返回空。
+// 按武装、职业和星级查找配置，缺行返回空。
 const conf::ArtifactConfig* findStarRow(int32_t armamentId, int32_t occupation, int32_t star);
 
-// 出生装配：按 PlayerSetup 构造两槽状态；setup 已在边界校验，空槽保持 identity 0。
+// 按已校验的玩家配置装配两槽，空槽的武装标识为零。
 ArtifactSlotsComponent buildSlots(const PlayerSetup& setup);
 
-// 出生准入星级行作者 buff_id；只准入玩法 Buff，specialAbilityIds 不属于该链。
+// 出生时只准入星级技能的 Buff，跳过特殊能力列表。
 void admitSpawnBuffs(World& world, Entity entity, const PlayerSetup& setup);
 
 // 纯查询：当前是否满足施放门（控制、非受击/死亡、未禁用、冷却与延迟归零、槽非空）。
 bool canCast(const World& world, Entity entity, const ArtifactSlotState& slot);
 
-// 施放该槽：先 Before 再 After，上下文带 item_artifact_skill 元数据标识与 1-based 槽位；
-// 随后按作者数据写冷却与延迟，缺省字段保持 0。冷却倍率为 1，ArtifactCdRate 不在此实现。
+// 槽位从 1 起算。两次回调之间增加使用次数，回调结束后写入延迟和冷却。
 void cast(World& world, Entity entity, ArtifactSlotState& slot, int32_t index);
 }  // namespace artifact::rules
 }  // namespace mugen::sim

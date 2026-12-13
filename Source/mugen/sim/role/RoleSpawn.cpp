@@ -7,7 +7,7 @@ namespace mugen::sim
 {
 namespace
 {
-// 英雄等级的合法范围与职业属性行共用同一查询，避免边界校验与读取漂移。
+// 英雄等级校验和出生取值共用职业曲线，越界时不查表。
 const conf::AttributeConfig* heroAttributeRow(const conf::battle::RoleDef& role, int32_t level)
 {
     if (level <= 0 || level > conf::kMaxHeroLevel)
@@ -16,7 +16,7 @@ const conf::AttributeConfig* heroAttributeRow(const conf::battle::RoleDef& role,
         conf::AttributeCurveKey{conf::AttributeProfileId{role.attributeProfileId}, conf::AttributeLevel{level}});
 }
 
-// 将配置中的基础属性按运行时属性槽位顺序转换为 Fixed 数组。
+// 基础属性按运行时槽位排列，生命在第五项，基础伤害在末项。
 std::array<Fixed, kBaseStatCount> values(const conf::AttributeConfig& a)
 {
     return {Fixed::fromInt(a.sourceForce),
@@ -37,7 +37,7 @@ std::array<Fixed, kBaseStatCount> values(const conf::AttributeConfig& a)
             Fixed::fromInt(a.baseDamage)};
 }
 
-// 精英与首领在生命和伤害上额外乘的分段倍率。
+// 精英与首领的分段倍率。
 struct RankRates
 {
     // 生命倍率。
@@ -46,7 +46,7 @@ struct RankRates
     Fixed hurt;
 };
 
-// 按角色类型取分段倍率；只有精英与首领有额外倍率。
+// 普通角色不额外缩放生命和伤害。
 std::optional<RankRates> rankRates(EntityRoleType roleType, const conf::AttributeConfig& row)
 {
     switch (roleType)
@@ -75,13 +75,13 @@ std::optional<RankRates> rankRates(EntityRoleType roleType, const conf::Attribut
 
 namespace role::rules
 {
-// 英雄的等级行是否存在。等级越界或缺行时属性无从读取，边界据此拒绝该等级。
+// 等级越界或缺少职业属性行时拒绝入场。
 bool heroLevelSupported(const conf::battle::RoleDef& role, int32_t level)
 {
     return heroAttributeRow(role, level) != nullptr;
 }
 
-// 按角色类型、等级和属性倍率计算初始基础属性。
+// 英雄按等级直接取值，其他角色可用固定值或分段插值，最后统一应用角色倍率。
 std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& role, int32_t level)
 {
     const EntityRoleType roleType = static_cast<EntityRoleType>(role.roleType);
@@ -98,7 +98,6 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     std::array<Fixed, kBaseStatCount> result{};
     if (roleType == EntityRoleType::kHero)
     {
-        // 离线玩家无账号属性载荷，使用职业曲线中与等级对应的行。
         const auto* row = heroAttributeRow(role, level);
         if (!row)
         {
@@ -110,7 +109,7 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     }
     else if (fixedAttributes)
     {
-        // 零级表示固定基础属性；不参与插值，也不查询技能伤害等级。
+        // 非英雄零级使用固定属性，跳过插值和技能伤害修正。
         result = values(config.get<conf::AttributeConfig>(
             conf::AttributeCurveKey{conf::AttributeProfileId{role.attributeProfileId}, conf::AttributeLevel{0}}));
     }
@@ -119,6 +118,7 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
         const int32_t profile = role.attributeProfileId;
         const auto initial = values(config.get<conf::AttributeConfig>(
             conf::AttributeCurveKey{conf::AttributeProfileId{profile}, conf::AttributeLevel{0}}));
+        // 恰好整百级时用本段作为终点，无需下一段配置。
         const int32_t segmentLevel = level / 100 * 100;
         const auto& current = config.get<conf::AttributeConfig>(
             conf::AttributeCurveKey{conf::AttributeProfileId{profile}, conf::AttributeLevel{segmentLevel}});
@@ -130,6 +130,7 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
         const auto rates     = rankRates(roleType, endpoint);
         for (size_t i = 0; i < result.size(); ++i)
         {
+            // 怪物生命以基础伤害和承伤次数推算，伤害以生命和玩家承伤次数推算。
             const size_t source = i == 4 ? 15 : i == 15 ? 4 : i;
             Fixed value         = initial[source];
             if (level / 100 == 0)
@@ -158,7 +159,7 @@ std::array<Fixed, kBaseStatCount> loadAttributes(const conf::battle::RoleDef& ro
     return result;
 }
 
-// 将阵营位掩码转换为可碰撞的敌对阵营掩码。
+// 同一方的主阵营与友军共用敌对阵营掩码。
 EntityCamp hostileMask(EntityCamp camp)
 {
     switch (camp)
@@ -178,7 +179,7 @@ EntityCamp hostileMask(EntityCamp camp)
     }
 }
 
-// 按配置生成角色：追加 SpawnRequest 到队列。
+// 角色配置有效才提交出生请求，未指定阵营时使用角色默认阵营。
 void spawnRole(World& world, const RoleSpawnParams& params)
 {
     const auto* row = conf::Config::instance().find<conf::battle::RoleDef>(params.roleId);

@@ -5,7 +5,7 @@
 
 namespace mugen::sim::displacement
 {
-// 积分单轴速度，保留速度和加速度的时间约束。
+// 加速度仅作用于有效时段，重力贯穿整步。时长为 -1 表示不限时。
 AxisStep integrate(Fixed time,
                    Fixed velocity,
                    Fixed acceleration,
@@ -28,6 +28,7 @@ AxisStep integrate(Fixed time,
             offset = trapezoid(active) + next * (dt - active);
         else
         {
+            // 跨过速度期限时按超出时长积分，超出整步才清速。
             const Fixed t = time - velocityTime;
             if (t < dt)
                 offset = t > active ? trapezoid(active) + next * (t - active) : trapezoid(t);
@@ -51,7 +52,7 @@ Fixed axis(const std::vector<Fixed>& values, size_t index)
 {
     return index < values.size() ? values[index] : Fixed{};
 }
-// 发出一条位移事实。终点由 DebugSinkSystem 在 P11 读 TransformComponent（与旧导出 afterTick 取帧末位置一致）。
+// 事实只记录曲线变化，追踪系统稍后才读取实体位置作为终点。
 void emit(World& world, Entity entity, DispPhase phase, int32_t curveId)
 {
     DisplacementEvent event;
@@ -62,7 +63,7 @@ void emit(World& world, Entity entity, DispPhase phase, int32_t curveId)
 }
 }  // namespace
 
-// 按配置标识设置位移状态。
+// 未指定曲线时保留当前位移，配置缺失时拒绝替换。
 bool set(World& world, Entity entity, int32_t id)
 {
     if (id == -1)
@@ -73,10 +74,10 @@ bool set(World& world, Entity entity, int32_t id)
     auto& d        = world.ecs().get<DisplacementComponent>(entity);
     auto& velocity = d.velocity;
     const auto& t  = world.ecs().get<TransformComponent>(entity);
-    // 旧实现每次设置位移都先结束进行中的位移（同 id 也结束），再开始新位移。
+    // 即使重启同一条曲线，也先通知替换，再通知开始。
     if (d.curveId != -1)
         emit(world, entity, DispPhase::Replaced, d.curveId);
-    // B2 不实现追踪位移（isTrace），按普通三轴配置。
+    // 初速度按当前方向计算，追踪配置也沿用三轴积分。
     velocity            = {t.vectorX * axis(row->velocity, 0), axis(row->velocity, 1),
                            t.vectorZ * axis(row->velocity, 2)};
     d.velocityTime    = {axis(row->velocityTime, 0), axis(row->velocityTime, 1), axis(row->velocityTime, 2)};
@@ -91,7 +92,7 @@ bool set(World& world, Entity entity, int32_t id)
     return true;
 }
 
-// 重置位移状态与速度。
+// 空中允许继续下落时保留曲线身份，延后发送结束事件。
 void reset(World& world, Entity entity, bool endAirborne)
 {
     auto& d = world.ecs().get<DisplacementComponent>(entity);
@@ -119,7 +120,7 @@ void reset(World& world, Entity entity, bool endAirborne)
     d.curveId                                                = -1;
 }
 
-// 活动曲线耗尽后清掉 curveId：这是“当前没有曲线”的玩法标志，下一次 set 不会把已结束曲线再报成 Replaced。
+// 结算后清除曲线身份，后续位移就不会重复报告替换。
 void settle(World& world, Entity entity)
 {
     auto& d = world.ecs().get<DisplacementComponent>(entity);

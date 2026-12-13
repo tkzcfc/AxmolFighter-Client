@@ -1,6 +1,6 @@
 // [4.4] HitReactionSystem
-// 读：`RoleStateComponent`（受击族、死亡）、`HitStateComponent`、`DisplacementComponent` 事件位
-// 写：`HitStateComponent`（硬直/倒地计时）、`DisplacementComponent`（落地反弹策略）、挣脱请求
+// 读：角色活动与房间阻塞状态、受击阶段、剩余浮空值和角色配置
+// 写：DisplacementComponent.noFloorBounce
 // 消费：—
 // 产生：—
 #include "mugen/sim/Systems.h"
@@ -11,8 +11,7 @@
 
 namespace mugen::sim
 {
-// 系统 HitReactionSystem：4.4 行，见 DESIGN.md §3.2。
-// 浮空/下落/倒地中浮空值耗尽时，落地策略改为“停止不反弹”（原版 onDisplacementEvent 返回 isRigidity）。
+// 只有浮空、下落或倒地期间耗尽配置的正浮空值才禁止反弹，离开这些状态即恢复。
 void runHitReaction(World& world)
 {
     world.ecs().each<RoleStateComponent, HitStateComponent, DisplacementComponent, IdentityComponent>(

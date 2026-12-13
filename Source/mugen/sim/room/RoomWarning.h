@@ -39,7 +39,7 @@ namespace room::rules
 {
 // 入口当帧不阻塞，随后 durationFrames 帧按未缩放帧号判定。
 bool bossWarningBlocking(const World& world);
-// 当前房间是否处于本地 PvE 剧情执行状态。
+// 当前 PvE 战斗房间是否正在执行剧情。
 bool storyDoing(const World& world);
 // 只有角色种类实体受当前 Boss 警告阻塞，包含警告期间新生的角色。
 bool roleUpdatesBlocked(const World& world, Entity entity);

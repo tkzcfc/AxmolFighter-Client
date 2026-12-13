@@ -23,7 +23,8 @@ using detail::ClipCommon;
 using detail::clipInterval;
 using detail::clipMotionName;
 using detail::loadClip;
-// 角色未死。
+
+// 召唤和变身同时检查实体存活、死亡标记和死亡状态。
 bool roleAlive(World& world, Entity entity)
 {
     if (!world.ecs().alive(entity))
@@ -35,7 +36,8 @@ bool roleAlive(World& world, Entity entity)
         return false;
     return true;
 }
-// 角色时间轴 SpawnEffect 的技能来源。
+
+// 角色片段生成的特效以当前招式作为来源。
 SourceContext sourceFromCast(World& world, Entity entity)
 {
     SourceContext source;
@@ -49,7 +51,8 @@ SourceContext sourceFromCast(World& world, Entity entity)
     }
     return source;
 }
-// 特效片段召唤：继承主人阵营/等级/AI 难度，位置取特效。
+
+// 召唤机会在检查主人前用掉。召唤物从特效位置出生，阵营和等级取自主人。
 void fireSummon(World& world, Entity entity, const conf::battle::ClipCue& cue, ActionTimelineComponent& timeline)
 {
     if (timeline.summoned || cue.summonId <= 0)
@@ -74,11 +77,12 @@ void fireSummon(World& world, Entity entity, const conf::battle::ClipCue& cue, A
     request.level       = ownerId.level;
     request.camp        = static_cast<int32_t>(ownerId.camp);
     request.isAi        = true;
-    // 召唤物原样继承主人的持久 AI 难度，包括 0 和玩家角色；不在此处回退或改写。
+    // 主人的 AI 难度为零时也原样继承。
     request.aiDifficulty = ownerId.aiDifficulty;
     world.ecs().singleton<EventQueue<SpawnRequest>>().push(request);
 }
-// 角色片段变身：未死且本片段未触发过。
+
+// 每个片段只尝试一次变身，只有存活角色能发出请求。
 void fireTransform(World& world, Entity entity, const conf::battle::ClipCue& cue, ActionTimelineComponent& timeline)
 {
     if (timeline.transformFired || cue.transformId <= 0)
@@ -93,7 +97,8 @@ void fireTransform(World& world, Entity entity, const conf::battle::ClipCue& cue
     request.actionId     = timeline.clipId;
     world.ecs().singleton<EventQueue<TransformRequest>>().push(request);
 }
-// 定身：敌方必中；staticTarget≠0 时自己也中。时长 target=2 时用演出帧数。
+
+// 敌方阵营受定身影响，staticTarget 非零时也作用于自身。值为 2 时按演出帧数换算毫秒。
 void fireTimeStop(World& world, Entity entity, const conf::battle::ClipCue& cue, ActionTimelineComponent& timeline)
 {
     if (timeline.timeStopOn)
@@ -117,10 +122,10 @@ void fireTimeStop(World& world, Entity entity, const conf::battle::ClipCue& cue,
     timeline.timeStopOn        = true;
     timeline.timeStopResetAtMs = world.ecs().singleton<WorldClock>().elapsedMs + Fixed::fromInt(cue.staticResetTime);
 }
-// 触发到期 cue。Ghost 随片段进入生效；SpawnEffect 同帧按 effectId 升序。TimeStop 可在复位后再次触发。
-void fireCues(World& world, Entity entity, const ClipCommon& row, ActionTimelineComponent& timeline, Fixed interval)
+
+// 先推进游标，再派发本次到期的提示，恰好到达触发帧也算到期。
+std::vector<int32_t> takeDueCues(const ClipCommon& row, ActionTimelineComponent& timeline, Fixed interval)
 {
-    auto& ecs = world.ecs();
     std::vector<int32_t> due;
     int32_t i = timeline.nextCue;
     for (; i < static_cast<int32_t>(row.cues.size()); ++i)
@@ -131,98 +136,119 @@ void fireCues(World& world, Entity entity, const ClipCommon& row, ActionTimeline
         due.push_back(i);
     }
     timeline.nextCue = i;
-    if (due.size() > 1)
+    return due;
+}
+
+// 单帧提示保留配置顺序。一次跨过多个提示帧时，优先按特效编号生成特效，其余按原顺序派发。
+void orderDueCues(const ClipCommon& row, std::vector<int32_t>& due)
+{
+    if (due.size() <= 1)
+        return;
+    bool mixed = false;
+    for (size_t n = 1; n < due.size(); ++n)
+        if (row.cues[static_cast<size_t>(due[n])].frame != row.cues[static_cast<size_t>(due[0])].frame)
+            mixed = true;
+    if (mixed)
+        std::stable_sort(due.begin(), due.end(), [&](int32_t a, int32_t b) {
+            const auto& ca = row.cues[static_cast<size_t>(a)];
+            const auto& cb = row.cues[static_cast<size_t>(b)];
+            const bool spawnA = ca.kind == conf::battle::ClipCueKind::SpawnEffect;
+            const bool spawnB = cb.kind == conf::battle::ClipCueKind::SpawnEffect;
+            if (spawnA != spawnB)
+                return spawnA;
+            if (spawnA && ca.effectId != cb.effectId)
+                return ca.effectId < cb.effectId;
+            return a < b;
+        });
+}
+
+// 特效产生的子特效继承主人，角色产生的特效取当前施法来源。表现提示只写事实队列。
+void fireCue(World& world, Entity entity, const conf::battle::ClipCue& cue, ActionTimelineComponent& timeline)
+{
+    auto& ecs = world.ecs();
+    if (cue.kind == conf::battle::ClipCueKind::SpawnEffect && cue.effectId != 0)
     {
-        bool mixed = false;
-        for (size_t n = 1; n < due.size(); ++n)
-            if (row.cues[static_cast<size_t>(due[n])].frame != row.cues[static_cast<size_t>(due[0])].frame)
-                mixed = true;
-        if (mixed)
-            std::stable_sort(due.begin(), due.end(), [&](int32_t a, int32_t b) {
-                const auto& ca = row.cues[static_cast<size_t>(a)];
-                const auto& cb = row.cues[static_cast<size_t>(b)];
-                const bool spawnA = ca.kind == conf::battle::ClipCueKind::SpawnEffect;
-                const bool spawnB = cb.kind == conf::battle::ClipCueKind::SpawnEffect;
-                if (spawnA != spawnB)
-                    return spawnA;
-                if (spawnA && ca.effectId != cb.effectId)
-                    return ca.effectId < cb.effectId;
-                return a < b;
-            });
+        if (ecs.has<EffectInfoComponent>(entity))
+            effect::rules::spawnChild(world, entity, cue.effectId);
+        else
+            effect::rules::spawnFromRole(world, entity, cue.effectId, sourceFromCast(world, entity));
     }
-    for (const int32_t index : due)
+    else if (cue.kind == conf::battle::ClipCueKind::Summon)
+        fireSummon(world, entity, cue, timeline);
+    else if (cue.kind == conf::battle::ClipCueKind::Transform)
+        fireTransform(world, entity, cue, timeline);
+    else if (cue.kind == conf::battle::ClipCueKind::Sound && !cue.soundIds.empty())
     {
-        const auto& cue = row.cues[static_cast<size_t>(index)];
-        if (cue.kind == conf::battle::ClipCueKind::SpawnEffect && cue.effectId != 0)
-        {
-            // 特效片段子特效挂在主人键上（spawnChild）；角色片段挂在自己身上。
-            if (ecs.has<EffectInfoComponent>(entity))
-                effect::rules::spawnChild(world, entity, cue.effectId);
-            else
-                effect::rules::spawnFromRole(world, entity, cue.effectId, sourceFromCast(world, entity));
-        }
-        else if (cue.kind == conf::battle::ClipCueKind::Summon)
-            fireSummon(world, entity, cue, timeline);
-        else if (cue.kind == conf::battle::ClipCueKind::Transform)
-            fireTransform(world, entity, cue, timeline);
-        else if (cue.kind == conf::battle::ClipCueKind::Sound && !cue.soundIds.empty())
-        {
-            CueEvent event;
-            event.entity     = entity;
-            event.kind       = CueKind::Sound;
-            event.param      = timeline.clipId;
-            event.candidates = cue.soundIds;
-            ecs.singleton<EventQueue<CueEvent>>().push(event);
-        }
-        else if (cue.kind == conf::battle::ClipCueKind::CameraShake && cue.cameraId > 0)
-        {
-            CueEvent event;
-            event.entity = entity;
-            event.kind   = CueKind::ShakeScreen;
-            event.id     = cue.cameraId;
-            ecs.singleton<EventQueue<CueEvent>>().push(event);
-        }
-        else if (cue.kind == conf::battle::ClipCueKind::Tips && cue.value > 0)
-        {
-            CueEvent event;
-            event.entity = entity;
-            event.kind   = CueKind::FightTip;
-            event.id     = cue.value;
-            ecs.singleton<EventQueue<CueEvent>>().push(event);
-        }
-        else if (cue.kind == conf::battle::ClipCueKind::Dialog && cue.value > 0)
-        {
-            CueEvent event;
-            event.entity = entity;
-            event.kind   = CueKind::Dialogue;
-            event.id     = cue.value;
-            ecs.singleton<EventQueue<CueEvent>>().push(event);
-        }
-        else if (cue.kind == conf::battle::ClipCueKind::DisplaySpine && !cue.displaySpineGroups.empty())
-        {
-            CueEvent event;
-            event.entity = entity;
-            event.kind   = CueKind::FullScreen;
-            event.groups = cue.displaySpineGroups;
-            ecs.singleton<EventQueue<CueEvent>>().push(event);
-        }
+        CueEvent event;
+        event.entity     = entity;
+        event.kind       = CueKind::Sound;
+        event.param      = timeline.clipId;
+        event.candidates = cue.soundIds;
+        ecs.singleton<EventQueue<CueEvent>>().push(event);
     }
-    const Fixed now = ecs.singleton<WorldClock>().elapsedMs;
-    if (timeline.timeStopOn && now >= timeline.timeStopResetAtMs)
-        timeline.timeStopOn = false;
-    if (!timeline.timeStopOn)
+    else if (cue.kind == conf::battle::ClipCueKind::CameraShake && cue.cameraId > 0)
     {
-        for (const auto& cue : row.cues)
-        {
-            if (cue.kind != conf::battle::ClipCueKind::TimeStop)
-                continue;
-            if (timeline.clipMs < interval * Fixed::fromInt(cue.frame))
-                break;
-            fireTimeStop(world, entity, cue, timeline);
-            break;
-        }
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::ShakeScreen;
+        event.id     = cue.cameraId;
+        ecs.singleton<EventQueue<CueEvent>>().push(event);
+    }
+    else if (cue.kind == conf::battle::ClipCueKind::Tips && cue.value > 0)
+    {
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::FightTip;
+        event.id     = cue.value;
+        ecs.singleton<EventQueue<CueEvent>>().push(event);
+    }
+    else if (cue.kind == conf::battle::ClipCueKind::Dialog && cue.value > 0)
+    {
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::Dialogue;
+        event.id     = cue.value;
+        ecs.singleton<EventQueue<CueEvent>>().push(event);
+    }
+    else if (cue.kind == conf::battle::ClipCueKind::DisplaySpine && !cue.displaySpineGroups.empty())
+    {
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::FullScreen;
+        event.groups = cue.displaySpineGroups;
+        ecs.singleton<EventQueue<CueEvent>>().push(event);
     }
 }
+
+// 定身独立于提示游标。世界时间到达复位点时，本次推进即可重新触发首个到期的定身。
+void updateTimeStop(World& world, Entity entity, const ClipCommon& row, ActionTimelineComponent& timeline, Fixed interval)
+{
+    const Fixed now = world.ecs().singleton<WorldClock>().elapsedMs;
+    if (timeline.timeStopOn && now >= timeline.timeStopResetAtMs)
+        timeline.timeStopOn = false;
+    if (timeline.timeStopOn)
+        return;
+    for (const auto& cue : row.cues)
+    {
+        if (cue.kind != conf::battle::ClipCueKind::TimeStop)
+            continue;
+        if (timeline.clipMs < interval * Fixed::fromInt(cue.frame))
+            break;
+        fireTimeStop(world, entity, cue, timeline);
+        break;
+    }
+}
+
+// 普通提示全部派发后才检查定身，即使没有新提示也要检查复位时间。
+void fireCues(World& world, Entity entity, const ClipCommon& row, ActionTimelineComponent& timeline, Fixed interval)
+{
+    auto due = takeDueCues(row, timeline, interval);
+    orderDueCues(row, due);
+    for (const int32_t index : due)
+        fireCue(world, entity, row.cues[static_cast<size_t>(index)], timeline);
+    updateTimeStop(world, entity, row, timeline, interval);
+}
+
 // 把摇杆方向写到目标变换。facing 为 true 时同步 towardX。
 void applyStickFacing(World& world, Entity stick, Entity target, bool facing)
 {
@@ -241,14 +267,10 @@ void applyStickFacing(World& world, Entity stick, Entity target, bool facing)
     if (hasVertical(move.angle))
         transform.vectorZ = Fixed::fromInt(vectorZ(move.quadrant));
 }
-}  // namespace
 
-// 进入指定片段。
-bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool deferAdvance)
+// 先安装动作与片段时钟，进入回调才能读到新片段。推迟推进不影响进入回调。
+void startPlayback(World& world, Entity entity, int32_t clipId, const ClipCommon& row, bool deferAdvance)
 {
-    ClipCommon row;
-    if (!loadClip(clipId, effect, row))
-        return false;
     auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);
     auto& motion   = world.ecs().get<MotionStateComponent>(entity);
     motion.motionName     = clipMotionName(row.motion);
@@ -270,6 +292,11 @@ bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool de
     timeline.summoned         = false;
     timeline.timeStopOn       = false;
     timeline.timeStopResetAtMs = {};
+}
+
+// 片段 Buff 绑定连携首段，角色动作事件本身不携带事件技能。
+void applyClipBuffs(World& world, Entity entity, const ClipCommon& row, bool effect)
+{
     BuffContext clipCtx;
     clipCtx.applicator = entity;
     clipCtx.target     = entity;
@@ -282,10 +309,13 @@ bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool de
     for (const int32_t id : row.clipBuffs)
         if (id != -1)
             buff::rules::admit(world, entity, id, clipCtx);
-    // 动作事件没有技能身份，片段绑定不作为事件技能传递。
     if (!effect)
         buff::rules::fire(world, entity, conf::battle::TriggerPoint::BeforeRoleSkillAction, clipCtx);
-    // SteerAtEnter 在设位移前转向，后续曲线按新朝向积分。
+}
+
+// 进入时先转向，位移曲线才能沿新朝向推进。上一片段的碰撞事件不带入新片段。
+void startClipDisplacement(World& world, Entity entity, const ClipCommon& row, bool effect)
+{
     if (!effect && row.control == conf::battle::ClipControlMode::SteerAtEnter)
         applyStickFacing(world, entity, entity, true);
     if (row.displacementId != -1)
@@ -297,7 +327,11 @@ bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool de
     disp.wallPolicy   = static_cast<int32_t>(row.wallPolicy);
     disp.endOnBrake   = row.endOnBrake;
     disp.brake = disp.air = disp.floor = disp.lie = disp.wall = false;
-    // 残影属于当前片段的进入/退出生命周期，不等待首帧推进；零值也表示启用。
+}
+
+// 残影随片段进入生效，提示值为零也启用。
+void emitClipBegin(World& world, Entity entity, int32_t clipId, const ClipCommon& row)
+{
     if (std::any_of(row.cues.begin(), row.cues.end(), [](const conf::battle::ClipCue& cue) {
             return cue.kind == conf::battle::ClipCueKind::Ghost;
         }))
@@ -313,10 +347,98 @@ bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool de
     began.actionId = clipId;
     began.phase    = ActionPhase::Begin;
     world.ecs().singleton<EventQueue<ActionEvent>>().push(began);
+}
+
+// 按片段配置停止残影和循环音效，即使本片段尚未推进。
+void stopClipCues(World& world, Entity entity, const ClipCommon& row, const ActionTimelineComponent& timeline)
+{
+    bool stopGhost = false;
+    bool stopSound = false;
+    for (const auto& cue : row.cues)
+    {
+        if (cue.kind == conf::battle::ClipCueKind::Ghost)
+            stopGhost = true;
+        if (cue.kind == conf::battle::ClipCueKind::Sound)
+            stopSound = true;
+    }
+    if (stopGhost)
+    {
+        CueEvent event;
+        event.entity = entity;
+        event.kind   = CueKind::AfterImage;
+        event.param  = 0;
+        world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+    }
+    if (stopSound)
+    {
+        CueEvent event;
+        event.entity   = entity;
+        event.kind     = CueKind::Sound;
+        event.param    = timeline.clipId;
+        event.stopLoop = true;
+        world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+    }
+}
+
+// 退出回调仍能看到片段 Buff。按配置顺序移除后，再收集该角色需要随片段回收的特效。
+void exitRoleClip(World& world, Entity entity, const ActionTimelineComponent& timeline)
+{
+    if (const auto* row = conf::Config::instance().find<conf::battle::ClipDef>(timeline.clipId))
+    {
+        BuffContext clipCtx;
+        clipCtx.target = entity;
+        buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterRoleSkillAction, clipCtx);
+        for (const int32_t id : row->clipBuffs)
+            if (id != -1)
+                buff::rules::remove(world, entity, id);
+    }
+    std::vector<Entity> clipFx;
+    world.ecs().each<EffectInfoComponent, LifetimeComponent>(
+        [&](Entity effect, const EffectInfoComponent& info, const LifetimeComponent& life) {
+            if (info.owner == entity && life.autoRelease == 0 &&
+                !world.ecs().has<DespawningComponent>(effect))
+                clipFx.push_back(effect);
+        });
+    for (const Entity effect : clipFx)
+        life::rules::despawn(world, effect, DespawnReason::ClipEnd);
+}
+
+// 自由移动使用摇杆角度和片段速度。没有控制意图时仅清水平和纵深速度。
+void applyControlVelocity(World& world, Entity stick, Entity entity, const ClipCommon& row)
+{
+    auto& velocity = world.ecs().get<DisplacementComponent>(entity).velocity;
+    if (!world.ecs().has<IntentComponent>(stick))
+    {
+        velocity.x = {};
+        velocity.z = {};
+        return;
+    }
+    const auto& move  = world.ecs().get<IntentComponent>(stick).move;
+    const auto& t     = world.ecs().get<TransformComponent>(entity);
+    const Fixed angle = Fixed::ratio(move.angle, 1000);
+    velocity.x        = move.quadrant == ControlQuadrant::None
+                            ? Fixed{}
+                            : FixedMath::cosDeg(angle) * row.controlVelocity * t.vectorX;
+    velocity.z        = move.quadrant == ControlQuadrant::None
+                            ? Fixed{}
+                            : FixedMath::sinDeg(angle) * row.controlVelocity * t.vectorZ;
+}
+}  // namespace
+
+// 配置缺失时不改动当前片段。进入成功后才发布动作开始事实。
+bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool deferAdvance)
+{
+    ClipCommon row;
+    if (!loadClip(clipId, effect, row))
+        return false;
+    startPlayback(world, entity, clipId, row, deferAdvance);
+    applyClipBuffs(world, entity, row, effect);
+    startClipDisplacement(world, entity, row, effect);
+    emitClipBegin(world, entity, clipId, row);
     return true;
 }
 
-// 退出当前片段并移除片段 Buff。
+// 动作结束事实先于退出回调。回调和特效回收请求完成后才清除片段身份。
 void exitClip(World& world, Entity entity)
 {
     auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);
@@ -330,58 +452,11 @@ void exitClip(World& world, Entity entity)
     const bool effect = world.ecs().has<EffectInfoComponent>(entity);
     ClipCommon row;
     if (loadClip(timeline.clipId, effect, row))
-    {
-        bool stopGhost = false;
-        bool stopSound = false;
-        for (const auto& cue : row.cues)
-        {
-            if (cue.kind == conf::battle::ClipCueKind::Ghost)
-                stopGhost = true;
-            if (cue.kind == conf::battle::ClipCueKind::Sound)
-                stopSound = true;
-        }
-        if (stopGhost)
-        {
-            CueEvent event;
-            event.entity = entity;
-            event.kind   = CueKind::AfterImage;
-            event.param  = 0;
-            world.ecs().singleton<EventQueue<CueEvent>>().push(event);
-        }
-        if (stopSound)
-        {
-            CueEvent event;
-            event.entity   = entity;
-            event.kind     = CueKind::Sound;
-            event.param    = timeline.clipId;
-            event.stopLoop = true;
-            world.ecs().singleton<EventQueue<CueEvent>>().push(event);
-        }
-    }
+        stopClipCues(world, entity, row, timeline);
     if (!effect)
-    {
-        if (const auto* row = conf::Config::instance().find<conf::battle::ClipDef>(timeline.clipId))
-        {
-            BuffContext clipCtx;
-            clipCtx.target = entity;
-            buff::rules::fire(world, entity, conf::battle::TriggerPoint::AfterRoleSkillAction, clipCtx);
-            for (const int32_t id : row->clipBuffs)
-                if (id != -1)
-                    buff::rules::remove(world, entity, id);
-        }
-        // autoRelease=0：片段退出即回收（对齐旧实现动作结束清特效），后继由 DespawnSystem 派生。
-        std::vector<Entity> clipFx;
-        world.ecs().each<EffectInfoComponent, LifetimeComponent>(
-            [&](Entity effect, const EffectInfoComponent& info, const LifetimeComponent& life) {
-                if (info.owner == entity && life.autoRelease == 0 &&
-                    !world.ecs().has<DespawningComponent>(effect))
-                    clipFx.push_back(effect);
-            });
-        for (const Entity effect : clipFx)
-            life::rules::despawn(world, effect, DespawnReason::ClipEnd);
-    }
+        exitRoleClip(world, entity, timeline);
     timeline.clipId = 0;
-    // 片段退出清速度；空中保留曲线等落地，避免 y>0 时提前 disp-。
+    // 退出清速度，空中保留位移曲线直到落地。
     displacement::rules::reset(world, entity, false);
     auto& disp         = world.ecs().get<DisplacementComponent>(entity);
     disp.floorPolicy = 0;
@@ -389,7 +464,7 @@ void exitClip(World& world, Entity entity)
     disp.endOnBrake  = false;
 }
 
-// 推进当前片段。
+// 达到动作循环数时清零片段时钟，本帧缩放时间计入尾延时。提示派发后才判断尾段是否到期。
 bool advanceClip(World& world, Entity entity)
 {
     auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);
@@ -413,7 +488,7 @@ bool advanceClip(World& world, Entity entity)
     return timeline.animationEnd && timeline.clipMs >= Fixed::fromInt(timeline.tailMs);
 }
 
-// 按当前片段 control 写朝向与控制速度。SteerAtEnter 只在 enterClip。
+// 特效读取主人的摇杆。只转向模式需要位移曲线，自由移动则只在没有曲线时写速度。
 void applyClipControl(World& world, Entity entity)
 {
     auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);
@@ -434,24 +509,8 @@ void applyClipControl(World& world, Entity entity)
          row.control == conf::battle::ClipControlMode::MoveNoTurn) &&
         row.displacementId == -1)
     {
-        // 旧实现 AttackAction::update 第一次就写控制速度；进入帧不更新由 deferAdvance / Sequence 下一帧再 update 保证。
         applyStickFacing(world, stick, entity, row.control == conf::battle::ClipControlMode::FreeMove);
-        auto& velocity = world.ecs().get<DisplacementComponent>(entity).velocity;
-        if (!world.ecs().has<IntentComponent>(stick))
-        {
-            velocity.x = {};
-            velocity.z = {};
-            return;
-        }
-        const auto& move  = world.ecs().get<IntentComponent>(stick).move;
-        const auto& t     = world.ecs().get<TransformComponent>(entity);
-        const Fixed angle = Fixed::ratio(move.angle, 1000);
-        velocity.x        = move.quadrant == ControlQuadrant::None
-                                ? Fixed{}
-                                : FixedMath::cosDeg(angle) * row.controlVelocity * t.vectorX;
-        velocity.z        = move.quadrant == ControlQuadrant::None
-                                ? Fixed{}
-                                : FixedMath::sinDeg(angle) * row.controlVelocity * t.vectorZ;
+        applyControlVelocity(world, stick, entity, row);
     }
 }
 }  // namespace mugen::sim::timeline::rules

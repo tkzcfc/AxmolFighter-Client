@@ -19,13 +19,13 @@ namespace mugen::sim::present
 {
 namespace
 {
-// 配置里 0 和负数都表示未配置。
+// 仅沿正编号展开资源引用。
 bool validId(int32_t id)
 {
     return id > 0;
 }
 
-// 按角色技能与特效配置递归收集特效 Spine，访问过的 id 记入集合以避免循环。
+// 分别收集特效配置编号与骨骼资源编号，按类型记录已访问的配置以截断循环引用。
 class SpineCollector
 {
 public:
@@ -35,13 +35,13 @@ public:
         addRoleConfig(roleId, aiDifficulty, nullptr);
     }
 
-    // 按玩家装配展开职业角色会用到的特效：装配换算出的技能与已学会被动条目的 buff。
+    // 玩家装配同时引入主动技能与已学被动的 Buff。
     void addPlayer(const PlayerSetup& setup)
     {
         addRoleConfig(setup.roleId, setup.aiDifficulty, &setup);
     }
 
-    // 角色配置本身引用的特效，加上装配（职业角色）或 AI（怪物）引用的技能。
+    // 同一角色的固有特效只展开一次，装配和 AI 难度仍按每次传入的参数处理。
     void addRoleConfig(int32_t roleId, int32_t aiDifficulty, const PlayerSetup* setup)
     {
         if (!validId(roleId))
@@ -110,7 +110,7 @@ private:
         addOps(buff->choicePool);
     }
 
-    // 遍历技能 op 中的生成特效、施加 Buff 与特殊能力。
+    // 从 Buff 和特殊能力的操作中继续收集特效、Buff 与能力引用。
     void addOps(const std::vector<conf::battle::BuffOp>& ops)
     {
         for (const auto& op : ops)
@@ -150,7 +150,7 @@ private:
         }
     }
 
-    // 展开技能动作二维数组。
+    // 各组动作片段都可能引用资源。
     void addClipGroups(const std::vector<std::vector<int32_t>>& groups)
     {
         for (const auto& group : groups)
@@ -182,7 +182,7 @@ private:
         addCues(clip->cues, true);
     }
 
-    // 遍历片段 cue：生成特效、演出 Spine、变身与召唤。
+    // 变身与召唤会引入新角色。特效片段中无提示类型的条目也可引用子特效。
     void addCues(const std::vector<conf::battle::ClipCue>& cues, bool effectClip)
     {
         for (const auto& cue : cues)

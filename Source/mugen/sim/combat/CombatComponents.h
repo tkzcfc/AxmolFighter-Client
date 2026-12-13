@@ -21,24 +21,26 @@ struct HealthComponent
     Fixed maxMp = Fixed::fromInt(100);
     // 能量上限。
     Fixed maxEp = Fixed::fromInt(1000);
-    // 护盾剩余值与消耗倍率。
+    // 可吸收的剩余伤害。
     Fixed shield;
+    // 护盾消耗倍率，按伤害吸收时未参与计算。
     Fixed shieldConsumeScale = Fixed::fromInt(1);
-    // 锁血下限。
+    // 锁血记录，改血时的实际下限取自属性 HpLock。
     Fixed hpLock;
     // 是否允许损失生命或接受打击。
     bool beHitEnabled = true;
     // 是否已判定死亡。
     bool dead = false;
-    // 上一帧采样的资源（供事件条件读取）。
+    // 生命变化的比较基线。资源更新时采样，每次实际改血前再更新。
     Fixed prevHp;
+    // 暴气扣费前采样的能量，用于事件条件比较。
     Fixed prevEp;
-    // 机械单位剩余受击次数；-1 不耗尽，非机械单位的 0 不参与规则。
+    // 机械单位仅在剩余次数为正时扣次，最后一次直接判死。
     int32_t machineHitsRemaining = 0;
     MG_REFLECT(HealthComponent, hp, mp, ep, maxHp, maxMp, maxEp, shield, shieldConsumeScale, hpLock,
                beHitEnabled, dead, prevHp, prevEp, machineHitsRemaining)
 };
-// 顿帧 / 定身计时（暂停期间推进类系统跳过）。
+// 顿帧与定身共享暂停标记，各系统按自身规则决定是否停止推进。
 struct PauseComponent
 {
     // 顿帧剩余毫秒。
@@ -51,10 +53,10 @@ struct PauseComponent
     Fixed staticResetAtMs;
     MG_REFLECT(PauseComponent, freezeMs, staticMs, paused, staticResetAtMs)
 };
-// 上一帧的接触目标集合（碰撞推导 Began/Continue/End 使用）。
+// 每个攻击体上次碰撞时的接触记录，用于区分首次、持续和结束接触。
 struct ContactMemoryComponent
 {
-    // 上一帧仍在接触的实体。
+    // 按目标创建顺序保留带世代的句柄。
     std::vector<Entity> contacts;
     MG_REFLECT(ContactMemoryComponent, contacts)
 };

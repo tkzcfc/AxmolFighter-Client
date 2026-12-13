@@ -11,7 +11,7 @@ namespace mugen::sim::town
 {
 namespace
 {
-// 立即装配一个城镇角色。
+// 城镇角色直接装配。槽位 0 也可受玩家控制，是否绑定由可选值决定。
 Entity materializeTownRole(World& world, int32_t roleId, int32_t level, const FixedVec3& position, int32_t towardX,
                            std::optional<uint32_t> playerSlot)
 {
@@ -29,20 +29,20 @@ Entity materializeTownRole(World& world, int32_t roleId, int32_t level, const Fi
 }
 
 }
-// 立即生成城镇可控角色并返回实体。
+// 本地角色使用传入的等级与可选控制槽位。
 Entity spawnTownRole(World& world, int32_t roleId, int32_t level, const FixedVec3& position, int32_t towardX,
                      std::optional<uint32_t> playerSlot)
 {
     return materializeTownRole(world, roleId, level, position, towardX, playerSlot);
 }
 
-// 立即生成城镇远端木偶并返回实体。
+// 远端木偶不绑定本地玩家槽位。
 Entity spawnTownPuppet(World& world, int32_t roleId, const FixedVec3& position, int32_t towardX)
 {
     return materializeTownRole(world, roleId, 1, position, towardX, std::nullopt);
 }
 
-// 立即生成城镇常开传送门并返回实体。
+// 城镇传送门跳过开启过程，直接采用激活状态的动作和循环设置。
 Entity spawnTownPortal(World& world, int32_t portalId, const FixedVec3& position)
 {
     const auto* row = conf::Config::instance().find<conf::PortalConfig>(portalId);
@@ -61,7 +61,7 @@ Entity spawnTownPortal(World& world, int32_t portalId, const FixedVec3& position
     return entity;
 }
 
-// 从玩家槽位移除并销毁城镇实体。
+// 先解除槽位映射，再立即回收所有待销毁实体。调用时不能处于 ECS 遍历中。
 void destroyTownEntity(World& world, Entity entity)
 {
     auto& slots = world.ecs().singleton<PlayerSlots>().entities;
@@ -76,7 +76,7 @@ void destroyTownEntity(World& world, Entity entity)
     world.ecs().flushDestroyed();
 }
 
-// 写入城镇实体世界坐标。
+// 位置更新可能晚于角色离场，失效句柄或缺少变换组件时忽略。
 void setTownEntityPosition(World& world, Entity entity, const FixedVec3& position)
 {
     if (!world.ecs().alive(entity))

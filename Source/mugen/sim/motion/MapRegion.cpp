@@ -18,7 +18,7 @@ bool MapRegion::load(const std::string& layerFile)
 }
 namespace
 {
-// 在指定轴向查找点所在或最近区域的边界。
+// 边线也可通行。优先采用与探测点同一行或列的区域，均不相交时才用其余区域的外沿。
 Fixed boundary(const MapRegion& region, FixedVec2 point, bool horizontal, bool lower)
 {
     for (const auto& range : region.moveRanges)

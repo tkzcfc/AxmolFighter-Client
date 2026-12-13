@@ -1,8 +1,8 @@
 // [2.3] VitalsTickSystem
-// 读：`HealthComponent`、`StatsComponent`、`RoleStateComponent`、`SkillCastComponent`、`IdentityComponent`、`SummonComponent`、`TimeRageComponent`、`ComboMeterComponent`、`HitStateComponent`
-// 写：MP 回复、暴气 EP、`MoveClock`、生命/能量采样、`SkillCastComponent.crazy`、召唤寿命、`TimeRageComponent`、`ComboMeterComponent`(超时与衰减)、`HitStateComponent`(受击保护)
+// 读：`WorldClock`、房间警告与剧情、身份与活动状态、角色配置、属性、资源、角色与施法状态、受击保护、召唤寿命、狂暴与连击计时
+// 写：`HealthComponent`、`RoleStateComponent`（移动与站立时间）、`SkillCastComponent.crazy`、`HitStateComponent`、`DisplacementComponent`、`SummonComponent`、`TimeRageComponent`、`ComboMeterComponent`
 // 消费：—
-// 产生：同步触发 AfterCrazy（暴气能量耗尽）、`DeathRequest`(召唤到期)、`CueEvent`
+// 产生：召唤到期的 `DeathRequest`，同步触发 `AfterCrazy`、授予受击保护和狂暴 Buff
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffRules.h"
@@ -15,7 +15,7 @@
 
 namespace mugen::sim
 {
-// 系统 VitalsTickSystem：2.3 行。MP 回复、暴气消耗、走跑/站立计时与资源采样。
+// 顿帧期间仍推进资源与计时。各轮遍历独立检查活动状态、房间警告和剧情阻塞。
 void runVitalsTick(World& world)
 {
     const Fixed dtMs = world.ecs().singleton<WorldClock>().dtMs;
@@ -33,6 +33,7 @@ void runVitalsTick(World& world)
         state.movedSec =
             role::statusBits(state.state) == EntityRoleStatus::Run ? state.movedSec + dtSec : Fixed{};
         state.standingSec = state.state == RoleStateId::Idle ? state.standingSec + dtSec : Fixed{};
+        // 暴气扣费及其结束回调都以此时的生命、能量为比较基线。
         health.prevHp = health.hp;
         health.prevEp = health.ep;
         if (world.ecs().has<SkillCastComponent>(entity) && world.ecs().get<SkillCastComponent>(entity).crazy)
@@ -44,7 +45,7 @@ void runVitalsTick(World& world)
             health.ep = std::clamp(health.ep - dtMs * role.crazyEpDecayPerMs * cpScale, Fixed{}, health.maxEp);
             if (!(health.ep > Fixed{}))
             {
-                // 冻结实现里槽位变化默认已置位，能量归零即结束暴气。
+                // 能量耗尽时先退出暴气，结束回调可按普通状态回能。
                 world.ecs().get<SkillCastComponent>(entity).crazy = false;
                 BuffContext ctx;
                 ctx.target = entity;
@@ -52,7 +53,7 @@ void runVitalsTick(World& world)
             }
         }
     });
-    // 推进受击保护：超时清除阈值，跌破阈值则强制下落并挂保护 Buff。
+    // 受击保护先判超时。未超时且生命等于或低于阈值时消耗保护机会，只有受击状态才处理下落。
     world.ecs().each<HitStateComponent, HealthComponent, RoleStateComponent, IdentityComponent>(
         [&](Entity entity, HitStateComponent& hit, HealthComponent& health, const RoleStateComponent& state,
             const IdentityComponent& identity) {
@@ -87,6 +88,7 @@ void runVitalsTick(World& world)
             }
             hit.hitProtectExecuted = true;
         });
+    // 寿命按毫秒递减，归零直接判死，负值表示已处理过到期。
     world.ecs().each<SummonComponent, HealthComponent>([&](Entity entity, SummonComponent& summon, HealthComponent&) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;
@@ -98,6 +100,7 @@ void runVitalsTick(World& world)
         if (summon.remainingMs == Fixed{})
             health::rules::expireSummon(world, entity);
     });
+    // 狂暴按秒倒计时，到期先标记已触发，再按配置顺序施加 Buff。
     world.ecs().each<TimeRageComponent>([&](Entity entity, TimeRageComponent& rage) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity) || rage.triggered)
             return;
@@ -115,6 +118,7 @@ void runVitalsTick(World& world)
             if (buffId > 0)
                 buff::rules::admit(world, entity, buffId, context);
     });
+    // 连击达到时限即清空次数和击杀记录。评价经验独立按本帧衰减前的等级扣减。
     world.ecs().each<ComboMeterComponent>([&](Entity entity, ComboMeterComponent& meter) {
         if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
             return;

@@ -1,8 +1,8 @@
 // [9.2] TransformSystem
-// 读：`TransformRequest`、`IdentityComponent`、`TransformComponent`、`HealthComponent`、`PlayerSlots`
-// 写：新形态实体、旧形态加 `InactiveComponent`、`TransformLinkComponent`、`PlayerSlots`
+// 读：角色配置、身份、位置、生命、状态、休眠与回收标记、Buff、输入、技能和变身组
+// 写：新形态及其继承状态、玩家槽位与控制权、旧形态休眠标记、变身组成员表
 // 消费：`TransformRequest`
-// 产生：`SpawnEvent`、`CueEvent`
+// 产生：`SpawnEvent`、`CueEvent`（形态切换），出生与继承可同步触发 Buff
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/life/EntityFactory.h"
@@ -37,7 +37,7 @@ void writeLink(World& world, const std::vector<Entity>& members)
 }
 }  // namespace
 
-// 系统 TransformSystem：9.2 行，见 DESIGN.md §3.2。按请求生成新形态并休眠旧形态。
+// 新形态创建成功后才移交控制权、休眠旧形态，并依次通知出生和形态切换。
 void runTransform(World& world)
 {
     auto& requests = world.ecs().singleton<EventQueue<TransformRequest>>().items;
@@ -93,7 +93,7 @@ void runTransform(World& world)
                 *target = *inputState;
             ecs.remove<PlayerInputStateComponent>(old);
         }
-        // 历史消费边界与发起施法的键属于同一份玩家输入，换形态不能复用旧指令或丢失按键来源。
+        // 新形态保留施法键和指令消费边界，避免重复使用已消费的指令。
         if (const auto* book = ecs.tryGet<SkillBookComponent>(old))
             if (auto* target = ecs.tryGet<SkillBookComponent>(neu))
                 target->commandHistoryFloor = book->commandHistoryFloor;

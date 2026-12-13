@@ -5,7 +5,7 @@
 
 namespace mugen::sim::room::rules
 {
-// 先标记整条归属链，再交给既有生命周期阶段统一退出能力、Buff 和实体。
+// 先移除槽位，再展开变身成员和归属链，最后按发现顺序请求退场。
 void removeParticipant(World& world, uint32_t slot)
 {
     if (world.setup().mode != WorldMode::Battle || world.setup().pvp)

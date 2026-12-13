@@ -246,10 +246,12 @@ TEST_CASE("MapPresentationView query preserves snapshot bytes and hash")
     CHECK(differentEntry.hash() != hashBefore);
 }
 
-TEST_CASE("MapPresentationView snapshot v29 roundtrips and rejects v28 headers")
+TEST_CASE("MapPresentationView snapshot v29 roundtrips and rejects other versions and trailing bytes")
 {
     CHECK(kWorldSnapshotVersion == 29);
     World world = makeBattleWorld();
+    ByteBuffer earlier;
+    world.serialize(earlier);
     const auto entered = transferOnTick(world, anotherRoom(true));
     ByteBuffer snapshot;
     world.serialize(snapshot);
@@ -263,21 +265,31 @@ TEST_CASE("MapPresentationView snapshot v29 roundtrips and rejects v28 headers")
     CHECK(view::readMapPresentation(restored) == entered);
     CHECK(restored.hash() == world.hash());
 
+    // 用换房前的有效载荷，确保失败时提前提交也能从地图身份上看出。
     const auto restoredHash = restored.hash();
-    snapshot.resetPosition();
-    snapshot.writeUint32(27);
-    snapshot.resetPosition();
-    CHECK_FALSE(restored.deserialize(snapshot));
-    CHECK(restored.hash() == restoredHash);
-    CHECK(view::readMapPresentation(restored) == entered);
+    const auto checkRejected = [&](ByteBuffer& invalid) {
+        invalid.resetPosition();
+        CHECK_FALSE(restored.deserialize(invalid));
+        CHECK(restored.hash() == restoredHash);
+        CHECK(view::readMapPresentation(restored) == entered);
+    };
+    for (const uint32_t rejected : {27u, kWorldSnapshotVersion - 1, kWorldSnapshotVersion + 1})
+    {
+        CAPTURE(rejected);
+        ByteBuffer invalid(earlier.data(), earlier.len());
+        invalid.writeUint32(rejected);
+        checkRejected(invalid);
+    }
+    earlier.resetPosition(earlier.len());
+    earlier.writeByte(0);
+    earlier.writeFinish();
+    checkRejected(earlier);
 
     World wrongKey = world.clone();
     wrongKey.ecs().singleton<MapRegion>().mapKey += ".invalid";
     ByteBuffer wrongKeySnapshot;
     wrongKey.serialize(wrongKeySnapshot);
-    wrongKeySnapshot.resetPosition();
-    CHECK_FALSE(restored.deserialize(wrongKeySnapshot));
-    CHECK(restored.hash() == restoredHash);
+    checkRejected(wrongKeySnapshot);
 }
 
 TEST_CASE("MapPresentationView replay v24 roundtrips and rejects v23 headers")

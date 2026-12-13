@@ -11,20 +11,21 @@ struct EffectInfoComponent
 {
     // 特效配置标识。
     int32_t configId = -1;
-    // 属性唯一来源（主人）。
+    // 战斗归属的主人，可与放置基准不同。
     Entity owner;
-    // 命中特效的目标（受击特效用）。
+    // 无后继的受击特效按配置和目标复用。
     Entity hitEntity;
-    // 当前技能及槽首技能。
+    // 当前技能配置 ID。
     int32_t skillId = -1;
+    // 槽首技能配置 ID。
     int32_t baseSkillId = -1;
     // 技能槽位下标。
     int32_t slot = 0;
-    // 技能属性来源实体（伤害公式读它的属性；出生时等于主人）。
+    // 出生时记录的技能属性来源。
     Entity attributeSource;
     // 是否允许结束后派生后继特效。
     bool next = true;
-    // 创建类别的惰性表示，不保存能力根归属引用。
+    // 创建类别决定是否触发能力的命中后回调，后继也继承此类别。
     EffectCreatorKind creatorKind = EffectCreatorKind::Ordinary;
     MG_REFLECT(EffectInfoComponent, configId, owner, hitEntity, skillId, baseSkillId, slot, attributeSource,
                next, creatorKind)
@@ -36,7 +37,7 @@ struct HitTrackerComponent
     int32_t hitCount = 0;
     // 命中间隔剩余（毫秒）。
     Fixed hitInterval;
-    // 按目标去重（hitInterval == -1 时）。
+    // 配置的命中间隔为 -1 时，按实体去重。
     std::vector<Entity> hitTargets;
     MG_REFLECT(HitTrackerComponent, hitCount, hitInterval, hitTargets)
 };
@@ -47,12 +48,12 @@ struct LifetimeComponent
     int32_t autoRelease = 0;
     MG_REFLECT(LifetimeComponent, autoRelease)
 };
-// 特效跟随：0 不跟随、1 跟随主人、2 跟随目标（贴地）。
+// 持续以目标的位置和朝向为基准放置特效。
 struct FollowComponent
 {
-    // 跟随目标。
+    // 出生时设为特效主人。
     Entity target;
-    // 跟随模式。
+    // 模式 1 正常跟随，模式 2 跟随后贴地。
     int32_t mode = 0;
     MG_REFLECT(FollowComponent, target, mode)
 };

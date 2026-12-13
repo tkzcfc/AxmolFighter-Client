@@ -7,8 +7,7 @@ struct FrameInput;
 
 namespace view
 {
-// 仅供 tick 中的同步消费者读取；引用及其子对象不得保留到 tick 之外。
-// 调用时必须正在执行该世界的 tick，不提供帧外替代输入。
+// 仅在该世界的 tick 内同步读取，输入及其子对象的引用不得跨帧保留。
 const FrameInput& readTickInput(const World& world);
 }  // namespace view
 }  // namespace mugen::sim

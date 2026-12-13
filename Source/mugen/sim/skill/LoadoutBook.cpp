@@ -10,7 +10,7 @@ namespace mugen::sim
 {
 namespace
 {
-// 条目是否可经指令释放（写了指令）。
+// 只有已配置指令的技能条目才参与输入匹配。
 bool hasCommand(conf::SkillLeafId leafId)
 {
     return conf::Config::instance().findById<conf::battle::CommandDef>(leafId) != nullptr;
@@ -51,7 +51,7 @@ void addModeChain(World& world, Entity entity, SkillBookComponent& book, int32_t
         book.skills.back().finally = true;
 }
 
-// 同名条目追加连携；Attack 的 Crazy 链共用槽位和连携，仅模式不同。
+// 相同条目追加连携，普通攻击和爆气攻击共用槽位和连携，按模式区分。
 int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, SkillEntryKey slot, int32_t firstId,
                      conf::SkillLeafId leafId)
 {
@@ -88,6 +88,7 @@ int32_t addSlotChain(World& world, Entity entity, SkillBookComponent& book, Skil
 
 namespace skill::rules
 {
+// 固定动作、装配栏和未装配指令依次入簿，已装配的指令沿用栏位条目。
 std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
 {
     const auto& config = conf::Config::instance();
@@ -127,6 +128,7 @@ std::vector<LoadoutSlotEntry> loadoutEntries(const PlayerSetup& setup)
     return entries;
 }
 
+// 将已校验的玩家装配展开为运行时技能簿，并初始化施法和时间轴状态。
 void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
 {
     SkillBookComponent book;
@@ -139,7 +141,7 @@ void buildSkillBook(World& world, Entity entity, const PlayerSetup& setup)
         if (hasCommand(entry.leafId))
             book.commands.push_back({entry.leafId, slotIndex});
     }
-    // 同序候选保留学习顺序，使所有平台上的等价项裁决也确定。
+    // 优先级、步数和技能编号都相同的候选保留入簿顺序。
     const auto& config = conf::Config::instance();
     std::stable_sort(book.commands.begin(), book.commands.end(), [&](const CommandCandidate& a, const CommandCandidate& b) {
         const auto& da = config.getById<conf::battle::CommandDef>(a.leafId);

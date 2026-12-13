@@ -3,7 +3,7 @@
 
 namespace mugen::sim
 {
-// 角色状态机的单值状态（DESIGN.md §6.4，P-3）。
+// 角色同一时刻只处于一种行为状态。
 enum class RoleStateId : uint8_t
 {
     Idle = 0,
@@ -28,7 +28,7 @@ enum class RoleStateId : uint8_t
 };
 namespace role
 {
-// 由单值状态派生旧实现的位掩码语义（P-3），供条件读取与摘要导出沿用旧状态位名称。
+// 条件判定和摘要共用状态位。移动、攻击和受击也带有待机位。
 inline EntityRoleStatus statusBits(RoleStateId state)
 {
     using S = RoleStateId;
@@ -76,7 +76,7 @@ inline EntityRoleStatus statusBits(RoleStateId state)
     }
     return B::Idle;
 }
-// 由状态位还原单值状态。无法唯一对应时回到 Idle。
+// 仅接受完整匹配的状态位组合，未匹配时返回待机。
 inline RoleStateId stateFromStatus(EntityRoleStatus status)
 {
     for (uint8_t index = 0; index <= static_cast<uint8_t>(RoleStateId::Puppet); ++index)
@@ -87,7 +87,7 @@ inline RoleStateId stateFromStatus(EntityRoleStatus status)
     }
     return RoleStateId::Idle;
 }
-// 状态对应的动作名称（与旧实现 ActionNames::animationName 一致）。
+// 动作资源中跑动使用 walk，行走和挤开使用 running。
 inline const char* motionName(RoleStateId state)
 {
     switch (state)
@@ -126,7 +126,7 @@ inline const char* motionName(RoleStateId state)
         return "stand";
     }
 }
-// 是否属于受击族状态。
+// 受击族包含起身和醒来，死亡请求由各阶段自行处理。
 inline bool isHitState(RoleStateId state)
 {
     switch (state)
@@ -143,7 +143,7 @@ inline bool isHitState(RoleStateId state)
         return false;
     }
 }
-// 是否处于可挣脱状态（不含 GetUp / Wake）。
+// 起身和醒来期间不能靠施法挣脱。
 inline bool isCanBreak(RoleStateId state)
 {
     switch (state)
@@ -158,12 +158,12 @@ inline bool isCanBreak(RoleStateId state)
         return false;
     }
 }
-// 是否处于受击流程（可挣脱或起身）。
+// 起身仍算受击，醒来已不算受击。
 inline bool isTobeHit(RoleStateId state)
 {
     return isCanBreak(state) || state == RoleStateId::GetUp;
 }
-// 是否属于“移动类”状态（与旧实现 RoleStatus::isMove 一致）。
+// 走跑和 AI 自主移动共用移动控制，挤开由位移曲线驱动。
 inline bool isMoveState(RoleStateId state)
 {
     switch (state)

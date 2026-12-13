@@ -12,7 +12,7 @@ namespace mugen::sim
 {
 namespace skill::rules
 {
-// 按 SkillAi 配置初始化技能运行数据的 AI 闸门字段。
+// 初始化 AI 技能的冷却、可用次数和距离容差。
 void initSkillAiRuntime(World& world, Entity entity, SkillRuntime& rt, int32_t aiId, bool useRunRate);
 // 普通技能组是来源叶子的属性，连段及爆气变体继承同一来源。
 bool isBaseSkill(const SkillRuntime& skill);
@@ -31,13 +31,13 @@ enum class CastAvailability : uint8_t
     Ok,
     // 槽位或连段不存在。
     NoSkill,
-    // 已处于曝气状态，不能再次曝气。
+    // 已处于爆气状态，不能再次爆气。
     CrazyActive,
-    // 正在施放曝气，不能重复预约。
+    // 正在施放爆气，不能重复预约。
     CrazyCasting,
     // 来源条目在 PVP 禁用。
     PvpForbidden,
-    // 受击状态只能施放挣脱槽。
+    // 来源条目未允许受击时施放。
     HitRestricted,
     // 当前状态不能挣脱。
     CannotBreak,
@@ -53,7 +53,7 @@ enum class CastAvailability : uint8_t
     InsufficientMp,
     // EP 不足。
     InsufficientEp,
-    // AI 配置闸门未通过。
+    // 未满足 AI 技能的使用条件。
     SkillAiRejected,
 };
 // 玩家按键施法被拒绝的诊断（写入 World 调试渠道与 MG_LOG_D；不进快照/哈希）。
@@ -70,7 +70,7 @@ struct PreparedCast
 int32_t resolveCastSkill(const World& world, Entity entity, SkillEntryKey slot);
 // 纯查询可施放性，不修改世界、不触发 Buff 或事件。
 CastAvailability queryCastAvailability(const World& world, Entity entity, int32_t skillIndex, CastSource source);
-// 对有效槽位触发准备 Buff，再查询施放条件；失败不产生提交令牌。
+// 有效条目触发准备 Buff 后重新查询。AI 直发在此处理检查间隔、概率和次数。
 std::optional<PreparedCast> prepareCast(World& world, Entity entity, int32_t skillIndex, CastSource source,
                                        InputKey key = InputKey::None);
 // 提交准备成功的请求：空闲则开始施放，否则写入下一招或切招。
@@ -83,19 +83,18 @@ bool isDodging(World& world, Entity entity);
 bool isPriority(World& world, Entity entity, int32_t next, int32_t current);
 // 至尊窗：当前技能普通窗已开且含控制 1，或下一招至尊窗已开且含控制 2。
 bool isSuperPriority(World& world, Entity entity, int32_t next, int32_t current);
-// 取消判定：普通窗同槽或 isPriority；至尊窗走 isSuperPriority（同槽需控制 2）。
+// 普通窗允许同槽或优先级足够的招式。额外窗同槽要求换招且下一招具有控制 2。
 bool canCancel(World& world, Entity entity, int32_t next, int32_t current, bool extra);
 // 一次按键请求的唯一入口：按下边沿先做指令识别再走键的本义，按住重复只走本义，松开边沿只处理 HoldRelease；
 // 返回是否成功预约施法，按键与指令共用准备和提交入口。
 bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, CastSource source = CastSource::PlayerKey,
                      uint64_t historySerial = 0);
-// 开始一次施法：写入 SkillCastComponent，同步进入首片段，发出 CastEvent Began。
-// deferFirstClip 为 true 时，本帧时间轴不推进该片段（施法请求在时间轴之前）。
+// 先写 Began 再尝试进入首片段。deferFirstClip 为真时跳过首次推进。
 void beginCast(World& world, Entity entity, int32_t index, bool deferFirstClip = true);
 // 结束当前施法：同步退出当前片段并移除片段 Buff，发出 CastEvent Ended；有缓存下一招则接续。
 // deferNext 为 true 时（RoleFsm 在 Timeline 之前切招）新技首片段本帧不推进。
 void endCast(World& world, Entity entity, bool deferNext = false);
-// 强制中断：退出当前片段、清空施法，并立即销毁本技能 autoRelease=0 的特效。
+// 强制打断退出片段并清空当前招和排队招，关联特效按回收策略入队。
 void forceInterrupt(World& world, Entity entity);
 }  // namespace skill::rules
 }  // namespace mugen::sim

@@ -22,7 +22,7 @@ struct PortalAdmission
     // 仅结构有效但钥匙不足时设置。
     std::optional<PortalDenialReason> denial;
 };
-// 房间入口的纯计算结果，不增加快照状态。
+// 已通过入口校验的单个玩家站位。
 struct PlayerRoomSpawn
 {
     // 当前受控实体，按玩家槽位升序排列。
@@ -39,7 +39,7 @@ bool queryPvePlayerSpawns(const World& world, const conf::RoomConfig& config,
 // 在目标地图上以传送门实际目的地建立队形；查询不切换世界地图。
 bool queryTransferPlayerSpawns(const World& world, const MapRegion& region, const FixedVec3& destination,
                               int32_t toward, std::vector<PlayerRoomSpawn>& spawns, std::string& error);
-// PlotScene 副本胜利后的自动拾取期限。
+// 副本最终 Boss 胜利后的自动拾取延迟，单位为未缩放毫秒。
 inline constexpr Fixed kPlotSceneAutoPickMs = Fixed::fromInt(2000);
 
 // 从已验证的世界入口读取所选副本；直接房间入口返回空。
@@ -62,7 +62,7 @@ bool isPlacementReleased(const World& world, const RoomPlacement& placement);
 void recordPlacementReleased(World& world, Entity entity);
 // 纯查询指定开放或传送阶段的门是否可换房。
 PortalAdmission queryPortalAdmission(const World& world, const PortalStateComponent& portal, PortalPhase requiredPhase);
-// 仅副本战斗入口具有 PlotScene 胜利自动拾取期限。
+// 只有选择了副本的 PvE 战斗才启用胜利自动拾取。
 std::optional<Fixed> autoPickDelay(const WorldSetup& setup);
 // 请求失效时解除本轮传送阶段，避免没有新接触就再次提交旧请求。
 void cancelPortalTransfers(World& world);
@@ -82,7 +82,7 @@ void enter(World& world, const conf::RoomConfig& config, const std::vector<Playe
 std::string portalMotion(const conf::PortalConfig& row, PortalPhase phase);
 // 传送门阶段是否循环播放；配置第 2 项为 0 时不循环，缺配置时返回 defaultLoop。
 bool portalLoop(const conf::PortalConfig& row, PortalPhase phase, bool defaultLoop);
-// 结算实体的死亡掉落（怪物药品与指定物品，移植旧实现 RoomDirector::drop）。
+// 英雄不掉落，障碍只掉指定物品，其他实体先掉指定物品再判定药品。
 void drop(World& world, Entity entity);
 // 胜利后开放全部关闭状态的传送门。
 void openPortals(World& world);

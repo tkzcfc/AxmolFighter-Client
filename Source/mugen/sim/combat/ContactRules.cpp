@@ -7,7 +7,7 @@
 
 namespace mugen::sim::combat::rules
 {
-// 结构与阵营先确定接触路线，伤害预算不能抹去独立的接触 Buff。
+// 先检查特效、目标和特效主人能否参与，再按主人阵营与目标类型确定接触路线。
 bool routeContact(World& world, const ContactEvent& contact, HitContext& ctx)
 {
     const Entity effect = contact.a;
@@ -47,7 +47,7 @@ bool routeContact(World& world, const ContactEvent& contact, HitContext& ctx)
     if (hitTarget == conf::battle::EffectHitTarget::All && !hostile && !friendly)
         return false;
 
-    // 配置指针允许没有命中行；只有 canHit 通过后才能读取其内容。
+    // 缺少命中行仍可施加接触 Buff。伤害结算另行检查命中许可。
     ctx.contact     = contact;
     ctx.effect      = effect;
     ctx.target      = target;
