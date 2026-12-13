@@ -48,6 +48,10 @@ public:
 
     // 返回身体是否就绪、是否使用私有数据及其节点。
     bool isReady() const { return m_node != nullptr; }
+    // 身体加载或当前外观请求已失败；旧身体存在不能掩盖换装失败。
+    bool hasSettledFailure() const { return (m_loadSettled && m_node == nullptr) || m_lookFailed; }
+    // 在途身体/图集请求数；包含拥有者已销毁但管线尚未完成的请求，纯观察。
+    static size_t pendingResourceRequests() noexcept;
     bool isExclusive() const { return m_mode == AvatarLoadMode::kAsyncExclusive; }
     MgSkeletonAnimation* node() const { return m_node; }
     // 当前请求的图集、皮肤与嫁接已应用；纯观察，不创建节点或改变姿态与显示状态。
@@ -112,6 +116,10 @@ private:
     // 远端异步加载只暂存数据，节点创建由表现层的帧预算触发。
     MgSkeletonDataPtr m_pendingData;
     bool m_deferred = false;
+    // onLoaded 无论成败都置位；与空节点合起来表示已结算失败。
+    bool m_loadSettled = false;
+    // 仅属于当前外观请求；新请求清除，旧回调不能修改。
+    bool m_lookFailed = false;
     bool m_poseEnabled = true;
     // 首次加载实际使用的外观，不能被加载期间的新请求覆盖。
     Look m_loadingLook;

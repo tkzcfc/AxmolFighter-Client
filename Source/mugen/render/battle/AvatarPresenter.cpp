@@ -292,6 +292,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             const SpineInfo spine = AvatarPaths::resolveSpine(look.resSpineId);
             state.resSpineId = spine.valid ? look.resSpineId : 0;
             const bool roleEntity = v.kind == sim::VisualEntityKind::Role;
+            state.creationFailed = roleEntity && !spine.valid;
             state.fashionAvatar   = roleEntity && look.characterClass != CharacterClass::kUnknown;
             // 只有被镜头跟随的本地玩家使用会话时装；对端玩家按各自职业默认外观创建。
             state.useSessionFashion = roleEntity && v.entity == m_followEntity;
@@ -300,6 +301,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             const bool poolable = !remote && (v.motionFile.empty() ||
                                   (!state.overrideAppearance.has_value() &&
                                    look.characterClass == CharacterClass::kUnknown));
+            state.poolKey.clear();
             if (poolable)
                 state.poolKey = v.motionFile.empty() ? fmt::format("s:{}", look.resSpineId)
                                                      : fmt::format("a:{}:{}", look.resSpineId, v.motionFile);
@@ -327,7 +329,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         }
 
         state.hiddenSeconds = 0.0f;
-        if (!displayNode(state) && state.resSpineId != 0)
+        if (!displayNode(state) && state.resSpineId != 0 && !state.creationFailed)
         {
             const bool deferredBody = !v.motionFile.empty() &&
                                       (state.fashionAvatar || state.overrideAppearance.has_value());
@@ -354,7 +356,10 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             }
             ax::Node* node = displayNode(state);
             if (!node)
+            {
+                state.creationFailed = v.kind == sim::VisualEntityKind::Role;
                 continue;
+            }
             if (remote && !deferredBody)
                 remoteBodyCreated = true;
             applyComposedOpacity(state);
@@ -891,12 +896,18 @@ void AvatarPresenter::setEntityPet(Entity entity, int32_t petId, int32_t spineId
     }
     const auto previous = m_petIntents.find(entity.value);
     const bool changed = previous == m_petIntents.end() || previous->second.petId != petId ||
-                         previous->second.spineId != spineId;
+                          previous->second.spineId != spineId;
     m_petIntents[entity.value] = {petId, spineId};
+    const auto state = m_avatars.find(entity.value);
+    // 装备意图可以先于地图和身体。节点只属于当前有挂载层且合格的身体。
+    if (!m_entityLayer || state == m_avatars.end() || !state->second.currentEligible)
+    {
+        releasePet(entity.value);
+        return;
+    }
     if (m_viewer.has_value())
     {
-        const auto state = m_avatars.find(entity.value);
-        if (changed || state == m_avatars.end() || !state->second.currentEligible)
+        if (changed)
             releasePet(entity.value);
         return;
     }
@@ -1309,6 +1320,35 @@ void AvatarPresenter::clearPool()
     m_poolCapacity = kPoolMaxTotal;
 }
 
+size_t AvatarPresenter::ensurePrewarmLimit(const std::string& key, size_t requested)
+{
+    auto& limit = m_poolLimits[key];
+    const size_t requiredLimit = std::max(kPoolMaxPerKey, requested);
+    if (requiredLimit > limit)
+    {
+        m_poolCapacity += requiredLimit - limit;
+        limit = requiredLimit;
+    }
+    return limit;
+}
+
+void AvatarPresenter::takePrewarmedEffectsFrom(AvatarPresenter& source)
+{
+    for (const auto& [key, limit] : source.m_poolLimits)
+    {
+        ensurePrewarmLimit(key, limit);
+        auto& warmed = source.m_pool.at(key);
+        auto& staged = m_pool[key];
+        // 准备期间双方可能已预热同一外观。保留较满的一桶，另一桶随旧拥有者清理。
+        if (warmed.size() < staged.size())
+            continue;
+        const size_t added = warmed.size() - staged.size();
+        staged.swap(warmed);
+        m_poolCount += added;
+        source.m_poolCount -= added;
+    }
+}
+
 void AvatarPresenter::prewarmEffects(const std::vector<int32_t>& effectIds)
 {
     std::map<std::string, size_t> requestedByKey;
@@ -1324,13 +1364,7 @@ void AvatarPresenter::prewarmEffects(const std::vector<int32_t>& effectIds)
         const std::string key = fmt::format("a:{}:{}", effect.resSpineId, motion);
         // 同外观特效共享池，预建数量按可达配置相加。
         const size_t requested = (requestedByKey[key] += static_cast<size_t>(effect.preloadCount));
-        auto& limit = m_poolLimits[key];
-        const size_t requiredLimit = std::max(kPoolMaxPerKey, requested);
-        if (requiredLimit > limit)
-        {
-            m_poolCapacity += requiredLimit - limit;
-            limit = requiredLimit;
-        }
+        const size_t limit = ensurePrewarmLimit(key, requested);
         auto& bucket = m_pool[key];
         bucket.reserve(limit);
         const AvatarLook look = lookFromRow(effect);
@@ -1454,6 +1488,10 @@ bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionApp
     state.overrideAppearance = appearance;
     state.appearanceDirty = true;
     state.appearanceRejected = false;
+    // 显式新请求允许重试空工厂结果，普通 present 不反复重建。
+    if (state.creationFailed && !displayNode(state))
+        state.resolved = false;
+    state.creationFailed = false;
     if (m_townRemotes.contains(entityValue))
     {
         state.phantom.reset();
@@ -1614,6 +1652,108 @@ void AvatarPresenter::clearPortalDeniedOverrides()
 {
     for (auto& [_, state] : m_avatars)
         state.portalDeniedBaseMotion.reset();
+}
+
+bool AvatarPresenter::hasSettledFailure() const
+{
+    for (const auto& view : m_visuals)
+    {
+        if (view.kind != sim::VisualEntityKind::Role || m_townRemotes.contains(view.entity.value))
+            continue;
+        const auto it = m_avatars.find(view.entity.value);
+        if (it == m_avatars.end())
+            continue;
+        if (it->second.appearanceRejected || it->second.creationFailed)
+            return true;
+        if (it->second.avatar && it->second.avatar->hasSettledFailure())
+            return true;
+    }
+    return false;
+}
+
+void AvatarPresenter::copyGuardedIntentsFrom(const AvatarPresenter& source)
+{
+    m_viewer = source.m_viewer;
+    m_followEntity = source.m_followEntity;
+    m_petIntents = source.m_petIntents;
+    m_townRemotes = source.m_townRemotes;
+    m_townHotspots = source.m_townHotspots;
+    m_townImportantEntity = source.m_townImportantEntity;
+    for (const auto& [entityValue, src] : source.m_avatars)
+    {
+        auto& dst = m_avatars[entityValue];
+        dst.overrideAppearance = src.overrideAppearance;
+        dst.overrideGhostColor = src.overrideGhostColor;
+        dst.appearanceDirty = src.overrideAppearance.has_value();
+        dst.retainedIdentity = src.resolved ? std::optional<LookIdentity>(src.identity) : src.retainedIdentity;
+        dst.useSessionFashion = src.useSessionFashion;
+        dst.roleId = src.roleId;
+    }
+}
+
+void AvatarPresenter::takeContinuousClocksFrom(AvatarPresenter& source)
+{
+    for (auto& [entityValue, dst] : m_avatars)
+    {
+        const auto it = source.m_avatars.find(entityValue);
+        if (it == source.m_avatars.end())
+            continue;
+        const auto& src = it->second;
+        const auto dstIdentity = dst.resolved ? std::optional<LookIdentity>(dst.identity) : dst.retainedIdentity;
+        const auto srcIdentity = src.resolved ? std::optional<LookIdentity>(src.identity) : src.retainedIdentity;
+        if (!dstIdentity || !srcIdentity || *dstIdentity != *srcIdentity)
+            continue;
+        dst.track = src.track;
+        dst.hitFlash = src.hitFlash;
+        dst.skeletonTimeSeconds = src.skeletonTimeSeconds;
+        dst.skeletonDurationSeconds = src.skeletonDurationSeconds;
+        dst.lastSimTimeMs = src.lastSimTimeMs;
+        dst.lastViewTimeMs = src.lastViewTimeMs;
+        dst.lastLogicFrame = src.lastLogicFrame;
+        dst.hasSimTime = src.hasSimTime;
+        dst.simMoving = src.simMoving;
+        dst.warningClockActive = src.warningClockActive;
+        dst.warningRoomId = src.warningRoomId;
+        dst.warningStartFrame = src.warningStartFrame;
+        dst.hiddenSeconds = src.hiddenSeconds;
+        dst.poseElapsed = src.poseElapsed;
+        dst.opacity = src.opacity;
+        dst.opacityFrom = src.opacityFrom;
+        dst.opacityTarget = src.opacityTarget;
+        dst.opacityElapsed = src.opacityElapsed;
+        dst.hotspotFaded = src.hotspotFaded;
+        dst.hotspotClearSeconds = src.hotspotClearSeconds;
+        dst.bodyShakeActive = src.bodyShakeActive;
+        dst.bodyShakeElapsed = src.bodyShakeElapsed;
+    }
+    m_hitFlashFrame = source.m_hitFlashFrame;
+}
+
+void AvatarPresenter::rebindEntityLayer(ax::Node& layer)
+{
+    if (m_entityLayer == &layer)
+        return;
+    if (!m_entityLayer)
+    {
+        setEntityLayer(layer);
+        return;
+    }
+    // 摘下会释放旧父层的引用；帧池可能早已排空，因此搬迁期间单独持有。
+    // 宠物跟随器持有不可改绑的 tier 引用，必须随同一节点对象一起搬迁。
+    const auto reparent = [](ax::Node* child, ax::Node& parent, int zOrder) {
+        if (!child)
+            return;
+        child->retain();
+        child->removeFromParentAndCleanup(false);
+        parent.addChild(child, zOrder);
+        child->release();
+    };
+    m_entityLayer = &layer;
+    reparent(m_phantomGroundLayer, *m_entityLayer, -2);
+    reparent(m_groundAuraLayer, *m_entityLayer, -1);
+    reparent(m_heroGroundAuraLayer, *m_entityLayer, 0);
+    for (auto& [tier, child] : m_tierLayers)
+        reparent(child, *m_entityLayer, tier);
 }
 
 NS_MG_END

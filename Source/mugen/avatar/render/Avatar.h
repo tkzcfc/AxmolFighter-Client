@@ -59,6 +59,8 @@ public:
     bool isReady() const { return m_revealed; }
     // 当前请求的身体与策略要求的挂件均已实际就绪，不以可见性或休眠状态判定。
     bool currentAppearanceReady() const;
+    // 身体/当前外观或必需挂件已结算失败；在途异步不算失败。
+    bool hasSettledFailure() const;
 
     // 暴露当前已解析的幻影描述，表现层不再重复解析外观。
     const std::optional<AvatarPhantomDesc>& phantomDesc() const { return m_desc.phantom; }

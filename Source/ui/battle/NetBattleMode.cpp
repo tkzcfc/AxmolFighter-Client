@@ -31,6 +31,19 @@ namespace gameui
 {
 namespace
 {
+PresentationAck mapPresentationAck(mugen::PresentationStatus status)
+{
+    switch (status)
+    {
+    case mugen::PresentationStatus::Preparing:
+        return PresentationAck::Preparing;
+    case mugen::PresentationStatus::Presented:
+        return PresentationAck::Presented;
+    case mugen::PresentationStatus::Failed:
+        return PresentationAck::Failed;
+    }
+}
+
 // 逻辑帧步长由服务器 frame_ms 决定，渲染插值 alpha 用墙钟帧内进度近似。
 constexpr uint32_t kMaxCatchUpFrames = 4;
 // 一秒窗口内最长渲染帧间隔超过该毫秒数时记录一条卡顿日志。
@@ -75,20 +88,18 @@ NetBattleMode::~NetBattleMode() = default;
 
 bool NetBattleMode::init(ax::Node& screenRoot)
 {
-    if (m_params.kind == NetBattleKind::PartyDungeon)
+    m_partyIdentity = AppContext::get().gameSession()->party.identity();
+    if (!currentParticipation())
     {
-        auto& party = AppContext::get().gameSession()->party;
-        m_partyIdentity = party.identity();
-        const auto& active = party.dungeonParticipation();
-        if (!party.matches(m_partyIdentity) || !active || active->battleId != m_params.battleId ||
-            active->runId != m_params.partyDungeonId || active->copyId != m_params.copyId)
-        {
-            AXLOGW("NetBattleMode: party dungeon has no current admission (battle={})", m_params.battleId);
-            return false;
-        }
+        AXLOGW("NetBattleMode: party dungeon has no current admission (battle={})", m_params.battleId);
+        return false;
     }
     m_screenRoot = &screenRoot;
     m_textRevealed = false;
+    m_hud = {};
+    m_inputBoundary = {};
+    m_sampler.releaseAll();
+    m_sampler.resetBaseline(battle_sim::InputDirection::Neutral, battle_sim::InputKey::None);
     registerPushes();
     sendReady();
     AXLOGI("NetBattleMode: ready sent (battle={})", m_params.battleId);
@@ -128,7 +139,7 @@ void NetBattleMode::sendReady()
 
 void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
 {
-    if (m_started || m_ended || (m_params.kind == NetBattleKind::PartyDungeon && push.resume()))
+    if (m_started || hasEnded() || (m_params.kind == NetBattleKind::PartyDungeon && push.resume()))
         return;
 
     battle_sim::WorldSetup setup;
@@ -170,6 +181,7 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     auto* root = ax::Node::create();
     m_screenRoot->addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
+    // loadMap 仍是预载包装；候选暂存与失败保留已发布房间由 WorldPresenter 拥有。
     m_presenter->presenter->loadMap(room->mapKey);
     m_presenter->presenter->prewarmEffects(setup);
     if (m_localPlayer.value != 0)
@@ -189,9 +201,10 @@ void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
     m_awaitSnapshot = push.resume();
     m_started       = true;
     // 参战者公开名单：槽位/玩家 id/名字原样保留，供队友 HUD 只读投影。
-    m_roster.clear();
+    m_startRoster.clear();
     for (const auto& player : push.players())
-        m_roster.push_back(NetBattleRosterPlayer{player.slot(), player.player_id(), player.name()});
+        m_startRoster.push_back(NetBattleRosterPlayer{player.slot(), player.player_id(), player.name()});
+    m_roster = m_startRoster;
     AXLOGI("NetBattleMode: battle {} started (slot={}/{}, frame_ms={}, delay={}, resume={})",
            m_params.battleId,
            m_localSlot,
@@ -235,16 +248,12 @@ void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
     // 先应用确认输入，再做哈希对账：确认输入触发的回滚会把预测重推到一致状态。
     for (const auto& frame : push.frames())
     {
-        battle_sim::FrameInput input;
-        if (!battle_sim::net::decodeFrameInput(frame.input(), input))
-        {
-            AXLOGW("NetBattleMode: decode confirmed frame {} failed", frame.frame());
+        if (hasEnded() && frame.frame() > m_ending.endFrame())
             continue;
-        }
-        for (const auto& player : input.players)
-            m_sync->confirmInput(input.frame, player.slot, player);
-        for (const auto& command : input.systemCommands)
-            m_sync->confirmSystem(input.frame, command);
+        battle_sim::FrameInput input;
+        if (!battle_sim::net::decodeFrameInput(frame.input(), input) ||
+            !m_sync->confirmAuthoritativeFrame(frame.frame(), input))
+            AXLOGW("NetBattleMode: rejected authoritative frame {}", frame.frame());
     }
 
     const auto localNowMs = static_cast<uint64_t>(monotonicNowMs());
@@ -279,13 +288,20 @@ void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
         recordNetCallback(preciseNowMs() - netBegin, m_sync->session().stats().resimFrames - resimBefore);
         return;
     }
-    refreshActiveRoster();
-    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
-    if (m_sync->session().stats().rollbacks != rollbacksBefore)
-        applyRollbackCorrections(rolesBefore);
+    if (!hasEnded())
+    {
+        refreshActiveRoster(m_sync->session().world());
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
+        if (m_sync->session().stats().rollbacks != rollbacksBefore)
+            applyRollbackCorrections(rolesBefore);
+    }
     for (const auto& hash : push.hashes())
-        if (m_sync->checkServerHash(hash.frame(), hash.hash()))
-            sendResync(hash.frame());
+        if ((!hasEnded() || hash.frame() <= m_ending.endFrame()) && m_sync->checkServerHash(hash.frame(), hash.hash()))
+        {
+            m_resyncPending = true;
+            if (!hasEnded())
+                sendResync(hash.frame());
+        }
 
     recordNetCallback(preciseNowMs() - netBegin, m_sync->session().stats().resimFrames - resimBefore);
 }
@@ -337,6 +353,8 @@ int64_t NetBattleMode::simulatedDelayMs(int32_t baseMs)
 
 void NetBattleMode::deliverFrames(const PB::Battle::BattleFramesPush& push)
 {
+    if (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Draining)
+        return;
     if (m_sim.downMs <= 0 && m_sim.jitterMs <= 0 && m_inbound.empty())
     {
         onFrames(push);
@@ -348,6 +366,8 @@ void NetBattleMode::deliverFrames(const PB::Battle::BattleFramesPush& push)
 
 void NetBattleMode::deliverSnapshot(const PB::Battle::BattleSnapshotPush& push)
 {
+    if (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Draining)
+        return;
     if (m_sim.downMs <= 0 && m_sim.jitterMs <= 0 && m_inbound.empty())
     {
         onSnapshot(push);
@@ -379,7 +399,7 @@ void NetBattleMode::flushSimulatedMessages(int64_t nowMs)
         else
             onSnapshot(std::get<PB::Battle::BattleSnapshotPush>(delayed.push));
     }
-    while (!m_outbound.empty() && m_outbound.front().dueMs <= nowMs)
+    while (!hasEnded() && !m_outbound.empty() && m_outbound.front().dueMs <= nowMs)
     {
         m_agent.notify(m_outbound.front().push);
         m_outbound.pop_front();
@@ -436,7 +456,7 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
     if (m_params.kind == NetBattleKind::PartyDungeon &&
         !AppContext::get().gameSession()->party.matches(m_partyIdentity))
         return;
-    if (!m_started)
+    if (!m_started || (hasEnded() && push.frame() > m_ending.endFrame()))
         return;
 
     mugen::ByteBuffer buffer;
@@ -448,12 +468,17 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
         AXLOGW("NetBattleMode: resync to frame {} failed", push.frame());
         return;
     }
-    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
+    m_resyncPending = false;
+    if (!hasEnded())
+    {
+        m_inputBoundary.resynced(m_sampler, gameplayControlsFrozen());
+        m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
+        refreshActiveRoster(m_sync->session().world());
+    }
     // 快照携带服务器当前时间：直接重置时钟，使目标帧立即对齐到快照帧附近
     // （重连时快照帧远大于 0，不能靠平滑偏移慢慢收敛）。
     m_sync->resetClock(push.server_time_ms(), static_cast<uint64_t>(monotonicNowMs()));
     m_awaitSnapshot = false;
-    refreshActiveRoster();
     // 同帧或前进的快照同样开启新入口，必须丢弃旧入口已接受的文本。
     if (m_presenter)
     {
@@ -463,44 +488,184 @@ void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
     AXLOGI("NetBattleMode: resynced to frame {}", push.frame());
 }
 
-void NetBattleMode::onEnd(const PB::Battle::BattleEndPush& push)
+bool BattleEndingFlow::accept(const PB::Battle::BattleEndPush& push, NetBattleKind kind,
+                              std::optional<uint32_t> localSlot, int64_t localPlayerId)
 {
-    if (m_params.kind == NetBattleKind::PartyDungeon &&
-        !AppContext::get().gameSession()->party.matches(m_partyIdentity))
-        return;
-    if (m_ended)
-        return;
-    m_ended = true;
-
-    bool win = false;
-    bool localResult = false;
-    for (const auto& result : push.players())
-        if (result.slot() == m_localSlot)
-        {
-            localResult = true;
-            win = result.win();
-        }
-    if (m_params.kind == NetBattleKind::PartyDungeon && !localResult)
+    if (ended())
+        return false;
+    const auto reason = static_cast<Reason>(push.reason());
+    Stage next = Stage::Playing;
+    switch (reason)
     {
-        // 他人的离场通知不得升级成本地副本终局。
-        m_ended = false;
+    case Reason::Ko:
+    case Reason::Timeout:
+        next = Stage::Draining;
+        break;
+    case Reason::Surrender:
+    case Reason::Disconnect:
+        next = Stage::Immediate;
+        break;
+    case Reason::Abort:
+        if (localSlot)
+            return false;
+        next = Stage::Immediate;
+        break;
+    }
+    if (next == Stage::Playing)
+        return false;
+
+    // 开始前还没有 local_slot，不能把缺省的 0 当作本人。组队的他人离场只由权威帧移除。
+    std::optional<bool> localWin;
+    for (const auto& result : push.players())
+    {
+        if (result.slot() < 0 || (localSlot && static_cast<uint32_t>(result.slot()) != *localSlot) ||
+            result.player_id() != localPlayerId || localPlayerId <= 0)
+            continue;
+        if (localWin.has_value())
+            return false;
+        localWin = result.win();
+    }
+    if (!localWin.has_value() && (reason != Reason::Abort || push.players_size() != 0))
+        return false;
+    m_stage = next;
+    m_kind = kind;
+    m_reason = reason;
+    m_endFrame = push.end_frame();
+    m_win = localWin.value_or(false);
+    m_draw = next == Stage::Draining && push.winner_camp() == 0;
+    return true;
+}
+
+std::string_view BattleEndingFlow::dialog() const
+{
+    if (m_stage == Stage::Failed)
+        return "无法进入场景，请返回。";
+    if (m_stage == Stage::Presented && m_kind == NetBattleKind::Duel)
+        return m_draw ? "平局" : (m_win ? "胜利" : "失败");
+    if (m_stage != Stage::Immediate)
+        return {};
+    const bool opponent = m_kind == NetBattleKind::Duel && m_win;
+    switch (*m_reason)
+    {
+    case Reason::Abort:
+        return "战斗未能开始。没有人准备就绪。";
+    case Reason::Disconnect:
+        return opponent ? "对方连接中断，本场已结束。" : "连接中断，本场已结束。";
+    case Reason::Surrender:
+        return opponent ? "对方已投降，本场已结束。" : "你已投降，本场已结束。";
+    case Reason::Ko:
+    case Reason::Timeout:
+        return {};
+    }
+}
+
+std::vector<battle_sim::PresentationEvent> BattleEndingFlow::throughFrame(
+    const std::vector<battle_sim::PresentationEvent>& events, uint64_t frame)
+{
+    std::vector<battle_sim::PresentationEvent> batch;
+    for (const auto& event : events)
+        if (event.frame <= frame)
+            batch.push_back(event);
+    return batch;
+}
+
+void BattleEndingFlow::prepare(battle_sim::net::NetBattleSync* sync, bool inboundPending)
+{
+    if (m_stage != Stage::Draining || inboundPending)
+        return;
+    // 先消除旧预测。落后时只推进完整权威前缀，超前时从历史复制，不回写会话。
+    battle_sim::World exact;
+    if (!sync || sync->authoritativeThrough() < m_endFrame || !sync->flushRollback() ||
+        !sync->session().advanceTo(m_endFrame) || !sync->copyAuthoritativeWorldAt(m_endFrame, exact))
+    {
+        m_stage = Stage::Failed;
         return;
     }
-    const bool draw = m_params.kind == NetBattleKind::Duel && push.winner_camp() == 0;
+    m_player = battle_sim::view::playerEntity(exact, sync->localSlot());
+    m_events = throughFrame(sync->session().eventsToPresent(), m_endFrame);
+    m_world.emplace(std::move(exact));
+    m_stage = Stage::Presenting;
+}
+
+battle_sim::view::ViewerContext BattleEndingFlow::viewer() const
+{
+    if (m_player.value == 0)
+        return {};
+    return m_player;
+}
+
+void BattleEndingFlow::acknowledge(PresentationAck ack, uint64_t revision, BattleHudPublication& hud,
+                                   battle_sim::rollback::RollbackSession& session)
+{
+    if (m_stage != Stage::Presenting)
+        return;
+    hud.apply(ack, revision, *m_world, m_player, m_events);
+    if (ack == PresentationAck::Failed)
+        m_stage = Stage::Failed;
+    if (ack != PresentationAck::Presented)
+        return;
+    // 终局之后的预测事件作废。只有确认后才退役整批，防止重试期间丢失。
+    session.clearEventsToPresent();
+    m_events.clear();
+    m_stage = Stage::Presented;
+}
+
+bool NetBattleMode::currentParticipation() const
+{
+    if (kind() != NetBattleKind::PartyDungeon)
+        return true;
+    const auto& party = AppContext::get().gameSession()->party;
+    const auto& active = party.dungeonParticipation();
+    return party.matches(m_partyIdentity) && active && active->battleId == m_params.battleId &&
+           active->runId == m_params.partyDungeonId && active->copyId == m_params.copyId;
+}
+
+void NetBattleMode::onEnd(const PB::Battle::BattleEndPush& push)
+{
+    if (!currentParticipation() || hasEnded())
+        return;
+    const auto slot = m_started ? std::optional<uint32_t>{m_localSlot} : std::nullopt;
+    if (!m_ending.accept(push, kind(), slot, m_partyIdentity.playerId.value))
+        return;
+    m_outbound.clear();
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+    if (m_ending.stage() != BattleEndingFlow::Stage::Draining)
+        m_inbound.clear();
     AXLOGI("NetBattleMode: battle {} ended winner_camp={} reason={} end_frame={}",
            m_params.battleId,
            push.winner_camp(),
            push.reason(),
            push.end_frame());
-    if (m_params.kind == NetBattleKind::Duel)
-        showResult(win, draw);
-    // 组队副本终局与个人离场都只等待 game 发给本人的权威 1424；不由本地结果触发返城。
 }
 
-void NetBattleMode::showResult(bool win, bool draw)
+void NetBattleMode::updateEnding(float delta)
 {
-    const std::string text = draw ? "平局" : (win ? "胜利" : "失败");
-    MessageDialog::show(text, [this]() { m_returnToTown = true; });
+    using Stage = BattleEndingFlow::Stage;
+    if (m_ending.stage() == Stage::Draining)
+    {
+        m_ending.prepare(isStarted() && !m_resyncPending ? m_sync.get() : nullptr, !m_inbound.empty());
+        if (m_ending.stage() == Stage::Failed)
+            AXLOGE("NetBattleMode: authoritative final frame {} unavailable (battle={})", m_ending.endFrame(),
+                   m_params.battleId);
+        if (m_ending.stage() == Stage::Presenting)
+        {
+            // 同帧纠正也需重新建立姿态，不能沿用预测的插值、位置平滑和文字。
+            auto& presenter = *m_presenter->presenter;
+            presenter.resetTextPresentation();
+            presenter.resetPortalDeniedPresentation();
+            presenter.setFollowEntity(m_ending.player());
+            presenter.setViewerContext(m_ending.viewer());
+        }
+    }
+    if (m_ending.stage() != Stage::Presenting)
+        return;
+    auto& presenter = *m_presenter->presenter;
+    const auto status = presenter.presentEvents(m_ending.events(), m_ending.world(), 1.0f, delta);
+    m_ending.acknowledge(mapPresentationAck(status), presenter.publishedRevision(), m_hud, m_sync->session());
+    if (m_ending.stage() == Stage::Failed)
+        AXLOGE("NetBattleMode: final presentation failed (battle={}, frame={})", m_params.battleId, m_ending.endFrame());
+    if (m_ending.stage() == Stage::Presented)
+        refreshActiveRoster(m_ending.world());
 }
 
 void NetBattleMode::sendInputPush()
@@ -543,7 +708,7 @@ void NetBattleMode::sendResync(uint32_t frame)
 
 void NetBattleMode::requestLeave()
 {
-    if (m_leaveSent || m_ended)
+    if (m_leaveSent || hasEnded())
         return;
     if (m_params.kind == NetBattleKind::PartyDungeon)
     {
@@ -564,7 +729,7 @@ void NetBattleMode::requestLeave()
 
 void NetBattleMode::requestRevive()
 {
-    if (m_params.kind != NetBattleKind::PartyDungeon || !m_started || m_ended || m_awaitSnapshot)
+    if (m_params.kind != NetBattleKind::PartyDungeon || !m_started || hasEnded() || m_awaitSnapshot)
         return;
     const auto& party = AppContext::get().gameSession()->party;
     if (!party.matches(m_partyIdentity) || !party.dungeonParticipation() ||
@@ -578,21 +743,21 @@ void NetBattleMode::requestRevive()
 
 void NetBattleMode::onUpdate(float delta)
 {
-    flushSimulatedMessages(monotonicNowMs());
-    if (m_params.kind == NetBattleKind::PartyDungeon)
+    if (!currentParticipation())
     {
-        const auto& party = AppContext::get().gameSession()->party;
-        if (!party.matches(m_partyIdentity))
-            return;
-        if (const auto& active = party.dungeonParticipation(); !active || active->battleId != m_params.battleId ||
-            active->runId != m_params.partyDungeonId || active->copyId != m_params.copyId)
-        {
-            m_touchInput.cancel();
-            return;
-        }
-    }
-    if (!m_started || m_ended || m_awaitSnapshot)
+        m_touchInput.cancel();
         return;
+    }
+    flushSimulatedMessages(monotonicNowMs());
+    if (hasEnded())
+    {
+        updateEnding(delta);
+        return;
+    }
+    if (!isStarted())
+        return;
+
+    const bool frozen = gameplayControlsFrozen();
 
     const double simBegin = preciseNowMs();
     const auto nowMs      = static_cast<uint64_t>(monotonicNowMs());
@@ -612,7 +777,13 @@ void NetBattleMode::onUpdate(float delta)
         std::optional<battle_sim::PlayerInput> input;
         if ((m_params.kind != NetBattleKind::PartyDungeon || localPlayer().value != 0) &&
             m_sync->inputReady(nowMs, frame))
-            input = m_sampler.sample(m_localSlot);
+        {
+            input = m_inputBoundary.pendingNeutral(m_localSlot);
+            if (!input && !frozen)
+                input = m_sampler.sample(m_localSlot);
+            if (input)
+                m_inputBoundary.submitted(*input);
+        }
         m_sync->submitLocalInput(frame, std::move(input));
         if (!m_sync->session().tick())
             break;  // 仅在待回滚无法执行时发生，预测窗口耗尽已由 admitAdvance 提前挡住。
@@ -622,7 +793,7 @@ void NetBattleMode::onUpdate(float delta)
     }
     if (advanced && (m_params.kind != NetBattleKind::PartyDungeon || localPlayer().value != 0))
         sendInputPush();
-    refreshActiveRoster();
+    refreshActiveRoster(m_sync->session().world());
     {
         const double simMs = preciseNowMs() - simBegin;
         m_perfWindow.simMsTotal += simMs;
@@ -638,21 +809,16 @@ void NetBattleMode::onUpdate(float delta)
     m_tickAlpha.onRenderFrame(delta, advanced);
 
     auto& session = m_sync->session();
-    for (const auto& event : session.eventsToPresent())
-        if (std::holds_alternative<battle_sim::HurtNumber>(event.payload))
-        {
-            const auto info = mugen::sim::view::readEntityRoleInfo(session.world(), event.entity);
-            if (info.valid && info.roleType != mugen::EntityRoleType::kHero)
-                m_lastHurtTarget = event.entity;
-        }
     const double presentBegin = preciseNowMs();
     mugen::sim::view::ViewerContext viewer;
     const auto currentViewer = mugen::sim::view::playerEntity(session.world(), m_localSlot);
     if (currentViewer.value != 0)
         viewer = currentViewer;
     m_presenter->presenter->setViewerContext(viewer);
-    m_presenter->presenter->presentEvents(session.eventsToPresent(), session.world(), m_tickAlpha.alpha(step), delta);
-    session.clearEventsToPresent();
+    (void)m_presenter->presenter->textEpoch();
+    const auto status = m_presenter->presenter->presentEvents(
+        session.eventsToPresent(), session.world(), m_tickAlpha.alpha(step), delta);
+    applyPresentationAck(mapPresentationAck(status));
     const double presentMs = preciseNowMs() - presentBegin;
     m_perfWindow.presentMsTotal += presentMs;
     m_perfWindow.presentMsMax = std::max(m_perfWindow.presentMsMax, presentMs);
@@ -702,6 +868,8 @@ void NetBattleMode::finishRenderFrame(float delta)
 
 void NetBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source, uint32_t physicalId)
 {
+    if (gameplayControlsFrozen() && down)
+        return;
     if (source == mugen::sim::InputSource::Touch)
     {
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
@@ -714,6 +882,8 @@ void NetBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::Inpu
 void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                                     uint32_t physicalId)
 {
+    if (gameplayControlsFrozen() && down)
+        return;
     if (source == mugen::sim::InputSource::Touch)
     {
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
@@ -734,20 +904,22 @@ void NetBattleMode::onExit()
     if (m_presenter)
         m_presenter->presenter->resetTextPresentation();
     m_textRevealed = false;
+    m_hud = {};
+    m_inputBoundary = {};
     m_started     = false;
     m_screenRoot  = nullptr;
 }
 
-void NetBattleMode::refreshActiveRoster()
+void NetBattleMode::refreshActiveRoster(const battle_sim::World& source)
 {
-    if (m_params.kind != NetBattleKind::PartyDungeon || !m_sync)
+    if (m_params.kind != NetBattleKind::PartyDungeon)
         return;
     std::vector<std::uint32_t> activeSlots;
-    for (const auto& player : m_roster)
-        if (mugen::sim::view::playerEntity(m_sync->session().world(), player.slot).value != 0)
+    for (const auto& player : m_startRoster)
+        if (mugen::sim::view::playerEntity(source, player.slot).value != 0)
             activeSlots.push_back(player.slot);
-    m_roster = projectPartyBattleRoster(m_roster, activeSlots);
-    if (localPlayer().value == 0)
+    m_roster = projectPartyBattleRoster(m_startRoster, activeSlots);
+    if (!hasEnded() && localPlayer().value == 0)
     {
         m_touchInput.cancel();
         m_outbound.clear();
@@ -779,6 +951,8 @@ std::vector<mugen::sim::PresentationEvent> NetBattleMode::takeTextBatch()
 
 bool NetBattleMode::presentationReady() const
 {
+    if (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Presented)
+        return false;
     return isStarted() && m_presenter && m_presenter->presenter->presentationReady();
 }
 
@@ -794,7 +968,7 @@ void NetBattleMode::subscribeAppearanceEvents()
 
 void NetBattleMode::refreshLocalAppearance()
 {
-    if (!m_started)
+    if (!m_started || hasEnded())
         return;
     m_presenter->presenter->refreshLocalPlayerAppearance(m_sync->session().world());
 }
@@ -807,7 +981,33 @@ int32_t NetBattleMode::resolveFollowPetId() const
 
 const battle_sim::World& NetBattleMode::world() const
 {
+    if (m_ending.stage() == BattleEndingFlow::Stage::Presented)
+        return m_ending.world();
     return m_sync->session().world();
+}
+
+void NetBattleMode::applyPresentationAck(PresentationAck ack)
+{
+    auto& session = m_sync->session();
+    const auto revision = m_presenter->presenter->publishedRevision();
+    if (m_hud.apply(ack, revision, session.world(), localPlayer(), session.eventsToPresent()))
+        m_inputBoundary.freeze(m_sampler, m_touchInput);
+    if (ack == PresentationAck::Presented)
+        session.clearEventsToPresent();
+}
+
+const battle_sim::World& NetBattleMode::hudWorld() const
+{
+    if (m_hud.published())
+        return m_hud.world();
+    return world();
+}
+
+mugen::Entity NetBattleMode::hudLocalPlayer() const
+{
+    if (m_hud.published())
+        return m_hud.player();
+    return localPlayer();
 }
 
 mugen::Entity NetBattleMode::localPlayer() const
@@ -815,12 +1015,12 @@ mugen::Entity NetBattleMode::localPlayer() const
     // 网络 World 尚未建立时没有可用的本地入口身份。
     if (!m_sync)
         return {};
-    return battle_sim::view::playerEntity(m_sync->session().world(), m_localSlot);
+    return battle_sim::view::playerEntity(world(), m_localSlot);
 }
 
 void NetBattleMode::renderDebugPanel()
 {
-    if (!m_started)
+    if (!m_started || hasEnded())
         return;
 
     const auto& session = m_sync->session();

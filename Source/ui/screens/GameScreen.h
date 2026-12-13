@@ -52,6 +52,9 @@ private:
     // 组队副本全员复活等待：成员共享已用/上限复活次数，提交后等待权威帧改变房间事实。
     void updateNetRecovery(NetBattleMode& net);
     void closeBattleRecovery();
+    // 初次 Failed 保留遮盖；本地与决斗确认后切城，组队确认后走既有 requestLeave 等 1424。转场 Failed 保留已发布房间，弹窗一次。
+    void presentEntryFailure();
+    void presentNetEnding(NetBattleMode& net);
 
 private:
     std::optional<LocalBattleParams> m_local;
@@ -68,6 +71,8 @@ private:
     bool m_resultShown                            = false;
     // 权威返城参数取走后只排队切屏一次，旧屏幕不再推进战斗或打开面板。
     bool m_netTownReturnQueued                     = false;
+    bool m_entryFailureShown                       = false;
+    bool m_finalPoseVisible                        = false;
     std::weak_ptr<BattleRecoveryPanel> m_recoveryPanel;
 };
 

@@ -61,6 +61,13 @@ public:
     // 服务器确认单帧输入 / 系统命令（委托给回滚会话）。
     void confirmInput(uint64_t frame, uint32_t slot, PlayerInput input);
     bool confirmSystem(uint64_t frame, SystemCommand command);
+    // 只传入成功解码的整帧。核对包头、槽位与全部命令后一次确认，拒绝时不写入部分输入。
+    // 此入口替代该帧的逐条 confirmInput / confirmSystem。仅逐槽确认不能证明命令已收齐。
+    [[nodiscard]] bool confirmAuthoritativeFrame(uint64_t wrapperFrame, const FrameInput& input);
+    // 从挂载或恢复基线连续收到的完整权威帧，可领先本地模拟。
+    uint64_t authoritativeThrough() const { return m_authoritativeThrough; }
+    // 仅复制已模拟且连续确认的精确帧。失败时保持 out 不变，调用方不能用预测世界替代。
+    [[nodiscard]] bool copyAuthoritativeWorldAt(uint64_t frame, World& out) const;
     // 应用全部已提交确认后立即执行待回滚，刷新世界到一致状态（哈希对账前调用）。
     bool flushRollback() { return m_session.flushPendingRollback(); }
     // 服务器哈希对账；与本地不一致时记录失步并返回 true（需重同步）。
@@ -113,6 +120,8 @@ private:
     InputTiming m_timing;
     uint32_t m_localSlot = 0;
     rollback::RollbackSession m_session;
+    // 乱序完成标记随会话的命令窗口保存和回收，这里只保留无缺口的进度。
+    uint64_t m_authoritativeThrough = 0;
     // 最近一次已发送客户端哈希的帧号。
     uint64_t m_lastSentHashFrame = 0;
     // 哈希对账累计匹配次数。

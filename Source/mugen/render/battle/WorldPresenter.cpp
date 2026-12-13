@@ -10,6 +10,7 @@
 #    include <algorithm>
 #    include <cmath>
 #    include <span>
+#    include <utility>
 
 NS_MG_BEGIN
 
@@ -26,23 +27,44 @@ ax::Node& createNamedChild(ax::Node& parent, const char* name, int zOrder = 0)
 
 bool WorldPresenter::setEntityAppearance(Entity entity, const FashionAppearance& appearance)
 {
-    return m_avatars.setEntityAppearance(entity.value, appearance);
+    const bool published = m_avatars->setEntityAppearance(entity.value, appearance);
+    if (m_pending)
+    {
+        m_pending->avatars->setEntityAppearance(entity.value, appearance);
+        // 新的外观请求重新核对身体失败；头顶包失败仍由本次 present 检查。
+        m_pending->failed = false;
+    }
+    return published;
 }
 
 bool WorldPresenter::setEntityGhostColor(Entity entity, std::optional<ax::Color3B> color)
 {
-    return m_avatars.setEntityGhostColor(entity.value, color);
+    const bool published = m_avatars->setEntityGhostColor(entity.value, color);
+    if (m_pending)
+        m_pending->avatars->setEntityGhostColor(entity.value, color);
+    return published;
 }
 
 void WorldPresenter::setFollowEntity(Entity entity)
 {
     m_followEntity = entity;
-    m_avatars.setFollowEntity(entity);
+    m_avatars->setFollowEntity(entity);
+    if (m_pending)
+        m_pending->avatars->setFollowEntity(entity);
 }
 
 void WorldPresenter::setViewerContext(sim::view::ViewerContext viewer)
 {
-    m_avatars.setViewerContext(viewer);
+    m_avatars->setViewerContext(viewer);
+    if (m_pending)
+        m_pending->avatars->setViewerContext(viewer);
+}
+
+void WorldPresenter::applyCorrection(Entity entity, const VisualPos& shift)
+{
+    m_avatars->applyCorrection(entity, shift);
+    if (m_pending)
+        m_pending->avatars->applyCorrection(entity, shift);
 }
 
 void WorldPresenter::setPet(int32_t petId)
@@ -54,48 +76,66 @@ void WorldPresenter::setEntityPet(Entity entity, int32_t petId)
 {
     if (petId == 0)
     {
-        m_avatars.clearEntityPet(entity);
+        m_avatars->clearEntityPet(entity);
+        if (m_pending)
+            m_pending->avatars->clearEntityPet(entity);
         return;
     }
     const auto* pet = conf::Config::instance().find<conf::PetConfig>(petId);
     if (!pet)
     {
         MG_LOG_W("WorldPresenter: pet {} not found", petId);
-        m_avatars.clearEntityPet(entity);
+        m_avatars->clearEntityPet(entity);
+        if (m_pending)
+            m_pending->avatars->clearEntityPet(entity);
         return;
     }
     if (pet->spineId <= 0)
     {
         MG_LOG_W("WorldPresenter: pet {} has invalid spine {}", petId, pet->spineId);
-        m_avatars.clearEntityPet(entity);
+        m_avatars->clearEntityPet(entity);
+        if (m_pending)
+            m_pending->avatars->clearEntityPet(entity);
         return;
     }
-    m_avatars.setEntityPet(entity, petId, pet->spineId);
+    m_avatars->setEntityPet(entity, petId, pet->spineId);
+    if (m_pending)
+        m_pending->avatars->setEntityPet(entity, petId, pet->spineId);
 }
 
 void WorldPresenter::clearEntityPet(Entity entity)
 {
-    m_avatars.clearEntityPet(entity);
+    m_avatars->clearEntityPet(entity);
+    if (m_pending)
+        m_pending->avatars->clearEntityPet(entity);
 }
 
 void WorldPresenter::setTownRemotePresentation(Entity entity, TownRemotePresentation presentation)
 {
-    m_avatars.setTownRemotePresentation(entity, presentation);
+    m_avatars->setTownRemotePresentation(entity, presentation);
+    if (m_pending)
+        m_pending->avatars->setTownRemotePresentation(entity, presentation);
 }
 
 void WorldPresenter::clearTownRemotePresentation(Entity entity)
 {
-    m_avatars.clearTownRemotePresentation(entity);
+    m_avatars->clearTownRemotePresentation(entity);
+    if (m_pending)
+        m_pending->avatars->clearTownRemotePresentation(entity);
 }
 
 void WorldPresenter::setTownHotspots(const std::vector<Entity>& entities)
 {
-    m_avatars.setTownHotspots(entities);
+    m_avatars->setTownHotspots(entities);
+    if (m_pending)
+        m_pending->avatars->setTownHotspots(entities);
 }
 
 void WorldPresenter::setTownImportantEntity(Entity entity)
 {
-    m_avatars.setTownImportantEntity(entity);
+    m_avatars->setTownImportantEntity(entity);
+    if (m_pending)
+        m_pending->avatars->setTownImportantEntity(entity);
 }
 
 ax::Rect WorldPresenter::visibleWorldRect() const
@@ -151,6 +191,7 @@ WorldPresenter::WorldPresenter(ax::Node& root)
 
 WorldPresenter::~WorldPresenter()
 {
+    dropPending();
     // 先移除头顶生命条节点；独立包占用随成员析构在这些节点消失后释放。
     m_overheadHp.clear();
     m_bossWarning.clear();
@@ -161,24 +202,30 @@ WorldPresenter::~WorldPresenter()
     m_hurtNumbers.clear();
     m_roleBubbles.clear();
     // 先拆掉角色/特效节点，让 MgSkeletonData 的节点引用在 ResourceLoader 释放之前掉干净。
-    m_avatars.clear();
+    m_avatars->clear();
 }
 
 void WorldPresenter::loadMap(const std::string& mapKey)
 {
     if (mapKey.empty())
         return;
+    if (m_map.loadedKey() == mapKey)
+        return;
+    auto prepared = m_map.prepare(mapKey);
+    if (!prepared)
+        return;
+    dropPending();
     releaseRoomVisuals(false);
     m_camera.clear();
-    m_map.load(mapKey);
-    m_avatars.setEntityLayer(m_map.entityLayer());
+    m_map.publish(std::move(prepared));
+    m_avatars->setEntityLayer(m_map.entityLayer());
     m_mapPresentation.reset();
     m_lastWorldFrame.reset();
 }
 
 bool WorldPresenter::setupTownNpcs(int32_t townId)
 {
-    const bool result = m_townNpcs.setup(townId, conf::Config::instance(), m_avatars);
+    const bool result = m_townNpcs.setup(townId, conf::Config::instance(), *m_avatars);
     m_townNpcTownId = result ? townId : 0;
     return result;
 }
@@ -232,10 +279,119 @@ std::optional<ax::Vec2> WorldPresenter::worldToMapPoint(const ax::Vec2& worldPoi
     return ax::Vec2(local.x, local.y);
 }
 
+std::optional<sim::MapPresentationView> WorldPresenter::pendingIdentity() const
+{
+    return m_pending ? std::optional<sim::MapPresentationView>(m_pending->identity) : std::nullopt;
+}
+
+bool WorldPresenter::pendingFailed() const noexcept
+{
+    return m_pending && m_pending->failed;
+}
+
+void WorldPresenter::dropPending()
+{
+    if (!m_pending)
+        return;
+    // 候选 Avatar 的 tier/aura/宠物节点是根的子孙。先拆拥有者，再释放离线根或 Prepared 地图。
+    m_pending->avatars->clear();
+    m_pending->avatars.reset();
+    if (m_pending->detachedRoot)
+    {
+        m_pending->detachedRoot->release();
+        m_pending->detachedRoot = nullptr;
+    }
+    m_pending->prepared = MapPresenter::Prepared{};
+    m_pending.reset();
+}
+
+void WorldPresenter::stagePending(const sim::MapPresentationView& identity, bool sameKey,
+                                  bool preserveContinuousClocks)
+{
+    dropPending();
+    m_pending = std::make_unique<PendingEntry>();
+    m_pending->identity = identity;
+    m_pending->sameKey  = sameKey;
+    m_pending->avatars->copyGuardedIntentsFrom(*m_avatars);
+    m_pending->avatars->setFollowEntity(m_followEntity);
+    // 在候选采样前交接，已核对就绪的姿态和行集不能在提交后再被旧时钟覆盖。
+    if (preserveContinuousClocks)
+        m_pending->avatars->takeContinuousClocksFrom(*m_avatars);
+    if (sameKey)
+    {
+        m_pending->detachedRoot = ax::Node::create();
+        m_pending->detachedRoot->retain();
+        m_pending->avatars->setEntityLayer(*m_pending->detachedRoot);
+        return;
+    }
+    if (identity.mapKey.empty())
+        return;
+    m_pending->prepared = m_map.prepare(identity.mapKey);
+    if (!m_pending->prepared)
+        return;
+    m_pending->avatars->setEntityLayer(m_pending->prepared.entityLayer());
+}
+
+void WorldPresenter::reconstructPending()
+{
+    // 同一入口内的候选回退：丢掉已放弃未来的身体/失败/时钟，保留离线地图或同图根。
+    m_pending->avatars->clear();
+    m_pending->avatars = std::make_unique<AvatarPresenter>();
+    m_pending->failed = false;
+    m_pending->resetSequence = true;
+    m_pending->avatars->copyGuardedIntentsFrom(*m_avatars);
+    m_pending->avatars->setFollowEntity(m_followEntity);
+    if (m_pending->sameKey)
+    {
+        m_pending->avatars->setEntityLayer(*m_pending->detachedRoot);
+        return;
+    }
+    if (m_pending->prepared)
+        m_pending->avatars->setEntityLayer(m_pending->prepared.entityLayer());
+}
+
+void WorldPresenter::commitPending(sim::World& world)
+{
+    resetTextPresentation();
+    if (m_pending->resetSequence)
+        m_lastEventSequence = 0;
+    m_overheadHp.clear();
+    m_bossWarning.clear();
+    clearTownNpcs();
+    m_sound.clear();
+    m_roleBubbles.clear();
+    m_displaySpines.clear();
+    m_inkScreen.clear();
+    m_hurtNumbers.clear();
+    // 只有预加载地图首次采用入口时才交接空闲特效。候选失败或丢弃不能消耗预热池。
+    if (m_pending->sameKey && !m_mapPresentation)
+        m_pending->avatars->takePrewarmedEffectsFrom(*m_avatars);
+    m_avatars->clear();
+    if (m_pending->sameKey)
+    {
+        m_pending->avatars->rebindEntityLayer(m_map.entityLayer());
+        if (m_pending->detachedRoot)
+        {
+            m_pending->detachedRoot->release();
+            m_pending->detachedRoot = nullptr;
+        }
+    }
+    else
+        m_map.publish(std::move(m_pending->prepared));
+    m_avatars = std::move(m_pending->avatars);
+    m_mapPresentation = m_pending->identity;
+    m_lastWorldFrame = m_pending->lastFrame;
+    ++m_publishedRevision;
+    m_presented = false;
+    m_pending.reset();
+    reconcileTownNpcs(world);
+    m_camera.resetForMap(world, m_followEntity);
+}
+
 void WorldPresenter::releaseRoomVisuals(bool preserveContinuousIntent)
 {
     resetTextPresentation();
-    m_avatars.clearPortalDeniedOverrides();
+    m_avatars->clearPortalDeniedOverrides();
     // 条节点挂在房间 entity 层，必须先于该层释放。
     m_overheadHp.clear();
     m_bossWarning.clear();
@@ -245,8 +401,8 @@ void WorldPresenter::releaseRoomVisuals(bool preserveContinuousIntent)
     m_displaySpines.clear();
     m_inkScreen.clear();
     m_hurtNumbers.clear();
-    m_avatars.releaseMapNodes(preserveContinuousIntent);
-    m_avatars.clearPool();
+    m_avatars->releaseMapNodes(preserveContinuousIntent);
+    m_avatars->clearPool();
     m_presented = false;
 }
 
@@ -265,48 +421,145 @@ void WorldPresenter::synchronizeMap(sim::World& world)
 {
     const auto current = sim::view::readMapPresentation(world);
     const uint64_t frame = sim::view::worldFrame(world);
-    const bool rewound = (m_lastWorldFrame && frame < *m_lastWorldFrame) ||
-                         (m_mapPresentation && current.enteredFrame < m_mapPresentation->enteredFrame);
-    if (rewound)
-        m_lastEventSequence = 0;
-    if (!rewound && m_mapPresentation && *m_mapPresentation == current && m_map.loadedKey() == current.mapKey)
+    const bool resetPublication = std::exchange(m_resetPublication, false);
+    const bool resetSequence = resetPublication || (m_pending && m_pending->resetSequence);
+
+    if (m_pending)
+    {
+        if (!resetPublication && m_pending->identity == current)
+        {
+            if (m_pending->lastFrame && frame < *m_pending->lastFrame)
+                reconstructPending();
+            m_pending->lastFrame = frame;
+            return;
+        }
+        dropPending();
+    }
+
+    const bool publishedRewound = (m_lastWorldFrame && frame < *m_lastWorldFrame) ||
+                                  (m_mapPresentation && current.enteredFrame < m_mapPresentation->enteredFrame);
+    if (!resetPublication && !publishedRewound && m_mapPresentation &&
+        *m_mapPresentation == current && m_map.loadedKey() == current.mapKey)
     {
         m_lastWorldFrame = frame;
         return;
     }
 
-    // 只有初始入口允许认领匹配的预加载树；后来入口的首份快照仍需清理房间节点。
-    const bool adoptPreload = !m_mapPresentation && current.enteredFrame == 0 &&
-                              !current.mapKey.empty() && m_map.loadedKey() == current.mapKey;
-    if (!adoptPreload)
-    {
-        // 连续前进时仅携带已观察到的持续意图；回退和迟到快照没有足够的公开恢复事实。
-        releaseRoomVisuals(m_mapPresentation.has_value() && !rewound);
-        if (m_map.loadedKey() != current.mapKey)
-            m_map.load(current.mapKey);
-        if (!current.mapKey.empty())
-            m_avatars.setEntityLayer(m_map.entityLayer());
-    }
-    m_mapPresentation = current;
-    m_lastWorldFrame = frame;
-    reconcileTownNpcs(world);
-    m_camera.resetForMap(world, m_followEntity);
+    // 预加载同样先用分离 entity 层核对普通角色；只有提交才能发布入口身份。
+    const bool sameKey = !current.mapKey.empty() && m_map.loadedKey() == current.mapKey;
+    stagePending(current, sameKey, m_mapPresentation.has_value() && !publishedRewound && !resetSequence);
+    m_pending->resetSequence = publishedRewound || resetSequence;
+    m_pending->lastFrame = frame;
 }
 
-void WorldPresenter::present(sim::World& world, float interpolationAlpha, float renderDelta)
+PresentationStatus WorldPresenter::present(sim::World& world, float interpolationAlpha, float renderDelta)
 {
-    presentBatch(world, interpolationAlpha, renderDelta, EventPolicy::LiveWorldSequence);
+    return presentBatch(world, interpolationAlpha, renderDelta, EventPolicy::LiveWorldSequence);
 }
 
-void WorldPresenter::presentBatch(sim::World& world, float interpolationAlpha, float renderDelta, EventPolicy policy,
-                                  const std::vector<sim::PresentationEvent>& deliveredEvents)
+PresentationStatus WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& events,
+                                                 sim::World& world,
+                                                 float interpolationAlpha,
+                                                 float renderDelta)
+{
+    return presentBatch(world, interpolationAlpha, renderDelta, EventPolicy::DeliveredBatch, events);
+}
+
+PresentationStatus WorldPresenter::presentBatch(sim::World& world, float interpolationAlpha, float renderDelta,
+                                                EventPolicy policy,
+                                                const std::vector<sim::PresentationEvent>& deliveredEvents)
 {
     synchronizeMap(world);
+
+    if (!m_overheadHp.ready())
+    {
+        if (m_pending)
+            m_pending->failed = true;
+        m_lastDelivery = PresentationStatus::Failed;
+        return m_lastDelivery;
+    }
+
+    if (m_pending)
+    {
+        if (m_pending->failed)
+        {
+            m_lastDelivery = PresentationStatus::Failed;
+            return m_lastDelivery;
+        }
+        if (!m_pending->sameKey && !m_pending->identity.mapKey.empty() && !m_pending->prepared)
+        {
+            m_pending->prepared = m_map.prepare(m_pending->identity.mapKey);
+            if (m_pending->prepared)
+                m_pending->avatars->setEntityLayer(m_pending->prepared.entityLayer());
+            else
+            {
+                m_lastDelivery = PresentationStatus::Failed;
+                return m_lastDelivery;
+            }
+        }
+        if (m_pending->identity.mapKey.empty() && !m_pending->sameKey)
+        {
+            m_lastDelivery = PresentationStatus::Preparing;
+            return m_lastDelivery;
+        }
+
+        if (m_pending->sameKey || m_pending->prepared)
+            m_pending->avatars->present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
+        if (m_pending->avatars->hasSettledFailure())
+        {
+            m_pending->failed = true;
+            m_lastDelivery = PresentationStatus::Failed;
+            return m_lastDelivery;
+        }
+
+        const bool cameraReady = m_pending->sameKey ? m_map.camera() != nullptr
+                                                    : m_pending->prepared.camera() != nullptr;
+        if (!cameraReady || !m_pending->avatars->presentationReady())
+        {
+            m_lastDelivery = PresentationStatus::Preparing;
+            return m_lastDelivery;
+        }
+        commitPending(world);
+        m_bossWarning.reconcile(sim::view::readBossWarning(world));
+        // 候选已完成本次唯一的 Avatar 采样。提交只搬迁树，不能再次变更加载/时钟或否决确认。
+        m_townNpcs.present(renderDelta);
+        ackPublishedBatch(world, interpolationAlpha, renderDelta, policy, deliveredEvents);
+        return m_lastDelivery;
+    }
+
+    return presentPublished(world, interpolationAlpha, renderDelta, policy, deliveredEvents);
+}
+
+PresentationStatus WorldPresenter::presentPublished(sim::World& world, float interpolationAlpha, float renderDelta,
+                                                    EventPolicy policy,
+                                                    const std::vector<sim::PresentationEvent>& deliveredEvents)
+{
     m_bossWarning.reconcile(sim::view::readBossWarning(world));
     if (m_map.loadedKey().empty())
-        return;
-    m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
+    {
+        m_lastDelivery = PresentationStatus::Preparing;
+        return m_lastDelivery;
+    }
+    m_avatars->present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
     m_townNpcs.present(renderDelta);
+    if (m_avatars->hasSettledFailure())
+    {
+        m_lastDelivery = PresentationStatus::Failed;
+        return m_lastDelivery;
+    }
+    if (!m_map.camera() || !m_avatars->presentationReady())
+    {
+        m_lastDelivery = PresentationStatus::Preparing;
+        return m_lastDelivery;
+    }
+    ackPublishedBatch(world, interpolationAlpha, renderDelta, policy, deliveredEvents);
+    return m_lastDelivery;
+}
+
+void WorldPresenter::ackPublishedBatch(sim::World& world, float interpolationAlpha, float renderDelta,
+                                       EventPolicy policy,
+                                       const std::vector<sim::PresentationEvent>& deliveredEvents)
+{
     switch (policy)
     {
     case EventPolicy::LiveWorldSequence:
@@ -317,9 +570,9 @@ void WorldPresenter::presentBatch(sim::World& world, float interpolationAlpha, f
         break;
     }
     // 生命周期事件派发会退役生产者行；重新取得本帧借用行集后核对完整条集。
-    const std::span<const OverheadHpRow> overheadRows = m_avatars.overheadHpRows();
+    const std::span<const OverheadHpRow> overheadRows = m_avatars->overheadHpRows();
     m_overheadHp.present(overheadRows, m_map.entityLayer());
-    m_avatars.presentBuffSpines(renderDelta);
+    m_avatars->presentBuffSpines(renderDelta);
     m_hurtNumbers.update(renderDelta);
     m_roleBubbles.update(world, renderDelta, m_map.entityLayer());
     m_displaySpines.update(renderDelta);
@@ -328,27 +581,22 @@ void WorldPresenter::presentBatch(sim::World& world, float interpolationAlpha, f
         m_map.camera()->setViewPortSize(ax::Director::getInstance()->getVisibleSize());
     m_camera.follow(world, m_followEntity);
     m_camera.update(renderDelta);
-    m_debugDraw.present(world, &m_avatars, std::clamp(interpolationAlpha, 0.0f, 1.0f));
+    m_debugDraw.present(world, m_avatars.get(), std::clamp(interpolationAlpha, 0.0f, 1.0f));
     m_presented = true;
+    m_lastDelivery = PresentationStatus::Presented;
 }
 
 bool WorldPresenter::presentationReady() const
 {
     // 头顶生命包不可用时不得报告可呈现，避免消费方等待永远不会出现的条。
-    return m_presented && m_map.camera() && m_avatars.presentationReady() && m_overheadHp.ready();
+    return m_presented && m_map.camera() && m_avatars->presentationReady() && m_overheadHp.ready();
 }
 
 void WorldPresenter::prewarmEffects(const sim::WorldSetup& setup)
 {
-    m_avatars.prewarmEffects(sim::present::collectBattleEffectIds(setup));
-}
-
-void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& events,
-                                   sim::World& world,
-                                   float interpolationAlpha,
-                                   float renderDelta)
-{
-    presentBatch(world, interpolationAlpha, renderDelta, EventPolicy::DeliveredBatch, events);
+    m_avatars->prewarmEffects(sim::present::collectBattleEffectIds(setup));
+    if (m_pending)
+        m_pending->avatars->prewarmEffects(sim::present::collectBattleEffectIds(setup));
 }
 
 std::vector<sim::PresentationEvent> WorldPresenter::takeTextBatch()
@@ -366,7 +614,9 @@ void WorldPresenter::resetTextPresentation()
 
 void WorldPresenter::resetPortalDeniedPresentation()
 {
-    m_avatars.clearPortalDeniedOverrides();
+    m_avatars->clearPortalDeniedOverrides();
+    dropPending();
+    m_resetPublication = true;
 }
 
 void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& events,
@@ -374,7 +624,7 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
                                    EventPolicy policy)
 {
     const uint64_t frame = sim::view::worldFrame(world);
-    const uint64_t enteredFrame = m_mapPresentation->enteredFrame;
+    const uint64_t enteredFrame = m_mapPresentation ? m_mapPresentation->enteredFrame : 0;
     for (const auto& event : events)
     {
         if (policy == EventPolicy::LiveWorldSequence && event.seq < m_lastEventSequence)
@@ -390,7 +640,7 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
             std::holds_alternative<sim::PortalDenied>(event.payload))
             m_textBatch.push_back(event);
         if (const auto* denied = std::get_if<sim::PortalDenied>(&event.payload))
-            m_avatars.presentPortalDenied(denied->portalEntity);
+            m_avatars->presentPortalDenied(denied->portalEntity);
         m_camera.consume(event);
         m_sound.consume(event);
         if (const auto* displaySpine = std::get_if<sim::DisplaySpine>(&event.payload))
@@ -400,9 +650,9 @@ void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& ev
             m_inkScreen.consume(*ink);
         m_hurtNumbers.consume(event, world);
         m_roleBubbles.consume(event, world);
-        m_avatars.consumeVisualEffect(event);
+        m_avatars->consumeVisualEffect(event);
         if (const auto* intensity = std::get_if<sim::RoleIntensity>(&event.payload))
-            m_avatars.setEntityIntensity(event.entity.value, intensity->value.toFloatForRender());
+            m_avatars->setEntityIntensity(event.entity.value, intensity->value.toFloatForRender());
     }
 }
 

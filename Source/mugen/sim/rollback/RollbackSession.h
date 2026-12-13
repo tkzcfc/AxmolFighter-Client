@@ -71,6 +71,10 @@ public:
     void addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInput input);
     // 服务器确认一帧的房间级系统命令；命令本身不做预测，迟到的命令触发回滚。
     bool addConfirmedSystem(uint64_t frame, SystemCommand command);
+    // 整帧入口在写入前核对全部槽位、命令和已有确认。重发只能重复原帧，不能追加命令。
+    [[nodiscard]] bool addConfirmedFrame(const FrameInput& input);
+    // 仅查询保留窗口内经整帧入口确认的帧，独立于逐槽确认进度。
+    bool hasCompleteFrame(uint64_t frame) const;
 
     // 推进世界到指定帧；预测缺失时按规则补齐。预测超前超过窗口深度时返回 false 且不推进。
     bool advanceTo(uint64_t frame);
@@ -91,6 +95,8 @@ public:
     uint64_t hash() const { return m_world.hash(); }
     // 返回指定帧之后的世界快照哈希；快照已被覆盖时返回 0。
     uint64_t hashAt(uint64_t frame) const;
+    // 只复制该帧结束后的状态，可能是预测帧。待回滚或快照不可用时保持 out 不变。
+    [[nodiscard]] bool copyWorldAt(uint64_t frame, World& out) const;
     // 采用服务器快照复位到指定帧，丢弃旧输入与快照历史，继续匹配后续确认输入。
     bool resync(uint64_t frame, ByteBuffer& snapshot);
 
@@ -134,6 +140,8 @@ private:
     uint32_t m_depth = kDefaultRollbackDepth;
 
     World m_world;
+    // world() 可写，单独初始化它并未建立会话快照基线。
+    bool m_mounted = false;
     // 已模拟到的最新帧号。
     uint64_t m_currentFrame = 0;
     // 快照存储与可用范围，不拥有会话推进或表现交付策略。
@@ -145,8 +153,13 @@ private:
     std::map<uint64_t, PlayerInput> m_localInputs;
     // 每槽位连续确认到的最晚帧号。
     std::vector<uint64_t> m_confirmedUpTo;
-    // 每帧已确认的房间级系统命令。
-    std::map<uint64_t, std::vector<SystemCommand>> m_systemCommands;
+    struct FrameCommands
+    {
+        std::vector<SystemCommand> commands;
+        // 空命令列表也需区分已完整收到与尚未收到。
+        bool complete = false;
+    };
+    std::map<uint64_t, FrameCommands> m_systemCommands;
 
     // 待回滚到的最早错误预测帧；0 表示无。
     uint64_t m_pendingRollback = 0;

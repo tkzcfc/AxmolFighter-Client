@@ -8,6 +8,7 @@
 
 #    include <memory>
 #    include <string>
+#    include <utility>
 
 NS_MG_BEGIN
 
@@ -17,6 +18,38 @@ public:
     // world 是随镜头平移/缩放的容器：地图 ParallaxNode 与顶层 overlay 都挂在它下面
     explicit MapPresenter(ax::Node& world) : m_world(world) {}
 
+    // 离线装配完成、尚未挂入 world 的地图。析构释放未发布资源。
+    class Prepared
+    {
+    public:
+        Prepared() noexcept = default;
+        Prepared(Prepared&& other) noexcept { *this = std::move(other); }
+        Prepared& operator=(Prepared&& other) noexcept;
+        ~Prepared();
+        Prepared(const Prepared&)            = delete;
+        Prepared& operator=(const Prepared&) = delete;
+
+        // 节点、entity、成功元数据与相机均已暂存。
+        explicit operator bool() const noexcept { return m_map != nullptr; }
+        const std::string& mapKey() const { return m_mapKey; }
+        // 仅在布尔值为真时有效；发布前不挂在 world 下。
+        ax::Node& entityLayer() const { return *m_entityLayer; }
+        VirtualCamera* camera() const { return m_camera.get(); }
+
+    private:
+        friend class MapPresenter;
+        ax::ParallaxNode* m_map         = nullptr;
+        ax::Node* m_entityLayer         = nullptr;
+        std::unique_ptr<VirtualCamera> m_camera;
+        std::string m_mapKey;
+        ax::Size m_mapSize;
+    };
+
+    // 同步离线装配节点、entity、独立读取的元数据与相机；失败返回空句柄并保留已发布状态。
+    Prepared prepare(const std::string& mapKey);
+    // 把有效句柄挂入 world 并绑定相机；空句柄为 no-op。成功的零尺寸仍发布。
+    void publish(Prepared prepared);
+    // 已发布同键为 no-op；空键清除已发布；否则 prepare 成功后立即 publish。
     void load(const std::string& mapKey);
     // 地图树是加载键的唯一拥有者，房间入口身份由上层另行核对。
     const std::string& loadedKey() const { return m_mapKey; }
@@ -25,12 +58,15 @@ public:
     void update(float delta);
     void addNode(ax::Node& node) { m_world.addChild(&node); }
     VirtualCamera* camera() const { return m_camera.get(); }
-    // 地图 entity 层；load 之后始终有效。
+    // 已发布地图的 entity 层；仅在已发布非空地图时有效。
     ax::Node& entityLayer() const { return *m_entityLayer; }
     // 按层名取地图子层；不存在时返回空。
     ax::Node* layer(const std::string& name) const;
 
 private:
+    void clearPublished();
+    void bindCamera(std::unique_ptr<VirtualCamera> camera);
+
     ax::Node& m_world;
     ax::ParallaxNode* m_map = nullptr;
     ax::Node* m_entityLayer = nullptr;

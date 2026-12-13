@@ -9,6 +9,7 @@
 #    include "axmol.h"
 
 #    include <algorithm>
+#    include <cmath>
 #    include <cstring>
 #    include <set>
 
@@ -17,9 +18,10 @@ NS_MG_BEGIN
 namespace
 {
 
-float resSpineScale(const conf::ResSpineConfig* cfg)
+// 配置与直接调用共用同一缩放边界，非法值不能成为缓存键或进入异步队列。
+bool validScale(float scale)
 {
-    return cfg->scale > Fixed{} ? cfg->scale.toFloatForRender() : 1.0f;
+    return std::isfinite(scale) && scale > 0.0f;
 }
 
 }  // namespace
@@ -94,6 +96,11 @@ MgSkeletonDataPtr SpineSkeletonCache::getOrCreate(std::string_view skeletonFile,
         MG_LOG_E("SpineSkeletonCache::getOrCreate: empty skeleton path");
         return nullptr;
     }
+    if (!validScale(scale))
+    {
+        MG_LOG_E("SpineSkeletonCache::getOrCreate: invalid scale {} for '{}'", scale, skeletonFile);
+        return nullptr;
+    }
     const auto atlases = resolveAtlasFiles(skeletonFile, atlasFiles);
     const auto key     = makeKey(skeletonFile, atlases, scale);
     if (auto it = m_map.find(key); it != m_map.end())
@@ -113,7 +120,7 @@ MgSkeletonDataPtr SpineSkeletonCache::getOrCreate(int32_t resSpineId)
         MG_LOG_E("SpineSkeletonCache::getOrCreate: ResSpine {} missing or spine empty", resSpineId);
         return nullptr;
     }
-    return getOrCreate(cfg->fileName, {}, resSpineScale(cfg));
+    return getOrCreate(cfg->fileName, {}, cfg->scale.toFloatForRender());
 }
 
 void SpineSkeletonCache::loadAsync(std::string_view skeletonFile,
@@ -124,6 +131,12 @@ void SpineSkeletonCache::loadAsync(std::string_view skeletonFile,
     if (skeletonFile.empty())
     {
         MG_LOG_E("SpineSkeletonCache::loadAsync: empty skeleton path");
+        onDone(nullptr);
+        return;
+    }
+    if (!validScale(scale))
+    {
+        MG_LOG_E("SpineSkeletonCache::loadAsync: invalid scale {} for '{}'", scale, skeletonFile);
         onDone(nullptr);
         return;
     }
@@ -172,7 +185,7 @@ void SpineSkeletonCache::loadAsync(int32_t resSpineId, LoadCallback onDone)
         onDone(nullptr);
         return;
     }
-    loadAsync(cfg->fileName, {}, resSpineScale(cfg), std::move(onDone));
+    loadAsync(cfg->fileName, {}, cfg->scale.toFloatForRender(), std::move(onDone));
 }
 
 void SpineSkeletonCache::clear()

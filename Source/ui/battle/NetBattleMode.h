@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <variant>
 #include <string>
 #include <vector>
@@ -76,6 +78,44 @@ struct SimulatedLatency
 // 联网按槽位的参战者公开信息；队友 HUD 只读投影用。
 using NetBattleRosterPlayer = PartyBattleParticipant;
 
+// 结束推送直接到达，先前的权威帧和快照却可能还在有序延迟队列中。
+class BattleEndingFlow
+{
+public:
+    enum class Stage { Playing, Draining, Presenting, Presented, Immediate, Failed };
+    bool accept(const PB::Battle::BattleEndPush& push, NetBattleKind kind,
+                std::optional<uint32_t> localSlot, int64_t localPlayerId);
+    Stage stage() const { return m_stage; }
+    bool ended() const { return m_stage != Stage::Playing; }
+    bool aborted() const { return m_reason == Reason::Abort; }
+    uint32_t endFrame() const { return m_endFrame; }
+    std::string_view dialog() const;
+
+    // 只有队列排空且恢复基线可用时才能选帧。后续重试复用同一份世界和事件。
+    void prepare(mugen::sim::net::NetBattleSync* sync, bool inboundPending);
+    mugen::sim::World& world() { return *m_world; }
+    const mugen::sim::World& world() const { return *m_world; }
+    mugen::Entity player() const { return m_player; }
+    mugen::sim::view::ViewerContext viewer() const;
+    const std::vector<mugen::sim::PresentationEvent>& events() const { return m_events; }
+    void acknowledge(PresentationAck ack, uint64_t revision, BattleHudPublication& hud,
+                     mugen::sim::rollback::RollbackSession& session);
+    static std::vector<mugen::sim::PresentationEvent> throughFrame(
+        const std::vector<mugen::sim::PresentationEvent>& events, uint64_t frame);
+
+private:
+    enum class Reason : int32_t { Ko = 0, Timeout = 1, Surrender = 2, Disconnect = 3, Abort = 4 };
+    Stage m_stage = Stage::Playing;
+    std::optional<Reason> m_reason;
+    NetBattleKind m_kind = NetBattleKind::Duel;
+    uint32_t m_endFrame = 0;
+    bool m_win = false;
+    bool m_draw = false;
+    std::optional<mugen::sim::World> m_world;
+    mugen::Entity m_player{};
+    std::vector<mugen::sim::PresentationEvent> m_events;
+};
+
 // 联网 1v1 决斗战斗模式：服务器权威 lockstep + 客户端回滚（NetBattleSync）。
 // 进入后先发 BattleReadyReq；收到 BattleStartPush 引导世界并启动本地预测，
 // 随后以 BattleInputPush 提交预测输入、按 BattleFramesPush 确认帧对账，
@@ -89,6 +129,14 @@ public:
     bool init(ax::Node& screenRoot) override;
     void onUpdate(float delta) override;
     bool presentationReady() const override;
+    PresentationAck lastPresentationAck() const override
+    {
+        return m_ending.stage() == BattleEndingFlow::Stage::Failed ? PresentationAck::Failed : m_hud.lastAck();
+    }
+    bool hasPublishedPresentation() const override { return m_hud.published(); }
+    bool gameplayControlsFrozen() const override { return hasEnded() || m_hud.frozen(); }
+    const mugen::sim::World& hudWorld() const override;
+    mugen::Entity hudLocalPlayer() const override;
     void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
                 uint32_t physicalId) override;
     void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
@@ -105,7 +153,7 @@ public:
     const mugen::sim::World& world() const override;
     // 当前本地槽位的完整代际句柄；快照替换后仍以当前同步 World 为准。
     mugen::Entity localPlayer() const override;
-    mugen::Entity lastHurtTarget() const override { return m_lastHurtTarget; }
+    mugen::Entity lastHurtTarget() const override { return m_hud.lastHurtTarget(); }
     bool netInfo(BattleNetInfo& out) const override;
 
     // 世界已引导且已就位（重连时需等快照复位完成），供 GameScreen 延迟打开 HUD。
@@ -115,9 +163,9 @@ public:
     // 重连开始后等待权威快照恢复的状态。
     bool isAwaitingSnapshot() const { return m_awaitSnapshot; }
     // 战斗已收到结束推送（含中止）；复活等待面板应立即收起。
-    bool hasEnded() const { return m_ended; }
-    // 战斗结束并确认返回后置位，供 GameScreen 切回城镇。
-    bool returnToTownRequested() const { return m_returnToTown; }
+    bool hasEnded() const { return m_ending.ended(); }
+    const BattleEndingFlow& ending() const { return m_ending; }
+    bool currentParticipation() const;
     // 投降：发送 BattleLeaveReq。仅由玩家显式操作触发，关闭客户端 / 断线 / 切屏都不会调用。
     void requestLeave();
     // 组队副本全员复活请求：服务端校验全灭暂停态后排队 ReviveCommand，重复提交由服务端合并；
@@ -142,12 +190,13 @@ private:
     void onFrames(const PB::Battle::BattleFramesPush& push);
     void onSnapshot(const PB::Battle::BattleSnapshotPush& push);
     void onEnd(const PB::Battle::BattleEndPush& push);
-    void showResult(bool win, bool draw);
+    void updateEnding(float delta);
     // 由已确认/快照中的 PlayerSlots 收敛公开战场名单，绝不本地删除模拟实体。
-    void refreshActiveRoster();
+    void refreshActiveRoster(const mugen::sim::World& source);
     void subscribeAppearanceEvents();
     void refreshLocalAppearance();
     int32_t resolveFollowPetId() const;
+    void applyPresentationAck(PresentationAck ack);
     // 收到下行推送：模拟时延关闭且队列为空时直接处理，否则按模拟时延排队。
     void deliverFrames(const PB::Battle::BattleFramesPush& push);
     void deliverSnapshot(const PB::Battle::BattleSnapshotPush& push);
@@ -187,16 +236,17 @@ private:
     uint32_t m_frameMs   = 33;
     // 仅由 GameScreen 的实际加载揭盖置位，控制 HUD 是否可排空文本。
     bool m_textRevealed  = false;
+    BattleHudPublication m_hud;
+    BattleInputBoundary m_inputBoundary;
     bool m_started       = false;
     // 已收到 resume 开始参数但快照尚未到达：此期间不推进、不对账。
     bool m_awaitSnapshot = false;
-    bool m_ended         = false;
+    BattleEndingFlow m_ending;
     bool m_leaveSent     = false;
-    bool m_returnToTown  = false;
+    bool m_resyncPending = false;
     // 渲染插值进度：从最近一次逻辑 tick 起算，与逻辑 tick 同相。
     mugen::TickAlpha m_tickAlpha;
     mugen::Entity m_localPlayer{};
-    mugen::Entity m_lastHurtTarget{};
 
     // 当前一秒窗口与上一个完整窗口（面板显示后者）。
     NetBattlePerfWindow m_perfWindow;
@@ -227,6 +277,7 @@ private:
     // 模拟时延设置与排队中的消息。
     SimulatedLatency m_sim;
     // 参战者公开名单（按 BattleStartPush 下发顺序），队友 HUD 投影用。
+    std::vector<NetBattleRosterPlayer> m_startRoster;
     std::vector<NetBattleRosterPlayer> m_roster;
     struct DelayedInbound
     {

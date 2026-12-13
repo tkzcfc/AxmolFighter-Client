@@ -26,6 +26,22 @@
 
 namespace gameui
 {
+namespace
+{
+PresentationAck mapPresentationAck(mugen::PresentationStatus status)
+{
+    switch (status)
+    {
+    case mugen::PresentationStatus::Preparing:
+        return PresentationAck::Preparing;
+    case mugen::PresentationStatus::Presented:
+        return PresentationAck::Presented;
+    case mugen::PresentationStatus::Failed:
+        return PresentationAck::Failed;
+    }
+}
+}  // namespace
+
 class LocalBattleMode::WorldPresenterHolder
 {
 public:
@@ -66,7 +82,11 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     m_systemCommands.clear();
     m_roomMessage.clear();
     m_result.reset();
-    m_lastHurtTarget = {};
+    m_resultPresented = false;
+    m_hud = {};
+    m_inputBoundary = {};
+    m_sampler.releaseAll();
+    m_sampler.resetBaseline(mugen::sim::InputDirection::Neutral, mugen::sim::InputKey::None);
     m_localPlayer    = {};
     m_opponentPlayer = {};
     m_textRevealed   = false;
@@ -159,6 +179,7 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     auto* root = ax::Node::create();
     screenRoot.addChild(root, 10);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
+    // loadMap 仍是预载包装；候选暂存与失败保留已发布房间由 WorldPresenter 拥有。
     m_presenter->presenter->loadMap(room->mapKey);
     m_presenter->presenter->prewarmEffects(setup);
     m_presenter->presenter->setFollowEntity(player);
@@ -199,6 +220,7 @@ void LocalBattleMode::onUpdate(float delta)
         return;
     m_accumulator    = std::min(m_accumulator + delta, 4.0f / 30.0f);
     uint32_t catchUp = 0;
+    const bool frozen = gameplayControlsFrozen();
     while (m_accumulator >= (1.0f / 30.0f) && catchUp < 4 && (!m_debugPaused || m_debugSingleStep))
     {
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
@@ -206,10 +228,20 @@ void LocalBattleMode::onUpdate(float delta)
         input.frame          = mugen::sim::view::worldFrame(m_world) + 1;
         input.systemCommands = std::move(m_systemCommands);
         m_systemCommands.clear();
-        if (m_offlinePractice)
+        if (const auto neutral = m_inputBoundary.pendingNeutral(0))
+            input.players.push_back(*neutral);
+        else if (!frozen && m_offlinePractice)
         {
             if (m_sampler.hasChange())
                 input.players.push_back(m_sampler.sample(0));
+        }
+        else if (!frozen)
+        {
+            if (const auto playerInput = m_autoFight.sample(m_world, m_localPlayer, m_sampler))
+                input.players.push_back(*playerInput);
+        }
+        if (!frozen && m_offlinePractice)
+        {
             if (const auto opponentInput =
                     m_opponentAutoFight.sample(m_world, m_opponentPlayer, m_opponentSampler))
             {
@@ -218,25 +250,19 @@ void LocalBattleMode::onUpdate(float delta)
                 input.players.push_back(inputForOpponent);
             }
         }
-        else if (const auto playerInput = m_autoFight.sample(m_world, m_localPlayer, m_sampler))
-            input.players.push_back(*playerInput);
         if (!m_world.tick(input))
         {
             AXLOGE("World rejected frame input");
             break;
         }
+        if (!input.players.empty() && input.players.front().slot == 0)
+            m_inputBoundary.submitted(input.players.front());
         m_presentationBatch.collect(m_world);
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
         for (const auto& event : mugen::sim::view::worldEvents(m_world))
         {
             using namespace mugen::sim;
-            if (std::holds_alternative<HurtNumber>(event.payload))
-            {
-                const auto info = mugen::sim::view::readEntityRoleInfo(m_world, event.entity);
-                if (info.valid && info.roleType != mugen::EntityRoleType::kHero)
-                    m_lastHurtTarget = event.entity;
-            }
-            else if (std::holds_alternative<Victory>(event.payload))
+            if (std::holds_alternative<Victory>(event.payload))
             {
                 m_roomMessage    = "Victory";
                 const auto room = mugen::sim::view::readBattleRoom(m_world, m_localPlayer);
@@ -267,8 +293,10 @@ void LocalBattleMode::onUpdate(float delta)
     if (currentViewer.value != 0)
         viewer = currentViewer;
     m_presenter->presenter->setViewerContext(viewer);
-    m_presenter->presenter->presentEvents(m_presentationBatch.events(), m_world, m_accumulator * 30.0f, delta);
-    m_presentationBatch.clear();
+    (void)m_presenter->presenter->textEpoch();
+    const auto status =
+        m_presenter->presenter->presentEvents(m_presentationBatch.events(), m_world, m_accumulator * 30.0f, delta);
+    applyPresentationAck(mapPresentationAck(status));
     if (m_autotestFrames > 0 && mugen::sim::view::worldFrame(m_world) >= static_cast<uint64_t>(m_autotestFrames))
     {
         const uint64_t hash = m_world.hash();
@@ -297,6 +325,9 @@ void LocalBattleMode::onExit()
     m_opponentSampler.releaseAll();
     m_opponentPlayer = {};
     m_textRevealed = false;
+    m_hud = {};
+    m_inputBoundary = {};
+    m_resultPresented = false;
     m_presenter.reset();
     m_presentationBatch.clear();
     m_accumulator = 0.0f;
@@ -330,8 +361,33 @@ void LocalBattleMode::latchResult(bool win)
     result.maxCombo       = room.maxCombo;
     result.maxEvaluate    = room.maxEvaluate;
     m_result = result;
+    m_resultPresented = false;
     // 同一帧不再继续推进，结算界面打开前战斗停住。
     m_debugPaused = true;
+}
+
+void LocalBattleMode::applyPresentationAck(PresentationAck ack)
+{
+    const auto revision = m_presenter->presenter->publishedRevision();
+    if (m_hud.apply(ack, revision, m_world, localPlayer(), m_presentationBatch.events()))
+        m_inputBoundary.freeze(m_sampler, m_touchInput);
+    if (ack == PresentationAck::Presented && m_result)
+        m_resultPresented = true;
+    m_presentationBatch.consumeIfPresented(ack);
+}
+
+const mugen::sim::World& LocalBattleMode::hudWorld() const
+{
+    if (m_hud.published())
+        return m_hud.world();
+    return m_world;
+}
+
+mugen::Entity LocalBattleMode::hudLocalPlayer() const
+{
+    if (m_hud.published())
+        return m_hud.player();
+    return localPlayer();
 }
 
 void LocalBattleMode::subscribeAppearanceEvents()
@@ -423,6 +479,8 @@ int32_t LocalBattleMode::storyRoleClassId() const
 void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
                              uint32_t physicalId)
 {
+    if (gameplayControlsFrozen() && down)
+        return;
     if (source == mugen::sim::InputSource::Touch)
     {
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
@@ -435,6 +493,8 @@ void LocalBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::In
 void LocalBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                                       uint32_t physicalId)
 {
+    if (gameplayControlsFrozen() && down)
+        return;
     if (source == mugen::sim::InputSource::Touch)
     {
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));

@@ -32,6 +32,11 @@ public:
     bool init(ax::Node& screenRoot) override;
     void onUpdate(float delta) override;
     bool presentationReady() const override;
+    PresentationAck lastPresentationAck() const override { return m_hud.lastAck(); }
+    bool hasPublishedPresentation() const override { return m_hud.published(); }
+    bool gameplayControlsFrozen() const override { return m_hud.frozen(); }
+    const mugen::sim::World& hudWorld() const override;
+    mugen::Entity hudLocalPlayer() const override;
     void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
                 uint32_t physicalId) override;
     void setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
@@ -78,13 +83,18 @@ public:
     // 自动战斗当前是否生效；物理输入会即时解除，HUD 逐帧查询。
     bool isAutoFightEnabled() const override { return m_autoFight.isActive(); }
     // 最近一次受到伤害数字事件的非英雄角色，供 HUD 目标血条使用。
-    mugen::Entity lastHurtTarget() const override { return m_lastHurtTarget; }
+    mugen::Entity lastHurtTarget() const override { return m_hud.lastHurtTarget(); }
     bool returnToTownRequested() const
     {
         return mugen::sim::view::readBattleRoom(m_world, m_localPlayer).returnToTown;
     }
-    // 失败，或终点房胜利后才有值。普通房清完只开门，不产生结算。
-    const DungeonBattleResult* result() const { return m_result ? &*m_result : nullptr; }
+    // 失败，或终点房胜利后才有值，且须等该终局世界已被 Presented。普通房清完只开门，不产生结算。
+    const DungeonBattleResult* result() const
+    {
+        return (m_result && m_resultPresented) ? &*m_result : nullptr;
+    }
+    // 终局已写入但尚未对表现确认；剧情不得据此取消并排队续播。
+    bool hasLatchedResult() const { return m_result.has_value(); }
 
 private:
     int32_t m_roomId         = 0;
@@ -122,10 +132,14 @@ private:
     std::string m_roomMessage;
     // 本场结算，只写入一次。
     std::optional<DungeonBattleResult> m_result;
-    mugen::Entity m_lastHurtTarget;
+    // 终局世界完成 Presented 后才对 HUD / 结算面板公开。
+    bool m_resultPresented = false;
+    BattleHudPublication m_hud;
+    BattleInputBoundary m_inputBoundary;
     void subscribeAppearanceEvents();
     // 记录一次结算。重复的胜负事件不再覆盖。
     void latchResult(bool win);
+    void applyPresentationAck(PresentationAck ack);
     void refreshLocalAppearance();
     int32_t resolveFollowPetId() const;
     void refreshFollowPet();

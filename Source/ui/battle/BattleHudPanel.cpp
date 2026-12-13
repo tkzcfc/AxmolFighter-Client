@@ -165,7 +165,7 @@ void BattleHudPanel::onDestroy()
 
 void BattleHudPanel::syncWarningTouch()
 {
-    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_battle.world()));
+    m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_battle.hudWorld()));
 }
 
 void BattleHudPanel::clearTouchOwners()
@@ -182,8 +182,8 @@ void BattleHudPanel::clearTouchOwners()
 
 void BattleHudPanel::bindSkillButtons()
 {
-    const auto& world = m_battle.world();
-    const auto player = m_battle.localPlayer();
+    const auto& world = m_battle.hudWorld();
+    const auto player = m_battle.hudLocalPlayer();
     const auto basicRows  = mugen::sim::view::basicActionRows(world, player);
     const auto hotbarRows = mugen::sim::view::hotbarRows(world, player);
     if (basicRows.empty() && hotbarRows.empty())
@@ -301,6 +301,8 @@ void BattleHudPanel::bindFixedButton(size_t buttonIndex)
     auto* button = m_fixedButtons[buttonIndex].button;
     button->addEventListener(UIEventType::TouchBegin, [this, buttonIndex](EventContext* context) {
         syncWarningTouch();
+        if (m_battle.gameplayControlsFrozen())
+            return;
         auto& binding = m_fixedButtons[buttonIndex];
         if (m_touchInput.beginButton(binding.touch, binding.key, context->getInput()->getTouchId()))
             context->captureTouch();
@@ -316,6 +318,8 @@ void BattleHudPanel::bindSkillButton(size_t skillIndex)
     auto* button = m_skillButtons[skillIndex].button;
     button->addEventListener(UIEventType::TouchBegin, [this, skillIndex](EventContext* context) {
         syncWarningTouch();
+        if (m_battle.gameplayControlsFrozen())
+            return;
         auto& binding = m_skillButtons[skillIndex];
         if (!binding.entry.has_value() || binding.key == InputKey::None)
             return;
@@ -365,6 +369,8 @@ void BattleHudPanel::bindArtifactButtons()
         binding.button->setAlpha(1.0f);
         binding.button->addEventListener(UIEventType::TouchBegin, [this, i](EventContext* context) {
             syncWarningTouch();
+            if (m_battle.gameplayControlsFrozen())
+                return;
             auto& binding = m_artifactButtons[i];
             if (m_touchInput.beginButton(binding.touch, binding.key, context->getInput()->getTouchId()))
                 context->captureTouch();
@@ -445,7 +451,7 @@ void BattleHudPanel::onClickPageFlip(EventContext* /*context*/)
     for (const InputKey key : m_pager.switchToNextPage())
         m_touchInput.setKey(key, false);
     applyCurrentHotbarPage();
-    updateSkills(m_battle.localPlayer());
+    updateSkills(m_battle.hudLocalPlayer());
 }
 
 void BattleHudPanel::bindJoystick()
@@ -458,7 +464,7 @@ void BattleHudPanel::bindJoystick()
             },
             [this]() {
                 syncWarningTouch();
-                return m_touchInput.enabled();
+                return m_touchInput.enabled() && !m_battle.gameplayControlsFrozen();
             }))
     {
         static bool s_warnedMissingJoystick = false;
@@ -472,6 +478,8 @@ void BattleHudPanel::bindJoystick()
 
 void BattleHudPanel::onClickPause(EventContext* /*context*/)
 {
+    if (m_battle.gameplayControlsFrozen())
+        return;
     m_battle.setPaused(true);
     MessageDialog::show("游戏已暂停", [this]() { m_battle.setPaused(false); });
 }
@@ -497,6 +505,8 @@ void BattleHudPanel::bindAutoButton()
 
 void BattleHudPanel::onClickAutoFight(EventContext* /*context*/)
 {
+    if (m_battle.gameplayControlsFrozen())
+        return;
     m_battle.setAutoFightEnabled(!m_battle.isAutoFightEnabled());
 }
 
@@ -525,8 +535,8 @@ void BattleHudPanel::updatePartyHud()
     }
     for (auto& row : m_partyRows)
     {
-        const auto entity = mugen::sim::view::playerEntity(m_battle.world(), row.slot);
-        const auto hud = mugen::sim::view::readPlayerHud(m_battle.world(), entity);
+        const auto entity = mugen::sim::view::playerEntity(m_battle.hudWorld(), row.slot);
+        const auto hud = mugen::sim::view::readPlayerHud(m_battle.hudWorld(), entity);
         // 倒下 = 有效读数且生命不大于 0；读数缺失（未入场）维持 alive 显示，不虚构掉线状态。
         row.stateController->setSelectedPage(hud.valid && hud.hp <= mugen::Fixed{} ? "down" : "alive");
         if (hud.valid)
@@ -592,16 +602,16 @@ void BattleHudPanel::onUpdate(float dt)
         }
         auto textBatch = m_battle.takeTextBatch();
         if (!textBatch.empty())
-            m_textPresentation->accept(textBatch, m_battle.localPlayer());
+            m_textPresentation->accept(textBatch, m_battle.hudLocalPlayer());
         m_textPresentation->update(static_cast<double>(dt));
     }
 
     syncWarningTouch();
     updateAutoButton();
     updatePartyHud();
-    const auto player = m_battle.localPlayer();
+    const auto player = m_battle.hudLocalPlayer();
     updateCombo(player);
-    if (!mugen::sim::view::readPlayerHud(m_battle.world(), player).valid)
+    if (!mugen::sim::view::readPlayerHud(m_battle.hudWorld(), player).valid)
     {
         // 玩家视图无效时收起神器槽，避免保留上一帧的占用显示，也释放残留的神器触屏按下。
         hideArtifactSlots();
@@ -616,7 +626,7 @@ void BattleHudPanel::onUpdate(float dt)
 
 void BattleHudPanel::updatePlayer(mugen::Entity player)
 {
-    const auto hud = mugen::sim::view::readPlayerHud(m_battle.world(), player);
+    const auto hud = mugen::sim::view::readPlayerHud(m_battle.hudWorld(), player);
     setProgress(m_playerHp, hud.hp, hud.maxHp);
     setProgress(m_playerMp, hud.mp, hud.maxMp);
     setProgress(m_playerEp, hud.ep, hud.maxEp);
@@ -640,7 +650,7 @@ void BattleHudPanel::updateSkillSlot(const SkillButtonBinding& binding, mugen::E
 {
     if (!binding.entry.has_value())
         return;
-    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.world(), player, *binding.entry);
+    const auto cooldown = mugen::sim::view::readSlotCooldown(m_battle.hudWorld(), player, *binding.entry);
     binding.cdMask->setVisible(cooldown.cooling);
     if (!cooldown.cooling)
     {
@@ -677,7 +687,7 @@ void BattleHudPanel::hideArtifactSlots()
 // 刷新神器活动槽两格显示；只读取 HudView 投影的事实，不重算占用、禁用或冷却规则。
 void BattleHudPanel::updateArtifacts(mugen::Entity player)
 {
-    const auto rows = mugen::sim::view::artifactRows(m_battle.world(), player);
+    const auto rows = mugen::sim::view::artifactRows(m_battle.hudWorld(), player);
     bool anyOccupied = false;
     for (const auto& row : rows)
         anyOccupied = anyOccupied || row.occupied;
@@ -749,7 +759,7 @@ void BattleHudPanel::updateArtifacts(mugen::Entity player)
 void BattleHudPanel::updateBuffs(mugen::Entity player)
 {
     std::vector<mugen::sim::view::ActiveBuffView> buffs;
-    mugen::sim::view::collectActiveBuffs(m_battle.world(), player, buffs);
+    mugen::sim::view::collectActiveBuffs(m_battle.hudWorld(), player, buffs);
     const auto& config = mugen::conf::Config::instance();
     const int count    = static_cast<int>(buffs.size());
     while (m_buffList->numChildren() < count)
@@ -769,7 +779,7 @@ void BattleHudPanel::updateBuffs(mugen::Entity player)
 void BattleHudPanel::updateTarget(mugen::Entity /*player*/)
 {
     const auto target = m_battle.lastHurtTarget();
-    const auto barView   = mugen::sim::view::readTargetBar(m_battle.world(), target);
+    const auto barView   = mugen::sim::view::readTargetBar(m_battle.hudWorld(), target);
     const bool hasTarget = barView.valid;
     const bool isBoss    = hasTarget && barView.roleType == mugen::EntityRoleType::kBoss;
     m_targetBar->setVisible(hasTarget && !isBoss);
@@ -803,7 +813,7 @@ void BattleHudPanel::updateTarget(mugen::Entity /*player*/)
 // 显示战斗模拟提供的当前连击摘要。
 void BattleHudPanel::updateCombo(mugen::Entity player)
 {
-    const auto room = mugen::sim::view::readBattleRoom(m_battle.world(), player);
+    const auto room = mugen::sim::view::readBattleRoom(m_battle.hudWorld(), player);
     const bool active = room.comboCount > 0 || room.comboExperience > mugen::Fixed{};
     m_comboCount->setVisible(active);
     m_comboGrade->setVisible(active);

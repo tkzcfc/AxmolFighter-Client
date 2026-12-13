@@ -8,6 +8,22 @@ namespace mugen::sim::rollback
 {
 namespace
 {
+// 整帧重发必须保留命令顺序和次数，包括同一帧内的重复命令。
+bool sameCommands(const std::vector<SystemCommand>& left, const std::vector<SystemCommand>& right)
+{
+    if (left.size() != right.size())
+        return false;
+    if (left.empty())
+        return true;
+    ByteBuffer a, b;
+    BinaryWriter first(a), second(b);
+    if (!first.write(left) || !second.write(right))
+        return false;
+    first.finish();
+    second.finish();
+    return a.len() == b.len() && std::equal(a.data(), a.data() + a.len(), b.data());
+}
+
 // 槽位当前的按键状态（世界停在上一帧末），作为缺失输入的“状态不变”预测。
 PlayerInput unchangedPrediction(const World& world, uint32_t slot)
 {
@@ -51,6 +67,7 @@ void RollbackSession::setWorld(World world)
     m_pendingRollback = 0;
     m_stats           = {};
     m_delivery.reset();
+    m_mounted = m_world.initialized();
 }
 
 void RollbackSession::addLocalInput(uint64_t frame, PlayerInput input)
@@ -72,7 +89,7 @@ void RollbackSession::addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInp
         return;
     }
     // 已落出回滚窗口的确认输入既不可能被回滚到也无需记录（其效果已包含在快照 / 已丢弃的历史里）。
-    if (frame <= m_history.minimumFrame())
+    if (frame <= m_history.minimumFrame() || hasCompleteFrame(frame))
         return;
     input.slot = slot;
     auto& entry = m_inputs[slot][frame];
@@ -107,15 +124,61 @@ bool RollbackSession::addConfirmedSystem(uint64_t frame, SystemCommand command)
     }
     if (frame <= m_history.minimumFrame())
         return false;
-    auto& commands     = m_systemCommands[frame];
+    auto& entry = m_systemCommands[frame];
     const uint64_t key = hashCanonical(command);
-    for (const auto& existing : commands)
+    for (const auto& existing : entry.commands)
         if (hashCanonical(existing) == key)
             return true;
-    commands.push_back(std::move(command));
+    if (entry.complete)
+        return false;
+    entry.commands.push_back(std::move(command));
     if (frame <= m_currentFrame)
         markMisprediction(frame);
     return true;
+}
+
+bool RollbackSession::addConfirmedFrame(const FrameInput& input)
+{
+    const auto frame = input.frame;
+    // 卡顿时连续确认可以远超模拟进度。只限制超出模拟和连续确认进度的乱序跨度。
+    const auto frontier = std::max(m_currentFrame, confirmedFrame());
+    if (!m_mounted || !m_world.initialized() || frame <= m_history.minimumFrame() ||
+        (frame > frontier && frame - frontier > m_depth) || input.players.size() != m_slotCount ||
+        !input.puppetUpdates.empty() || !isValidFrameInput(input))
+        return false;
+
+    // isValidFrameInput 已排除重复槽位。再核对范围和数量，才能保证没有预测槽位混入。
+    for (const auto& player : input.players)
+    {
+        if (player.slot >= m_slotCount)
+            return false;
+        const auto& entries = m_inputs[player.slot];
+        const auto it = entries.find(frame);
+        if (it != entries.end() && it->second.confirmed && !samePlayerInput(it->second.input, player))
+            return false;
+    }
+    const auto existing = m_systemCommands.find(frame);
+    if (existing != m_systemCommands.end())
+    {
+        if (!sameCommands(existing->second.commands, input.systemCommands))
+            return false;
+        if (existing->second.complete)
+            return true;
+    }
+
+    // 帧号、每个玩家及系统命令均已通过准入。整份命令按原顺序写入，避免逐条去重改变帧内容。
+    for (const auto& player : input.players)
+        addConfirmedInput(frame, player.slot, player);
+    if (existing == m_systemCommands.end() && !input.systemCommands.empty() && frame <= m_currentFrame)
+        markMisprediction(frame);
+    m_systemCommands[frame] = {input.systemCommands, true};
+    return true;
+}
+
+bool RollbackSession::hasCompleteFrame(uint64_t frame) const
+{
+    const auto it = m_systemCommands.find(frame);
+    return it != m_systemCommands.end() && it->second.complete;
 }
 
 bool RollbackSession::advanceTo(uint64_t frame)
@@ -184,6 +247,26 @@ uint64_t RollbackSession::hashAt(uint64_t frame) const
     return m_history.hashAt(frame);
 }
 
+bool RollbackSession::copyWorldAt(uint64_t frame, World& out) const
+{
+    if (!m_mounted || &out == &m_world || !m_world.initialized() || m_world.frame() != m_currentFrame ||
+        m_pendingRollback != 0)
+        return false;
+    if (frame == m_currentFrame)
+    {
+        out = m_world.clone();
+        return true;
+    }
+    if (!m_history.available(frame, m_currentFrame))
+        return false;
+    World retained;
+    m_history.restore(frame, retained);
+    if (!retained.initialized() || retained.frame() != frame)
+        return false;
+    out = std::move(retained);
+    return true;
+}
+
 bool RollbackSession::resync(uint64_t frame, ByteBuffer& snapshot)
 {
     if (!m_world.deserialize(snapshot))
@@ -195,6 +278,7 @@ bool RollbackSession::resync(uint64_t frame, ByteBuffer& snapshot)
     if (restoredFrame != frame)
         MG_LOG_W("resync frame {} does not match snapshot frame {}", frame, restoredFrame);
     resetHistory(restoredFrame);
+    m_mounted = m_world.initialized();
     return true;
 }
 
@@ -231,7 +315,7 @@ FrameInput RollbackSession::buildInput(uint64_t frame) const
     }
     const auto sysIt = m_systemCommands.find(frame);
     if (sysIt != m_systemCommands.end())
-        input.systemCommands = sysIt->second;
+        input.systemCommands = sysIt->second.commands;
     return input;
 }
 

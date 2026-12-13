@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/core/Screen.h"
+#include "ui/battle/LocalPresentationBatch.h"
 #include "ui/widgets/common/VirtualJoystick.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/input/InputSampler.h"
@@ -82,6 +83,7 @@ public:
     virtual void onExit() override;
     virtual void onUpdate(float delta) override;
     virtual void onImGUIRender() override;
+    bool isReadyToReveal() const override;
     // 未建立 TownSync 时暂不判断；已有同步状态只接纳严格更新的权威入场编号。
     std::optional<bool> acceptsNewerServerEnter(std::uint64_t enterId) const;
 
@@ -153,6 +155,12 @@ private:
     void subscribeAppearanceEvents();
     void refreshLocalAppearance();
     void refreshLocalPet();
+    void applyPresentationAck(PresentationAck ack);
+    void presentEntryFailure();
+    bool gameplayControlsFrozen() const
+    {
+        return gameplayFrozenAfterPublish(m_hasPublishedPresentation, m_lastAck);
+    }
 
 private:
     struct EntryRetryLifetime
@@ -175,6 +183,12 @@ private:
     ax::EventListenerKeyboard* m_keyboardListener = nullptr;
     float m_accumulator                           = 0.0f;
     bool m_initialized                            = false;
+    LocalPresentationBatch m_presentationBatch;
+    PresentationAck m_lastAck                     = PresentationAck::Preparing;
+    bool m_hasPublishedPresentation               = false;
+    bool m_entryFailureShown                      = false;
+    // 冻结上升沿已把按住收成松开边沿；解冻后清掉，供下一次冻结再释放。
+    bool m_freezeHeldReleased                     = false;
     class WorldPresenterHolder;
     std::unique_ptr<WorldPresenterHolder> m_presenter;
 

@@ -76,12 +76,12 @@ SpineInfo AvatarPaths::resolveSpine(int32_t resSpineId)
         return info;
 
     const auto* spine = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
-    if (!spine || spine->fileName.empty())
+    if (!spine || spine->fileName.empty() || spine->scale <= Fixed{})
         return info;
 
     info.skeleton = spine->fileName;
     info.atlas    = replaceExtension(spine->fileName, ".atlas");
-    info.scale    = spine->scale > Fixed{} ? spine->scale.toFloatForRender() : 1.0f;
+    info.scale    = spine->scale.toFloatForRender();
     info.valid    = true;
     return info;
 }

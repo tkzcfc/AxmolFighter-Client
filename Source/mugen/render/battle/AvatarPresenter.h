@@ -50,6 +50,14 @@ public:
     std::span<const OverheadHpRow> overheadHpRows() const noexcept { return m_overheadHpRows; }
     // 检查主角与普通 Role 的初始资源；登记的城镇远端不阻塞入场加载。
     bool presentationReady() const;
+    // 普通 Role 的身体或换装已结算失败；城镇远端与在途异步不算。
+    bool hasSettledFailure() const;
+    // 复制身份校验的外观、宠物、观察者与城镇预算意图，不移动节点或时钟。
+    void copyGuardedIntentsFrom(const AvatarPresenter& source);
+    // 仅对实体句柄与外观身份都匹配的条目搬迁连续时钟。
+    void takeContinuousClocksFrom(AvatarPresenter& source);
+    // 把已有层级改挂到新 entity 层，临时持有节点并保留后代、调度器和宠物层引用。
+    void rebindEntityLayer(ax::Node& layer);
     void setFollowEntity(Entity entity) { m_followEntity = entity; }
     void setPet(int32_t petId, int32_t spineId);
     void clearPet();
@@ -84,6 +92,8 @@ public:
     void clearPool();
     // 战斗加载时按可达特效的配置预建同外观节点。
     void prewarmEffects(const std::vector<int32_t>& effectIds);
+    // 首次提交时接管预加载拥有者的空闲特效与容量，不触碰已挂载的节点。
+    void takePrewarmedEffectsFrom(AvatarPresenter& source);
     // 应用受击亮度到实体显示节点；返回是否命中已有实体。
     bool setEntityIntensity(uint32_t entityValue, float intensity);
     // 消费瞬态外观事件；持续残影和描边只由当前公开事实决定。
@@ -176,6 +186,8 @@ private:
         bool appearanceDirty = false;
         // 最近一次外观提交失败；新请求或身份重置前不能把旧身体视为当前资源。
         bool appearanceRejected = false;
+        // 同步工厂返回空或初始资源身份无效；没有身体对象也必须公开结算失败。
+        bool creationFailed = false;
         // 本次投影中的当前根已附着、可见、活动且资源就绪，不能由旧轨迹推断。
         bool currentEligible = false;
         // 公开视图决定的可见非敌对隐身，只在根节点合成一次透明度。
@@ -294,6 +306,8 @@ private:
                         TownRemotePresentation presentation);
     // 从复用池取出同外观键的节点并复位，池空返回 false。
     bool acquirePooled(AvatarState& state);
+    // 同一外观重复预热或交接时只增加超出现有上限的容量。
+    size_t ensurePrewarmLimit(const std::string& key, size_t requested);
     // 摘下实体的显示节点：可复用的入池，否则直接销毁。
     void releaseNode(AvatarState& state);
     // 摘下实体显示节点、清理其宠物并把渲染状态重置为未解析。

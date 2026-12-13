@@ -5,6 +5,7 @@
 #include "mugen/core/ecs/Entity.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/present/PresentationEvent.h"
+#include "ui/battle/LocalPresentationBatch.h"
 
 #include <cstdint>
 #include <vector>
@@ -43,6 +44,15 @@ public:
     virtual void onUpdate(float delta)                 = 0;
     // 地图、相机及首轮角色节点已完成呈现。
     virtual bool presentationReady() const             = 0;
+    // 最近一次 present/presentEvents 的批次确认；与资源就绪分离。
+    virtual PresentationAck lastPresentationAck() const { return PresentationAck::Preparing; }
+    // 至少成功确认过一次完整目的地批次。
+    virtual bool hasPublishedPresentation() const { return false; }
+    // 已发布房间在 Preparing / Failed 期间冻结操作输入。
+    virtual bool gameplayControlsFrozen() const { return false; }
+    // HUD 只读最近一次 Presented 的世界副本；每次 Presented（含普通 tick）都更新。模拟与控制仍用 world()。
+    virtual const mugen::sim::World& hudWorld() const { return world(); }
+    virtual mugen::Entity hudLocalPlayer() const { return localPlayer(); }
     // 逻辑按键按下/松开（键盘与触屏按钮同一通路，按来源聚合）。
     virtual void setKey(mugen::sim::InputKey key, bool down,
                         mugen::sim::InputSource source = mugen::sim::InputSource::Keyboard,

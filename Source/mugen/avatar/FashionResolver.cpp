@@ -128,10 +128,10 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
 
     const int32_t resSpineId = role->resSpineId;
 
-    const auto* spine = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
-    if (!spine || spine->fileName.empty())
+    const auto spine = AvatarPaths::resolveSpine(resSpineId);
+    if (!spine.valid)
     {
-        MG_LOG_E("FashionResolver: ResSpine {} missing for role {}", resSpineId, roleId);
+        MG_LOG_E("FashionResolver: missing or invalid ResSpine {} for role {}", resSpineId, roleId);
         return false;
     }
 
@@ -197,8 +197,8 @@ bool FashionResolver::resolve(const FashionAppearance& appearance, AvatarDesc& o
         return 0;
     };
 
-    out.skeleton       = spine->fileName;
-    out.scale          = spine->scale > Fixed{} ? spine->scale.toFloatForRender() : 1.0f;
+    out.skeleton       = spine.skeleton;
+    out.scale          = spine.scale;
     out.motionFile     = AvatarPaths::motionFileFromSpine(out.skeleton);
 
     const int32_t haloId = pick(equipAccessory, FashionPosition::kHalo);

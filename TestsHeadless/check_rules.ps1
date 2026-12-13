@@ -1095,7 +1095,17 @@ if ($BoundaryFixture) {
     Assert-BoundaryFixture 'PublicViewMutableForbidden' 'mugen/sim/view/Fixture.h' @('void read(', 'World & world);') 'M24 view headers must not expose mutable World' -Public
     Assert-BoundaryFixture 'PublicCommandAlternateInternal' 'mugen/sim/town/TownCommands.h' @('#include <../Components.h>') 'M24 public boundary exposes sim implementation' -Public
     Assert-BoundaryFixture 'PublicViewWrapperInternal' 'mugen/sim/view/Fixture.h' @('#include "audit/Nested.h"') 'M24 public boundary exposes sim implementation' -Public
-    Assert-BoundaryFixture 'PublicCommandSkillKeyAllowed' 'mugen/sim/debug/DebugCommands.h' @('#include <mugen/sim/skill/./SkillEntryKey.h>', 'void command(World&);') -Public
+    Set-BoundaryFixtureHeader 'mugen/sim/skill/SkillEntryKey.h' @('#pragma once', '#include "mugen/conf/SkillEntryKey.h"', '#include "mugen/sim/input/InputTypes.h"')
+    Assert-BoundaryFixture 'PublicCommandSharedSkillKeyAllowed' 'mugen/sim/debug/DebugCommands.h' @('#include <mugen/conf/SkillEntryKey.h>', 'void command(World&);') -Public
+    Assert-BoundaryFixture 'PublicViewSharedSkillKeyAllowed' 'mugen/sim/view/HudView.h' @('#include <mugen/conf/SkillEntryKey.h>', 'std::optional<SkillEntryKey> entry;') -Public
+    $skillKeyHelperChain = @(
+        'mugen/sim/debug/DebugCommands.h:1 -> "mugen/sim/skill/SkillEntryKey.h"',
+        'mugen/sim/skill/SkillEntryKey.h:3 -> "mugen/sim/input/InputTypes.h"')
+    Assert-BoundaryFixture 'PublicCommandSkillMappingHelperRejected' 'mugen/sim/debug/DebugCommands.h' @('#include "mugen/sim/skill/SkillEntryKey.h"') 'M24 public boundary exposes sim implementation' 1 $skillKeyHelperChain -Public
+    $viewSkillKeyHelperChain = @(
+        'mugen/sim/view/HudView.h:1 -> "mugen/sim/skill/SkillEntryKey.h"',
+        'mugen/sim/skill/SkillEntryKey.h:3 -> "mugen/sim/input/InputTypes.h"')
+    Assert-BoundaryFixture 'PublicViewSkillMappingHelperRejected' 'mugen/sim/view/HudView.h' @('#include "mugen/sim/skill/SkillEntryKey.h"', 'std::optional<SkillEntryKey> entry;') 'M24 public boundary exposes sim implementation' 1 $viewSkillKeyHelperChain -Public
     # These old rules must still see literals; masking must never reach them.
     $script:Violations.Clear()
     Test-ForbiddenTokens ([System.IO.FileInfo]::new((Join-Path $simRoot 'Fixture.cpp'))) @('if (key == "S0") {}')

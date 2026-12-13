@@ -1,5 +1,6 @@
 #include "TownScreen.h"
 #include "mugen/sim/town/TownCommands.h"
+#include "ui/battle/LocalPresentationBatch.h"
 
 #include "AppContext.h"
 #include "DungeonSelectScreen.h"
@@ -48,6 +49,19 @@ namespace gameui
 
 namespace
 {
+PresentationAck mapPresentationAck(mugen::PresentationStatus status)
+{
+    switch (status)
+    {
+    case mugen::PresentationStatus::Preparing:
+        return PresentationAck::Preparing;
+    case mugen::PresentationStatus::Presented:
+        return PresentationAck::Presented;
+    case mugen::PresentationStatus::Failed:
+        return PresentationAck::Failed;
+    }
+}
+
 constexpr int32_t DEFAULT_TOWN_ID = 41;
 // 移动上报频率上限（10 Hz）。
 constexpr float REPORT_INTERVAL   = 1.0f / 10.0f;
@@ -87,6 +101,7 @@ public:
 
 void TownScreen::onPrepareLoad()
 {
+    setLoadingMessage("正在进入城镇…");
     const auto* town = conf::Config::instance().find<conf::TownConfig>(m_boot.townId);
     if (!town || town->mapKey.empty())
         return;
@@ -187,6 +202,11 @@ void TownScreen::onExit()
         m_townSync->clear();
     m_townSync.reset();
     m_presenter.reset();
+    m_presentationBatch.clear();
+    m_lastAck = PresentationAck::Preparing;
+    m_hasPublishedPresentation = false;
+    m_entryFailureShown = false;
+    m_freezeHeldReleased = false;
     m_initialized = false;
     Super::onExit();
 }
@@ -203,6 +223,19 @@ void TownScreen::onUpdate(float delta)
     applyLocalCorrection();
     m_accumulator    = std::min(m_accumulator + delta, 4.0f * LOGIC_DT);
     uint32_t catchUp = 0;
+    const bool frozen = gameplayControlsFrozen();
+    if (frozen)
+    {
+        if (!m_freezeHeldReleased)
+        {
+            // 不走 InputFocus::releaseHeld：失焦回调会取消 NPC 对话。冻结只松开方向按住。
+            m_joystick.release();
+            m_sampler.releaseAll();
+            m_freezeHeldReleased = true;
+        }
+    }
+    else
+        m_freezeHeldReleased = false;
     while (m_accumulator >= LOGIC_DT && catchUp < 4)
     {
         m_townSync->tick(LOGIC_DT);
@@ -210,6 +243,7 @@ void TownScreen::onUpdate(float delta)
         input.frame = mugen::sim::view::worldFrame(m_world) + 1;
         // 进入场景前不把本地控制输入喂进模拟：避免在服务器尚未就绪时移动，
         // 使首帧上报被服务器按出生点钳制。状态没变且无边沿时不发输入。
+        // 冻结后仍采样：把上升沿收成的松开交给模拟，避免缺席槽位沿用走动。
         if (const auto hero = localNpcHero())
             if (const auto player = m_npcInteraction->sample(*hero, m_sampler, m_enteredScene))
                 input.players.push_back(*player);
@@ -222,15 +256,50 @@ void TownScreen::onUpdate(float delta)
         if (m_enteredScene)
             if (const auto hero = localNpcHero())
                 m_npcInteraction->observeContacts(*hero);
+        m_presentationBatch.collect(m_world);
         m_accumulator -= LOGIC_DT;
         ++catchUp;
     }
     m_townSync->updatePresentation(m_localEntity, m_selectedPlayerId, m_interactingPlayerId);
-    m_presenter->presenter->present(m_world, m_accumulator / LOGIC_DT, delta);
+    (void)m_presenter->presenter->textEpoch();
+    const auto status =
+        m_presenter->presenter->presentEvents(m_presentationBatch.events(), m_world, m_accumulator / LOGIC_DT, delta);
+    applyPresentationAck(mapPresentationAck(status));
+    presentEntryFailure();
     if (m_enteredScene && m_initialized)
         updatePortalTriggers();
     updatePartyInvitation();
     reportLocalState(delta);
+}
+
+bool TownScreen::isReadyToReveal() const
+{
+    return m_initialized && m_hasPublishedPresentation && m_presenter &&
+           m_presenter->presenter->presentationReady();
+}
+
+void TownScreen::applyPresentationAck(PresentationAck ack)
+{
+    m_lastAck = ack;
+    if (ack == PresentationAck::Presented)
+        m_hasPublishedPresentation = true;
+    m_presentationBatch.consumeIfPresented(ack);
+}
+
+void TownScreen::presentEntryFailure()
+{
+    if (m_entryFailureShown || m_lastAck != PresentationAck::Failed)
+        return;
+    m_entryFailureShown = true;
+    if (!m_hasPublishedPresentation)
+    {
+        setLoadingMessage("场景准备失败");
+        MessageDialog::show("无法进入场景，请返回。", [this]() {
+            getScreenManager()->switchScreen<TownScreen>(m_boot);
+        });
+        return;
+    }
+    MessageDialog::show("无法进入场景，请返回。");
 }
 
 void TownScreen::bindMainMenuUi()
@@ -502,6 +571,7 @@ bool TownScreen::initTown()
     auto* root = ax::Node::create();
     getContent()->displayObject()->addChild(root, -1);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
+    // loadMap 仍是预载包装；候选暂存与失败保留已发布房间由 WorldPresenter 拥有。
     m_presenter->presenter->loadMap(town->mapKey);
     if (!m_presenter->presenter->setupTownNpcs(m_boot.townId))
     {
@@ -523,6 +593,7 @@ bool TownScreen::initTown()
     }
     m_initialized = true;
     initNpcInteraction();
+    m_presentationBatch.collect(m_world);
     return true;
 }
 
@@ -961,7 +1032,8 @@ bool TownScreen::initInput()
 
 void TownScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event*)
 {
-    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this || npcOverlayPresent())
+    if (isLoadingCovered() || gameplayControlsFrozen() ||
+        getScreenManager()->getCurrentScreen() != this || npcOverlayPresent())
         return;
     setInputFromKey(code, true);
 }
@@ -987,8 +1059,8 @@ void TownScreen::bindJoystick()
     if (!m_joystick.bind(joystick, [this](mugen::sim::DirectionKey key, bool pressed) {
             m_sampler.setDirectionKey(key, pressed, mugen::sim::InputSource::Touch);
         }, [this]() {
-            return m_initialized && m_enteredScene && getScreenManager()->getCurrentScreen() == this &&
-                   !npcOverlayPresent();
+            return m_initialized && m_enteredScene && !gameplayControlsFrozen() &&
+                   getScreenManager()->getCurrentScreen() == this && !npcOverlayPresent();
         }))
     {
         static bool s_warnedMissingJoystick = false;

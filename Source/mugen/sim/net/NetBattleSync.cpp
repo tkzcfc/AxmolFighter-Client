@@ -1,6 +1,7 @@
 #include "NetBattleSync.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace mugen::sim::net
@@ -17,6 +18,7 @@ void NetBattleSync::start(World world, uint64_t startServerTimeMs, uint64_t loca
 {
     m_timing.stageStartTimestamp(startServerTimeMs);
     m_session.setWorld(std::move(world));
+    m_authoritativeThrough = m_session.currentFrame();
     m_session.setLocalSlot(m_localSlot);
     m_timing.beginCalibration(localNowMs);
     m_lastSentHashFrame = 0;
@@ -85,6 +87,22 @@ bool NetBattleSync::confirmSystem(uint64_t frame, SystemCommand command)
     return m_session.addConfirmedSystem(frame, std::move(command));
 }
 
+bool NetBattleSync::confirmAuthoritativeFrame(uint64_t wrapperFrame, const FrameInput& input)
+{
+    if (wrapperFrame != input.frame || !m_session.addConfirmedFrame(input))
+        return false;
+    // 缺口不因较晚帧到达、时间推进或窗口淘汰而自动闭合。
+    while (m_authoritativeThrough != std::numeric_limits<uint64_t>::max() &&
+           m_session.hasCompleteFrame(m_authoritativeThrough + 1))
+        ++m_authoritativeThrough;
+    return true;
+}
+
+bool NetBattleSync::copyAuthoritativeWorldAt(uint64_t frame, World& out) const
+{
+    return frame <= m_authoritativeThrough && m_session.copyWorldAt(frame, out);
+}
+
 bool NetBattleSync::reportHashCheck(uint64_t frame, uint64_t authHash)
 {
     const uint64_t mine = m_session.hashAt(frame);
@@ -124,6 +142,7 @@ bool NetBattleSync::resync(uint64_t frame, ByteBuffer& snapshot, InputSampler& s
 {
     if (!m_session.resync(frame, snapshot))
         return false;
+    m_authoritativeThrough = m_session.currentFrame();
     // 对账或重连都以快照为新基线；服务端同时重建提交链，旧输入不再重发或预测。
     PlayerInput baseline;
     baseline.slot = m_localSlot;

@@ -6,6 +6,7 @@
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 
 #    include <algorithm>
+#    include <cmath>
 
 NS_MG_BEGIN
 
@@ -82,6 +83,11 @@ bool Avatar::initWithDesc(const AvatarDesc& desc, AvatarLoadMode mode)
 // 在保留节点的前提下重建角色资源。
 bool Avatar::rebuild(const AvatarDesc& desc)
 {
+    if (!std::isfinite(desc.scale) || desc.scale <= 0.0f)
+    {
+        MG_LOG_E("Avatar: invalid scale {} for '{}'", desc.scale, desc.skeleton);
+        return false;
+    }
     const MotionMap* motionMap = AvatarAssetCache::getInstance()->getMotionMap(desc.motionFile);
     if (!motionMap)
     {
@@ -137,7 +143,7 @@ bool Avatar::setAppearance(const FashionAppearance& appearance)
         return false;
     }
 
-    if (!sameSkeleton(desc, m_desc))
+    if (!sameSkeleton(desc, m_desc) || (!m_body->isReady() && m_body->hasSettledFailure()))
         return rebuild(desc);
 
     m_body->setLook(desc.atlases, desc.skin);
@@ -211,6 +217,24 @@ void Avatar::setPresentationActive(bool active)
 bool Avatar::materializePendingBody()
 {
     return m_body->materializePending();
+}
+
+bool Avatar::hasSettledFailure() const
+{
+    if (!m_body)
+        return false;
+    if (m_body->hasSettledFailure())
+        return true;
+    for (size_t i = 0; i < m_accessories.size(); ++i)
+    {
+        const int32_t id = accessoryId(static_cast<AvatarAccessorySlot>(i));
+        if (id == 0)
+            continue;
+        const auto& accessory = m_accessories[i];
+        if (accessory && accessory->isSettled() && !accessory->node())
+            return true;
+    }
+    return false;
 }
 
 // 初次浮现不代表后续换装成功；只观察当前身体和必需挂件的实际资源。

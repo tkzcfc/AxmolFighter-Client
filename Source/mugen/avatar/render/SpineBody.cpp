@@ -8,16 +8,35 @@
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 
 #    include <algorithm>
+#    include <atomic>
 #    include <cmath>
 
 NS_MG_BEGIN
+
+namespace
+{
+std::atomic_size_t s_pendingBodyResourceRequests{0};
+
+// 令牌由最终管线回调持有，拥有者失效也不提前结束资源请求生命周期。
+class BodyResourceRequest
+{
+public:
+    BodyResourceRequest() { s_pendingBodyResourceRequests.fetch_add(1); }
+    ~BodyResourceRequest() { s_pendingBodyResourceRequests.fetch_sub(1); }
+};
+}  // namespace
+
+size_t SpineBody::pendingResourceRequests() noexcept
+{
+    return s_pendingBodyResourceRequests.load();
+}
 
 // 保存身体加载所需的父节点、资源描述和数据归属方式。
 SpineBody::SpineBody(ax::Node* parent, const AvatarDesc& desc, AvatarLoadMode mode, bool deferred)
     : m_parent(parent)
     , m_mode(mode)
     , m_skeleton(desc.skeleton)
-    , m_scale(desc.scale > 0.0f ? desc.scale : 1.0f)
+    , m_scale(desc.scale)
     , m_deferred(deferred)
     , m_token(std::make_shared<char>(0))
 {
@@ -38,6 +57,12 @@ void SpineBody::load(LoadedCallback callback)
 {
     m_onLoaded = std::move(callback);
     m_loadingLook = m_requested;
+    // 直接构造的身体也必须结算失败，避免独占加载绕过共享缓存的缩放校验。
+    if (!std::isfinite(m_scale) || m_scale <= 0.0f)
+    {
+        onLoaded(nullptr);
+        return;
+    }
 
     if (m_mode == AvatarLoadMode::kSyncShared)
     {
@@ -47,8 +72,9 @@ void SpineBody::load(LoadedCallback callback)
     }
 
     std::weak_ptr<char> token = m_token;
+    auto request = std::make_shared<BodyResourceRequest>();
     MgSpineLoadPipeline::start(m_skeleton, m_loadingLook.atlases, m_scale, true,
-                              [this, token](MgSkeletonDataPtr data) {
+                              [this, token, request](MgSkeletonDataPtr data) {
         if (token.expired())
             return;
         if (!data)
@@ -73,11 +99,11 @@ bool SpineBody::materializePending()
 // 旧节点可在换装期间继续显示，只有请求与实际应用一致才表示当前资源就绪。
 bool SpineBody::currentLookReady() const
 {
-    if (!m_node || !m_node->isValid())
+    if (m_lookFailed || !m_node || !m_node->isValid())
         return false;
     if (m_requested.atlases != m_applied.atlases || m_requested.skin != m_applied.skin)
         return false;
-    // 无效皮肤也会被既有 applySkin 记录，必须核对骨架实际包含该皮肤。
+    // 实际身体必须包含当前请求的皮肤，不能以期望值代替应用结果。
     if (!m_requested.skin.empty() && !m_node->skeletonData()->hasSkin(m_requested.skin.c_str()))
         return false;
     for (const auto& graft : m_grafts)
@@ -89,6 +115,7 @@ bool SpineBody::currentLookReady() const
 // 接收身体加载结果并初始化骨架状态。
 void SpineBody::onLoaded(MgSkeletonAnimation* node)
 {
+    m_loadSettled = true;
     if (!node)
     {
         MG_LOG_E("SpineBody: failed to load skeleton '{}'", m_skeleton);
@@ -123,8 +150,9 @@ void SpineBody::setLook(const std::vector<std::string>& atlases, const std::stri
     }
 
     auto resolved = resolveAtlasFiles(m_skeleton, atlases);
-    if (resolved == m_requested.atlases && skin == m_requested.skin)
+    if (resolved == m_requested.atlases && skin == m_requested.skin && !m_lookFailed)
         return;
+    m_lookFailed = false;
     m_requested.atlases = std::move(resolved);
     m_requested.skin    = skin;
     syncLook();
@@ -146,12 +174,14 @@ void SpineBody::syncLook()
 
     std::weak_ptr<char> token = m_token;
     const Look look           = m_requested;
+    auto request = std::make_shared<BodyResourceRequest>();
     MgSpineLoadPipeline::loadAtlas(m_node->skeletonData()->runtime(), look.atlases,
-                                   [this, token, seq, look](MgAtlasHandlePtr atlas) {
+                                   [this, token, seq, look, request](MgAtlasHandlePtr atlas) {
         if (token.expired() || seq != m_lookSeq)
             return;
         if (!atlas || !m_node->replaceAtlas(std::move(atlas)))
         {
+            m_lookFailed = true;
             MG_LOG_W("SpineBody: atlas swap failed '{}'", m_skeleton);
             return;
         }
@@ -163,13 +193,14 @@ void SpineBody::syncLook()
 // 在当前图集上应用请求的皮肤。
 void SpineBody::applySkin(const std::string& skin)
 {
-    if (!skin.empty() && skin != m_applied.skin)
+    if (!skin.empty() && !m_node->skeletonData()->hasSkin(skin.c_str()))
     {
-        if (m_node->skeletonData()->hasSkin(skin.c_str()))
-            m_node->setSkin(skin);
-        else
-            MG_LOG_W("SpineBody: skin not found '{}' in '{}'", skin, m_skeleton);
+        m_lookFailed = true;
+        MG_LOG_W("SpineBody: skin not found '{}' in '{}'", skin, m_skeleton);
+        return;
     }
+    if (!skin.empty() && skin != m_applied.skin)
+        m_node->setSkin(skin);
     m_applied.skin = skin;
     applyPose();
 }

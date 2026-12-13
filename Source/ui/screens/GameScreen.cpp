@@ -196,27 +196,49 @@ void GameScreen::onUpdate(float delta)
     if (m_battleMode)
         m_battleMode->onUpdate(delta);
 
+    // 复活选择由面板暂存到下一次更新。转场冻结时连同旧面板一起丢弃，避免解冻后补交。
+    const bool recoveryFrozen = m_battleMode && m_battleMode->gameplayControlsFrozen();
+    if (recoveryFrozen)
+        closeBattleRecovery();
+
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
-        if (!net->hasReceivedStart())
-            setLoadingMessage(net->kind() == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
-        else if (net->isAwaitingSnapshot())
-            setLoadingMessage("正在恢复战斗进度…");
-        else
-            setLoadingMessage("正在准备战斗场景…");
+        if (net->ending().aborted())
+            setLoadingMessage("战斗未能开始");
+        else if (!net->hasPublishedPresentation() && net->ending().stage() == BattleEndingFlow::Stage::Failed)
+            setLoadingMessage("场景准备失败");
+        else if (!net->hasPublishedPresentation() && net->lastPresentationAck() != PresentationAck::Failed)
+        {
+            if (!net->hasReceivedStart())
+                setLoadingMessage(net->kind() == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
+            else if (net->isAwaitingSnapshot())
+                setLoadingMessage("正在恢复战斗进度…");
+            else
+                setLoadingMessage("正在准备战斗场景…");
+        }
     }
 
-    if (m_battleMode && m_battleMode->presentationReady() && !m_hudOpened)
+    if (m_battleMode && m_battleMode->hasPublishedPresentation() && m_battleMode->presentationReady() && !m_hudOpened)
     {
         m_hudOpened = true;
         getScreenManager()->getUIManager()->open<BattleHudPanel>(*m_battleMode);
     }
+    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && net->hasEnded())
+    {
+        presentNetEnding(*net);
+        return;
+    }
+    presentEntryFailure();
 
     if (auto* local = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
     {
         if (m_story)
         {
-            if (local->result() || local->returnToTownRequested())
+            if (local->hasLatchedResult() && !local->result())
+            {
+                // 终局已锁存、尚未 Presented：不得 cancel 排队 StoryResume。
+            }
+            else if (local->result() || local->returnToTownRequested())
                 m_story->cancel();
             else
                 m_story->update(*local);
@@ -232,25 +254,86 @@ void GameScreen::onUpdate(float delta)
             getScreenManager()->switchScreen<TownScreen>(
                 townBootFromReturn(m_local ? m_local->returnSource : std::nullopt));
         }
-        else if (!m_resultShown && m_hudOpened)
+        else if (!m_resultShown && m_hudOpened && !recoveryFrozen)
             updateBattleRecovery(*local);
     }
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
         // 组队副本的复活等待面板与结算互斥：战斗结束/结算出现即收起复活面板。
-        if (m_resultShown || net->hasEnded())
+        if (m_resultShown)
             closeBattleRecovery();
-        else if (m_hudOpened && net->kind() == NetBattleKind::PartyDungeon)
+        else if (m_hudOpened && !recoveryFrozen && net->kind() == NetBattleKind::PartyDungeon)
             updateNetRecovery(*net);
-        // 组队副本只从上方的权威返城入口切城；决斗仍在确认结果后默认返城。
-        if (net->kind() == NetBattleKind::Duel && net->returnToTownRequested())
-            getScreenManager()->switchScreen<TownScreen>();
     }
+}
+
+void GameScreen::presentNetEnding(NetBattleMode& net)
+{
+    const auto& ending = net.ending();
+    if (m_resultShown || !net.currentParticipation() || ending.dialog().empty())
+        return;
+    if (ending.stage() == BattleEndingFlow::Stage::Presented)
+    {
+        // 留出一次未遮盖的渲染，让 HUD 和终局姿态先于结果对话框出现。
+        if (!m_hudOpened || isLoadingCovered() || !net.presentationReady())
+            return;
+        if (!m_finalPoseVisible)
+        {
+            m_finalPoseVisible = true;
+            return;
+        }
+    }
+    if (dynamic_cast<MessageDialog*>(getScreenManager()->getUIManager()->getTopRenderedWidget()))
+        return;
+    m_resultShown = true;
+    if (net.kind() == NetBattleKind::PartyDungeon)
+    {
+        // 个人离场提示只负责确认。切城仍由下一次更新优先消费 1424。
+        MessageDialog::show(ending.dialog());
+        return;
+    }
+    MessageDialog::show(ending.dialog(), [this]() {
+        m_netTownReturnQueued = true;
+        getScreenManager()->switchScreen<TownScreen>();
+    });
 }
 
 bool GameScreen::isReadyToReveal() const
 {
-    return m_battleInitialized && m_hudOpened && m_battleMode->presentationReady();
+    return m_battleInitialized && m_hudOpened && m_battleMode && m_battleMode->hasPublishedPresentation() &&
+           m_battleMode->presentationReady();
+}
+
+void GameScreen::presentEntryFailure()
+{
+    if (!m_battleMode || m_battleMode->lastPresentationAck() != PresentationAck::Failed)
+        return;
+    const bool initialFailure = !m_battleMode->hasPublishedPresentation();
+    if (initialFailure)
+        setLoadingMessage("场景准备失败");
+    if (m_entryFailureShown || dynamic_cast<MessageDialog*>(getScreenManager()->getUIManager()->getTopRenderedWidget()))
+        return;
+    m_entryFailureShown = true;
+    if (initialFailure)
+    {
+        MessageDialog::show("无法进入场景，请返回。", [this]() {
+            if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && net->hasEnded())
+                return;
+            if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get());
+                net && net->kind() == NetBattleKind::PartyDungeon)
+            {
+                // 组队副本不本地裁定返城：硬认走既有离场请求，切城等待权威 1424。
+                net->touchInput().cancel();
+                InputFocus::releaseHeld();
+                net->requestLeave();
+                return;
+            }
+            getScreenManager()->switchScreen<TownScreen>(
+                townBootFromReturn(m_local ? m_local->returnSource : std::nullopt));
+        });
+        return;
+    }
+    MessageDialog::show("无法进入场景，请返回。");
 }
 
 void GameScreen::onLoadingRevealed()
@@ -262,7 +345,8 @@ void GameScreen::onLoadingRevealed()
 
 void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
-    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+    if (isLoadingCovered() || (m_battleMode && m_battleMode->gameplayControlsFrozen()) ||
+        getScreenManager()->getCurrentScreen() != this)
         return;
 
     if (code == ax::EventKeyboard::KeyCode::KEY_F8)
@@ -342,7 +426,7 @@ void GameScreen::openDungeonResult(LocalBattleMode& local)
 
 void GameScreen::updateBattleRecovery(LocalBattleMode& local)
 {
-    const auto room = mugen::sim::view::readBattleRoom(local.world(), local.localPlayer());
+    const auto room = mugen::sim::view::readBattleRoom(local.hudWorld(), local.hudLocalPlayer());
     if (!room.reviving || room.failure || room.victory || room.returnToTown)
     {
         closeBattleRecovery();
@@ -384,7 +468,7 @@ void GameScreen::closeBattleRecovery()
 // 成员只是提交意愿；复活生效与否由服务端 ReviveCommand 改写房间事实后自然收起面板。
 void GameScreen::updateNetRecovery(NetBattleMode& net)
 {
-    const auto room = mugen::sim::view::readBattleRoom(net.world(), net.localPlayer());
+    const auto room = mugen::sim::view::readBattleRoom(net.hudWorld(), net.hudLocalPlayer());
     if (!room.reviving || room.failure || room.victory || room.returnToTown)
     {
         closeBattleRecovery();

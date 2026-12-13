@@ -1170,7 +1170,21 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 
 逐击事实为 `sim::HitImpact{bool critical}`，`PresentationEvent.entity` 是受击目标。P11 仅从内部 `HitEvent.result == HitResult::Hit` 直接翻译，每次命中一条，零伤害仍产生；Miss/Evade/NoDamage 与 DOT/Heal 不触发。不从 HP 变化、状态切换或 `HurtNumber` 反推命中。Avatar 按普通/暴击两档短闪，render 层计时包络与既有 `RoleIntensity` 状态亮度叠合；包络不进入 sim。专用 `avatar_hit_flash` shader 只提高 RGB；状态亮度的原 alpha 语义保持不变，命中结束后精确恢复原材质对象，共享 `avatar_intensity` 未改。短闪参数是全局初值，实机观感与舒适度仍待验收；自动测试和 300 帧离线 smoke 不替代该验收。
 
-离线 `LocalBattleMode` 在引导后及每次 tick 后立即复制 `worldEvents`，保留原帧号、实体、ordinal、seq 和载荷，按 tick 顺序组成客户端交付批次；当次渲染统一调用 `WorldPresenter::presentEvents`，随后清空客户端批次。后续零 tick 渲染传空列表，不重播已交付事件；多 tick 渲染保留中间 tick 的事件，并继续遵守呈现层的换房边界过滤。联机仍由 `RollbackSession` 按（帧、实体、ordinal、载荷）去重后交付同一入口。此处只改变客户端交付，不改变 `PresentationEvents` 保留到下一帧 P0 的 sim 生命周期或其 snapshot/hash 归属。
+离线 `LocalBattleMode` 在引导后及每次成功 tick 后立即复制 `worldEvents`；`TownScreen` 在初始化后及每次成功 tick 后同样复制到 `LocalPresentationBatch`。副本保留原帧号、实体、ordinal、seq 和载荷，按 tick 先后与帧内原序组成待交付批次，经 `WorldPresenter::presentEvents` 重试至 `Presented` 才清空。零 tick 渲染不重新收集世界队列：有未确认副本时重试，已确认清空后传空列表；多 tick 渲染保留中间 tick 的事件。联机仍由 `RollbackSession` 按（帧、实体、ordinal、载荷）去重后交付同一入口，`NetBattleMode` 仅在 `Presented` 后调用 `clearEventsToPresent()`。此处只改变客户端交付，不改变 `PresentationEvents` 保留到下一帧 P0 的 sim 生命周期或其 snapshot/hash 归属。
+
+`WorldPresenter::present` / `presentEvents` 返回交付确认 `PresentationStatus`，`lastDelivery()` 记录上次结果；确认与已发布画面的 `presentationReady()` 分开。
+
+| 确认 | 供给批次 | 调用方处置 |
+|---|---|---|
+| `Preparing` | 未消费任何事件 | 保留有序副本，后续重试 |
+| `Failed` | 未消费任何事件 | 保留有序副本，走既有失败处理 |
+| `Presented` | 整批按既有过滤与消费策略处置 | 清空该批次，不再重播 |
+
+`Presented` 不承诺每条事件都播放：既有未来帧及 P12 换房入口边界过滤仍生效；世界队列入口保留序号游标，显式交付入口不再按 seq 去重。空批次仍经过入口同步与就绪检查，不能跳过候选准备。事件消费可能退役角色行，头顶生命条在消费后重新取得行集。
+
+`PendingEntry` 持有目的地 `MapPresentationView{mapKey, roomId, enteredFrame}`、`MapPresenter::Prepared`（同图使用分离的 entity 根）与独立 `AvatarPresenter`。候选相机、普通角色和头顶生命条资源包通过就绪检查后才提交，准备或失败期间保留已发布房间；`loadMap` 也先 prepare 成功才释放旧房间。提交先重置文本入口，再按原策略消费确认批次。静态 `TownNpcPresenter` 不属于候选，而在提交后由 `reconcileTownNpcs` 重新装配；城镇远端不阻塞候选就绪。
+
+`presentationReady()` 用于揭盖和打开 HUD，不能作为批次退休依据。`LocalBattleMode` / `NetBattleMode` 在每次 `Presented` 后克隆当前世界与本地角色身份，普通 tick 也刷新；HUD 经 `hudWorld()` / `hudLocalPlayer()` 读取。已有发布后遇到 `Preparing` / `Failed`，继续显示上一份 HUD 事实并冻结玩法控制；模拟仍读当前世界。`publishedRevision()` 不是 HUD 刷新的唯一触发器。联网对战因 KO 或超时结束时，客户端须等权威 `end_frame` 对应的世界返回 `Presented` 后再显示结算。无法取得该帧时明确报错，禁止用当前世界代替。已确认的投降或断线按原因立即结算。
 
 Ghost 的公开事实：`ghostActive = 当前类型匹配的 ClipDef/EffectClipDef 含 Ghost OR 真正取得狂暴的 BuffInstance.latched`；后者仅认未移除、已降级且含 active EnterCrazy 的实例，不从施法 crazy 标志猜测所有权，不在查询中重算规则。`ghostSamplingPaused = PauseComponent.paused`；冻结/定身暂停新采样及 0.12s 相位，开关切换保留剩余相位，已发射画布仍用 0.5s 淡出。Boss 警告或 `actionScale=0` 本身不等于该暂停。空事件批次、快照与回滚后，`AvatarPresenter` 都按当前事实恢复 Ghost；这些查询复用已有实例门闩和时间轴，其自身不新增反射布局；v23/v16 由 `HitImpact` 升级，v24/v17 来自 CopyRun/放置/传送门，v25/v18 来自 F2a 基础布局；此前26/19 包含既有 BuffList 的两个 S4c 回调归属槽及限定的绑定/bye/rattle 实现，此前27/20 的 S4e Ability 布局最初惰性引入，现承载限定运行规则；当前28/21 在此基础上追加反射的 `RoomEvent.portalEntity` 与 `PortalDenied.portalEntity`。
 
