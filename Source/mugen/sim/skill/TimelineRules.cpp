@@ -1,4 +1,5 @@
 #include "mugen/sim/skill/TimelineRules.h"
+#include "mugen/sim/skill/timeline/ClipPlaybackQuery.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffRules.h"
 #include "mugen/sim/effect/EffectRules.h"
@@ -18,94 +19,10 @@ namespace mugen::sim::timeline::rules
 {
 namespace
 {
-// 片段动作名（角色/特效共用）。
-std::string clipMotionName(const std::variant<int32_t, std::string>& motion)
-{
-    if (const auto* name = std::get_if<std::string>(&motion))
-        return *name;
-    return std::to_string(std::get<int32_t>(motion));
-}
-// 逻辑帧间隔（毫秒）。
-Fixed clipInterval(Fixed rate)
-{
-    return "1000"_fx * kLogicDtSec / rate;
-}
-// 片段公共字段（角色 ClipDef 与特效 EffectClipDef 共用）。
-struct ClipCommon
-{
-    // 动作名或动作索引。
-    std::variant<int32_t, std::string> motion;
-    // 播放倍率。
-    Fixed rate;
-    // 循环次数，-1 表示无限。
-    Fixed loops;
-    // 尾延时（毫秒）。
-    int32_t tailDelayMs = 0;
-    // 位移配置标识，-1 表示不覆盖。
-    int32_t displacementId = -1;
-    // 进入时准入、退出时移除的片段 Buff。
-    std::vector<int32_t> clipBuffs;
-    // 按帧升序的 cue。
-    std::vector<conf::battle::ClipCue> cues;
-    // 落地 / 撞墙 / 刹停结束片段策略。
-    conf::battle::ClipFloorPolicy floorPolicy = conf::battle::ClipFloorPolicy::Default;
-    conf::battle::ClipWallPolicy wallPolicy   = conf::battle::ClipWallPolicy::Default;
-    bool endOnBrake                           = false;
-    // 片段控制：FreeMove / SteerAtEnter / TurnOnly / MoveNoTurn。
-    conf::battle::ClipControlMode control = conf::battle::ClipControlMode::None;
-    // FreeMove / MoveNoTurn 的控制速度。
-    Fixed controlVelocity;
-};
-ClipCommon common(const conf::battle::ClipDef& row)
-{
-    ClipCommon out;
-    out.motion          = row.motion;
-    out.rate            = row.rate;
-    out.loops           = row.loops;
-    out.tailDelayMs     = row.tailDelayMs;
-    out.displacementId  = row.displacementId;
-    out.clipBuffs       = row.clipBuffs;
-    out.cues            = row.cues;
-    out.floorPolicy     = row.displacementPolicy.floor;
-    out.wallPolicy      = row.displacementPolicy.wall;
-    out.endOnBrake      = row.displacementPolicy.endOnBrake != 0;
-    out.control         = row.control.mode;
-    out.controlVelocity = row.control.velocity;
-    return out;
-}
-ClipCommon common(const conf::battle::EffectClipDef& row)
-{
-    ClipCommon out;
-    out.motion          = row.motion;
-    out.rate            = row.rate;
-    out.loops           = row.loops;
-    out.tailDelayMs     = row.tailDelayMs;
-    out.displacementId  = row.displacementId;
-    out.cues            = row.cues;
-    out.floorPolicy     = row.displacementPolicy.floor;
-    out.wallPolicy      = row.displacementPolicy.wall;
-    out.endOnBrake      = row.displacementPolicy.endOnBrake != 0;
-    out.control         = row.control.mode;
-    out.controlVelocity = row.control.velocity;
-    return out;
-}
-// 按实体种类读取当前片段。配置缺失返回 false。
-bool loadClip(World&, Entity, int32_t clipId, bool effect, ClipCommon& out)
-{
-    if (effect)
-    {
-        const auto* row = conf::Config::instance().find<conf::battle::EffectClipDef>(clipId);
-        if (!row)
-            return false;
-        out = common(*row);
-        return true;
-    }
-    const auto* row = conf::Config::instance().find<conf::battle::ClipDef>(clipId);
-    if (!row)
-        return false;
-    out = common(*row);
-    return true;
-}
+using detail::ClipCommon;
+using detail::clipInterval;
+using detail::clipMotionName;
+using detail::loadClip;
 // 角色未死。
 bool roleAlive(World& world, Entity entity)
 {
@@ -330,7 +247,7 @@ void applyStickFacing(World& world, Entity stick, Entity target, bool facing)
 bool enterClip(World& world, Entity entity, int32_t clipId, bool effect, bool deferAdvance)
 {
     ClipCommon row;
-    if (!loadClip(world, entity, clipId, effect, row))
+    if (!loadClip(clipId, effect, row))
         return false;
     auto& timeline = world.ecs().get<ActionTimelineComponent>(entity);
     auto& motion   = world.ecs().get<MotionStateComponent>(entity);
@@ -412,7 +329,7 @@ void exitClip(World& world, Entity entity)
     world.ecs().singleton<EventQueue<ActionEvent>>().push(ended);
     const bool effect = world.ecs().has<EffectInfoComponent>(entity);
     ClipCommon row;
-    if (loadClip(world, entity, timeline.clipId, effect, row))
+    if (loadClip(timeline.clipId, effect, row))
     {
         bool stopGhost = false;
         bool stopSound = false;
@@ -479,7 +396,7 @@ bool advanceClip(World& world, Entity entity)
     auto& motion   = world.ecs().get<MotionStateComponent>(entity);
     const bool effect = world.ecs().has<EffectInfoComponent>(entity);
     ClipCommon row;
-    if (!loadClip(world, entity, timeline.clipId, effect, row))
+    if (!loadClip(timeline.clipId, effect, row))
         return true;
     const Fixed actionScale = world.ecs().has<StatsComponent>(entity)
                                   ? world.ecs().get<StatsComponent>(entity).finalStat(conf::battle::BuffStat::ActionScale)
@@ -504,7 +421,7 @@ void applyClipControl(World& world, Entity entity)
         return;
     const bool effect = world.ecs().has<EffectInfoComponent>(entity);
     ClipCommon row;
-    if (!loadClip(world, entity, timeline.clipId, effect, row))
+    if (!loadClip(timeline.clipId, effect, row))
         return;
     const Entity stick = effect ? world.ecs().get<EffectInfoComponent>(entity).owner : entity;
     if (row.control == conf::battle::ClipControlMode::TurnOnly)

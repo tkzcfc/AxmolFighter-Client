@@ -1,4 +1,5 @@
 #include "ReflectedConfig.h"
+#include "validation/ConfigSemantics.h"
 
 #include "mugen/core/serialize/BinaryArchive.h"
 
@@ -11,12 +12,6 @@
 
 namespace mugen::conf
 {
-// 归档在加载时校验魔数、版本与模式哈希；源表规则类名由转换器检查。
-bool validateConfigArchive(const ConfigArchive&)
-{
-    return true;
-}
-
 // 返回进程共享的只读配置容器。
 Config& Config::instance()
 {
@@ -27,10 +22,6 @@ Config& Config::instance()
 // 验证文件头和反射归档后替换当前配置。
 bool Config::loadBytes(std::vector<uint8_t> bytes)
 {
-    m_loaded  = false;
-    m_archive = {};
-    m_hitProtectBuffIds = {};
-    m_goodsDropIds = {};
     if (bytes.empty() || bytes.size() > std::numeric_limits<uint32_t>::max())
         return false;
 
@@ -56,23 +47,28 @@ bool Config::loadBytes(std::vector<uint8_t> bytes)
     BinaryReader reader(buffer);
     if (!reader.read(archive) || !reader.ok() || buffer.getPosition() != buffer.getSize())
         return false;
-
-    if (!validateConfigArchive(archive))
-        return false;
-    if (!buildHitProtectIndex(archive))
-        return false;
-    if (!buildGoodsDropIndex(archive))
+    if (!validateConfigSemantics(archive))
         return false;
 
+    std::array<int32_t, kHitProtectRoleSlots> hitProtectBuffIds{};
+    std::array<int32_t, kGoodsDropRoleSlots> goodsDropIds{};
+    if (!buildHitProtectIndex(archive, hitProtectBuffIds))
+        return false;
+    if (!buildGoodsDropIndex(archive, goodsDropIds))
+        return false;
+
+    // 所有失败出口均在发布前，保留旧归档的行存储及其借用指针。
     m_archive = std::move(archive);
+    m_hitProtectBuffIds = hitProtectBuffIds;
+    m_goodsDropIds = goodsDropIds;
     m_loaded  = true;
     return true;
 }
 
 // 每个非 None 受击保护角色必须恰好由一行 Buff 承担；转换器已校验，这里拒绝不一致的归档。
-bool Config::buildHitProtectIndex(const ConfigArchive& archive)
+bool Config::buildHitProtectIndex(const ConfigArchive& archive,
+                                 std::array<int32_t, kHitProtectRoleSlots>& ids)
 {
-    std::array<int32_t, kHitProtectRoleSlots> ids{};
     for (const auto& def : archive.battle_buff)
     {
         if (def.hitProtectRole == battle::HitProtectRole::None)
@@ -98,7 +94,6 @@ bool Config::buildHitProtectIndex(const ConfigArchive& archive)
             return false;
         }
     }
-    m_hitProtectBuffIds = ids;
     return true;
 }
 
@@ -111,9 +106,9 @@ int32_t Config::hitProtectBuffId(battle::HitProtectRole role) const
 }
 
 // 每个非 None 随机掉落角色必须恰好由一行物品承担；转换器已校验，这里拒绝不一致的归档。
-bool Config::buildGoodsDropIndex(const ConfigArchive& archive)
+bool Config::buildGoodsDropIndex(const ConfigArchive& archive,
+                                std::array<int32_t, kGoodsDropRoleSlots>& ids)
 {
-    std::array<int32_t, kGoodsDropRoleSlots> ids{};
     for (const auto& row : archive.goods)
     {
         if (row.dropRole == GoodsDropRole::None)
@@ -139,7 +134,6 @@ bool Config::buildGoodsDropIndex(const ConfigArchive& archive)
             return false;
         }
     }
-    m_goodsDropIds = ids;
     return true;
 }
 

@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "mugen/render/battle/AvatarPresenter.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "mugen/render/battle/PetFollower.h"
@@ -200,7 +201,7 @@ AvatarDesc fashionDesc()
 Entity addRole(World& world, int x, bool raw, int32_t roleId = 101, EntityRoleType type = EntityRoleType::kMonster,
                std::optional<uint32_t> playerSlot = std::nullopt)
 {
-    const auto entity = view::spawnTownRole(world, roleId, 1, {Fixed::fromInt(x), {}, Fixed::fromInt(220)}, 1, playerSlot);
+    const auto entity = town::spawnTownRole(world, roleId, 1, {Fixed::fromInt(x), {}, Fixed::fromInt(220)}, 1, playerSlot);
     REQUIRE_NE(entity.value, 0U);
     auto& identity = world.ecs().get<IdentityComponent>(entity);
     identity.roleType = type;
@@ -646,7 +647,7 @@ public:
                    AvatarPaths::resolveSpine(row.resSpineId).valid;
         });
         REQUIRE(found != portals.end());
-        m_portal = view::spawnTownPortal(world(), found->id, {Fixed::fromInt(400), {}, Fixed::fromInt(300)});
+        m_portal = town::spawnTownPortal(world(), found->id, {Fixed::fromInt(400), {}, Fixed::fromInt(300)});
         REQUIRE_NE(m_portal.value, 0U);
         m_subject = m_fixture.role(false, 700);
         m_fixture.presenter().setTownRemotePresentation(m_subject, {TownRemoteDetail::Full, true});

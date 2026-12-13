@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "mugen/render/battle/TownNpcPresenter.h"
 
@@ -467,7 +468,7 @@ TEST_SUITE("TownNpcPresenter")
         setup.mode = sim::WorldMode::Town;
         setup.roomId = 41;
         REQUIRE(world.init(setup));
-        const Entity entity = sim::view::spawnTownPuppet(world, 1001, 101, {Fixed::fromInt(524), {}, Fixed::fromInt(230)}, 1);
+        const Entity entity = sim::town::spawnTownPuppet(world, 101, {Fixed::fromInt(524), {}, Fixed::fromInt(230)}, 1);
         fixture.avatars().setTownRemotePresentation(entity, {TownRemoteDetail::Full, true});
         const auto hash = world.hash();
         const auto town = singleNpc(41, 4);
@@ -492,7 +493,7 @@ TEST_SUITE("TownNpcPresenter")
         CHECK_GT(player->getLocalZOrder(), npc->getLocalZOrder());
         CHECK_GT(npc->getParent()->getChildren().getIndex(player), npc->getParent()->getChildren().getIndex(npc));
         CHECK_EQ(world.hash(), hash);
-        sim::view::setTownEntityPosition(world, entity, {Fixed::fromInt(524), {}, Fixed::fromInt(242)});
+        sim::town::setTownEntityPosition(world, entity, {Fixed::fromInt(524), {}, Fixed::fromInt(242)});
         sim::FrameInput frame;
         frame.frame = sim::view::worldFrame(world) + 1;
         world.tick(frame);

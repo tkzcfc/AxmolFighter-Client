@@ -5,8 +5,17 @@
 #include "mugen/core/serialize/Hash.h"
 
 #include <cstring>
+#include <cstdlib>
+#include <type_traits>
+#include <utility>
 
 using namespace mugen;
+
+static_assert(!std::is_copy_constructible_v<ByteBuffer>);
+static_assert(!std::is_copy_assignable_v<ByteBuffer>);
+static_assert(!std::is_move_assignable_v<ByteBuffer>);
+static_assert(std::is_nothrow_move_constructible_v<ByteBuffer>);
+static_assert(std::has_virtual_destructor_v<ByteBuffer>);
 
 namespace
 {
@@ -148,7 +157,7 @@ TEST_CASE("Archive malformed input fails without crashing")
     CHECK_FALSE(reader.read(decoded));
 
     const uint8_t malformedVariant[] = {9};
-    ByteBuffer malformed(const_cast<uint8_t*>(malformedVariant), 1);
+    ByteBuffer malformed(malformedVariant, 1);
     std::variant<int32_t, std::string> choice;
     BinaryReader malformedReader(malformed);
     CHECK_FALSE(malformedReader.read(choice));
@@ -200,4 +209,143 @@ TEST_CASE("ByteBuffer strings use an exact u32 length prefix")
     CHECK(buffer.len() == 7);
     CHECK(buffer.data()[0] == 0);
     CHECK(buffer.data()[3] == 3);
+}
+
+TEST_CASE("ByteBuffer primitives preserve exact big endian bytes")
+{
+    const uint8_t expected[] = {
+        0xab, 0x89, 0xab, 0x89, 0xab, 0xcd, 0xef, 0x81, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+        0xfe, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x41, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00};
+    ByteBuffer written(1);
+    written.writeByte(0xab);
+    written.writeUint16(0x89ab);
+    written.writeUint32(0x89abcdef);
+    written.writeUint64(0x8123456789abcdefULL);
+    written.writeInt8(-2);
+    written.writeInt16(-2);
+    written.writeInt32(-2);
+    written.writeInt64(-2);
+    written.writeBool(false);
+    written.writeBool(true);
+    written.writeString(std::string("A\0\xff", 3));
+    written.writeString(std::string_view{});
+    CHECK(written.getPosition() == sizeof(expected));
+    written.writeFinish();
+    REQUIRE(written.len() == sizeof(expected));
+    CHECK(std::memcmp(written.data(), expected, sizeof(expected)) == 0);
+
+    ByteBuffer read(expected, sizeof(expected));
+    byte raw = 0;
+    uint16_t u16 = 0;
+    uint32_t u32 = 0;
+    uint64_t u64 = 0;
+    int8_t i8 = 0;
+    int16_t i16 = 0;
+    int32_t i32 = 0;
+    int64_t i64 = 0;
+    bool flag = true;
+    std::string text;
+    REQUIRE(read.getByte(raw));
+    CHECK(raw == 0xab);
+    REQUIRE(read.getUint16(u16));
+    CHECK(u16 == 0x89ab);
+    REQUIRE(read.getUint32(u32));
+    CHECK(u32 == 0x89abcdef);
+    REQUIRE(read.getUint64(u64));
+    CHECK(u64 == 0x8123456789abcdefULL);
+    REQUIRE(read.getInt8(i8));
+    CHECK(i8 == -2);
+    REQUIRE(read.getInt16(i16));
+    CHECK(i16 == -2);
+    REQUIRE(read.getInt32(i32));
+    CHECK(i32 == -2);
+    REQUIRE(read.getInt64(i64));
+    CHECK(i64 == -2);
+    REQUIRE(read.getBool(flag));
+    CHECK_FALSE(flag);
+    REQUIRE(read.getBool(flag));
+    CHECK(flag);
+    REQUIRE(read.getString(text));
+    CHECK(text == std::string("A\0\xff", 3));
+    REQUIRE(read.getString(text));
+    CHECK(text.empty());
+    CHECK(read.getPosition() == sizeof(expected));
+
+    const uint8_t noncanonicalBool[] = {0x80};
+    ByteBuffer boolean(noncanonicalBool, sizeof(noncanonicalBool));
+    REQUIRE(boolean.getBool(flag));
+    CHECK(flag);
+}
+
+TEST_CASE("ByteBuffer copies bytes but transfers malloc storage and move cursors")
+{
+    uint8_t source[] = {1, 2, 3, 4};
+    ByteBuffer copied(source, sizeof(source));
+    CHECK(copied.data() != source);
+    CHECK(copied.getCapacity() == sizeof(source));
+    source[0] = 9;
+    CHECK(copied.data()[0] == 1);
+    copied.data()[1] = 8;
+    CHECK(source[1] == 2);
+
+    auto* storage = static_cast<uint8_t*>(std::malloc(3));
+    REQUIRE(storage != nullptr);
+    storage[0] = 5;
+    storage[1] = 6;
+    storage[2] = 7;
+    copied.fastSet(storage, 3);
+    CHECK(copied.data() == storage);
+    CHECK(copied.len() == 3);
+    CHECK(copied.getCapacity() == 3);
+    CHECK(copied.getPosition() == 0);
+    copied.resetPosition(1);
+    ByteBuffer moved(std::move(copied));
+    CHECK(moved.data() == storage);
+    CHECK(moved.len() == 3);
+    CHECK(moved.getCapacity() == 3);
+    CHECK(moved.getPosition() == 1);
+    byte next = 0;
+    REQUIRE(moved.getByte(next));
+    CHECK(next == 6);
+    CHECK(copied.data() == nullptr);
+    CHECK(copied.len() == 0);
+    CHECK(copied.getCapacity() == 0);
+    CHECK(copied.getPosition() == 0);
+}
+
+TEST_CASE("ByteBuffer failed reads preserve primitive cursors and consume string prefixes")
+{
+    const uint8_t shortBytes[] = {0xaa, 0xbb, 0xcc};
+    ByteBuffer primitive(shortBytes, sizeof(shortBytes));
+    primitive.resetPosition(1);
+    uint32_t number = 42;
+    CHECK_FALSE(primitive.getUint32(number));
+    CHECK(number == 42);
+    CHECK(primitive.getPosition() == 1);
+    int64_t signedNumber = -7;
+    CHECK_FALSE(primitive.getInt64(signedNumber));
+    CHECK(signedNumber == -7);
+    CHECK(primitive.getPosition() == 1);
+    primitive.resetPosition(3);
+    bool flag = true;
+    CHECK_FALSE(primitive.getBool(flag));
+    CHECK(flag);
+    CHECK(primitive.getPosition() == 3);
+
+    ByteBuffer shortPrefix(shortBytes, sizeof(shortBytes));
+    std::string text = "old";
+    CHECK_FALSE(shortPrefix.getString(text));
+    CHECK(text.empty());
+    CHECK(shortPrefix.getPosition() == 0);
+
+    const uint8_t shortPayload[] = {0x00, 0x00, 0x00, 0x03, 0x41, 0x42};
+    ByteBuffer payload(shortPayload, sizeof(shortPayload));
+    text = "old";
+    CHECK_FALSE(payload.getString(text));
+    CHECK(text.empty());
+    CHECK(payload.getPosition() == 4);
+    byte remaining = 0;
+    REQUIRE(payload.getByte(remaining));
+    CHECK(remaining == 0x41);
 }

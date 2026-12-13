@@ -1,4 +1,5 @@
 #include "ui/town/TownSync.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/sim/view/WorldView.h"
@@ -244,7 +245,7 @@ void TownSync::clear()
     for (auto& entry : m_players)
     {
         m_presenter->clearEntityPet(entry.second.entity);
-        mugen::sim::view::destroyTownEntity(m_world, entry.second.entity);
+        mugen::sim::town::destroyTownEntity(m_world, entry.second.entity);
         m_presenter->clearTownRemotePresentation(entry.second.entity);
     }
     m_players.clear();
@@ -307,7 +308,7 @@ void TownSync::addRemotePlayer(const PB::Types::TownPlayerInfo& info)
     const int32_t toward = info.movement().facing() == 0 ? -1 : 1;
 
     const mugen::Entity entity =
-        mugen::sim::view::spawnTownPuppet(m_world, info.player_id(), *roleId, movementPos(info.movement()), toward);
+        mugen::sim::town::spawnTownPuppet(m_world, *roleId, movementPos(info.movement()), toward);
     if (entity.value == 0)
         return;
 
@@ -329,7 +330,7 @@ void TownSync::removeRemotePlayer(int64_t playerId)
     if (it == m_players.end())
         return;
     m_presenter->clearEntityPet(it->second.entity);
-    mugen::sim::view::destroyTownEntity(m_world, it->second.entity);
+    mugen::sim::town::destroyTownEntity(m_world, it->second.entity);
     m_presenter->clearTownRemotePresentation(it->second.entity);
     m_crowdSelection.forget(playerId);
     m_players.erase(it);

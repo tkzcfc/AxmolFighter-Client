@@ -4,7 +4,7 @@
 #include "mugen/avatar/MotionPlayer.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/sim/Systems.h"
-#include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 
 #include <algorithm>
 #include <limits>

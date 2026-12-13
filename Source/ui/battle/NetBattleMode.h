@@ -185,7 +185,6 @@ private:
 
     uint32_t m_localSlot = 0;
     uint32_t m_frameMs   = 33;
-    bool m_initialized   = false;
     // 仅由 GameScreen 的实际加载揭盖置位，控制 HUD 是否可排空文本。
     bool m_textRevealed  = false;
     bool m_started       = false;

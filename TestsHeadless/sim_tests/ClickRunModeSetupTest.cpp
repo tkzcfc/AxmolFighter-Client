@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "../support/ContentVfs.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
@@ -149,7 +150,7 @@ TEST_CASE("Battle and Town spawn copy the setup click run mode")
     const auto town = townSetup(ClickRunMode::WalkThenRun);
     World townWorld;
     REQUIRE(townWorld.init(town));
-    REQUIRE(spawnTownRole(townWorld, town.players[0].roleId, town.players[0].level, {}, 1, 0).value != 0);
+    REQUIRE(town::spawnTownRole(townWorld, town.players[0].roleId, town.players[0].level, {}, 1, 0).value != 0);
     CHECK(controlMode(townWorld, 0) == ClickRunMode::WalkThenRun);
 }
 

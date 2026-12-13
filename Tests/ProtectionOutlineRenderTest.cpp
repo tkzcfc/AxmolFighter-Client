@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "mugen/render/battle/AvatarPresenter.h"
 
 #ifdef RUNTIME_IN_AXMOL
@@ -241,7 +242,7 @@ public:
         player.clickRunMode = ClickRunMode::Run;
         setup.players.push_back(player);
         REQUIRE(m_world.init(setup));
-        m_entity = view::spawnTownRole(m_world, 101, 1, {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
+        m_entity = town::spawnTownRole(m_world, 101, 1, {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
         REQUIRE_NE(m_entity.value, 0U);
         m_root.setPosition(31, 19);
         m_root.setScale(1.1f, 0.9f);
@@ -874,7 +875,7 @@ TEST_SUITE("ProtectionOutlineRender")
             setup.players.push_back(player);
             World world;
             REQUIRE(world.init(setup));
-            const Entity entity = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
+            const Entity entity = town::spawnTownRole(world, 101, 1, {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
             world.ecs().singleton<WorldClock>().frame = 10;
             buff::rules::admit(world, entity, 159);
             REQUIRE(view::readProtectionOutline(world, entity).kind == ProtectionOutlineKind::WhiteFrame);
@@ -940,7 +941,7 @@ TEST_SUITE("ProtectionOutlineRender")
             replacementPlayer.clickRunMode = ClickRunMode::Run;
             replacementSetup.players.push_back(replacementPlayer);
             REQUIRE(replacement.init(replacementSetup));
-            const Entity reused = view::spawnTownRole(replacement, 102, 1,
+            const Entity reused = town::spawnTownRole(replacement, 102, 1,
                 {Fixed::fromInt(460), {}, Fixed::fromInt(220)}, 1, 0);
             REQUIRE(reused == entity);
             ByteBuffer other;

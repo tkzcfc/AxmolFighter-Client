@@ -13,9 +13,133 @@
 
 #include <algorithm>
 #include <vector>
+#include <limits>
 
 using namespace mugen;
 using namespace mugen::sim;
+
+// 完整归档用于同时检查状态、事件队列与输入历史，不以哈希代替原始事实。
+namespace
+{
+template <typename T>
+std::vector<uint8_t> networkRecord(const T& value)
+{
+    ByteBuffer buffer;
+    BinaryWriter writer(buffer);
+    writer.write(value);
+    writer.finish();
+    return {buffer.data(), buffer.data() + buffer.len()};
+}
+std::vector<uint8_t> networkWorldRecord(const World& world)
+{
+    ByteBuffer buffer;
+    world.serialize(buffer);
+    return {buffer.data(), buffer.data() + buffer.len()};
+}
+}
+
+TEST_CASE("Frame input rejects reserved commands atomically")
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+    WorldSetup setup;
+    setup.roomId = 30002;
+    setup.aiEnabled = false;
+    setup.players.push_back(loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman)));
+    World initial;
+    REQUIRE_FALSE(bootstrapBattle(initial, setup).empty());
+    REQUIRE(initial.tick(FrameInput{1, {}, {}, {}}));
+    const Entity entity = initial.ecs().singleton<PlayerSlots>().entities.at(0);
+    const std::vector<SystemCommand> reserved{PauseCommand{true}, PauseCommand{false},
+        SlowMotionCommand{Fixed::fromInt(-1), 0},
+        SlowMotionCommand{Fixed::fromInt(2), std::numeric_limits<uint32_t>::max()}};
+    for (const auto& command : reserved)
+        for (size_t position = 0; position < 4; ++position)
+        {
+            World world = initial.clone();
+            world.appendTrace("trace sentinel");
+            world.appendDebug("debug sentinel");
+            FrameInput valid{2, {inputtest::dirInput(0, InputDirection::Right)},
+                {RemoveParticipantCommand{0}, StoryBeginCommand{1}, StoryResumeCommand{}},
+                {PuppetUpdate{entity, {Fixed::fromInt(123), {}, {}}, -1, EntityRoleStatus::None, "idle"}}};
+            FrameInput invalid = valid;
+            invalid.systemCommands.insert(invalid.systemCommands.begin() + position, command);
+            const auto bytes = networkWorldRecord(world);
+            const auto hash = world.hash();
+            const auto events = networkRecord(world.ecs().singleton<PresentationEvents>().events);
+            CHECK_FALSE(world.tick(invalid));
+            CHECK(networkWorldRecord(world) == bytes);
+            CHECK(world.hash() == hash);
+            CHECK(world.frame() == 1);
+            CHECK(networkRecord(world.ecs().singleton<PresentationEvents>().events) == events);
+            CHECK(world.traceLines() == std::vector<std::string>{"trace sentinel"});
+            CHECK(world.debugLines() == std::vector<std::string>{"debug sentinel"});
+            World reference = initial.clone();
+            REQUIRE(reference.tick(valid));
+            REQUIRE(world.tick(valid));
+            CHECK(networkWorldRecord(world) == networkWorldRecord(reference));
+        }
+}
+
+TEST_CASE("Reserved commands fail codec and replay validation without replacing outputs")
+{
+    const std::vector<SystemCommand> commands{ReviveCommand{9}, ReturnToTownCommand{9}, StoryBeginCommand{1},
+        StoryResumeCommand{}, RemoveParticipantCommand{std::numeric_limits<uint32_t>::max()}};
+    FrameInput supported{1, {}, commands, {}};
+    FrameInput decoded;
+    const auto bytes = net::encodeFrameInput(supported);
+    REQUIRE(net::decodeFrameInput(bytes, decoded));
+    CHECK(net::encodeFrameInput(decoded) == bytes);
+    CHECK(commands[0].index() == 0);
+    CHECK(commands[1].index() == 3);
+    CHECK(commands[2].index() == 4);
+    CHECK(commands[3].index() == 5);
+    CHECK(commands[4].index() == 6);
+    Replay replay;
+    replay.configSchemaHash = 123;
+    replay.frames = {supported};
+    ByteBuffer good;
+    replay.serialize(good);
+    Replay loaded;
+    std::string error;
+    REQUIRE(loaded.deserialize(good, 123, error));
+    for (const SystemCommand& command : std::vector<SystemCommand>{PauseCommand{}, SlowMotionCommand{}})
+    {
+        FrameInput invalid = supported;
+        invalid.systemCommands.insert(invalid.systemCommands.begin() + 1, command);
+        FrameInput sentinel{77, {}, {StoryBeginCommand{456}}, {}};
+        const auto sentinelBytes = net::encodeFrameInput(sentinel);
+        CHECK_FALSE(net::decodeFrameInput(net::encodeFrameInput(invalid), sentinel));
+        CHECK(net::encodeFrameInput(sentinel) == sentinelBytes);
+        replay.frames = {invalid};
+        ByteBuffer bad;
+        replay.serialize(bad);
+        loaded.finalWorldHash = 987;
+        ByteBuffer before;
+        loaded.serialize(before);
+        CHECK_FALSE(loaded.deserialize(bad, 123, error));
+        CHECK_FALSE(error.empty());
+        ByteBuffer after;
+        loaded.serialize(after);
+        CHECK(std::vector<uint8_t>(after.data(), after.data() + after.len()) ==
+              std::vector<uint8_t>(before.data(), before.data() + before.len()));
+    }
+    CHECK(kWorldSnapshotVersion == 29);
+    CHECK(kReplayVersion == 24);
+    CHECK(net::kWorldSetupCodecVersion == 3);
+    replay.frames = {supported};
+    ByteBuffer oldVersion;
+    replay.serialize(oldVersion);
+    oldVersion.data()[7] = 23;
+    const auto oldSentinel = loaded.finalWorldHash;
+    CHECK_FALSE(loaded.deserialize(oldVersion, 123, error));
+    CHECK(loaded.finalWorldHash == oldSentinel);
+}
 
 namespace
 {
@@ -388,6 +512,93 @@ TEST_CASE("PlayerInputState: late direction steps do not repeat held keys or adv
     CHECK(countKey(buttons, InputKey::Hotbar1) == 1);
     CHECK(countKey(buttons, InputKey::Attack) == 1);
     CHECK(state.attackHeldFrames == 1);
+}
+
+TEST_CASE("Input history wrap preserves ordered late-step serials across restore")
+{
+    auto world = makeWorld();
+    freeze(world);
+    const InputKey orderedKeys[] = {
+        InputKey::Attack, InputKey::Jump, InputKey::Skill, InputKey::Dodge, InputKey::Crazy, InputKey::Awaken,
+        InputKey::Artifact1, InputKey::Artifact2,
+        InputKey::Hotbar1, InputKey::Hotbar2, InputKey::Hotbar3, InputKey::Hotbar4, InputKey::Hotbar5, InputKey::Hotbar6,
+        InputKey::Hotbar7, InputKey::Hotbar8, InputKey::Hotbar9, InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12,
+    };
+    InputKeyMask allKeys = InputKey::None;
+    for (const auto key : orderedKeys)
+        allKeys |= key;
+    auto input = inputtest::tapInput(0, InputKey::Attack | InputKey::Hotbar12, InputDirection::Right);
+    input.lateSteps = {{InputDirection::Down, allKeys, allKeys},
+                       {InputDirection::Up, InputKey::Skill, InputKey::Skill}};
+
+    // 独立的完整时间线保留跨帧事实，断言只读取真实世界产生的环形历史。
+    std::vector<InputHistoryEntry> expected;
+    const auto recordFrame = [&](uint64_t frame, int32_t facing) {
+        expected.push_back({frame, InputDirection::Down, InputKey::None, facing});
+        for (const auto key : orderedKeys)
+            expected.push_back({frame, InputDirection::Down, key, facing});
+        expected.push_back({frame, InputDirection::Up, InputKey::None, facing});
+        expected.push_back({frame, InputDirection::Up, InputKey::Skill, facing});
+        expected.push_back({frame, InputDirection::Right, InputKey::None, facing});
+        expected.push_back({frame, InputDirection::Right, InputKey::Attack, facing});
+        expected.push_back({frame, InputDirection::Right, InputKey::Hotbar12, facing});
+    };
+    const auto checkHistory = [&](World& current) {
+        const auto h = hero(current);
+        const auto& state = current.ecs().get<PlayerInputStateComponent>(h);
+        REQUIRE(state.historyCount == kInputHistoryCapacity);
+        CHECK(state.nextHistorySerial == expected.size() + 1);
+        CHECK(state.historyHead == expected.size() % kInputHistoryCapacity);
+        CHECK(state.direction == InputDirection::Right);
+        CHECK(state.held == InputKey::None);
+        const size_t first = expected.size() - kInputHistoryCapacity;
+        for (uint32_t offset = 0; offset < kInputHistoryCapacity; ++offset)
+        {
+            const auto& actual = state.history[(state.historyHead + offset) % kInputHistoryCapacity];
+            const auto& entry = expected[first + offset];
+            CHECK(actual.frame == entry.frame);
+            CHECK(actual.direction == entry.direction);
+            CHECK(actual.key == entry.key);
+            CHECK(actual.facing == entry.facing);
+            CHECK(state.nextHistorySerial - state.historyCount + offset == first + offset + 1);
+        }
+        // 主体的最后一个按下请求必须指向绕回后仍单调递增的历史序号。
+        const auto& pending = current.ecs().get<PlayerControlComponent>(h).pending;
+        CHECK(pending.key == InputKey::Hotbar12);
+        CHECK(pending.edge == KeyEdge::Pressed);
+        CHECK(pending.historySerial == expected.size());
+    };
+
+    for (uint64_t frame = 1; frame <= 2; ++frame)
+    {
+        const int32_t facing = frame == 1 ? -1 : 1;
+        world.ecs().get<TransformComponent>(hero(world)).towardX = facing;
+        world.tick(inputtest::frameWith(frame, input));
+        recordFrame(frame, facing);
+    }
+    REQUIRE(expected.size() == 52);
+    checkHistory(world);
+    ByteBuffer bytes;
+    world.serialize(bytes);
+    bytes.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(bytes));
+    CHECK(restored.hash() == world.hash());
+    checkHistory(restored);
+    for (uint64_t frame = 3; frame <= 4; ++frame)
+    {
+        const int32_t facing = frame == 3 ? -1 : 1;
+        const auto next = inputtest::frameWith(frame, input);
+        for (auto* current : {&world, &restored})
+        {
+            current->ecs().get<TransformComponent>(hero(*current)).towardX = facing;
+            current->tick(next);
+        }
+        recordFrame(frame, facing);
+        checkHistory(world);
+        checkHistory(restored);
+        CHECK(restored.hash() == world.hash());
+    }
 }
 
 TEST_CASE("PlayerInputState: tap requests once plus a release edge, direction requests only on change")

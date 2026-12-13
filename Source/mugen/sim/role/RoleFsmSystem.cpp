@@ -5,6 +5,7 @@
 // 产生：`StateEvent`、`CastEvent`
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/role/HitStateRules.h"
 #include "mugen/sim/role/RoleFsmRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/buff/BuffRules.h"
@@ -336,23 +337,6 @@ void updateHitUp(World& world, Entity entity, RoleStateComponent& state, HitStat
     {
         transition(world, entity, state, RoleStateId::HitDown);
         enterHitAir(world, entity, state, hit, motion, RoleStateId::HitDown);
-        return;
-    }
-    state.stateMs += dtMs;
-}
-// 下落推进：位移 lie 且动画完成后转入倒地（两者到达先后不限）。
-void updateHitDown(World& world, Entity entity, RoleStateComponent& state, HitStateComponent& hit, MotionStateComponent& motion,
-                   DisplacementComponent& disp, const IdentityComponent& identity, Fixed dtMs)
-{
-    (void)identity;
-    if (motionCompleted(motion))
-        hit.animationEnd = true;
-    if (disp.lie)
-        hit.displacementEnd = true;
-    if (hit.animationEnd && hit.displacementEnd)
-    {
-        transition(world, entity, state, RoleStateId::HitFloor);
-        enterHitAir(world, entity, state, hit, motion, RoleStateId::HitFloor);
         return;
     }
     state.stateMs += dtMs;
@@ -785,7 +769,11 @@ void runRoleFsm(World& world)
                     updateHitUp(world, entity, state, hit, motion, disp, identity, dtMs);
                     return;
                 case RoleStateId::HitDown:
-                    updateHitDown(world, entity, state, hit, motion, disp, identity, dtMs);
+                    if (hitstate::rules::advanceHitDown(state, hit, motion, disp, dtMs))
+                    {
+                        transition(world, entity, state, RoleStateId::HitFloor);
+                        enterHitAir(world, entity, state, hit, motion, RoleStateId::HitFloor);
+                    }
                     return;
                 case RoleStateId::GetUp:
                     updateGetUp(world, entity, state, hit, motion, disp, identity, dtMs);

@@ -12,6 +12,7 @@ bool World::init(const WorldSetup& setup)
     if (!validateWorldSetup(setup, setupError))
     {
         MG_LOG_E("{}", setupError);
+        *this = World{};
         return false;
     }
     m_initialized = false;
@@ -27,8 +28,12 @@ bool World::init(const WorldSetup& setup)
         const auto& config = conf::Config::instance();
         region.mapKey = setup.mode == WorldMode::Battle ? config.get<conf::RoomConfig>(setup.roomId).mapKey
                                                        : config.get<conf::TownConfig>(setup.roomId).mapKey;
-        if (!region.mapKey.empty())
-            region.load(region.mapKey.ends_with(".layer") ? region.mapKey : "/mugen/map/" + region.mapKey + ".layer");
+        if (!region.mapKey.empty() &&
+            !region.load(region.mapKey.ends_with(".layer") ? region.mapKey : "/mugen/map/" + region.mapKey + ".layer"))
+        {
+            *this = World{};
+            return false;
+        }
     }
     m_initialized = true;
     m_input       = nullptr;
@@ -36,19 +41,22 @@ bool World::init(const WorldSetup& setup)
 }
 
 // 校验并推进一帧确定性输入。
-void World::tick(const FrameInput& input)
+bool World::tick(const FrameInput& input)
 {
     const bool nextFrame = m_initialized && input.frame == frame() + 1;
     if (!nextFrame)
     {
         MG_LOG_E("FrameInput frame must be the next world frame");
         MG_ASSERT(nextFrame && "FrameInput frame must be the next world frame");
-        return;
+        return false;
     }
+    if (!isValidFrameInput(input))
+        return false;
     m_input = &input;
     clearDebugLines();
     runSchedule(*this, kSchedule);
     m_input = nullptr;
+    return true;
 }
 
 // 写入快照：版本、配置、初始化标志与 ECS。

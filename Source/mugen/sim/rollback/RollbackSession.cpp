@@ -8,9 +8,6 @@ namespace mugen::sim::rollback
 {
 namespace
 {
-// 已表现事件键环的“未占用”哨兵帧号。
-constexpr uint64_t kNoFrame = std::numeric_limits<uint64_t>::max();
-
 // 槽位当前的按键状态（世界停在上一帧末），作为缺失输入的“状态不变”预测。
 PlayerInput unchangedPrediction(const World& world, uint32_t slot)
 {
@@ -30,48 +27,44 @@ PlayerInput unchangedPrediction(const World& world, uint32_t slot)
 }  // namespace
 
 RollbackSession::RollbackSession(uint32_t localSlot, uint32_t slotCount, uint32_t depth)
-    : m_localSlot(localSlot), m_slotCount(slotCount), m_depth(depth)
+    : m_localSlot(localSlot), m_slotCount(slotCount), m_depth(depth == 0 ? kDefaultRollbackDepth : depth),
+      m_history(m_depth), m_delivery(m_depth)
 {
-    if (m_depth == 0)
-        m_depth = kDefaultRollbackDepth;
     if (m_slotCount == 0)
         m_slotCount = 1;
-    m_snapshots.resize(m_depth);
     m_inputs.resize(m_slotCount);
     m_confirmedUpTo.assign(m_slotCount, 0);
-    m_presentedKeys.resize(m_depth);
-    m_presentedKeyFrame.assign(m_depth, kNoFrame);
 }
 
 void RollbackSession::setWorld(World world)
 {
     m_world        = std::move(world);
     m_currentFrame = m_world.frame();
-    m_minSnapshotFrame = 0;
-    storeSnapshot(0);
+    m_history.setMinimumFrame(m_currentFrame);
+    storeSnapshot(m_currentFrame);
     m_localInputs.clear();
     m_systemCommands.clear();
     for (auto& slot : m_inputs)
         slot.clear();
     for (uint32_t slot = 0; slot < m_slotCount; ++slot)
-        m_confirmedUpTo[slot] = 0;
+        m_confirmedUpTo[slot] = m_currentFrame;
     m_pendingRollback = 0;
     m_stats           = {};
-    for (auto& keys : m_presentedKeys)
-        keys.clear();
-    for (auto& frame : m_presentedKeyFrame)
-        frame = kNoFrame;
-    m_eventsToPresent.clear();
+    m_delivery.reset();
 }
 
 void RollbackSession::addLocalInput(uint64_t frame, PlayerInput input)
 {
+    if (frame <= m_history.minimumFrame() || !isValidPlayerInput(input))
+        return;
     input.slot = m_localSlot;
     m_localInputs[frame] = std::move(input);
 }
 
 void RollbackSession::addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInput input)
 {
+    if (!isValidPlayerInput(input))
+        return;
     if (frame == 0 || slot >= m_slotCount)
     {
         MG_LOG_E("addConfirmedInput out of range: slot {} frame {}", slot, frame);
@@ -79,7 +72,7 @@ void RollbackSession::addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInp
         return;
     }
     // 已落出回滚窗口的确认输入既不可能被回滚到也无需记录（其效果已包含在快照 / 已丢弃的历史里）。
-    if (frame <= m_minSnapshotFrame)
+    if (frame <= m_history.minimumFrame())
         return;
     input.slot = slot;
     auto& entry = m_inputs[slot][frame];
@@ -102,24 +95,27 @@ void RollbackSession::addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInp
     noteConfirmed(slot, frame);
 }
 
-void RollbackSession::addConfirmedSystem(uint64_t frame, SystemCommand command)
+bool RollbackSession::addConfirmedSystem(uint64_t frame, SystemCommand command)
 {
+    if (!isValidSystemCommand(command))
+        return false;
     if (frame == 0)
     {
         MG_LOG_E("addConfirmedSystem frame must be positive");
         MG_ASSERT(frame != 0);
-        return;
+        return false;
     }
-    if (frame <= m_minSnapshotFrame)
-        return;
+    if (frame <= m_history.minimumFrame())
+        return false;
     auto& commands     = m_systemCommands[frame];
     const uint64_t key = hashCanonical(command);
     for (const auto& existing : commands)
         if (hashCanonical(existing) == key)
-            return;
+            return true;
     commands.push_back(std::move(command));
     if (frame <= m_currentFrame)
         markMisprediction(frame);
+    return true;
 }
 
 bool RollbackSession::advanceTo(uint64_t frame)
@@ -140,29 +136,35 @@ bool RollbackSession::tick()
         if (!rollbackTo(m_pendingRollback))
             return false;
     }
-    if (!canAdvance())
+    if (!admitAdvance())
         return false;
-    advanceOneFrame();
-    return true;
+    return advanceOneFrame();
 }
 
-bool RollbackSession::canAdvance()
+bool RollbackSession::canAdvance() const
 {
     const uint64_t nextFrame = m_currentFrame + 1;
     // 已确认帧可能领先于当前帧（启动阻塞或卡顿后追帧），此时没有预测领先，不得做无符号减法。
     const uint64_t confirmed = confirmedFrame();
     if (nextFrame > confirmed && nextFrame - confirmed > m_depth)
-    {
-        ++m_stats.stalls;
         return false;
-    }
     return true;
 }
 
-void RollbackSession::flushPendingRollback()
+bool RollbackSession::admitAdvance()
 {
-    if (m_pendingRollback != 0)
-        rollbackTo(m_pendingRollback);
+    if (!m_world.initialized() || m_world.frame() != m_currentFrame ||
+        !isValidFrameInput(buildInput(m_currentFrame + 1)))
+        return false;
+    if (canAdvance())
+        return true;
+    ++m_stats.stalls;
+    return false;
+}
+
+bool RollbackSession::flushPendingRollback()
+{
+    return m_pendingRollback == 0 || rollbackTo(m_pendingRollback);
 }
 
 uint64_t RollbackSession::confirmedFrame() const
@@ -173,20 +175,13 @@ uint64_t RollbackSession::confirmedFrame() const
     return result == std::numeric_limits<uint64_t>::max() ? 0 : result;
 }
 
-bool RollbackSession::checkHash(uint64_t frame, uint64_t expected) const
-{
-    if (frame != m_currentFrame)
-        MG_LOG_W("checkHash frame {} does not match current frame {}", frame, m_currentFrame);
-    return m_world.hash() != expected;
-}
-
 uint64_t RollbackSession::hashAt(uint64_t frame) const
 {
     if (frame == m_currentFrame)
         return m_world.hash();
-    if (!hasSnapshot(frame))
+    if (!m_history.available(frame, m_currentFrame))
         return 0;
-    return m_snapshots[snapshotIndex(frame)].hash();
+    return m_history.hashAt(frame);
 }
 
 bool RollbackSession::resync(uint64_t frame, ByteBuffer& snapshot)
@@ -209,7 +204,7 @@ bool RollbackSession::samePlayerInput(const PlayerInput& a, const PlayerInput& b
            a.released == b.released && a.lateSteps == b.lateSteps;
 }
 
-FrameInput RollbackSession::buildInput(uint64_t frame)
+FrameInput RollbackSession::buildInput(uint64_t frame) const
 {
     FrameInput input;
     input.frame = frame;
@@ -232,8 +227,6 @@ FrameInput RollbackSession::buildInput(uint64_t frame)
             // 远端槽位预测：状态不变，不复制边沿，避免重复触发按下（如攻击按键）。
             used = unchangedPrediction(m_world, slot);
         }
-        if (it == m_inputs[slot].end() || !it->second.confirmed)
-            m_inputs[slot][frame] = {used, false};
         input.players.push_back(std::move(used));
     }
     const auto sysIt = m_systemCommands.find(frame);
@@ -252,21 +245,13 @@ void RollbackSession::markMisprediction(uint64_t frame)
 bool RollbackSession::rollbackTo(uint64_t frame)
 {
     const uint64_t target = m_currentFrame;
-    if (!hasSnapshot(frame - 1))
+    if (!m_history.available(frame - 1, m_currentFrame))
     {
-        MG_LOG_E("rollback target {} beyond snapshot depth (min {})", frame, m_minSnapshotFrame);
+        MG_LOG_E("rollback target {} beyond snapshot depth (min {})", frame, m_history.minimumFrame());
         return false;
     }
-    // 仅撤回尚未交付的旧分支事件及其键；同帧已交付事件的键必须保留。
-    std::erase_if(m_eventsToPresent, [&](const PresentationEvent& event) {
-        if (event.frame < frame)
-            return false;
-        const uint32_t index = snapshotIndex(event.frame);
-        if (m_presentedKeyFrame[index] == event.frame)
-            m_presentedKeys[index].erase(eventKey(event));
-        return true;
-    });
-    m_world           = m_snapshots[snapshotIndex(frame - 1)];
+    m_delivery.retractFrom(frame);
+    m_history.restore(frame - 1, m_world);
     m_currentFrame    = frame - 1;
     m_pendingRollback = 0;
     ++m_stats.rollbacks;
@@ -275,72 +260,53 @@ bool RollbackSession::rollbackTo(uint64_t frame)
         m_stats.maxDepth = resimCount;
     for (uint64_t f = frame; f <= target; ++f)
     {
-        advanceOneFrame();
+        if (!advanceOneFrame())
+            return false;
         ++m_stats.resimFrames;
     }
     return true;
 }
 
-void RollbackSession::advanceOneFrame()
+bool RollbackSession::advanceOneFrame()
 {
     const uint64_t nextFrame = m_currentFrame + 1;
-    storeSnapshot(m_currentFrame);
     const FrameInput input = buildInput(nextFrame);
-    m_world.tick(input);
+    if (!m_world.initialized() || m_world.frame() != m_currentFrame || !isValidFrameInput(input))
+        return false;
+    storeSnapshot(m_currentFrame);
+    if (!m_world.tick(input))
+        return false;
+    for (const auto& used : input.players)
+    {
+        auto& entries = m_inputs[used.slot];
+        const auto found = entries.find(nextFrame);
+        if (found == entries.end() || !found->second.confirmed)
+            entries[nextFrame] = {used, false};
+    }
     m_currentFrame = nextFrame;
     // 环形快照覆盖的最早帧号，受快照深度与最近一次复位点共同约束（不复位点之后不得回退）。
-    const uint64_t ringMin = m_currentFrame >= m_depth ? m_currentFrame - m_depth : 0;
-    m_minSnapshotFrame     = std::max(m_minSnapshotFrame, ringMin);
+    m_history.advanceMinimum(m_currentFrame);
     pruneHistory();
-    collectEvents(nextFrame);
+    m_delivery.collect(nextFrame, m_world.ecs().singleton<PresentationEvents>().events);
+    return true;
 }
 
 void RollbackSession::pruneHistory()
 {
-    // 回滚到帧 f 需要 f-1 的快照，故输入只需保留 m_minSnapshotFrame 之后的帧。
+    // 回滚到帧 f 需要 f-1 的快照，故输入只需保留快照下界之后的帧。
     for (auto& slot : m_inputs)
-        slot.erase(slot.begin(), slot.upper_bound(m_minSnapshotFrame));
-    m_localInputs.erase(m_localInputs.begin(), m_localInputs.upper_bound(m_minSnapshotFrame));
-    m_systemCommands.erase(m_systemCommands.begin(), m_systemCommands.upper_bound(m_minSnapshotFrame));
+        slot.erase(slot.begin(), slot.upper_bound(m_history.minimumFrame()));
+    m_localInputs.erase(m_localInputs.begin(), m_localInputs.upper_bound(m_history.minimumFrame()));
+    m_systemCommands.erase(m_systemCommands.begin(), m_systemCommands.upper_bound(m_history.minimumFrame()));
 }
 
 void RollbackSession::storeSnapshot(uint64_t afterFrame)
 {
     if (m_snapshotProbe)
         m_snapshotProbe(m_snapshotProbeContext, true);
-    m_snapshots[snapshotIndex(afterFrame)] = m_world.clone();
+    m_history.store(afterFrame, m_world);
     if (m_snapshotProbe)
         m_snapshotProbe(m_snapshotProbeContext, false);
-}
-
-bool RollbackSession::hasSnapshot(uint64_t afterFrame) const
-{
-    return afterFrame < m_currentFrame && afterFrame >= m_minSnapshotFrame;
-}
-
-void RollbackSession::collectEvents(uint64_t frame)
-{
-    auto& keys = m_presentedKeys[snapshotIndex(frame)];
-    if (m_presentedKeyFrame[snapshotIndex(frame)] != frame)
-    {
-        keys.clear();
-        m_presentedKeyFrame[snapshotIndex(frame)] = frame;
-    }
-    for (const auto& event : m_world.ecs().singleton<PresentationEvents>().events)
-        if (keys.insert(eventKey(event)).second)
-            m_eventsToPresent.push_back(event);
-}
-
-uint64_t RollbackSession::eventKey(const PresentationEvent& event)
-{
-    ByteBuffer buffer;
-    BinaryWriter writer(buffer);
-    writer.write(event.frame);
-    writer.write(event.entity);
-    writer.write(event.ordinal);
-    writer.write(hashCanonical(event.payload));
-    writer.finish();
-    return xxh64(buffer.data(), buffer.len());
 }
 
 void RollbackSession::noteConfirmed(uint32_t slot, uint64_t frame)
@@ -369,11 +335,7 @@ void RollbackSession::resetHistory(uint64_t frame)
         m_confirmedUpTo[slot] = frame;
     m_pendingRollback = 0;
     storeSnapshot(frame);
-    m_minSnapshotFrame                = frame;
-    for (auto& keys : m_presentedKeys)
-        keys.clear();
-    for (auto& f : m_presentedKeyFrame)
-        f = kNoFrame;
-    m_eventsToPresent.clear();
+    m_history.setMinimumFrame(frame);
+    m_delivery.reset();
 }
 }  // namespace mugen::sim::rollback

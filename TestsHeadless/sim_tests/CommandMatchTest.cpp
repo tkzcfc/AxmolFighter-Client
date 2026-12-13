@@ -3,7 +3,7 @@
 #include "../support/ContentVfs.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
-#include "mugen/conf/CommandRules.h"
+#include "command/CommandCompiler.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Systems.h"
@@ -54,7 +54,7 @@ public:
         def.skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).skillId;
         def.priority = priority;
         std::string error;
-        REQUIRE(conf::command::compile(text, def.steps, error));
+        REQUIRE(tools::command::compile(text, def.steps, error));
         table.push_back(std::move(def));
         std::sort(table.begin(), table.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     }

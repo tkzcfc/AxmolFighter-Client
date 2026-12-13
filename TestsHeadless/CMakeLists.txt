@@ -120,6 +120,7 @@ add_executable(mugen_sim_tests
     $<TARGET_OBJECTS:mugen_sim>
     ${MUGEN_SIM_TEST_SOURCES}
     ${SUMMARY_TEST_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../AxmolFighter-Tools/config_converter/command/CommandCompiler.cpp"
     "${CLIENT_SOURCE_DIR}/ui/input/KeyBindingsData.cpp"
     "${CLIENT_SOURCE_DIR}/ui/input/ClickRunModeData.cpp"
     "${CLIENT_SOURCE_DIR}/ui/input/ArtifactLoadoutData.cpp"
@@ -142,6 +143,9 @@ add_executable(mugen_sim_tests
     "${DOCTEST_INCLUDE_DIR}/doctest.cpp"
 )
 target_include_directories(mugen_sim_tests PRIVATE "${DOCTEST_INCLUDE_DIR}")
+target_include_directories(mugen_sim_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../AxmolFighter-Tools/config_converter"
+)
 mugen_apply_compile_settings(mugen_sim_tests)
 
 # 独立名单策略目标，不链接模拟、Axmol 或资源加载器。

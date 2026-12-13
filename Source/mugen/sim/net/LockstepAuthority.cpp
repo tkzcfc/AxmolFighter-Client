@@ -115,6 +115,8 @@ void LockstepAuthority::resetSlackWindow(uint32_t slot)
 
 bool LockstepAuthority::submitSystem(uint64_t frame, SystemCommand command)
 {
+    if (!isValidSystemCommand(command))
+        return false;
     if (frame <= m_lastTickedFrame)
     {
         MG_LOG_D("submitSystem late frame {} (ticked {})", frame, m_lastTickedFrame);
@@ -243,7 +245,10 @@ void LockstepAuthority::advanceOneFrame(uint64_t frame)
         m_systemCommands.erase(sysIt);
     }
 
-    m_world.tick(input);
+    // 所有公开输入入口已校验，组帧必须保持可执行不变量。
+    const bool advanced = m_world.tick(input);
+    MG_ASSERT(advanced && "Authority assembled an invalid frame");
+    (void)advanced;
     m_lastTickedFrame = frame;
     m_lastInput       = std::move(input);
 

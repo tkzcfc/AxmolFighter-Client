@@ -289,6 +289,21 @@ void faceTarget(World& world, Entity self, Entity target)
         transform.vectorX = Fixed::fromInt(transform.towardX);
     }
 }
+// 统一一次候选尝试；纯查询失败时不触发准备副作用，成功仅写预约。
+std::optional<int32_t> reserveCast(World& world, Entity self, SkillEntryKey entry)
+{
+    const int32_t next = skill::rules::resolveCastSkill(world, self, entry);
+    if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
+        return std::nullopt;
+    const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
+    if (!prepared)
+        return std::nullopt;
+    auto& intent = world.ecs().get<IntentComponent>(self);
+    intent.aiCastCandidates[0] = prepared->skillIndex;
+    intent.aiCastCandidateCount = 1;
+    intent.castSource = CastSource::AiDirect;
+    return prepared->skillIndex;
+}
 // 通过技能槽预约醒/待机技能。first 为醒技能，否则待机技能。
 bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first, const conf::battle::AiDef& row)
 {
@@ -299,16 +314,8 @@ bool castSpecial(World& world, Entity self, AiBrainComponent& brain, bool first,
     const size_t otherIndex = first ? 0 : 2;
     if (firstValue(row.otherSkillIds, otherIndex, -1) == -1)
         return false;
-    const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSpecialKey(first ? EnumMonsterSpecialSkill::Wake : EnumMonsterSpecialSkill::Idle));
-    if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
+    if (!reserveCast(world, self, monsterSpecialKey(first ? EnumMonsterSpecialSkill::Wake : EnumMonsterSpecialSkill::Idle)))
         return false;
-    const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
-    if (!prepared)
-        return false;
-    auto& intent = world.ecs().get<IntentComponent>(self);
-    intent.aiCastCandidates[0] = prepared->skillIndex;
-    intent.aiCastCandidateCount = 1;
-    intent.castSource = CastSource::AiDirect;
     if (first && brain.target == self)
     {
         const Entity spotted = sightTarget(world, self, brain, row);
@@ -336,21 +343,14 @@ bool castBest(World& world, Entity self, AiBrainComponent& brain, const conf::ba
         const auto pa = firstValue(row.skillPriorityLevel, a, 1), pb = firstValue(row.skillPriorityLevel, b, 1);
         return pa == pb ? a < b : pa > pb;
     });
-    auto& intent = world.ecs().get<IntentComponent>(self);
     for (const size_t index : ready)
     {
         if (index >= row.skillIds.size() || firstValue(row.skillIds, index, -1) == -1)
             continue;
-        const int32_t next = skill::rules::resolveCastSkill(world, self, monsterSkillEntry(index));
-        if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
-            continue;
-        const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
+        const auto prepared = reserveCast(world, self, monsterSkillEntry(index));
         if (!prepared)
             continue;
-        intent.aiCastCandidates[0] = prepared->skillIndex;
-        intent.aiCastCandidateCount = 1;
-        intent.castSource = CastSource::AiDirect;
-        rules::completeCastSelection(world, self, prepared->skillIndex);
+        rules::completeCastSelection(world, self, *prepared);
         return true;
     }
     return false;
@@ -365,17 +365,7 @@ bool continueCast(World& world, Entity self, const AiBrainComponent& brain)
     const auto& book = world.ecs().get<SkillBookComponent>(self);
     const auto& current = book.skills[static_cast<size_t>(cast.skill)];
     const auto entry = book.entries[static_cast<size_t>(current.slot)];
-    const int32_t next = skill::rules::resolveCastSkill(world, self, entry);
-    if (skill::rules::queryCastAvailability(world, self, next, CastSource::AiDirect) != skill::rules::CastAvailability::Ok)
-        return false;
-    const auto prepared = skill::rules::prepareCast(world, self, next, CastSource::AiDirect);
-    if (!prepared)
-        return false;
-    auto& intent = world.ecs().get<IntentComponent>(self);
-    intent.aiCastCandidates[0] = prepared->skillIndex;
-    intent.aiCastCandidateCount = 1;
-    intent.castSource = CastSource::AiDirect;
-    return true;
+    return reserveCast(world, self, entry).has_value();
 }
 // 使用已通过半径门槛的偏移计算目标点；追击传入确定性的范围端点。
 FixedVec3 calcMoveGoal(World& world, Entity self, Entity targetEntity, AiAction action, Fixed x, Fixed z)

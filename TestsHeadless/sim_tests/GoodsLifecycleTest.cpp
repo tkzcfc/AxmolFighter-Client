@@ -7,7 +7,7 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/role/RoleSpawn.h"
-#include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 
 using namespace mugen;

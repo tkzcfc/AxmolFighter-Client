@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #if __has_include("ui/widgets/settings/ClickRunModePanel.h")
 #    define AF_TEST_HAS_CLICK_RUN_MODE_PANEL 1
@@ -872,7 +873,7 @@ TEST_SUITE("ClickRunModePanel")
         townSetup.players.push_back(oldPlayer);
         World live;
         REQUIRE(live.init(townSetup));
-        const auto hero = view::spawnTownRole(live, oldPlayer.roleId, oldPlayer.level, {}, 1, 0);
+        const auto hero = town::spawnTownRole(live, oldPlayer.roleId, oldPlayer.level, {}, 1, 0);
         REQUIRE(hero.value != 0);
         REQUIRE(live.ecs().get<PlayerControlComponent>(hero).clickMode == ClickRunMode::Run);
         const auto offlineBefore = makeExplicitOfflinePlayerSetup(oldPlayer.roleId);
@@ -905,7 +906,7 @@ TEST_SUITE("ClickRunModePanel")
         nextTownSetup.players.front().clickRunMode = *resolveSessionClickRunMode();
         World nextTown;
         REQUIRE(nextTown.init(nextTownSetup));
-        const auto nextHero = view::spawnTownRole(nextTown, oldPlayer.roleId, oldPlayer.level, {}, 1, 0);
+        const auto nextHero = town::spawnTownRole(nextTown, oldPlayer.roleId, oldPlayer.level, {}, 1, 0);
         REQUIRE(nextHero.value != 0);
         CHECK(nextTown.ecs().get<PlayerControlComponent>(nextHero).clickMode == ClickRunMode::WalkThenRun);
         const auto offlineAfter = makeExplicitOfflinePlayerSetup(oldPlayer.roleId);

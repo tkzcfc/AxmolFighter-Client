@@ -9,6 +9,7 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/rollback/RollbackSession.h"
+#include "mugen/sim/input/InputSampler.h"
 #include "mugen/sim/view/WorldView.h"
 #include <algorithm>
 #include <array>
@@ -282,6 +283,262 @@ TEST_CASE("Presentation view reuse and snapshot probes preserve world bytes and 
     CHECK(counts.begins == clones + 1);
     CHECK(counts.ends == counts.begins);
     CHECK(measured.hash() == baseline.hash());
+}
+
+TEST_CASE("Rollback snapshot history preserves boundaries frame-relative starts and pure queries")
+{
+    RollbackSession session(0, 2, 8);
+    struct Observation
+    {
+        bool begin;
+        uint64_t frame;
+        uint64_t hash;
+        uint64_t confirmed;
+        uint64_t rollbacks;
+    };
+    struct Probe
+    {
+        RollbackSession* session;
+        std::vector<Observation> trace;
+    } probe{&session, {}};
+    session.setSnapshotProbe(&probe, [](void* context, bool begin) {
+        auto& probe = *static_cast<Probe*>(context);
+        probe.trace.push_back({begin, probe.session->currentFrame(), probe.session->hash(),
+                               probe.session->confirmedFrame(), probe.session->stats().rollbacks});
+    });
+    const auto bytes = [](const World& world) {
+        ByteBuffer buffer;
+        world.serialize(buffer);
+        return std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len());
+    };
+    const auto stats = [](const RollbackStats& value) {
+        return std::array<uint64_t, 7>{value.rollbacks, value.maxDepth, value.resimFrames, value.stalls,
+                                       value.mispredictions, value.localMispredictions, value.remoteMispredictions};
+    };
+    const auto events = [&] {
+        ByteBuffer buffer;
+        BinaryWriter writer(buffer);
+        writer.write(session.eventsToPresent());
+        writer.finish();
+        return std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len());
+    };
+    session.setWorld(buildDuelWorld(kDuelRoom, kTestSeed, 2));
+    std::vector<uint64_t> hashes{session.hash()};
+    for (uint64_t frame = 1; frame <= 16; ++frame)
+    {
+        session.addConfirmedInput(frame, 0, PlayerInput{});
+        session.addConfirmedInput(frame, 1, PlayerInput{});
+        REQUIRE(session.tick());
+        hashes.push_back(session.hash());
+    }
+    REQUIRE(session.advanceTo(24));
+    CHECK(session.hashAt(15) == 0);
+    CHECK(session.hashAt(16) == hashes[16]);
+    CHECK(session.hashAt(24) == session.hash());
+    CHECK(session.hashAt(25) == 0);
+    session.addConfirmedInput(17, 1, inputtest::dirInput(1, InputDirection::Left));
+    session.flushPendingRollback();
+    CHECK(session.stats().rollbacks == 1);
+    CHECK(session.stats().maxDepth == 8);
+    CHECK(session.stats().resimFrames == 8);
+    CHECK(session.stats().remoteMispredictions == 1);
+    const auto before = bytes(session.world());
+    const auto beforeStats = stats(session.stats());
+    const auto beforeEvents = events();
+    session.addConfirmedInput(16, 1, inputtest::tapInput(1, InputKey::Attack));
+    session.addConfirmedSystem(16, SystemCommand{});
+    session.flushPendingRollback();
+    CHECK(bytes(session.world()) == before);
+    CHECK(stats(session.stats()) == beforeStats);
+    CHECK(events() == beforeEvents);
+    CHECK_FALSE(session.canAdvance());
+    CHECK_FALSE(session.canAdvance());
+    CHECK_FALSE(session.tick());
+    CHECK(session.stats().stalls == beforeStats[3] + 1);
+    CHECK(bytes(session.world()) == before);
+    const auto retainedStats = stats(session.stats());
+    const auto probeCount = probe.trace.size();
+    ByteBuffer invalid;
+    CHECK_FALSE(session.resync(24, invalid));
+    CHECK(bytes(session.world()) == before);
+    CHECK(events() == beforeEvents);
+    CHECK(stats(session.stats()) == retainedStats);
+    CHECK(probe.trace.size() == probeCount);
+    ByteBuffer valid;
+    session.world().serialize(valid);
+    REQUIRE(session.resync(24, valid));
+    CHECK(session.confirmedFrame() == 24);
+    CHECK(session.hashAt(23) == 0);
+    CHECK(session.eventsToPresent().empty());
+    CHECK(stats(session.stats()) == retainedStats);
+    REQUIRE(session.tick());
+    ByteBuffer mismatch;
+    session.world().serialize(mismatch);
+    REQUIRE(session.resync(999, mismatch));
+    CHECK(session.currentFrame() == 25);
+    CHECK(session.confirmedFrame() == 25);
+    CHECK(session.hashAt(24) == 0);
+    REQUIRE(session.tick());
+    session.world().ecs().each<TransformComponent>([](Entity, TransformComponent& transform) {
+        transform.position.x = transform.position.x + Fixed::fromInt(1);
+    });
+    CHECK(session.hashAt(26) == session.hash());
+
+    // 普通推进得到非零起点；挂载以实际帧作为可回滚与确认基线。
+    World nonzero = buildDuelWorld(kDuelRoom, kTestSeed, 2);
+    for (uint64_t frame = 1; frame <= 10; ++frame)
+    {
+        FrameInput input;
+        input.frame = frame;
+        nonzero.tick(input);
+    }
+    const uint64_t nonzeroHash = nonzero.hash();
+    session.setWorld(std::move(nonzero));
+    CHECK(session.currentFrame() == 10);
+    CHECK(session.confirmedFrame() == 10);
+    CHECK(session.hashAt(0) == 0);
+    CHECK(session.hashAt(10) == nonzeroHash);
+    CHECK(session.hashAt(11) == 0);
+    CHECK(session.stats().rollbacks == 0);
+    CHECK(probe.trace.back().rollbacks == 1);
+    const auto nonzeroBytes = bytes(session.world());
+    CHECK(session.canAdvance());
+    CHECK(session.canAdvance());
+    CHECK(session.stats().stalls == 0);
+    CHECK(bytes(session.world()) == nonzeroBytes);
+    REQUIRE(probe.trace.size() % 2 == 0);
+    for (size_t index = 0; index < probe.trace.size(); index += 2)
+    {
+        CHECK(probe.trace[index].begin);
+        CHECK_FALSE(probe.trace[index + 1].begin);
+        CHECK(probe.trace[index].frame == probe.trace[index + 1].frame);
+        CHECK(probe.trace[index].hash == probe.trace[index + 1].hash);
+        CHECK(probe.trace[index].confirmed == probe.trace[index + 1].confirmed);
+        CHECK(probe.trace[index].rollbacks == probe.trace[index + 1].rollbacks);
+    }
+    CHECK(probe.trace.front().frame == 0);
+    CHECK(probe.trace[2].frame == 0);
+    // 初次存储后依次是 24 次推进、8 次重推，再是各复位与继续推进。
+    REQUIRE(probe.trace.size() == 76);
+    CHECK(probe.trace[50].frame == 16);
+    CHECK(probe.trace[50].rollbacks == 1);
+    CHECK(probe.trace[66].frame == 24);
+    CHECK(probe.trace[66].confirmed == 24);
+    CHECK(probe.trace[70].frame == 25);
+    CHECK(probe.trace[70].confirmed == 25);
+    CHECK(probe.trace.back().frame == 10);
+    session.setSnapshotProbe(nullptr, nullptr);
+}
+
+TEST_CASE("Rollback accepts a nonzero initial frame and rolls back its first successor")
+{
+    World initial = buildDuelWorld(kDuelRoom, kTestSeed, 2);
+    for (uint64_t frame = 1; frame <= 10; ++frame)
+        REQUIRE(initial.tick(FrameInput{frame, {}, {}, {}}));
+    World reference = initial.clone();
+    RollbackSession session(0, 2, 8);
+    session.setWorld(initial.clone());
+    CHECK(session.confirmedFrame() == 10);
+    CHECK(session.hashAt(0) == 0);
+    CHECK(session.hashAt(9) == 0);
+    CHECK(session.hashAt(10) == initial.hash());
+    REQUIRE(session.advanceTo(18));
+    CHECK_FALSE(session.tick());
+    CHECK(session.stats().stalls == 1);
+    const auto correction = inputtest::dirInput(1, InputDirection::Left);
+    session.addConfirmedInput(11, 1, correction);
+    REQUIRE(session.flushPendingRollback());
+    for (uint64_t frame = 11; frame <= 18; ++frame)
+    {
+        FrameInput input{frame, {PlayerInput{}, correction}, {}, {}};
+        REQUIRE(reference.tick(input));
+    }
+    ByteBuffer expected, actual;
+    reference.serialize(expected);
+    session.world().serialize(actual);
+    REQUIRE(actual.len() == expected.len());
+    CHECK(std::memcmp(actual.data(), expected.data(), actual.len()) == 0);
+    CHECK(session.hash() == reference.hash());
+    CHECK(session.stats().rollbacks == 1);
+    CHECK(session.stats().resimFrames == 8);
+    CHECK(session.stats().maxDepth == 8);
+    session.addConfirmedInput(11, 0, PlayerInput{});
+    CHECK(session.confirmedFrame() == 11);
+    REQUIRE(session.tick());
+    session.setWorld(initial.clone());
+    CHECK(session.hashAt(9) == 0);
+    CHECK(session.hashAt(11) == 0);
+    CHECK(session.confirmedFrame() == 10);
+    CHECK(session.stats().rollbacks == 0);
+    session.addConfirmedInput(10, 1, correction);
+    CHECK_FALSE(session.addConfirmedSystem(10, StoryResumeCommand{}));
+    session.addLocalInput(10, correction);
+    REQUIRE(session.tick());
+    REQUIRE(initial.tick(FrameInput{11, {PlayerInput{}, PlayerInput{1}}, {}, {}}));
+    CHECK(session.hash() == initial.hash());
+}
+
+TEST_CASE("Rollback advance queries are pure and blocked attempts count once")
+{
+    RollbackSession session(0, 2, 1);
+    session.setWorld(buildDuelWorld(kDuelRoom, kTestSeed, 2));
+    REQUIRE(session.tick());
+    const auto hash = session.hash();
+    const auto eventHash = hashCanonical(session.eventsToPresent());
+    const RollbackSession& query = session;
+    for (int i = 0; i < 4; ++i)
+        CHECK_FALSE(query.canAdvance());
+    CHECK(session.stats().stalls == 0);
+    CHECK(session.hash() == hash);
+    CHECK(hashCanonical(session.eventsToPresent()) == eventHash);
+    CHECK_FALSE(session.tick());
+    CHECK(session.stats().stalls == 1);
+    CHECK_FALSE(session.advanceTo(3));
+    CHECK(session.stats().stalls == 2);
+    InputSampler sampler;
+    sampler.setKey(InputKey::Attack, true);
+    sampler.setKey(InputKey::Attack, false);
+    uint32_t sampled = 0;
+    const auto attempt = [&](uint64_t target, uint32_t cap) {
+        for (uint32_t catchUp = 0; session.currentFrame() < target && catchUp < cap; ++catchUp)
+        {
+            if (!session.admitAdvance())
+                break;
+            session.addLocalInput(session.currentFrame() + 1, sampler.sample(0));
+            ++sampled;
+            REQUIRE(session.tick());
+        }
+    };
+    attempt(1, 4);
+    attempt(2, 0);
+    CHECK(session.stats().stalls == 2);
+    attempt(2, 4);
+    CHECK(session.stats().stalls == 3);
+    CHECK(sampled == 0);
+    CHECK(sampler.hasChange());
+    CHECK(session.hash() == hash);
+    session.addConfirmedInput(1, 0, PlayerInput{});
+    session.addConfirmedInput(1, 1, PlayerInput{1});
+    attempt(2, 4);
+    CHECK(sampled == 1);
+    CHECK_FALSE(sampler.hasChange());
+    const auto& state = session.world().ecs().get<PlayerInputStateComponent>(
+        session.world().ecs().singleton<PlayerSlots>().entities.at(0));
+    CHECK(state.held == InputKey::None);
+    CHECK(state.historyCount == 1);
+    CHECK(session.stats().stalls == 3);
+    CHECK(session.stats().rollbacks == 0);
+    CHECK(session.stats().mispredictions == 0);
+    CHECK(session.stats().maxDepth == 0);
+    CHECK(session.stats().resimFrames == 0);
+    CHECK(session.stats().localMispredictions == 0);
+    CHECK(session.stats().remoteMispredictions == 0);
+    // 世界帧与驱动帧不一致属于无效推进，不计预测停顿。
+    REQUIRE(session.world().tick(FrameInput{3, {}, {}, {}}));
+    const auto invalidHash = session.hash();
+    CHECK_FALSE(session.tick());
+    CHECK(session.hash() == invalidHash);
+    CHECK(session.stats().stalls == 3);
 }
 
 TEST_CASE("Rollback 2-player sessions match reference and roll back")

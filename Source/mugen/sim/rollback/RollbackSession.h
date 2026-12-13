@@ -1,4 +1,6 @@
 #pragma once
+#include "SnapshotHistory.h"
+#include "PresentationDelivery.h"
 #include "mugen/core/serialize/ByteBuffer.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/present/PresentationEvent.h"
@@ -6,7 +8,6 @@
 #include <cstdint>
 #include <limits>
 #include <map>
-#include <set>
 #include <vector>
 
 namespace mugen::sim::rollback
@@ -69,17 +70,18 @@ public:
     // 服务器确认一帧某槽位的输入；重复输入幂等，冲突记录错误，允许乱序到达。
     void addConfirmedInput(uint64_t frame, uint32_t slot, PlayerInput input);
     // 服务器确认一帧的房间级系统命令；命令本身不做预测，迟到的命令触发回滚。
-    void addConfirmedSystem(uint64_t frame, SystemCommand command);
+    bool addConfirmedSystem(uint64_t frame, SystemCommand command);
 
     // 推进世界到指定帧；预测缺失时按规则补齐。预测超前超过窗口深度时返回 false 且不推进。
     bool advanceTo(uint64_t frame);
     // 推进一帧；预测超前超过窗口深度时返回 false 且不推进。
     bool tick();
-    // 下一帧是否仍在预测窗口内；窗口耗尽时记一次停顿并返回 false。调用方在生成本帧输入前先问它，
-    // 保证被停顿的帧不会消费（丢弃）一次性的输入命令。
-    bool canAdvance();
+    // 只查询下一帧是否仍在预测窗口内，不改变统计。
+    bool canAdvance() const;
+    // 已有推进需求时准入一次预测；窗口阻塞记一次停顿，须在采样之前调用。
+    bool admitAdvance();
     // 立即执行待回滚（若有），不推进新帧；供哈希对账前把世界刷新到一致状态。
-    void flushPendingRollback();
+    bool flushPendingRollback();
 
     // 已模拟到的最新帧号。
     uint64_t currentFrame() const { return m_currentFrame; }
@@ -89,15 +91,13 @@ public:
     uint64_t hash() const { return m_world.hash(); }
     // 返回指定帧之后的世界快照哈希；快照已被覆盖时返回 0。
     uint64_t hashAt(uint64_t frame) const;
-    // 校验当前世界哈希是否与期望值不一致；不一致返回 true。
-    bool checkHash(uint64_t frame, uint64_t expected) const;
     // 采用服务器快照复位到指定帧，丢弃旧输入与快照历史，继续匹配后续确认输入。
     bool resync(uint64_t frame, ByteBuffer& snapshot);
 
     // 自上次 clearEventsToPresent 以来新产生且去重后的表现事件。
-    const std::vector<PresentationEvent>& eventsToPresent() const { return m_eventsToPresent; }
+    const std::vector<PresentationEvent>& eventsToPresent() const { return m_delivery.events(); }
     // 确认表现层已消费待表现事件；保留去重键，避免回滚后再次交付。
-    void clearEventsToPresent() { m_eventsToPresent.clear(); }
+    void clearEventsToPresent() { m_delivery.clearPending(); }
 
     // 回滚统计。
     const RollbackStats& stats() const { return m_stats; }
@@ -112,27 +112,16 @@ public:
 private:
     // 判断两个玩家输入是否逐字段一致。
     static bool samePlayerInput(const PlayerInput& a, const PlayerInput& b);
-    // 构造下一帧的确定性输入，并记录各槽位实际使用的输入。
-    FrameInput buildInput(uint64_t frame);
+    // 只读构造下一帧输入；成功推进后再记录各槽位实际使用的输入。
+    FrameInput buildInput(uint64_t frame) const;
     // 记录一次错误预测并提前最早回滚帧。
     void markMisprediction(uint64_t frame);
     // 回滚到指定帧之前并重推到回滚前的最新帧。
     bool rollbackTo(uint64_t frame);
     // 内部推进一帧：存快照、构造输入、tick、收集事件。
-    void advanceOneFrame();
+    bool advanceOneFrame();
     // 保存“指定帧之后”的世界快照（用于回滚到该帧的下一帧）。
     void storeSnapshot(uint64_t afterFrame);
-    // 判断“指定帧之后”的快照是否仍被保留。
-    bool hasSnapshot(uint64_t afterFrame) const;
-    // 快照所在的环形槽位。
-    uint32_t snapshotIndex(uint64_t afterFrame) const
-    {
-        return static_cast<uint32_t>(afterFrame % m_depth);
-    }
-    // 收集指定帧新产生的事件并按稳定标识去重。
-    void collectEvents(uint64_t frame);
-    // 事件稳定标识：帧、实体、帧内序号与载荷内容的哈希，独立于全局单调 seq。
-    static uint64_t eventKey(const PresentationEvent& event);
     // 更新槽位连续确认进度。
     void noteConfirmed(uint32_t slot, uint64_t frame);
     // 重置输入与快照历史到指定帧。
@@ -147,10 +136,8 @@ private:
     World m_world;
     // 已模拟到的最新帧号。
     uint64_t m_currentFrame = 0;
-    // 环形快照：槽位 i 保存“第 i 帧之后”的世界状态。
-    std::vector<World> m_snapshots;
-    // 环形快照仍覆盖的最早帧号（其状态可被回滚）。
-    uint64_t m_minSnapshotFrame = 0;
+    // 快照存储与可用范围，不拥有会话推进或表现交付策略。
+    SnapshotHistory m_history;
 
     // 每槽位的帧输入条目：实际使用（含预测）与已确认输入。
     std::vector<std::map<uint64_t, SlotFrameEntry>> m_inputs;
@@ -164,11 +151,8 @@ private:
     // 待回滚到的最早错误预测帧；0 表示无。
     uint64_t m_pendingRollback = 0;
 
-    // 已交付或仍待交付事件键的每帧环形集合，键为 eventKey 结果。
-    std::vector<std::set<uint64_t>> m_presentedKeys;
-    std::vector<uint64_t> m_presentedKeyFrame;
-    // 待表现层消费的事件。
-    std::vector<PresentationEvent> m_eventsToPresent;
+    // 表现交付只拥有键环与待消费事件，不参与会话推进。
+    PresentationDelivery m_delivery;
 
     RollbackStats m_stats;
     // 表现端拥有探针上下文，会话只在克隆边界通知。

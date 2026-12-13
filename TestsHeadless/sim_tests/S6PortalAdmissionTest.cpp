@@ -9,6 +9,7 @@
 #include "mugen/sim/anim/HitboxRules.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 
 #include <algorithm>

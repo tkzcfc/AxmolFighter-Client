@@ -91,7 +91,6 @@ bool NetBattleMode::init(ax::Node& screenRoot)
     m_textRevealed = false;
     registerPushes();
     sendReady();
-    m_initialized = true;
     AXLOGI("NetBattleMode: ready sent (battle={})", m_params.battleId);
     return true;
 }
@@ -274,7 +273,12 @@ void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
                m_sync->inputLeadFrames());
 
     // 刷新待回滚后再对账，避免用回滚前的陈旧快照误判失步。
-    m_sync->flushRollback();
+    if (!m_sync->flushRollback())
+    {
+        AXLOGE("NetBattleMode: rollback failed");
+        recordNetCallback(preciseNowMs() - netBegin, m_sync->session().stats().resimFrames - resimBefore);
+        return;
+    }
     refreshActiveRoster();
     m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
     if (m_sync->session().stats().rollbacks != rollbacksBefore)
@@ -598,7 +602,7 @@ void NetBattleMode::onUpdate(float delta)
     // 每个帧号只生成并提交一次输入：先确认预测窗口还允许推进，再采样按键，
     // 避免被停顿的帧把按下/松开边沿吞掉。输入领先量缩小时 target 低于当前帧，此处自然等待。
     // 采样结果由 NetBattleSync 安排到「本帧 + 本地输入延迟 D」帧生效并提前发出，本帧自身用此前安排的输入。
-    while (m_sync->session().currentFrame() < target && catchUp < kMaxCatchUpFrames && m_sync->session().canAdvance())
+    while (m_sync->session().currentFrame() < target && catchUp < kMaxCatchUpFrames && m_sync->session().admitAdvance())
     {
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         const uint64_t frame = m_sync->session().currentFrame() + 1;
@@ -611,7 +615,7 @@ void NetBattleMode::onUpdate(float delta)
             input = m_sampler.sample(m_localSlot);
         m_sync->submitLocalInput(frame, std::move(input));
         if (!m_sync->session().tick())
-            break;  // 仅在待回滚无法执行时发生，预测窗口耗尽已由 canAdvance 提前挡住。
+            break;  // 仅在待回滚无法执行时发生，预测窗口耗尽已由 admitAdvance 提前挡住。
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         advanced = true;
         ++catchUp;
@@ -730,7 +734,6 @@ void NetBattleMode::onExit()
     if (m_presenter)
         m_presenter->presenter->resetTextPresentation();
     m_textRevealed = false;
-    m_initialized = false;
     m_started     = false;
     m_screenRoot  = nullptr;
 }

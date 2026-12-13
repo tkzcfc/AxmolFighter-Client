@@ -25,6 +25,8 @@ buildsrc/
 *.log
 [Bb]in
 [Dd]ebug/
+!Source/mugen/sim/debug/
+!Source/mugen/sim/debug/**
 [Dd]ebug.win32/
 *.sbr
 *.sdf

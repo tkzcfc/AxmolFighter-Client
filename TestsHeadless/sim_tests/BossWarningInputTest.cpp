@@ -3,7 +3,7 @@
 #include "../support/ContentVfs.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/CharacterClassRules.h"
-#include "mugen/conf/CommandRules.h"
+#include "command/CommandCompiler.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/InputTables.h"
 #include "mugen/sim/BattleBootstrap.h"
@@ -97,7 +97,7 @@ public:
         command.id = leafId;
         command.skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(leafId).skillId;
         std::string error;
-        REQUIRE(conf::command::compile("<Skill>", command.steps, error));
+        REQUIRE(tools::command::compile("<Skill>", command.steps, error));
         rows.push_back(std::move(command));
         std::sort(rows.begin(), rows.end(), [](const auto& left, const auto& right) { return left.id < right.id; });
     }

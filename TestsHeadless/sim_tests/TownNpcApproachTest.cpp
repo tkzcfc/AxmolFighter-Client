@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "../support/ContentVfs.h"
 #include "ui/town/TownNpcApproach.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -137,7 +138,7 @@ void checkWorldApproach(TownGroundPoint begin, TownGroundPoint target, int logic
     player.clickRunMode = ClickRunMode::Run;
     setup.players.push_back(player);
     REQUIRE(world.init(setup));
-    const Entity hero   = view::spawnTownRole(world, roleId, 1, {begin.x, {}, begin.z}, 1, 0);
+    const Entity hero   = town::spawnTownRole(world, roleId, 1, {begin.x, {}, begin.z}, 1, 0);
     REQUIRE(hero.value != 0);
     const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(roleId);
     const Fixed xStep = (role.velocity * conf::kRunRate) * view::logicDtMs();

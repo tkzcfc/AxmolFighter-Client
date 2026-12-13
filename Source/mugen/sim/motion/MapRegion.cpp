@@ -3,12 +3,18 @@
 
 namespace mugen::sim
 {
-// 清空旧区域并从层文件复制移动范围。
-void MapRegion::load(const std::string& layerFile)
+// 完整读取成功后才发布新区域，空范围也是有效地图。
+bool MapRegion::load(const std::string& layerFile)
 {
-    moveRanges.clear();
-    for (const auto& range : LayerLoader::load(layerFile).moveRanges)
-        moveRanges.push_back({range.x, range.y, range.width, range.height});
+    const auto layer = LayerLoader::load(layerFile);
+    if (layer.status != LayerLoadStatus::Success)
+        return false;
+    std::vector<MoveRange> ranges;
+    ranges.reserve(layer.moveRanges.size());
+    for (const auto& range : layer.moveRanges)
+        ranges.push_back({range.x, range.y, range.width, range.height});
+    moveRanges = std::move(ranges);
+    return true;
 }
 namespace
 {

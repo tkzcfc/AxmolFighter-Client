@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
@@ -163,7 +164,7 @@ TEST_CASE("town portals spawn active with spine animation in world view")
     setup.roomId = town->id;
     REQUIRE(world.init(setup));
 
-    const Entity portal = view::spawnTownPortal(world, 106, {Fixed::fromInt(100), {}, Fixed::fromInt(100)});
+    const Entity portal = town::spawnTownPortal(world, 106, {Fixed::fromInt(100), {}, Fixed::fromInt(100)});
     REQUIRE(portal.value != 0);
 
     for (int i = 0; i < 5; ++i)

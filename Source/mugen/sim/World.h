@@ -4,6 +4,7 @@
 #include "WorldSetup.h"
 #include "DrawPolicy.h"
 #include "input/FrameInput.h"
+#include "view/WorldFacts.h"
 #include "mugen/core/ecs/ECSManager.h"
 #include "mugen/core/serialize/BinaryArchive.h"
 #include <string>
@@ -30,7 +31,7 @@ public:
     // 校验配置引用并重置 ECS；非法房间/城镇或副本选择返回 false。
     bool init(const WorldSetup& setup);
     // 校验并推进一帧确定性输入，执行整张 kSchedule。
-    void tick(const FrameInput& input);
+    bool tick(const FrameInput& input);
     // 将可序列化世界状态写入快照缓冲区。
     void serialize(ByteBuffer& buffer) const;
     // 仅在完整有效快照时替换当前世界状态。
@@ -47,8 +48,6 @@ public:
     const WorldSetup& setup() const { return m_setup; }
     WorldECS& ecs() { return m_ecs; }
     const WorldECS& ecs() const { return m_ecs; }
-    // 本帧输入，仅在 tick 执行期间有效。
-    const FrameInput& input() const { return *m_input; }
     // 挂载抽样策略，传入空指针即恢复使用世界随机数。
     void setDrawPolicy(const DrawPolicy* policy) { m_drawPolicy = policy; }
     // 返回当前抽样策略，未设置时为空。
@@ -69,6 +68,9 @@ public:
     BuffDispatch& buffChain() { return m_buffChain; }
 
 private:
+    // 只授权读取本帧借用输入，不开放世界的其余私有状态。
+    friend const FrameInput& view::readTickInput(const World& world);
+
     // 初始化时传入的世界配置。
     WorldSetup m_setup;
     // 本场独占的实体、组件与单例。

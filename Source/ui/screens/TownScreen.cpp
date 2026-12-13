@@ -1,4 +1,5 @@
 #include "TownScreen.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "AppContext.h"
 #include "DungeonSelectScreen.h"
@@ -213,7 +214,11 @@ void TownScreen::onUpdate(float delta)
             if (const auto player = m_npcInteraction->sample(*hero, m_sampler, m_enteredScene))
                 input.players.push_back(*player);
         input.puppetUpdates = m_townSync->takePuppetUpdates();
-        m_world.tick(input);
+        if (!m_world.tick(input))
+        {
+            AXLOGE("World rejected frame input");
+            break;
+        }
         if (m_enteredScene)
             if (const auto hero = localNpcHero())
                 m_npcInteraction->observeContacts(*hero);
@@ -493,7 +498,7 @@ bool TownScreen::initTown()
         return false;
     const mugen::FixedVec3 spawnPos{Fixed::fromInt(spawnX), {}, Fixed::fromInt(spawnZ)};
     const int32_t facing = m_boot.facing < 0 ? -1 : 1;
-    m_localEntity        = mugen::sim::view::spawnTownRole(m_world, *localRoleId, 1, spawnPos, facing, 0);
+    m_localEntity        = mugen::sim::town::spawnTownRole(m_world, *localRoleId, 1, spawnPos, facing, 0);
     auto* root = ax::Node::create();
     getContent()->displayObject()->addChild(root, -1);
     m_presenter = std::make_unique<WorldPresenterHolder>(*root);
@@ -801,7 +806,7 @@ void TownScreen::applyLocalCorrection()
     if (!m_pendingCorrection)
         return;
     cancelNpcInteraction();
-    mugen::sim::view::setTownEntityPosition(m_world, m_localEntity, *m_pendingCorrection);
+    mugen::sim::town::setTownEntityPosition(m_world, m_localEntity, *m_pendingCorrection);
     m_pendingCorrection.reset();
     // 校正已吸附到权威位置：确认该校正序号，并强制下一帧立即上报 ack。
     m_ackCorrectionSeq = m_lastCorrectionSeq;
@@ -917,7 +922,7 @@ void TownScreen::initPortals()
             const auto facing     = firstAt(town->portalDestVectorX, index);
             portal.destFacing     = facing != 0 ? facing : 1;
         }
-        portal.entity = mugen::sim::view::spawnTownPortal(m_world, id, {portal.posX, Fixed{}, portal.posZ});
+        portal.entity = mugen::sim::town::spawnTownPortal(m_world, id, {portal.posX, Fixed{}, portal.posZ});
         // Function 门热点登记条件：源功能码能解码出入口类别（Stage/Nest 进门都有反馈）。
         const auto category =
             portal.destType == kDestTypeFunction ? dungeonCategoryFromFunctionCode(portal.destTownId)

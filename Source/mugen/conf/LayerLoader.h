@@ -21,9 +21,20 @@ struct LayerMoveRange
     Fixed height;
 };
 
+// 逻辑地图读取结果；空移动范围仍然可以成功。
+enum class LayerLoadStatus
+{
+    ReadFailure,   // 文件读取失败或没有内容。
+    ParseFailure,  // JSON 语法无效。
+    InvalidRoot,   // 缺失对象根节点。
+    Success,       // 已解析有效根节点。
+};
+
 // 从地图层文件提取的逻辑元数据。
 struct LayerLoadResult
 {
+    // 读取状态，不属于模拟快照。
+    LayerLoadStatus status = LayerLoadStatus::ReadFailure;
     // 地图的大小
     IntVec2 size;
     // 移动范围

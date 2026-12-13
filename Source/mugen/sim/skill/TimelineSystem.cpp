@@ -173,15 +173,17 @@ void runTimelineEffects(World& world)
                 timeline::rules::applyClipControl(world, entity);
                 return;
             }
+            const auto& disp = world.ecs().get<DisplacementComponent>(entity);
+            // 退出会清理策略；保留本次撞墙事实，只在最后一个片段耗尽时禁止后继。
+            const bool endedAtWall =
+                disp.wallPolicy == static_cast<int32_t>(conf::battle::ClipWallPolicy::EndClip) && disp.wall;
             timeline::rules::exitClip(world, entity);
             ++timeline.index;
             if (timeline.index >= static_cast<int32_t>(timeline.clips.size()))
             {
                 timeline.finished = true;
                 auto& info = world.ecs().get<EffectInfoComponent>(entity);
-                const auto& disp = world.ecs().get<DisplacementComponent>(entity);
-                // 撞墙结束片段时禁止后继，对齐旧实现 obstruct。
-                if (disp.wallPolicy == static_cast<int32_t>(conf::battle::ClipWallPolicy::EndClip) && disp.wall)
+                if (endedAtWall)
                     info.next = false;
                 // 后继特效留给 DespawnSystem（P9）派生，避免子特效在出生帧跑位移。
                 life::rules::despawn(world, entity, DespawnReason::ClipEnd);

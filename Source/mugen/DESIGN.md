@@ -84,9 +84,17 @@
 ```text
 Source/mugen/
 ├── core/                      复用。core/ecs 增补 EventQueue.h、Schedule.h（§4.1）
+│   └── serialize/             ByteBuffer 独占存储；Endian.h 六个大端原语；Hash 独立使用小端输入
 ├── conf/                      复用。新增 conf/battle/*.h（新运行时表，§9）
+│   └── map/LayerDocument      地图字节解析、对象根校验和文档寿命；字段解释与 IO 留在各加载入口
+│   └── keys/AttributeCurveKey 属性曲线 profile/level 显式联合键；不改变配置行与归档格式
+│   └── validation/ConfigSemantics 归档保留的配置语义校验；成功后才发布归档和派生索引
 ├── avatar/                    复用（MotionPlayer、.motion/.box、avatar.bin）
+│   └── data/SpineAssetQuery   resSpine 到动作路径的共享查询；缩放与查询时机留在装配入口
+│   └── data/AvatarAssetArchive 三张有序资源表的构建/归档数据；AvatarAssetCache 私有持有并负责加载、绑定和只读查询
 ├── render/                    渲染接入切片后只依赖 sim/view 与 PresentationEvent（P-7）
+│   └── battle/WorldPresenter  两个公开入口共用私有批次管线；分别保留世界序号和显式交付策略
+│   └── debug/DamageBoxDebug  碰撞盒调试绘制；几何与反射留在 core/math/DamageBox
 ├── sim_legacy/                旧实现，冻结，命名空间 mugen::sim_legacy
 └── sim/                       新实现，命名空间 mugen::sim
     ├── World.h / World.cpp    世界外观：init / tick / serialize / deserialize / clone / hash
@@ -96,26 +104,27 @@ Source/mugen/
     ├── Events.h               ★全部事件结构体（请求、事实，§4.4）
     ├── WorldSetup.{h,cpp}     初始 roomId/所选 copyId 与统一引用校验；PlayerSetup 职业由 roleId 推出
     ├── base/                  帧/毫秒换算、SpawnStage、强类型配置 id、eachActive 查询小工具
-    ├── input/                 FrameInput/PlayerInput、InputTypes、ControlQuadrant；InputSampler（客户端采样状态/边沿，不进 World）
+    ├── input/                 FrameInput/PlayerInput、InputTypes、ControlQuadrant；InputHistory（历史环与按下沿写入）；InputSampler（客户端采样状态/边沿，不进 World）
     ├── intent/                PlayerControlComponent、PlayerInputStateComponent、IntentComponent；PlayerIntentSystem
     ├── ai/                    AiBrain、kMonsterRules、AiFacts；AiSystem
     ├── skill/                 SkillEntryKey、SkillBookComponent、SkillCastComponent、ActionTimelineComponent；SkillRequest / Cooldown / Timeline 系统；
-    │                          skill::rules（beginCast / endCast / forceInterrupt / 消耗 / 取消判定）
-    ├── role/                  RoleStateComponent、HitStateComponent；RoleFsm / HitReaction / Locomotion 系统；派生状态位
-    ├── motion/                TransformComponent、DisplacementComponent、FollowComponent；DisplacementSystem / FollowSystem；MapRegion
+    │                          LoadoutBook（装配枚举/技能簿构建）；skill::rules（beginCast / endCast / forceInterrupt / 消耗 / 取消判定）
+    │   └── timeline/          ClipPlaybackQuery（角色/特效片段的配置副本与播放计算）；时间轴执行仍在 TimelineRules
+    ├── role/                  RoleStateComponent、HitStateComponent；RoleFsm / HitReaction / Locomotion 系统；HitStateRules 推进倒地闩与计时，FSM 持有转换
+    ├── motion/                TransformComponent、DisplacementComponent、FollowComponent；DisplacementSystem / FollowSystem；MapRegion 完整加载成功后替换区域，合法空地图与加载失败分开
     ├── anim/                  MotionStateComponent、HitboxesComponent；Animation / Hitbox 系统
     ├── combat/                ContactMemoryComponent、HitTrackerComponent、HealthComponent、PauseComponent；Collision / Combat 系统；
-    │                          formula/（伤害、闪避、标准伤害纯函数）；health::rules（扣血、护盾、锁血、死亡判定）
+    │                          ContactRules（接触路由）；formula/（伤害、闪避、标准伤害纯函数）；health::rules（扣血、护盾、锁血、死亡判定）
     ├── stats/                 StatsComponent（基础值 + 修正栈）、StatusFlagsComponent；StatId 表；stats::rules
     ├── buff/                  BuffListComponent、AbilityListComponent；BuffTickSystem；buff::rules（准入、触发分派、op 解释器）；
-    │                          ValueExpr、Predicate
+    │                          BuffEval 通过只读 Query 求值 ValueExpr/Predicate；可变 Exec 执行；AbilityRules 持有根登记/出生继续边界
     ├── life/                  SummonComponent、TransformLinkComponent、LifetimeComponent、InactiveComponent/DespawningComponent 标签；
-    │                          DeathSystem / TransformSystem / DespawnSystem、SpawnFlushSystem；EntityFactory（原型装配）
-    ├── room/                  RoomState、CopyRunState、障碍/物品/传送门组件；RoomDirector / Obstacle / Interact 系统；PVP 规则
+    │                          DeathSystem / TransformSystem / DespawnSystem、SpawnFlushSystem；EntityFactory 分派/队首排空，EffectAssembly 装配特效
+    ├── room/                  RoomState、CopyRunState、障碍/物品/传送门组件；RoomSpawnRules 原型装配；GoodsRules 收集准入；RoomDirector / Obstacle / Interact 系统；PVP 规则；CampHealthSummary 共享纯查询
     ├── present/               PresentationEvent（载荷沿用旧版并少量新增）；PresentationSystem
-    ├── view/                  只读查询：WorldView（可视实体）、HudView（HUD 数据）
-    ├── net/                   LockstepAuthority、NetCodec、NetBattleSync（切片 6 迁入）
-    ├── rollback/              RollbackSession（切片 6 迁入）
+    ├── view/                  只读查询：WorldView（可视实体）、HudView（HUD 数据）、WorldFacts（tick 内输入事实）
+    ├── net/                   LockstepAuthority、NetCodec、NetBattleSync；LocalInputSchedule 持有本地排程历史与前沿；InputTiming 持有时钟/延迟/反馈状态
+    ├── rollback/              RollbackSession 持有预测/统计/探针及回滚协调；SnapshotHistory 持有快照环与保留下界；PresentationDelivery 持有去重键环和待交付事件
     ├── replay/                .mgrp v17（含 lateSteps）；场景脚本读取在 TestsHeadless/sim_cli
     └── debug/                 EffectSummaryWriter（附录 A）、TraceRecorder（不入快照）
 ```
@@ -290,7 +299,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 
 `InputSystem` 先逐步回放 lateSteps，再处理主体。方向变化、重复按放依次进入历史和请求队列，历史帧号统一记消费步骤的当前帧，指令步间隔可以为 0；不把边沿按位 OR 为一次点击。步骤本身不进入组件/快照，但消费后的状态和历史进入快照/hash，步骤归档在 NetCodec 与当前 replay v21。
 
-指令配置为 `skill_leaf.command`（空串禁用）与 `commandPriority`。转换器调用共享 `conf::command::build`，编译为 `battle_command` / `CommandDef{id=leafId, skillId, steps, priority}`；sim 只读 token，不解析字符串。语法只含 `↑↓←→↖↗↙↘` 与 `<Attack>`/`<Jump>`/`<Skill>`，无空白、最多 8 步、必须以按键结尾；横向相对朝向。Pack 拒绝语法错误、被动/basicAction 叶子带指令、同一基础职业谱系（包括兄弟转职）相同步骤（无论优先级）。`input_rule` 恰有 id=1 一行，两个帧数均须为正；`commandStepFrames=9` 是相邻步骤的最大间隔。
+指令配置为 `skill_leaf.command`（空串禁用）与 `commandPriority`。转换器调用其自有的 `tools::command::build`，编译为 `battle_command` / `CommandDef{id=leafId, skillId, steps, priority}`；sim 只读 token，不解析字符串。语法只含 `↑↓←→↖↗↙↘` 与 `<Attack>`/`<Jump>`/`<Skill>`，无空白、最多 8 步、必须以按键结尾；横向相对朝向。Pack 拒绝语法错误、被动/basicAction 叶子带指令、同一基础职业谱系（包括兄弟转职）相同步骤（无论优先级）。`input_rule` 恰有 id=1 一行，两个帧数均须为正；`commandStepFrames=9` 是相邻步骤的最大间隔。
 
 `resolveKeyPress` 仅在结尾键的 Pressed 边沿从历史向前匹配。跳过 Neutral、未被要求的斜向与不相关类型的历史；被要求的斜向必须出现，其他不匹配方向中断。`↓↓` 要求中间松开产生两个独立方向条目。使用首步记录的 facing 锁定整个指令朝向。`SkillBookComponent.commands` 在建书时按优先级降序 > 步数降序 > 技能 id 升序预排；候选为已学主动指令叶子，不必装配。取第一个匹配且可施放的候选，全不可施放则回到键本义；命中推进 `commandHistoryFloor` 到结尾按下之后，防止历史复用。栏外指令条目由 `SkillEntryKey{Command, leafId}` 标识，已装配的指令条目复用其 `Hotbar` 条目。叶子 11012 已加入树 11，使用 `←↓→<Skill>`。
 
@@ -928,6 +937,8 @@ Ghost 是片段生命周期例外：角色和特效的类型化当前片段含 G
 
 片段结束：读到 `MotionStateComponent.completedLoops ≥ loops`（上一帧写入，R10）后开始尾延时，结束后进入下一个片段或结束施法；`loops = −1` 由位移刹停（`endOnBrake`）或落地策略结束；`obstruct = 1` 撞墙结束并记录阻挡。落地/刹停/撞墙的 EndClip 由 `DisplacementComponent` 事件位在 P5 当帧写入、时间轴下一帧消费（R11）。
 
+特效最后一个片段因撞墙 EndClip 结束时，先保留结束原因，再执行退出清理；该原因禁止生成后继特效。非末片段与其他结束策略仍按各自生命周期推进。变身 cue 的源为实际旧实体，目标参数为本次新实体句柄；表现层读取该事实，不按角色配置重建替换关系。
+
 ### 6.3 取消窗口（数据化）
 
 | 窗口 | 条件 | 结果 |
@@ -1141,6 +1152,7 @@ PVP 机器人、自动战斗、走向传送门不在范围内。
 - 每场战斗的全部可变状态都在 `World` 内（组件、单例）；无静态可变量。
 - `kSchedule`、op 解释器分派表、谓词表都是 `constexpr` 只读表。
 - 进程级共享只允许只读数据：`Config::instance()`、avatar 资源缓存、动作时长缓存（如需要，首次访问时构建且只读）。
+- 渲染验证不得回写共享 Motion；零时长 Spine 动画在渲染实例内适配。缺失动作名的抑制记录仅随 avatar 缓存实际清空/重载失效。配置重载先构建候选归档及派生索引，全部成功后发布，失败保留原借用存储。
 - 战斗服同一进程内多个 `World` 互不影响；回滚会话持有自己的 `World` 与快照环。
 
 ### 8.4 表现接口（P-7）
@@ -1171,7 +1183,7 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 - `PlayerInput` 使用状态+边沿（§3.5）及有序 lateSteps，系统命令与木偶更新通道保留；现有系统命令为复活和回城，Boss 警告无确认命令。`NetCodec` 归档为确定性字节，protobuf 继续用 bytes，无需改消息结构；当前 `.mgrp` v21 = MGRP + 版本 21 + schemaHash + WorldSetup（含 seed）+ 连续帧输入（含 lateSteps）+ `finalWorldHash`。`finalWorldHash` 必须由同版本重放后的完整 world hash 产生，包含 S4e Ability 相位/绑定/目标/时钟/根历史与持有者同步暴击位、排队 AbilityRef 与创建分类、两个 S4c BuffList 回调归属槽、F2a 惰性反射字段、DeathCompleted 队列、类型化表现载荷、`CopyRunState`、`MapRegion.enteredFrame`、`RoomState.warning` 和含 `HitImpact` 的表现队列及序号；不新增回放事件流。
 - `LockstepAuthority::submitInput` 按槽位要求来源帧严格递增，拒绝重复/非单调提交、客户端非空 lateSteps、相对上一份已接受 held 非法的边沿或超前 >90 帧的输入。返回 true 表示接受（包括只保留电平），false 表示拒收。`needsInput` 在解码前过滤冗余与非递增帧；超出 64 帧统计窗口的递增来源帧仍接续提交 frame/held 并保留最新电平，但不参与输入质量统计。缺失输入使用 prior direction/held、清零边沿/步骤。
 - 迟到 <`kMaxLateCarryFrames`(12) 帧的输入按来源帧升序写入下一 tick 的 lateSteps，再处理本帧主体；消费时从上次真正应用的 held 逐步校验，无法执行的步骤只保留最终电平，边沿计入 droppedInputs，不阻断客户端后续提交。方向不变且无边沿的步骤省略，不 OR 或修补边沿。迟到 ≥12 帧只保留最新 direction/held、丢弃边沿。InputSystem 的补发步骤只生成方向与按放边沿，按住重复和普攻连发相位每世界帧仅在主体推进一次。`releaseSlot` 清除待处理输入并把提交帧基线重置到当前已推进帧，下一帧注入 Neutral、held=0、released=上次 held。
-- `RollbackSession` 在远端缺失确认、或本地未提交的帧，从当前 World 的 `PlayerInputStateComponent` 预测 unchanged direction/held、无边沿/步骤；不能复制旧边沿，也不能把缺失当成松开。`samePlayerInput` 包括有序 lateSteps，确认不同时回滚重推。`NetBattleSync` 的输入门控/延迟调度使用可选 PlayerInput，未采样时保留采样器边沿；`canAdvance` 应在 `InputSampler::sample` 前检查。
+- `RollbackSession` 在远端缺失确认、或本地未提交的帧，从当前 World 的 `PlayerInputStateComponent` 预测 unchanged direction/held、无边沿/步骤；不能复制旧边沿，也不能把缺失当成松开。`samePlayerInput` 包括有序 lateSteps，确认不同时回滚重推。`NetBattleSync` 的输入门控/延迟调度使用可选 PlayerInput，未采样时保留采样器边沿；有推进需求且未达到追帧上限时，先调用 `admitAdvance`，通过后才调用 `InputSampler::sample`。窗口阻塞的实际尝试只计数一次；`canAdvance` 保持无副作用查询。
 - `NetBattleSync::resync(frame, snapshot, sampler)` 丢弃全部待发本地输入，将排程进度重置到快照帧，并以快照中本地槽位的 direction/held 重置调度状态与 `InputSampler::resetBaseline`；不改变物理键状态。服务端每次发送快照前调用 `rebaseSlot`，以当前世界 held/帧重建该槽位提交基线并清除未来输入与补发队列；对账重同步与重连使用相同契约。断线后服务端 `releaseSlot` 已全松开时，物理仍按住的键会在重连后补发按下边沿。服务端保留席位默认 60 秒；rejoin 后等待 Ready，补发 `BattleStartPush{resume=true}` 和当前快照，客户端据此复位及对齐时钟。
 - 联机必须两端同一套 sim：客户端联网模式与战斗服在切片 7 同时切换；此前 `MG_NEW_SIM` 默认 `OFF`，联网对局两端都用旧实现。
 - 战斗服切换 = CMake 改链接 `mugen_sim`，并把 include/命名空间从 `mugen::sim_legacy` 改回 `mugen::sim`；`BattleRoom` 逻辑不变。
@@ -1192,7 +1204,7 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 | `BuffDef` | `buff.lua` + `buff_rule.lua` + 两张技能编码表 | 规则类 → op 列表（§5.8）；条件编号 → 谓词（§5.6）；技能操作/条件目标 → SkillEntryKey（§5.6.1）；began/ended → `TriggerPoint`；参数下标改为具名字段 |
 | `AbilityDef` | `special_ability.lua` | 事件/条件 → 触发点/谓词；`effect_id`、`bind_buff_id` → op（§5.10） |
 | `SkillDef` | `skill.lua` | §6.1；保留 `releaseSequences`/`pressTimeMs`，供条目 HoldRelease 使用 |
-| `CommandDef`（`battle_command`） | `skill_leaf.command` / `commandPriority` | `conf::command::build` 编译；id 为 leafId，步骤为相对方向或按键，最多 8 步，带 skillId/priority；共享派生表登记与 schemaHash |
+| `CommandDef`（`battle_command`） | `skill_leaf.command` / `commandPriority` | 转换器自有的 `tools::command::build` 编译；id 为 leafId，步骤为相对方向或按键，最多 8 步，带 skillId/priority；共享派生表登记与 schemaHash |
 | `BossWarningDef`（`battle_boss_warning`） | `boss_warning.lua` + `res_spine` | 固定单例绑定全屏 Boss 警告背景 Spine 动画；转换器从资源读取原始动画时长并验证为 30 Hz 整帧，产出 `durationFrames` |
 | `ClipDef` | `action.lua`、`action_effect.lua` | §6.2；`effect_ids/effect_frames`、`camera_id/camera_frame` 等平行数组合并为按帧排序的 cue 列表 |
 | `EffectDef` | `effect.lua` | §6.8；3D 体积字段 `depth`（`2 * radius`） |

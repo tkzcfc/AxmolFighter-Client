@@ -174,11 +174,6 @@ struct ScheduledActions
         actions.push_back({nextId, owner, dueMs, nextSeq++, freezeMs});
         return nextId++;
     }
-    // 按标识取消（新命中取消旧的待生效顿帧）。
-    void cancel(uint64_t id)
-    {
-        std::erase_if(actions, [id](const ScheduledAction& a) { return a.id == id; });
-    }
     // 取消指定实体的全部动作。
     void cancelOwner(Entity owner)
     {

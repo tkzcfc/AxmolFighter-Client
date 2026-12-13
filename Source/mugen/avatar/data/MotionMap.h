@@ -66,8 +66,6 @@ public:
     void boxesAt(int timeMs, std::vector<const DamageBox*>& outAttack, std::vector<const DamageBox*>& outDamage) const;
     // 收集指定时间区间的逻辑事件。
     void eventsBetween(int t0, int t1, std::vector<const CombatEvent*>& out) const;
-    // 末片段对齐到骨架动画时长。有事件或更晚关键帧时拒绝，动作总时长保持不变。
-    bool alignClipToSpine(size_t index, int32_t spineDurationMs);
 
     // 动作名称、片段和总时长。
     std::string name;

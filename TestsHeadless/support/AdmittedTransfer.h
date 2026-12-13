@@ -4,6 +4,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 
 #include <algorithm>
 #include <limits>

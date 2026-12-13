@@ -2,7 +2,7 @@
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/base/Rng.h"
-#include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 
 using namespace mugen;
 using namespace mugen::sim;

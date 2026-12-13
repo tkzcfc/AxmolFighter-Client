@@ -13,16 +13,6 @@ NS_MG_BEGIN
 namespace
 {
 
-inline void runOnMain(std::function<void()> fn)
-{
-    ax::Director::getInstance()->getScheduler()->runOnAxmolThread(std::move(fn));
-}
-
-inline void runAsync(std::function<void()> fn)
-{
-    ax::Director::getInstance()->getJobSystem()->enqueue(std::move(fn));
-}
-
 // 从 atlas 文本提取全部页贴图的完整路径（libgdx atlas：空行分页，每页块首行为贴图文件名）。
 // 纯文本处理，可在后台线程调用；路径拼接规则与 spine 加载器一致（atlas 所在目录 + 图名）。
 std::vector<std::string> atlasTexturePaths(std::string_view atlasText, std::string_view atlasFile)

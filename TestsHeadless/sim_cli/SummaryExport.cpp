@@ -423,7 +423,11 @@ summary::Summary exportSummary(World& world, const std::map<uint64_t, FrameInput
     {
         applyBuffs(world, frame, buffs);
         const auto input = inputs.find(frame);
-        world.tick(input == inputs.end() ? FrameInput{frame, {}, {}, {}} : input->second);
+        if (!world.tick(input == inputs.end() ? FrameInput{frame, {}, {}, {}} : input->second))
+        {
+            world.setDrawPolicy(nullptr);
+            throw std::runtime_error("World rejected frame input");
+        }
         exporter.afterTick(static_cast<int64_t>(frame));
     }
     exporter.finish();

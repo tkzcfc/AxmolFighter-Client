@@ -228,7 +228,8 @@ int runAiRoom(int argc, char** argv)
             player.released = InputKey::Attack;
         }
         input.players.push_back(player);
-        world.tick(input);
+        if (!world.tick(input))
+            throw std::runtime_error("World rejected frame input");
 
         const auto& room = world.ecs().singleton<sim::RoomState>();
         if (room.victory || room.failure)
@@ -487,7 +488,8 @@ int runEmpty(int argc, char** argv)
     {
         FrameInput input;
         input.frame = world.frame() + 1;
-        world.tick(input);
+        if (!world.tick(input))
+            throw std::runtime_error("World rejected frame input");
     }
     std::printf("frames=%" PRIu64 " hash=%016" PRIx64 "\n", frames, world.hash());
     return 0;

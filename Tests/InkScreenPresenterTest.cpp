@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 // 缺失生产能力时仍注册全部用例；只有真实头文件存在后才编译依赖代码。
 #if __has_include("mugen/render/battle/InkScreenPresenter.h")
@@ -219,7 +220,7 @@ World battleWorld()
     setup.players.push_back(player);
     World world;
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
-    view::setTownEntityPosition(world, view::playerEntity(world, 0),
+    town::setTownEntityPosition(world, view::playerEntity(world, 0),
                                 {Fixed::fromInt(700), {}, Fixed::fromInt(210)});
     return world;
 }

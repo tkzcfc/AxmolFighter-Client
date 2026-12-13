@@ -40,14 +40,12 @@ void collectHostileRoles(const mugen::sim::World& world, mugen::Entity viewer,
 void LocalAutoFightController::reset()
 {
     m_active          = true;
-    m_syntheticHeld   = mugen::sim::InputKey::None;
     m_artifactEmitted = {};
 }
 
 void LocalAutoFightController::stop()
 {
     m_active          = false;
-    m_syntheticHeld   = mugen::sim::InputKey::None;
     m_artifactEmitted = {};
 }
 

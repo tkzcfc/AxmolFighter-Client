@@ -5,7 +5,6 @@
 #include "mugen/core/math/FixedVec2.h"
 #include "mugen/core/math/FixedVec3.h"
 #include "mugen/conf/GameDef.h"
-#include "mugen/sim/WorldSetup.h"
 
 #include <cstdint>
 #include <optional>
@@ -223,24 +222,7 @@ void collectRolePositions(const World& world, std::vector<std::pair<Entity, Fixe
 bool readEntityPosition(const World& world, Entity entity, FixedVec3& outPos);
 // 读取实体角色身份。
 EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity);
-// 立即生成城镇可控角色并返回实体。
-Entity spawnTownRole(World& world, int32_t roleId, int32_t level, const FixedVec3& position, int32_t towardX,
-                     std::optional<uint32_t> playerSlot);
-// 立即生成城镇远端木偶并返回实体。
-Entity spawnTownPuppet(World& world, int64_t playerId, int32_t roleId, const FixedVec3& position, int32_t towardX);
-// 立即生成城镇常开传送门并返回实体（仅展示与位置，触发逻辑由城镇界面处理）。
-Entity spawnTownPortal(World& world, int32_t portalId, const FixedVec3& position);
-// 从玩家槽位移除并销毁城镇实体。
-void destroyTownEntity(World& world, Entity entity);
 // 读取城镇实体移动状态。
 TownMovementView readTownMovement(const World& world, Entity entity);
-// 写入城镇实体世界坐标。
-void setTownEntityPosition(World& world, Entity entity, const FixedVec3& position);
-// 收集角色战斗中会引用的特效 Spine 资源 id，升序去重；仅角色配置与 AI，不含职业装配技能。
-std::vector<int32_t> collectRoleEffectSpineIds(int32_t roleId, int32_t aiDifficulty = 0);
-// 收集玩家按其装配在战斗中会引用的特效 Spine 资源 id，升序去重。
-std::vector<int32_t> collectPlayerEffectSpineIds(const PlayerSetup& setup);
-// 收集战斗装配与房间怪物引用的特效配置，升序去重；仅供预建显示节点。
-std::vector<int32_t> collectBattleEffectIds(const WorldSetup& setup);
 }  // namespace view
 }  // namespace mugen::sim

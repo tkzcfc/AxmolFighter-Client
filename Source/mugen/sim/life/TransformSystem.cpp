@@ -116,9 +116,10 @@ void runTransform(World& world)
         spawned.ordinal  = ecs.get<IdentityComponent>(neu).ordinal;
         ecs.singleton<EventQueue<SpawnEvent>>().push(spawned);
         CueEvent cue;
-        cue.entity = neu;
+        cue.entity = old;
         cue.kind   = CueKind::TransformSwap;
         cue.id     = request.targetRoleId;
+        cue.param  = static_cast<int32_t>(neu.value);
         ecs.singleton<EventQueue<CueEvent>>().push(cue);
     }
     requests.clear();

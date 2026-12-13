@@ -6,9 +6,6 @@
 
 namespace mugen::conf
 {
-// 验证归档的规则名称，拒绝未注册的配置类。
-bool validateConfigArchive(const ConfigArchive& archive);
-
 // 指定配置行类型的查找键策略。
 template <class T>
 struct ConfigTablePolicy;
@@ -24,10 +21,11 @@ MG_CONFIG_TABLES(MG_CONFIG_POLICY)
 
 // 根据表策略推导配置行的查找键类型。
 template <class T>
-using ConfigKey = std::conditional_t<std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByIdAndOccupation> ||
-                                     std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByProfileAndLevel>,
-                                     std::pair<int32_t, int32_t>,
-                                     int32_t>;
+using ConfigKey = std::conditional_t<std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByProfileAndLevel>,
+                                     AttributeCurveKey,
+                                     std::conditional_t<
+                                         std::is_same_v<typename ConfigTablePolicy<T>::Policy, KeyByIdAndOccupation>,
+                                         std::pair<int32_t, int32_t>, int32_t>>;
 
 // 运行时已加载配置表的只读查询入口。
 class Config
@@ -38,7 +36,7 @@ public:
 
     // 从文件读取并验证配置归档。
     bool load(const std::string& path);
-    // 从内存字节读取并验证配置归档。
+    // 从内存字节读取并验证配置归档；失败保留旧状态及行借用，成功使旧借用失效。
     bool loadBytes(std::vector<uint8_t> bytes);
     bool loaded() const { return m_loaded; }
 
@@ -69,7 +67,10 @@ public:
         const T* value = find<T>(key);
         if (!value)
         {
-            if constexpr (std::is_same_v<ConfigKey<T>, std::pair<int32_t, int32_t>>)
+            if constexpr (std::is_same_v<ConfigKey<T>, AttributeCurveKey>)
+                MG_LOG_E("Config row not found: type={} key=({}, {})", T::kMgTypeName,
+                         key.profileId.value(), key.level.value());
+            else if constexpr (std::is_same_v<ConfigKey<T>, std::pair<int32_t, int32_t>>)
                 MG_LOG_E("Config row not found: type={} key=({}, {})", T::kMgTypeName, key.first, key.second);
             else
                 MG_LOG_E("Config row not found: type={} key={}", T::kMgTypeName, key);
@@ -110,10 +111,12 @@ private:
     // GoodsDropRole 数值下标的槽数（None 占 0 号槽，不使用）。
     static constexpr size_t kGoodsDropRoleSlots = static_cast<size_t>(GoodsDropRole::EpPotion) + 1;
 
-    // 建立受击保护角色到 Buff id 的索引；某角色缺失或重复时返回 false。
-    bool buildHitProtectIndex(const ConfigArchive& archive);
-    // 建立随机掉落角色到物品 id 的索引；某角色缺失或重复时返回 false。
-    bool buildGoodsDropIndex(const ConfigArchive& archive);
+    // 填充候选受击保护索引，不发布；某角色缺失或重复时返回 false。
+    static bool buildHitProtectIndex(const ConfigArchive& archive,
+                                     std::array<int32_t, kHitProtectRoleSlots>& ids);
+    // 填充候选随机掉落索引，不发布；某角色缺失或重复时返回 false。
+    static bool buildGoodsDropIndex(const ConfigArchive& archive,
+                                    std::array<int32_t, kGoodsDropRoleSlots>& ids);
 
     // 已通过验证的配置归档。
     ConfigArchive m_archive;

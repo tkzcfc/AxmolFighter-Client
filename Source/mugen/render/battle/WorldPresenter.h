@@ -97,14 +97,23 @@ public:
     bool refreshLocalPlayerAppearance(sim::World& world);
 
 private:
+    // 事件来源决定序号游标的所有权，与调用方的战斗模式无关。
+    enum class EventPolicy
+    {
+        LiveWorldSequence,  // 即时读取世界队列，并维护 Presenter 的单调游标。
+        DeliveredBatch,     // 调用方交付有序批次，不再按序号去重。
+    };
+    // 共享同步与呈现顺序；交付事件仅在本次同步调用期间借用，不保存引用。
+    void presentBatch(sim::World& world, float interpolationAlpha, float renderDelta, EventPolicy policy,
+                      const std::vector<sim::PresentationEvent>& deliveredEvents = {});
     // 两条表现入口先核对完整房间入口身份，空事件批次也不能跳过快照恢复。
     void synchronizeMap(sim::World& world);
     // 先拆 NPC 回调，再清理各拥有者的房间节点，世界叠加层与调试节点保持存活。
     void releaseRoomVisuals(bool preserveContinuousIntent);
     // 仅城镇模式按当前 setup 的明确城镇标识重新装配静态人口。
     void reconcileTownNpcs(const sim::World& world);
-    // 逐条消费表现事件；dedupeBySeq 为真时按全局单调 seq 去重（离线路径）。
-    void consumeEvents(const std::vector<sim::PresentationEvent>& events, sim::World& world, bool dedupeBySeq);
+    // 逐条消费表现事件；只有世界队列使用 Presenter 的全局单调序号游标。
+    void consumeEvents(const std::vector<sim::PresentationEvent>& events, sim::World& world, EventPolicy policy);
 
     // 随镜头平移/缩放的世界容器，必须先于其余成员构造
     ax::Node& m_world;

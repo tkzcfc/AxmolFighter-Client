@@ -36,7 +36,6 @@ private:
                                                mugen::Entity player) const;
 
     bool m_active = false;
-    mugen::sim::InputKey m_syntheticHeld = mugen::sim::InputKey::None;
     // 各神器槽在“占用+可施放+允许自动+存在敌对目标”连续成立期间是否已自动发过键；
     // 条件断开、槽位行缺失、reset 或 stop 后清零。
     std::array<bool, kArtifactSlotCount> m_artifactEmitted{};

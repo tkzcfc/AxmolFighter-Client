@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "../support/ContentVfs.h"
 #include "InputTestSupport.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -10,7 +11,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/life/EntityFactory.h"
-#include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/view/WorldView.h"
 
@@ -168,7 +169,7 @@ std::array<Entity, 4> spawnS7NonRoles(World& world, Entity owner)
     const TransformComponent transform;
     const Entity obstacle = room::rules::spawnObstacle(world, obstacles.front().id, transform, 1);
     const Entity item = room::rules::spawnGoods(world, goods.front().id, transform, false);
-    const Entity portal = view::spawnTownPortal(world, portals.front().id, {});
+    const Entity portal = town::spawnTownPortal(world, portals.front().id, {});
     const std::array<Entity, 4> entities = {effect, obstacle, item, portal};
     for (const Entity entity : entities)
     {
@@ -601,7 +602,7 @@ TEST_CASE("S7 viewer context: reused output preserves ECS order and excludes ina
             CHECK(s7Visual(views, survivor).entity == survivor);
         }
         const Entity stale = survivor;
-        view::destroyTownEntity(world, survivor);
+        town::destroyTownEntity(world, survivor);
         const Entity replacement = spawnS7Role(world, EntityRoleType::kMonster, EntityCamp::OurFriend);
         CHECK(replacement != stale);
         collectS7(world, views, std::optional<Entity>{viewer});

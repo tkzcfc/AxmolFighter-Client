@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "ui/town/TownNpcInteraction.h"
 
@@ -243,7 +244,7 @@ public:
         player.clickRunMode = ClickRunMode::Run;
         setup.players.push_back(player);
         REQUIRE(world.init(setup));
-        m_hero = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(300), {}, Fixed::fromInt(220)}, 1, 0);
+        m_hero = town::spawnTownRole(world, 101, 1, {Fixed::fromInt(300), {}, Fixed::fromInt(220)}, 1, 0);
         REQUIRE_NE(m_hero.value, 0U);
         std::string error;
         REQUIRE(data.load(kInteractionText, kInteractionFunctions, error));
@@ -427,7 +428,7 @@ public:
     }
     void moveHero(int32_t x, int32_t z = 220)
     {
-        view::setTownEntityPosition(world, m_hero, {Fixed::fromInt(x), {}, Fixed::fromInt(z)});
+        town::setTownEntityPosition(world, m_hero, {Fixed::fromInt(x), {}, Fixed::fromInt(z)});
     }
     void replace()
     {

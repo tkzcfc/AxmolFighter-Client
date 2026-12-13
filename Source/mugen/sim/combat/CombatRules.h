@@ -45,8 +45,6 @@ struct HitContext
     bool friendly = false;
 };
 
-// 接触路由只校验结构、逻辑可用性和阵营；缺少命中行仍可走配置的接触 Buff。
-bool routeContact(World& world, const ContactEvent& contact, HitContext& ctx);
 // 命中预算与初始受击许可；不处理接收方状态或条件，也不修改世界。
 bool canHit(const World& world, const HitContext& ctx);
 // 步骤 1：接触路由和初始命中门控。通过时填好上下文。

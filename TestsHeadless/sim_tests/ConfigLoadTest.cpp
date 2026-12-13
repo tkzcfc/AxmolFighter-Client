@@ -40,6 +40,12 @@ public:
     // 使用与生产一致的文件头、模式哈希和二进制归档加载路径。
     bool load(const mugen::conf::ConfigArchive& archive) const
     {
+        return mugen::conf::Config::instance().loadBytes(bytes(archive));
+    }
+
+    // 保留完整归档字节以构造文件边界故障并比较发布结果。
+    static std::vector<uint8_t> bytes(const mugen::conf::ConfigArchive& archive)
+    {
         mugen::ByteBuffer buffer;
         for (const auto value : mugen::conf::kConfigMagic)
             buffer.writeByte(value);
@@ -47,10 +53,9 @@ public:
         buffer.writeUint64(mugen::conf::configSchemaHash());
         mugen::BinaryWriter writer(buffer);
         if (!writer.write(archive))
-            return false;
+            return {};
         writer.finish();
-        return mugen::conf::Config::instance().loadBytes(
-            std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len()));
+        return std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len());
     }
 
 private:
@@ -59,6 +64,165 @@ private:
 };
 
 }  // namespace
+
+TEST_CASE("Config reload failure preserves prior archive and both derived indexes")
+{
+    using namespace mugen::conf;
+    REQUIRE(mugen::test::ensureContentVfs());
+    REQUIRE(Config::instance().load("/mugen/config/config.bin"));
+    const ScopedResolverConfig scopedConfig;
+    auto& config = Config::instance();
+    const auto original = scopedConfig.archive();
+    const auto originalBytes = ScopedResolverConfig::bytes(original);
+    const auto* buffStorage = config.table<battle::BuffDef>().data();
+    const auto* goodsStorage = config.table<GoodsConfig>().data();
+    std::vector<const void*> tableStorage;
+#define MG_CAPTURE_TRANSACTION_STORAGE(kind, Type, Key) tableStorage.push_back(config.table<Type>().data());
+    MG_CONFIG_TABLES(MG_CAPTURE_TRANSACTION_STORAGE)
+#undef MG_CAPTURE_TRANSACTION_STORAGE
+    const auto hitRoles = {battle::HitProtectRole::AirJuggle, battle::HitProtectRole::PvpHit,
+                           battle::HitProtectRole::GetUp, battle::HitProtectRole::Frame,
+                           battle::HitProtectRole::Revive, battle::HitProtectRole::Wake};
+    const auto goodsRoles = {GoodsDropRole::HpPotion, GoodsDropRole::EpPotion};
+    std::vector<int32_t> hitIds;
+    std::vector<int32_t> goodsIds;
+    for (auto role : hitRoles)
+        hitIds.push_back(config.hitProtectBuffId(role));
+    for (auto role : goodsRoles)
+        goodsIds.push_back(config.goodsDropId(role));
+    const auto* borrowedBuff = config.find<battle::BuffDef>(hitIds.front());
+    const auto* borrowedGoods = config.find<GoodsConfig>(goodsIds.front());
+    REQUIRE(borrowedBuff != nullptr);
+    REQUIRE(borrowedGoods != nullptr);
+    const auto* nestedStorage = borrowedGoods->relativePosition.data();
+    const auto nestedValues = borrowedGoods->relativePosition;
+
+    auto invalid = originalBytes;
+    bool readFailure = false;
+    SUBCASE("empty") { invalid.clear(); }
+    SUBCASE("magic") { invalid[0] ^= 1; }
+    SUBCASE("version") { invalid[7] ^= 1; }
+    SUBCASE("schema") { invalid[8] ^= 1; }
+    SUBCASE("truncated header") { invalid.resize(10); }
+    SUBCASE("truncated archive") { invalid.pop_back(); }
+    SUBCASE("trailing bytes") { invalid.push_back(0); }
+    SUBCASE("hit index failure")
+    {
+        auto candidate = original;
+        candidate.battle_buff.push_back(*borrowedBuff);
+        invalid = ScopedResolverConfig::bytes(candidate);
+    }
+    SUBCASE("late goods failure after valid changed hit candidate")
+    {
+        auto candidate = original;
+        // 交换现有角色归属，形成有效且与旧值不同的候选索引。
+        for (auto& row : candidate.battle_buff)
+        {
+            if (row.id == hitIds[0]) row.hitProtectRole = battle::HitProtectRole::PvpHit;
+            if (row.id == hitIds[1]) row.hitProtectRole = battle::HitProtectRole::AirJuggle;
+        }
+        candidate.goods.push_back(*borrowedGoods);
+        invalid = ScopedResolverConfig::bytes(candidate);
+    }
+    SUBCASE("filename read failure") { readFailure = true; }
+    if (readFailure)
+        CHECK_FALSE(config.load("/mugen/config/phase3-absent-config.bin"));
+    else
+        CHECK_FALSE(config.loadBytes(invalid));
+    CHECK(config.loaded());
+    CHECK(config.table<battle::BuffDef>().data() == buffStorage);
+    CHECK(config.table<GoodsConfig>().data() == goodsStorage);
+    CHECK(config.find<battle::BuffDef>(hitIds.front()) == borrowedBuff);
+    CHECK(config.find<GoodsConfig>(goodsIds.front()) == borrowedGoods);
+    // 当前指针仍相同时才解引用旧借用，失败实现也不会触发悬空读取。
+    if (config.find<battle::BuffDef>(hitIds.front()) == borrowedBuff)
+        CHECK(borrowedBuff->hitProtectRole == battle::HitProtectRole::AirJuggle);
+    if (config.find<GoodsConfig>(goodsIds.front()) == borrowedGoods)
+    {
+        CHECK(borrowedGoods->dropRole == GoodsDropRole::HpPotion);
+        CHECK(borrowedGoods->relativePosition.data() == nestedStorage);
+        CHECK(borrowedGoods->relativePosition == nestedValues);
+    }
+    size_t storageIndex = 0;
+#define MG_CHECK_TRANSACTION_STORAGE(kind, Type, Key) CHECK(config.table<Type>().data() == tableStorage[storageIndex++]);
+    MG_CONFIG_TABLES(MG_CHECK_TRANSACTION_STORAGE)
+#undef MG_CHECK_TRANSACTION_STORAGE
+    ConfigArchive current;
+#define MG_COPY_TRANSACTION_TABLE(kind, Type, Key) current.kind = config.table<Type>();
+    MG_CONFIG_TABLES(MG_COPY_TRANSACTION_TABLE)
+#undef MG_COPY_TRANSACTION_TABLE
+    CHECK(ScopedResolverConfig::bytes(current) == originalBytes);
+    size_t index = 0;
+    for (auto role : hitRoles) CHECK(config.hitProtectBuffId(role) == hitIds[index++]);
+    index = 0;
+    for (auto role : goodsRoles) CHECK(config.goodsDropId(role) == goodsIds[index++]);
+}
+
+TEST_CASE("Config reload commits archive and derived indexes together")
+{
+    using namespace mugen::conf;
+    REQUIRE(mugen::test::ensureContentVfs());
+    REQUIRE(Config::instance().load("/mugen/config/config.bin"));
+    const ScopedResolverConfig scopedConfig;
+    auto& config = Config::instance();
+    auto candidate = scopedConfig.archive();
+    const auto air = config.hitProtectBuffId(battle::HitProtectRole::AirJuggle);
+    const auto pvp = config.hitProtectBuffId(battle::HitProtectRole::PvpHit);
+    const auto hp = config.goodsDropId(GoodsDropRole::HpPotion);
+    const auto ep = config.goodsDropId(GoodsDropRole::EpPotion);
+    for (auto& row : candidate.battle_buff)
+    {
+        if (row.id == air) row.hitProtectRole = battle::HitProtectRole::PvpHit;
+        if (row.id == pvp) row.hitProtectRole = battle::HitProtectRole::AirJuggle;
+    }
+    for (auto& row : candidate.goods)
+    {
+        if (row.id == hp) row.dropRole = GoodsDropRole::EpPotion;
+        if (row.id == ep) row.dropRole = GoodsDropRole::HpPotion;
+    }
+    REQUIRE(scopedConfig.load(candidate));
+    CHECK(config.loaded());
+    CHECK(config.hitProtectBuffId(battle::HitProtectRole::AirJuggle) == pvp);
+    CHECK(config.hitProtectBuffId(battle::HitProtectRole::PvpHit) == air);
+    CHECK(config.goodsDropId(GoodsDropRole::HpPotion) == ep);
+    CHECK(config.goodsDropId(GoodsDropRole::EpPotion) == hp);
+    CHECK(config.get<battle::BuffDef>(pvp).hitProtectRole == battle::HitProtectRole::AirJuggle);
+    CHECK(config.get<GoodsConfig>(ep).dropRole == GoodsDropRole::HpPotion);
+    ConfigArchive current;
+#define MG_COPY_COMMITTED_TABLE(kind, Type, Key) current.kind = config.table<Type>();
+    MG_CONFIG_TABLES(MG_COPY_COMMITTED_TABLE)
+#undef MG_COPY_COMMITTED_TABLE
+    CHECK(ScopedResolverConfig::bytes(current) == ScopedResolverConfig::bytes(candidate));
+}
+
+TEST_CASE("Initial config failure remains unloaded")
+{
+    using namespace mugen::conf;
+    Config config;
+    auto invalid = ScopedResolverConfig::bytes(ConfigArchive{});
+    SUBCASE("empty") { invalid.clear(); }
+    SUBCASE("magic") { invalid[0] ^= 1; }
+    SUBCASE("schema") { invalid[8] ^= 1; }
+    SUBCASE("truncated") { invalid.pop_back(); }
+    SUBCASE("trailing") { invalid.push_back(0); }
+    SUBCASE("missing hit roles") {}
+    SUBCASE("late goods failure after valid hit candidate")
+    {
+        REQUIRE(mugen::test::ensureContentVfs());
+        REQUIRE(Config::instance().load("/mugen/config/config.bin"));
+        const ScopedResolverConfig scopedConfig;
+        auto candidate = scopedConfig.archive();
+        candidate.goods.clear();
+        invalid = ScopedResolverConfig::bytes(candidate);
+    }
+    CHECK_FALSE(config.loadBytes(invalid));
+    CHECK_FALSE(config.loaded());
+#define MG_CHECK_UNLOADED_TABLE(kind, Type, Key) CHECK(config.table<Type>().empty());
+    MG_CONFIG_TABLES(MG_CHECK_UNLOADED_TABLE)
+#undef MG_CHECK_UNLOADED_TABLE
+    CHECK(config.hitProtectBuffId(battle::HitProtectRole::AirJuggle) == 0);
+    CHECK(config.goodsDropId(GoodsDropRole::HpPotion) == 0);
+}
 
 TEST_CASE("ConfigLoad finds real skill 920000")
 {

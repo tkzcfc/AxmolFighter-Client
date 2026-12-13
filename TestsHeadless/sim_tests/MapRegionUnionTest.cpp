@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/Systems.h"
@@ -42,6 +43,32 @@ TEST_CASE("MapRegion union semantics across nested town ranges")
     CHECK(region.getTopRegion({"2142"_fx, "240"_fx}) == "239"_fx);      // 越过 r3 顶边界，钳回 239
 }
 
+TEST_CASE("MapRegion failed load preserves old ranges key and entered frame")
+{
+    REQUIRE(test::ensureContentVfs());
+    MapRegion region;
+    loadTown41Ranges(region);
+    region.mapKey = "old-map";
+    region.enteredFrame = 71;
+    ByteBuffer before;
+    BinaryWriter beforeWriter(before);
+    REQUIRE(beforeWriter.write(region));
+    beforeWriter.finish();
+    REQUIRE(before.len() > 0);
+    REQUIRE_FALSE(region.load("/missing-map-region-transaction.layer"));
+    ByteBuffer after;
+    BinaryWriter afterWriter(after);
+    REQUIRE(afterWriter.write(region));
+    afterWriter.finish();
+    REQUIRE(after.len() > 0);
+    CHECK(before.len() == after.len());
+    CHECK(std::vector<uint8_t>(before.data(), before.data() + before.len()) ==
+          std::vector<uint8_t>(after.data(), after.data() + after.len()));
+    CHECK(region.getRightRegion({"2765"_fx, "200"_fx}) == "2761"_fx);
+    CHECK(region.mapKey == "old-map");
+    CHECK(region.enteredFrame == 71);
+}
+
 TEST_CASE("Town walker passes nested range edges and never teleports")
 {
     REQUIRE((mugen::test::ensureContentVfs() && conf::Config::instance().load("/mugen/config/config.bin")));
@@ -57,7 +84,7 @@ TEST_CASE("Town walker passes nested range edges and never teleports")
     setup.players.push_back(player);
     REQUIRE(world.init(setup));
 
-    const Entity entity = spawnTownRole(world, 261, 100, {"850"_fx, {}, "200"_fx}, 1, 0);
+    const Entity entity = town::spawnTownRole(world, 261, 100, {"850"_fx, {}, "200"_fx}, 1, 0);
     REQUIRE(world.ecs().alive(entity));
 
     loadTown41Ranges(world.ecs().singleton<MapRegion>());

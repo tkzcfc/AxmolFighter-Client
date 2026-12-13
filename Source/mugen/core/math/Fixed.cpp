@@ -1,4 +1,5 @@
 #include "Fixed.h"
+#include "detail/UnsignedMagnitude.h"
 
 #include <limits>
 
@@ -12,13 +13,6 @@ namespace fixed_detail
 {
 namespace
 {
-
-// 无溢出地取得有符号整数的无符号绝对值。
-uint64_t magnitude(int64_t value)
-{
-    const uint64_t bits = static_cast<uint64_t>(value);
-    return value < 0 ? (~bits + 1) : bits;
-}
 
 // 以 32 位半字组合无符号 64 位乘法的 128 位结果。
 UInt128 multiplyUnsigned(uint64_t lhs, uint64_t rhs)

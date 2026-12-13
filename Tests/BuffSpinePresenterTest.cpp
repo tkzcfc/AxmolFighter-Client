@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -71,7 +72,7 @@ public:
         mugen::sim::WorldSetup setup;
         setup.mode = mugen::sim::WorldMode::Town;
         REQUIRE(m_world.init(setup));
-        m_entity = mugen::sim::view::spawnTownPuppet(m_world, 1001, 101, {}, 1);
+        m_entity = mugen::sim::town::spawnTownPuppet(m_world, 101, {}, 1);
         REQUIRE(m_world.ecs().alive(m_entity));
         auto& list = m_world.ecs().get<mugen::sim::BuffListComponent>(m_entity);
         list.instances = {mugen::sim::BuffInstance{.serial = 11, .id = 58, .active = true}};
@@ -184,7 +185,7 @@ void checkRemoteBuffTeardown(RemoteTeardown teardown)
     switch (teardown)
     {
     case RemoteTeardown::Clear:
-        mugen::sim::view::destroyTownEntity(fixture.world(), fixture.entity());
+        mugen::sim::town::destroyTownEntity(fixture.world(), fixture.entity());
         fixture.presenter().clearTownRemotePresentation(fixture.entity());
         break;
     case RemoteTeardown::Hidden:

@@ -23,8 +23,8 @@ struct MapRegion
     uint64_t enteredFrame = 0;
     // 角色可移动的矩形区域。
     std::vector<MoveRange> moveRanges;
-    // 从地图层文件加载可移动区域。
-    void load(const std::string& layerFile);
+    // 成功时替换移动范围；失败保留全部旧事实，地图键与进入帧由调用者提交。
+    bool load(const std::string& layerFile);
     // 查询点左侧可通行边界。
     Fixed getLeftRegion(FixedVec2 point) const;
     // 查询点右侧可通行边界。

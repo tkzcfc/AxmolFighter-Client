@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 #include "BuffTestSupport.h"
 #include "InputTestSupport.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
@@ -393,7 +394,7 @@ TEST_CASE("GhostPresentationView missing bindings and reused slots cannot retain
     timeline.clipId = 920980;
     CHECK(ghostView(world, hero).ghostActive);
     const Entity stale = hero;
-    view::destroyTownEntity(world, hero);
+    town::destroyTownEntity(world, hero);
     const Entity replacement = world.ecs().create();
     IdentityComponent replacementIdentity;
     replacementIdentity.kind = SpawnKind::Role;

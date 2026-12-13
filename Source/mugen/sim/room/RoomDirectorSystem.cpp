@@ -5,9 +5,13 @@
 // 产生：`RoomEvent`、`SpawnRequest`(波次)、`CueEvent`(FightTip)、`RoomEvent`(RoomEntered/PvpEnded)
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/view/WorldFacts.h"
 #include "mugen/sim/role/RoleState.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
+#include "mugen/sim/room/GoodsRules.h"
+#include "mugen/sim/room/CampHealthSummary.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
@@ -81,7 +85,7 @@ const Command* storyCommand(const World& world, const RoomRequest& request, Room
     if (request.kind != kind || request.param < 0)
         return nullptr;
     const size_t index = static_cast<size_t>(request.param);
-    const auto& commands = world.input().systemCommands;
+    const auto& commands = view::readTickInput(world).systemCommands;
     if (index >= commands.size())
         return nullptr;
     return std::get_if<Command>(&commands[index]);
@@ -382,7 +386,6 @@ void updatePvp(World& world, RoomState& room)
         return;
     }
     std::map<int32_t, int32_t> living, present;
-    std::map<int32_t, Fixed> hpSum, maxHpSum;
     world.ecs().each<IdentityComponent, RoleStateComponent, HealthComponent>(
         [&](Entity entity, const IdentityComponent& identity, const RoleStateComponent& state,
             const HealthComponent& health) {
@@ -394,12 +397,8 @@ void updatePvp(World& world, RoomState& room)
             ++present[camp];
             if (state.state != RoleStateId::Death && !state.deathRequested && health.hp > Fixed{})
                 ++living[camp];
-            hpSum[camp] += health.hp;
-            maxHpSum[camp] += health.maxHp;
         });
-    std::map<int32_t, Fixed> ratios;
-    for (const auto& [camp, hp] : hpSum)
-        ratios[camp] = maxHpSum[camp] > Fixed{} ? hp / maxHpSum[camp] : Fixed{};
+    const auto healthSummary = room::queryCampHealthSummary(world);
     int32_t winnerCamp   = 0;
     int32_t aliveCamps   = 0;
     bool anyEliminated   = false;
@@ -435,7 +434,7 @@ void updatePvp(World& world, RoomState& room)
     {
         int32_t timeoutWinner = 0;
         Fixed bestRatio;
-        for (const auto& [camp, ratio] : ratios)
+        for (const auto& [camp, ratio] : healthSummary.ratios)
         {
             if (present[camp] == 0)
                 continue;

@@ -1,13 +1,7 @@
 
 #include "ByteBuffer.h"
+#include "Endian.h"
 #include <cstdlib>
-
-#define USE_ENDIAN 1
-
-#if USE_ENDIAN
-#    include "mugen/core/utils/EndianUtils.h"
-#    define MG_USE_BIG_ENDIAN 1
-#endif
 
 #define READ_CHECK_RETURN_FALSE(len) \
     if (getReadLimit() < (len))      \
@@ -34,7 +28,7 @@ ByteBuffer::ByteBuffer(uint32_t capacity)
 }
 
 // 复制给定字节并将其视为完整有效载荷。
-ByteBuffer::ByteBuffer(uint8_t* buffer, uint32_t capacity)
+ByteBuffer::ByteBuffer(const uint8_t* buffer, uint32_t capacity)
     : m_position(0U), m_size(capacity), m_capacity(capacity), m_buffer(nullptr)
 {
     if (m_capacity > 0)
@@ -220,16 +214,7 @@ bool ByteBuffer::getUint16(uint16_t& value)
 {
     READ_CHECK_RETURN_FALSE(sizeof(uint16_t));
 
-#if USE_ENDIAN
-#    if MG_USE_BIG_ENDIAN
-    value = EndianUtils::readUint16InBigEndian(ptr());
-#    else
-    value = EndianUtils::readUint16InLittleEndian(ptr());
-#    endif
-#else
-    auto p = (uint16_t*)ptr();
-    value  = *p;
-#endif
+    value = readUint16InBigEndian(ptr());
 
     m_position += sizeof(uint16_t);
     return true;
@@ -240,15 +225,7 @@ void ByteBuffer::writeUint16(const uint16_t& value)
 {
     WRITE_CHECK_AND_RESIZE(sizeof(uint16_t));
 
-#if USE_ENDIAN
-#    if MG_USE_BIG_ENDIAN
-    EndianUtils::writeUint16InBigEndian(ptr(), value);
-#    else
-    EndianUtils::writeUint16InLittleEndian(ptr(), value);
-#    endif
-#else
-    (*(uint16_t*)ptr()) = value;
-#endif
+    writeUint16InBigEndian(ptr(), value);
 
     m_position += sizeof(uint16_t);
 }
@@ -276,16 +253,7 @@ bool ByteBuffer::getUint32(uint32_t& value)
 {
     READ_CHECK_RETURN_FALSE(sizeof(uint32_t));
 
-#if USE_ENDIAN
-#    if MG_USE_BIG_ENDIAN
-    value = EndianUtils::readUint32InBigEndian(ptr());
-#    else
-    value = EndianUtils::readUint32InLittleEndian(ptr());
-#    endif
-#else
-    auto p = (uint32_t*)ptr();
-    value  = *p;
-#endif
+    value = readUint32InBigEndian(ptr());
 
     m_position += sizeof(uint32_t);
     return true;
@@ -295,15 +263,7 @@ void ByteBuffer::writeUint32(const uint32_t& value)
 {
     WRITE_CHECK_AND_RESIZE(sizeof(uint32_t));
 
-#if USE_ENDIAN
-#    if MG_USE_BIG_ENDIAN
-    EndianUtils::writeUint32InBigEndian(ptr(), value);
-#    else
-    EndianUtils::writeUint32InLittleEndian(ptr(), value);
-#    endif
-#else
-    (*(uint32_t*)ptr()) = value;
-#endif
+    writeUint32InBigEndian(ptr(), value);
 
     m_position += sizeof(uint32_t);
 }
@@ -331,16 +291,7 @@ bool ByteBuffer::getUint64(uint64_t& value)
 {
     READ_CHECK_RETURN_FALSE(sizeof(uint64_t));
 
-#if USE_ENDIAN
-#    if MG_USE_BIG_ENDIAN
-    value = EndianUtils::readUint64InBigEndian(ptr());
-#    else
-    value = EndianUtils::readUint64InLittleEndian(ptr());
-#    endif
-#else
-    auto p = (uint64_t*)ptr();
-    value  = *p;
-#endif
+    value = readUint64InBigEndian(ptr());
 
     m_position += sizeof(uint64_t);
     return true;
@@ -351,15 +302,7 @@ void ByteBuffer::writeUint64(const uint64_t& value)
 {
     WRITE_CHECK_AND_RESIZE(sizeof(uint64_t));
 
-#if USE_ENDIAN
-#    if MG_USE_BIG_ENDIAN
-    EndianUtils::writeUint64InBigEndian(ptr(), value);
-#    else
-    EndianUtils::writeUint64InLittleEndian(ptr(), value);
-#    endif
-#else
-    (*(uint64_t*)ptr()) = value;
-#endif
+    writeUint64InBigEndian(ptr(), value);
 
     m_position += sizeof(uint64_t);
 }

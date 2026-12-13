@@ -110,7 +110,7 @@ std::vector<Entity> selectTargets(Exec& exec, int32_t selector)
 {
     auto& world = *exec.world;
     auto* inst  = findInstance(world, exec.self, exec.serial);
-    const Entity eventTarget = exec.fromAbility ? exec.abilityContext.target : (inst ? inst->eventTarget : Entity{});
+    const Entity eventTarget = inst ? inst->eventTarget : Entity{};
     const Entity self        = exec.self;
     std::vector<Entity> out;
     if (!world.ecs().has<IdentityComponent>(self))
@@ -665,7 +665,8 @@ void execOp(Exec& exec, const BuffOp& op)
 {
     if (op.effect != OpEffect::Active)
         return;
-    if (op.when.kind != PredKind::None && !evalPredicate(exec, op.when))
+    if (op.when.kind != PredKind::None &&
+        !evalPredicate(Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, op.when))
         return;
     if (op.onLatch && !exec.justLatched)
         return;
@@ -680,7 +681,7 @@ void execOp(Exec& exec, const BuffOp& op)
         (op.kind == BuffOpKind::HpLock ||
          (op.kind == BuffOpKind::Stat && (op.stat == BuffStat::AvoidHurt || op.stat == BuffStat::HpLock))))
         return;
-    const Fixed value     = evalValue(exec, op.value);
+    const Fixed value = evalValue(Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, op.value);
     switch (op.kind)
     {
     case BuffOpKind::Stat:
@@ -1184,7 +1185,8 @@ void triggerAbility(World& world, Entity holder, uint32_t serial, TriggerPoint p
             (pred.sourceId == 2 && pred.kind == PredKind::Misc &&
              pred.subKind == static_cast<int32_t>(MiscCheck::ComboEval)) ||
             (pred.sourceId == 3 && pred.kind == PredKind::HasFlag && pred.id == static_cast<int32_t>(BuffFlag::Crazy));
-        if (!supported || !evalPredicate(exec, pred))
+        if (!supported ||
+            !evalPredicate(Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, pred))
             return;
     }
     if (def.bindSkillType == 1 && event.skillId > 0 && boundSkill != event.skillId)
@@ -1255,7 +1257,6 @@ void onHook(World& world, Entity entity, uint32_t serial, int32_t hook)
     exec.world  = &world;
     exec.self   = entity;
     exec.serial = serial;
-    exec.hook   = hook;
     const auto persistent = def->persistent;
     const int32_t releaseOn = def->activation.releaseOn;
     std::vector<BuffOp> ops;

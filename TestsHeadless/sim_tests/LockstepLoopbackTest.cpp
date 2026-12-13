@@ -201,7 +201,7 @@ TEST_CASE("Net codec round-trips setup, input and frame")
     FrameInput frame;
     frame.frame = 7;
     frame.players.push_back(in);
-    frame.systemCommands.push_back(PauseCommand{true});
+    frame.systemCommands.push_back(StoryResumeCommand{});
     const std::string fbytes = encodeFrameInput(frame);
     FrameInput fout;
     REQUIRE(decodeFrameInput(fbytes, fout));

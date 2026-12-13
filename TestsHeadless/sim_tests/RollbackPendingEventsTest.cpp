@@ -209,6 +209,169 @@ TEST_CASE("Rollback pending events resync clears pending and delivered dedup his
     CHECK(rejectedCount(session, remote, InputKey::Attack) == 1);
 }
 
+TEST_CASE("Rollback delivery extraction preserves ring reuse and reset probe ordering")
+{
+    // 完整反射编码包含 seq；前缀与重推后的事件都按原顺序比较。
+    const auto bytes = [](const std::vector<PresentationEvent>& events, uint64_t before = UINT64_MAX) {
+        std::vector<PresentationEvent> selected;
+        for (const auto& event : events)
+            if (event.frame < before)
+                selected.push_back(event);
+        ByteBuffer buffer;
+        BinaryWriter writer(buffer);
+        writer.write(selected);
+        writer.finish();
+        return std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len());
+    };
+    World initial = makeWorld(3);
+    ByteBuffer snapshot;
+    initial.serialize(snapshot);
+    const Entity hero = initial.ecs().singleton<PlayerSlots>().entities.at(0);
+    const Entity remote = initial.ecs().singleton<PlayerSlots>().entities.at(1);
+    RollbackSession session(0, 3, 4);
+    RollbackSession reference(0, 3, 4);
+    session.setWorld(initial.clone());
+    reference.setWorld(initial.clone());
+    for (uint64_t frame = 1; frame <= 10; ++frame)
+    {
+        for (uint32_t slot = 0; slot < 3; ++slot)
+        {
+            const auto input = slot == 0 && frame % 2 != 0 ? inputtest::tapInput(0, InputKey::Attack) : PlayerInput{};
+            session.addConfirmedInput(frame, slot, input);
+            reference.addConfirmedInput(frame, slot, input);
+        }
+        REQUIRE(session.tick());
+        REQUIRE(reference.tick());
+    }
+    REQUIRE(rejectedCount(session, hero, InputKey::Attack) == 5);
+    REQUIRE(session.eventsToPresent().front().frame == 1);
+    const auto prefix = bytes(session.eventsToPresent());
+    // 值复制拥有独立交付状态；副本消费和复位不改变原会话的旧前缀。
+    RollbackSession copied = session;
+    CHECK(&copied.eventsToPresent() != &session.eventsToPresent());
+    CHECK(bytes(copied.eventsToPresent()) == prefix);
+    copied.clearEventsToPresent();
+    CHECK(bytes(session.eventsToPresent()) == prefix);
+    copied.setWorld(initial.clone());
+    copied.addLocalInput(1, inputtest::tapInput(0, InputKey::Attack));
+    REQUIRE(copied.tick());
+    CHECK(rejectedCount(copied, hero, InputKey::Attack) == 1);
+    CHECK(bytes(session.eventsToPresent()) == prefix);
+    session.addLocalInput(11, inputtest::tapInput(0, InputKey::Attack));
+    reference.addLocalInput(11, inputtest::tapInput(0, InputKey::Dodge));
+    REQUIRE(session.advanceTo(12));
+    REQUIRE(reference.advanceTo(12));
+    session.addConfirmedInput(11, 0, inputtest::tapInput(0, InputKey::Dodge));
+    session.flushPendingRollback();
+    CHECK(session.stats().rollbacks == 1);
+    CHECK(bytes(session.eventsToPresent(), 11) == prefix);
+    CHECK(bytes(session.eventsToPresent()) == bytes(reference.eventsToPresent()));
+    CHECK(session.hash() == reference.hash());
+
+    // 同帧先交付本地拒绝，再补入远端拒绝；第三槽修正不得重交付本地键。
+    reference.clearEventsToPresent();
+    reference.addConfirmedInput(11, 1, inputtest::tapInput(1, InputKey::Attack));
+    reference.flushPendingRollback();
+    REQUIRE(rejectedCount(reference, remote, InputKey::Attack) == 1);
+    REQUIRE(rejectedCount(reference, hero, InputKey::Dodge) == 0);
+    const auto queued = bytes(reference.eventsToPresent());
+    reference.addConfirmedInput(11, 2, inputtest::dirInput(2, InputDirection::Left));
+    reference.flushPendingRollback();
+    CHECK(bytes(reference.eventsToPresent()) == queued);
+
+    struct ProbeState
+    {
+        RollbackSession* session;
+        std::vector<std::vector<uint8_t>> pending;
+        std::vector<bool> boundaries;
+        std::vector<uint64_t> current;
+        std::vector<uint64_t> world;
+        std::vector<uint64_t> confirmed;
+        std::vector<uint64_t> rollbacks;
+    } probe{&session, {}, {}, {}, {}, {}, {}};
+    const auto observe = [](void* context, bool begin) {
+        auto& state = *static_cast<ProbeState*>(context);
+        ByteBuffer buffer;
+        BinaryWriter writer(buffer);
+        writer.write(state.session->eventsToPresent());
+        writer.finish();
+        state.pending.emplace_back(buffer.data(), buffer.data() + buffer.len());
+        state.boundaries.push_back(begin);
+        state.current.push_back(state.session->currentFrame());
+        state.world.push_back(state.session->world().frame());
+        state.confirmed.push_back(state.session->confirmedFrame());
+        state.rollbacks.push_back(state.session->stats().rollbacks);
+    };
+    const auto oldPending = bytes(session.eventsToPresent());
+    session.setSnapshotProbe(&probe, observe);
+    snapshot.resetPosition();
+    REQUIRE(session.resync(0, snapshot));
+    CHECK(probe.pending == std::vector<std::vector<uint8_t>>{oldPending, oldPending});
+    CHECK(probe.boundaries == std::vector<bool>{true, false});
+    CHECK(probe.current == std::vector<uint64_t>{0, 0});
+    CHECK(probe.world == std::vector<uint64_t>{0, 0});
+    CHECK(probe.confirmed == std::vector<uint64_t>{0, 0});
+    CHECK(probe.rollbacks == std::vector<uint64_t>{1, 1});
+    CHECK(session.eventsToPresent().empty());
+    session.setSnapshotProbe(nullptr, nullptr);
+    session.addLocalInput(1, inputtest::tapInput(0, InputKey::Attack));
+    REQUIRE(session.tick());
+    const auto beforeSetWorld = bytes(session.eventsToPresent());
+    probe = {&session, {}, {}, {}, {}, {}, {}};
+    session.setSnapshotProbe(&probe, observe);
+    session.setWorld(initial.clone());
+    CHECK(probe.pending == std::vector<std::vector<uint8_t>>{beforeSetWorld, beforeSetWorld});
+    CHECK(probe.boundaries == std::vector<bool>{true, false});
+    CHECK(probe.rollbacks == std::vector<uint64_t>{1, 1});
+    CHECK(session.stats().rollbacks == 0);
+    CHECK(session.eventsToPresent().empty());
+
+    // begin 可替换回调和上下文；新的 end 还可清空待交付队列。
+    session.setSnapshotProbe(nullptr, nullptr);
+    session.addLocalInput(1, inputtest::tapInput(0, InputKey::Attack));
+    REQUIRE(session.tick());
+    struct SwapProbe
+    {
+        RollbackSession* session;
+        std::vector<int>* trace;
+        void* replacement;
+        RollbackSession::SnapshotProbe callback;
+    };
+    std::vector<int> trace;
+    SwapProbe end{&session, &trace, nullptr, nullptr};
+    SwapProbe begin{&session, &trace, &end, [](void* context, bool isBegin) {
+        auto& state = *static_cast<SwapProbe*>(context);
+        CHECK_FALSE(isBegin);
+        CHECK_FALSE(state.session->eventsToPresent().empty());
+        state.trace->push_back(2);
+        state.session->clearEventsToPresent();
+    }};
+    session.setSnapshotProbe(&begin, [](void* context, bool isBegin) {
+        auto& state = *static_cast<SwapProbe*>(context);
+        CHECK(isBegin);
+        CHECK_FALSE(state.session->eventsToPresent().empty());
+        state.trace->push_back(1);
+        state.session->setSnapshotProbe(state.replacement, state.callback);
+    });
+    session.setWorld(initial.clone());
+    CHECK(trace == std::vector<int>{1, 2});
+    session.setSnapshotProbe(nullptr, nullptr);
+    session.addLocalInput(1, inputtest::tapInput(0, InputKey::Attack));
+    REQUIRE(session.tick());
+    session.setSnapshotProbe(&begin, [](void* context, bool isBegin) {
+        auto& state = *static_cast<SwapProbe*>(context);
+        CHECK(isBegin);
+        CHECK_FALSE(state.session->eventsToPresent().empty());
+        state.trace->push_back(3);
+        state.session->clearEventsToPresent();
+        state.session->setSnapshotProbe(nullptr, nullptr);
+    });
+    snapshot.resetPosition();
+    REQUIRE(session.resync(0, snapshot));
+    CHECK(trace == std::vector<int>{1, 2, 3});
+    CHECK(session.eventsToPresent().empty());
+}
+
 TEST_CASE("Rollback pending events retract a predicted portal transfer branch")
 {
     World world = makeWorld(1, 2010101);

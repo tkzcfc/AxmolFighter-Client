@@ -10,13 +10,14 @@
 
 namespace mugen::sim
 {
-// 按统一流程创建战斗世界并返回全部玩家实体，失败时返回空向量。
+// 按统一流程创建战斗世界；失败时恢复默认未初始化状态并返回空向量。
 std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
 {
     const bool battleMode = setup.mode == WorldMode::Battle;
     if (!battleMode)
     {
         MG_LOG_E("Battle bootstrap requires Battle mode");
+        world = World{};
         MG_ASSERT(battleMode && "Battle bootstrap requires Battle mode");
         return {};
     }
@@ -24,10 +25,14 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
     if (!room)
     {
         MG_LOG_E("Room config not found: {}", setup.roomId);
+        world = World{};
         return {};
     }
     if (!world.init(setup))
+    {
+        world = World{};
         return {};
+    }
 
     // 出生玩家：按配置写入 SpawnRequest，随后立即在出生阶段实体化。
     for (const auto& playerSetup : setup.players)
@@ -35,6 +40,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         if (playerSetup.camp == static_cast<int32_t>(EntityCamp::Neutral))
         {
             MG_LOG_E("Player slot {} cannot use the neutral camp", playerSetup.slot);
+            world = World{};
             MG_ASSERT(false && "Player camp must not be neutral");
             return {};
         }
@@ -42,12 +48,14 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         if (!roleDef)
         {
             MG_LOG_E("Player slot {} uses unknown role {}", playerSetup.slot, playerSetup.roleId);
+            world = World{};
             MG_ASSERT(roleDef != nullptr && "Player role config not found");
             return {};
         }
         if (const auto error = loadout::validate(playerSetup); error != loadout::LoadoutError::Ok)
         {
             MG_LOG_E("Player slot {} has an invalid loadout: {}", playerSetup.slot, loadout::toString(error));
+            world = World{};
             MG_ASSERT(false && "Player loadout is invalid");
             return {};
         }
@@ -56,6 +64,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         {
             MG_LOG_E("Player slot {} level {} has no attribute row for role {}", playerSetup.slot, playerSetup.level,
                      playerSetup.roleId);
+            world = World{};
             MG_ASSERT(false && "Player level has no attribute row");
             return {};
         }
@@ -79,6 +88,7 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
         if (!room::rules::queryPvePlayerSpawns(world, *room, spawns, error))
         {
             MG_LOG_E("Invalid player entry for room {}: {}", room->id, error);
+            world = World{};
             return {};
         }
     }
@@ -105,6 +115,8 @@ std::vector<Entity> bootstrapBattle(World& world, const WorldSetup& setup)
     std::vector<Entity> heroes;
     for (const auto& [slot, entity] : world.ecs().singleton<PlayerSlots>().entities)
         heroes.push_back(entity);
+    if (heroes.empty())
+        world = World{};
     return heroes;
 }
 }  // namespace mugen::sim

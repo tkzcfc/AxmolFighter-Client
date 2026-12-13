@@ -135,7 +135,6 @@ int32_t removeLayers(World& world, Entity entity, uint32_t serial, int32_t count
     exec.world  = &world;
     exec.self   = entity;
     exec.serial = serial;
-    exec.hook   = static_cast<int32_t>(BuffHook::Exit);
     while (left > 0 && inst->stacks > 1)
     {
         --inst->stacks;
@@ -264,7 +263,7 @@ bool conditionsOk(World& world, Entity entity, uint32_t serial, const BuffDef& d
     exec.self   = entity;
     exec.serial = serial;
     for (const auto& pred : def.activation.conditions)
-        if (!evalPredicate(exec, pred))
+        if (!evalPredicate(detail::Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, pred))
             return false;
     return true;
 }
@@ -350,8 +349,6 @@ bool accepts(World& world, Entity entity, BuffInstance& inst, const BuffDef& ini
 // 事件目标仅在非空时替换，施加者与绑定技能保持准入时的归属。
 void writeEvent(BuffInstance& inst, const BuffContext& context)
 {
-    const Entity applicator = inst.applicator;
-    const int32_t bound     = inst.boundSkill;
     if (context.target.value != 0)
         inst.eventTarget = context.target;
     inst.skillId          = context.skillId;
@@ -362,8 +359,6 @@ void writeEvent(BuffInstance& inst, const BuffContext& context)
     inst.targetDead       = context.targetDead;
     inst.artifactId       = context.artifactId;
     inst.artifactIndex    = context.artifactIndex;
-    inst.applicator       = applicator;
-    inst.boundSkill       = bound;
 }
 
 // 同类状态的 End/Start 保留未完成时间，其他状态的 Start 重置各类别。
@@ -461,7 +456,7 @@ void runWatches(World& world, Entity entity, uint32_t serial, Fixed seconds)
         {
             bool pass = true;
             for (const auto& pred : op.predicates)
-                if (!evalPredicate(exec, pred))
+                if (!evalPredicate(detail::Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, pred))
                     pass = false;
             Entity target;
             BuffContext child;
@@ -514,7 +509,8 @@ void runWatches(World& world, Entity entity, uint32_t serial, Fixed seconds)
                                  : category == StateKind::HitRepel ? inst->repelSec
                                                                    : inst->flySec;
                 elapsed += seconds;
-                if (elapsed < detail::evalValue(exec, op.value))
+                if (elapsed < detail::evalValue(
+                                  detail::Query{*exec.world, exec.self, exec.serial, exec.reg, exec.fromAbility}, op.value))
                     continue;
                 target = inst->eventTarget;
                 child.boundSkill = inst->boundSkill;

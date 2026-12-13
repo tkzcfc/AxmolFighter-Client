@@ -154,6 +154,238 @@ void driveClient(NetBattleSync& sync,
 }
 }  // namespace
 
+TEST_CASE("Public command admission rejects reserved tags without queuing or rollback")
+{
+    const auto setup = duelSetup(2, kTestSeed);
+    NetBattleSync sync(0, 2);
+    sync.start(buildWorld(setup), 1000, 1000);
+    LockstepAuthority authority(setup), reference(setup);
+    REQUIRE(sync.session().tick());
+    const auto hash = sync.session().hash();
+    const auto stats = sync.session().stats();
+    const auto authorityHash = authority.world().hash();
+    for (const auto& command : std::vector<SystemCommand>{PauseCommand{}, SlowMotionCommand{}, StoryBeginCommand{0}})
+    {
+        CHECK_FALSE(sync.confirmSystem(1, command));
+        CHECK_FALSE(sync.session().addConfirmedSystem(2, command));
+        CHECK_FALSE(authority.submitSystem(1, command));
+    }
+    REQUIRE(sync.flushRollback());
+    CHECK(sync.session().hash() == hash);
+    CHECK(sync.session().stats().rollbacks == stats.rollbacks);
+    CHECK(sync.session().stats().maxDepth == stats.maxDepth);
+    CHECK(sync.session().stats().resimFrames == stats.resimFrames);
+    CHECK(sync.session().stats().stalls == stats.stalls);
+    CHECK(sync.session().stats().mispredictions == stats.mispredictions);
+    CHECK(sync.session().stats().localMispredictions == stats.localMispredictions);
+    CHECK(sync.session().stats().remoteMispredictions == stats.remoteMispredictions);
+    CHECK(authority.world().hash() == authorityHash);
+    REQUIRE(authority.submitSystem(1, StoryResumeCommand{}));
+    REQUIRE(reference.submitSystem(1, StoryResumeCommand{}));
+    const auto confirmed = authority.step();
+    CHECK(encodeFrameInput(confirmed) == encodeFrameInput(reference.step()));
+    CHECK(authority.world().hash() == reference.world().hash());
+    REQUIRE(sync.confirmSystem(1, StoryResumeCommand{}));
+    for (const auto& player : confirmed.players)
+        sync.confirmInput(1, player.slot, player);
+    REQUIRE(sync.flushRollback());
+    CHECK(sync.session().hash() == authority.world().hash());
+    REQUIRE(sync.session().tick());
+    CHECK(sync.session().world().frame() == 2);
+}
+
+TEST_CASE("NetBattleSync timing extraction preserves lifecycle and exact feedback boundaries")
+{
+    const auto setup = duelSetup(2, kTestSeed);
+    SUBCASE("raw constructor values and calibration occupancy")
+    {
+        NetBattleSyncConfig config;
+        config.rollbackDepth = 0;
+        config.localDelayMode = LocalDelayMode::Forced;
+        config.localDelayForcedFrames = 99;
+        NetBattleSync sync(0, 2, config);
+        CHECK(sync.localDelayForcedFrames() == 99);
+        sync.start(buildWorld(setup), 1000, 100);
+        CHECK(sync.targetFrame(100) == 0);  // 原始深度仍用于目标上限。
+        CHECK_FALSE(sync.inputReady(1599, 1));
+        CHECK(sync.inputReady(1600, 1));
+        sync.submitLocalInput(1, PlayerInput{});
+        CHECK_FALSE(sync.inputReady(1600, 1));
+        sync.setLocalDelayMode(LocalDelayMode::Forced, 99);
+        CHECK(sync.localDelayForcedFrames() == config.localDelayDebugMaxFrames);
+        CHECK(sync.localInputDelayFrames() == 0);
+    }
+    SUBCASE("echo ordering and automatic delay interval boundaries")
+    {
+        NetBattleSyncConfig config;
+        config.frameMs = 10;
+        config.localDelayRttThresholdMs = 100;
+        config.localDelayLowerMarginMs = 0;
+        config.localDelayLowerHoldMs = 200;
+        NetBattleSync sync(0, 2, config);
+        sync.start(buildWorld(setup), 1000, 0);
+        ServerInputFeedback feedback;
+        feedback.lateInputs = (uint64_t{1} << 32) + 7;
+        sync.onServerFeedback(feedback, 99);
+        CHECK(sync.rttMs() == 0);
+        CHECK(sync.serverLateInputs() == feedback.lateInputs);
+        CHECK(sync.lateInputs() == 7);
+        feedback.echoClientTimeMs = 100;
+        sync.onServerFeedback(feedback, 99);  // 未来回显无效。
+        CHECK(sync.rttMs() == 0);
+        feedback.echoClientTimeMs = 1;
+        sync.onServerFeedback(feedback, 101);  // 阈值等号不启用 D。
+        CHECK(sync.rttMs() == 100);
+        CHECK(sync.rttJitterMs() == 50);
+        CHECK(sync.localInputDelayFrames() == 0);
+        feedback.echoClientTimeMs = 2;
+        sync.onServerFeedback(feedback, 110);  // 旧 RTT 先计算偏差，再更新 RTT。
+        CHECK(sync.rttMs() == 101);
+        CHECK(sync.rttJitterMs() == 40);
+        CHECK(sync.localInputDelayFrames() == 1);
+        feedback.echoClientTimeMs = 0;
+        sync.setLocalDelayMode(LocalDelayMode::Forced, 3);
+        sync.onServerFeedback(feedback, 209);
+        CHECK(sync.localInputDelayFrames() == 1);
+        sync.onServerFeedback(feedback, 210);
+        CHECK(sync.localInputDelayFrames() == 2);
+        sync.onServerFeedback(feedback, 210);
+        CHECK(sync.localInputDelayFrames() == 2);
+        sync.setLocalDelayMode(LocalDelayMode::Auto, 0);
+        sync.onServerFeedback(feedback, 300);
+        sync.onServerFeedback(feedback, 499);
+        CHECK(sync.localInputDelayFrames() == 2);
+        sync.onServerFeedback(feedback, 500);
+        CHECK(sync.localInputDelayFrames() == 1);
+    }
+    SUBCASE("automatic lowering retains the zero timestamp sentinel")
+    {
+        NetBattleSyncConfig config;
+        config.localDelayMode = LocalDelayMode::Forced;
+        config.localDelayForcedFrames = 1;
+        config.localDelayRaiseIntervalMs = 0;
+        config.localDelayLowerHoldMs = 200;
+        NetBattleSync sync(0, 2, config);
+        sync.start(buildWorld(setup), 1000, 0);
+        sync.onServerFeedback({}, 0);
+        REQUIRE(sync.localInputDelayFrames() == 1);
+        sync.setLocalDelayMode(LocalDelayMode::Auto, 0);
+        sync.onServerFeedback({}, 0);
+        sync.onServerFeedback({}, 1);
+        sync.onServerFeedback({}, 200);
+        CHECK(sync.localInputDelayFrames() == 1);
+        sync.onServerFeedback({}, 201);
+        CHECK(sync.localInputDelayFrames() == 0);
+    }
+    SUBCASE("effective frontier and shrink span include exact boundaries")
+    {
+        NetBattleSyncConfig config;
+        config.inputDelayFrames = 12;
+        config.localDelayMode = LocalDelayMode::Off;
+        config.shrinkWindowFrames = 3;
+        NetBattleSync sync(0, 2, config);
+        sync.start(buildWorld(setup), 1000, 1000);
+        sync.submitLocalInput(20, PlayerInput{});
+        sync.resetClock(1000, 1000);  // 有效起点恰为 21。
+        ServerInputFeedback feedback;
+        feedback.slackSamples = 1;
+        feedback.slackMin = -1;
+        feedback.slackFrame = 20;
+        sync.onServerFeedback(feedback, 1000);
+        CHECK(sync.inputLeadFrames() == 12);
+        CHECK(sync.lastSlackFrames() == -1);
+        feedback.slackFrame = 21;
+        sync.onServerFeedback(feedback, 1000);
+        CHECK(sync.inputLeadFrames() == 15);
+        feedback.slackMin = 4;
+        sync.onServerFeedback(feedback, 1000);
+        feedback.slackFrame = 23;
+        sync.onServerFeedback(feedback, 1000);
+        CHECK(sync.inputLeadFrames() == 15);
+        feedback.slackFrame = 24;
+        sync.onServerFeedback(feedback, 1000);
+        CHECK(sync.inputLeadFrames() == 14);
+    }
+    SUBCASE("resync and repeated start expose staged timestamp with old state")
+    {
+        NetBattleSync sync(0, 2, {});
+        sync.start(buildWorld(setup), 1000, 1000);
+        sync.setLocalDelayMode(LocalDelayMode::Forced, 3);
+        ServerInputFeedback feedback;
+        feedback.echoClientTimeMs = 1900;
+        feedback.lateInputs = 9;
+        sync.onServerFeedback(feedback, 2200);
+        sync.submitLocalInput(1, PlayerInput{});
+        const uint64_t initialHash = sync.session().hashAt(0);
+        REQUIRE(initialHash != 0);
+        CHECK_FALSE(sync.reportHashCheck(0, initialHash));
+        CHECK(sync.reportHashCheck(0, initialHash ^ 1));
+        const auto lead = sync.inputLeadFrames();
+        const auto delay = sync.localInputDelayFrames();
+        const auto frontier = sync.scheduledThroughFrame();
+        InputSampler sampler;
+        ByteBuffer invalid;
+        invalid.writeByte(0);
+        invalid.writeFinish();
+        CHECK_FALSE(sync.resync(0, invalid, sampler));
+        CHECK(sync.scheduledThroughFrame() == frontier);
+        ByteBuffer snapshot;
+        sync.session().world().serialize(snapshot);
+        REQUIRE(sync.resync(0, snapshot, sampler));
+        CHECK(sync.scheduledThroughFrame() == 0);
+        CHECK(sync.inputLeadFrames() == lead);
+        CHECK(sync.localInputDelayFrames() == delay);
+        CHECK(sync.rttMs() == 300);
+        sync.submitLocalInput(4, PlayerInput{});
+        sync.resetClock(1200, 1000);
+        CHECK(sync.clockOffsetMs() == 200);
+        CHECK(sync.rttMs() == 300);
+        // 探针同时观察新开始时间及旧偏移、D、安排和对账记录。
+        struct ProbeState
+        {
+            NetBattleSync* sync;
+            uint32_t lead;
+            uint32_t delay;
+            uint64_t frontier;
+            std::vector<bool> phases;
+        } probe{&sync, lead, delay, sync.scheduledThroughFrame(), {}};
+        sync.session().setSnapshotProbe(&probe, [](void* context, bool begin) {
+            auto& state = *static_cast<ProbeState*>(context);
+            auto& observed = *state.sync;
+            state.phases.push_back(begin);
+            CHECK(observed.estimatedServerFrame(3000) == 36);  // (3000 + 200 - 2000) / 33。
+            CHECK(observed.clockOffsetMs() == 200);
+            CHECK(observed.inputLeadFrames() == state.lead);
+            CHECK(observed.localInputDelayFrames() == state.delay);
+            CHECK(observed.rttMs() == 300);
+            CHECK(observed.rttJitterMs() == 150);
+            CHECK(observed.serverLateInputs() == 9);
+            CHECK(observed.scheduledThroughFrame() == state.frontier);
+            CHECK(observed.hashMatchCount() == 1);
+            CHECK(observed.desynced());
+            CHECK(observed.localDelayMode() == LocalDelayMode::Forced);
+            CHECK(observed.localDelayForcedFrames() == 3);
+        });
+        sync.start(buildWorld(setup), 2000, 3000);
+        sync.session().setSnapshotProbe(nullptr, nullptr);
+        REQUIRE(probe.phases.size() == 2);
+        CHECK(probe.phases[0]);
+        CHECK_FALSE(probe.phases[1]);
+        CHECK(sync.clockOffsetMs() == -1000);
+        CHECK(sync.localInputDelayFrames() == 0);
+        CHECK(sync.rttMs() == 0);
+        CHECK(sync.scheduledThroughFrame() == 0);
+        CHECK(sync.hashMatchCount() == 0);
+        CHECK_FALSE(sync.desynced());
+        CHECK(sync.localDelayForcedFrames() == 3);
+        CHECK_FALSE(sync.inputReady(4499, 1));
+        CHECK(sync.inputReady(4500, 1));
+        sync.start(buildWorld(setup), 0, 10);
+        CHECK(sync.estimatedServerFrame(10000) == 0);
+        CHECK(sync.estimatedServerNowMs(0) == 0);
+    }
+}
+
 TEST_CASE("NetBattleSync estimates server frame from clock offset")
 {
     NetBattleSync sync(0, 2, {});
@@ -523,7 +755,7 @@ TEST_CASE("NetBattleSync lead changes never skip or rewrite local input frames")
         {
             const uint64_t target = sync.targetFrame(now);
             uint32_t catchUp      = 0;
-            while (sync.session().currentFrame() < target && catchUp < 4 && sync.session().canAdvance())
+            while (sync.session().currentFrame() < target && catchUp < 4 && sync.session().admitAdvance())
             {
                 const uint64_t frame = sync.session().currentFrame() + 1;
                 PlayerInput in;
@@ -1325,7 +1557,7 @@ TEST_CASE("NetBattleSync local input delay never drops, duplicates or rewrites a
             }
             const uint64_t target = sync.targetFrame(now);
             uint32_t catchUp      = 0;
-            while (sync.session().currentFrame() < target && catchUp < 4 && sync.session().canAdvance())
+            while (sync.session().currentFrame() < target && catchUp < 4 && sync.session().admitAdvance())
             {
                 const uint64_t frame = sync.session().currentFrame() + 1;
                 std::optional<PlayerInput> in;
@@ -1393,6 +1625,156 @@ TEST_CASE("NetBattleSync local input delay never drops, duplicates or rewrites a
     CHECK(sync.session().stats().localMispredictions == 0);
     // 远端槽位这里确认的恰好是空输入，没有任何改写。
     CHECK(sync.session().stats().rollbacks == 0);
+}
+
+TEST_CASE("NetBattleSync schedule extraction preserves bytes gaps retention and resets")
+{
+    const auto setup = duelSetup(2, kTestSeed);
+    NetBattleSyncConfig config;
+    config.redundantInputFrames = 2;
+    NetBattleSync sync(1, 2, config);
+    sync.start(buildWorld(setup), 1000, 1000);
+
+    // 比较完整编码及顺序，哨兵保证收集只追加输出。
+    const auto checkPending = [&](const std::vector<std::pair<uint64_t, PlayerInput>>& expected) {
+        std::vector<std::pair<uint64_t, PlayerInput>> actual{{999, PlayerInput{}}};
+        sync.collectPendingInputs(actual);
+        REQUIRE(actual.size() == expected.size() + 1);
+        CHECK(actual.front().first == 999);
+        CHECK(encodePlayerInput(actual.front().second) == encodePlayerInput(PlayerInput{}));
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            CHECK(actual[i + 1].first == expected[i].first);
+            CHECK(encodePlayerInput(actual[i + 1].second) == encodePlayerInput(expected[i].second));
+        }
+    };
+    PlayerInput rich;
+    rich.slot = 99;  // 安排时必须覆盖调用方槽位。
+    rich.direction = InputDirection::Right;
+    rich.held = InputKey::Attack;
+    rich.pressed = InputKey::Attack;
+    rich.lateSteps.push_back({InputDirection::Left, InputKey::Jump, InputKey::None});
+    rich.lateSteps.push_back({InputDirection::Right, InputKey::None, InputKey::Jump});
+    sync.submitLocalInput(1, rich);
+    rich.slot = 1;
+    checkPending({{1, rich}});
+    PlayerInput levels;
+    levels.slot = 1;
+    levels.direction = InputDirection::Right;
+    levels.held = InputKey::Attack;
+    sync.setLocalDelayMode(LocalDelayMode::Forced, 2);
+    sync.onServerFeedback(ServerInputFeedback{}, 2000);
+    sync.onServerFeedback(ServerInputFeedback{}, 2100);
+    REQUIRE(sync.localInputDelayFrames() == 2);
+    sync.submitLocalInput(2, std::nullopt);
+    CHECK(sync.scheduledThroughFrame() == 4);
+    checkPending({{1, rich}, {2, levels}, {3, levels}, {4, levels}});
+    sync.submitLocalInput(2, PlayerInput{});
+    checkPending({{1, rich}, {2, levels}, {3, levels}, {4, levels}});
+    sync.resetClock(5000, 2200);
+    CHECK(sync.scheduledThroughFrame() == 4);
+    checkPending({{1, rich}, {2, levels}, {3, levels}, {4, levels}});
+
+    sync.setLocalDelayMode(LocalDelayMode::Forced, 1);
+    sync.onServerFeedback(ServerInputFeedback{}, 2300);
+    REQUIRE(sync.localInputDelayFrames() == 1);
+    CHECK_FALSE(sync.inputReady(2300, 3));
+    sync.submitLocalInput(3, PlayerInput{});
+    checkPending({{1, rich}, {2, levels}, {3, levels}, {4, levels}});
+    PlayerInput neutral;
+    neutral.slot = 1;
+    sync.submitLocalInput(4, PlayerInput{});
+    checkPending({{3, levels}, {4, levels}, {5, neutral}});
+    sync.submitLocalInput(5, std::nullopt);
+    checkPending({{4, levels}, {5, neutral}, {6, neutral}});
+    // 当前世界尚未推进，未来输入仍按数量保留；确认边界包含等号。
+    CHECK(sync.session().currentFrame() == 0);
+    for (uint64_t frame = 1; frame <= 4; ++frame)
+    {
+        sync.confirmInput(frame, 0, PlayerInput{});
+        sync.confirmInput(frame, 1, frame == 1 ? rich : levels);
+    }
+    REQUIRE(sync.session().confirmedFrame() == 4);
+    checkPending({{5, neutral}, {6, neutral}});
+    REQUIRE(sync.session().advanceTo(6));
+    // 世界字节同时约束会话收到的安排，避免仅检验重发历史。
+    const auto checkWorld = [&](const World& expected) {
+        ByteBuffer actualBytes;
+        ByteBuffer expectedBytes;
+        sync.session().world().serialize(actualBytes);
+        expected.serialize(expectedBytes);
+        CHECK(std::string(reinterpret_cast<const char*>(actualBytes.data()), actualBytes.len()) ==
+              std::string(reinterpret_cast<const char*>(expectedBytes.data()), expectedBytes.len()));
+    };
+    World reference = buildWorld(setup);
+    for (uint64_t f = 1; f <= 6; ++f)
+    {
+        FrameInput input;
+        input.frame = f;
+        PlayerInput remote;
+        remote.slot = 0;
+        input.players = {remote, f == 1 ? rich : f <= 4 ? levels : neutral};
+        reference.tick(input);
+    }
+    checkWorld(reference);
+
+    InputSampler sampler;
+    sampler.setKey(InputKey::Attack, true);
+    ByteBuffer invalid;
+    const auto lead = sync.inputLeadFrames();
+    const auto clock = sync.clockOffsetMs();
+    CHECK_FALSE(sync.resync(1, invalid, sampler));
+    CHECK(sync.scheduledThroughFrame() == 6);
+    checkPending({{5, neutral}, {6, neutral}});
+    PlayerInput physical;
+    physical.slot = 1;
+    physical.held = InputKey::Attack;
+    physical.pressed = InputKey::Attack;
+    CHECK(encodePlayerInput(sampler.sample(1)) == encodePlayerInput(physical));
+
+    World restored = buildWorld(setup);
+    PlayerInput baseline;
+    baseline.slot = 1;
+    baseline.direction = InputDirection::Left;
+    baseline.held = InputKey::Jump;
+    baseline.pressed = InputKey::Jump;
+    FrameInput frame;
+    frame.frame = 1;
+    frame.players.push_back(baseline);
+    restored.tick(frame);
+    ByteBuffer snapshot;
+    restored.serialize(snapshot);
+    snapshot.resetPosition();
+    REQUIRE(sync.resync(1, snapshot, sampler));
+    checkWorld(restored);
+    CHECK(sync.scheduledThroughFrame() == 1);
+    CHECK(sync.localInputDelayFrames() == 1);
+    CHECK(sync.inputLeadFrames() == lead);
+    CHECK(sync.clockOffsetMs() == clock);
+    checkPending({});
+    physical.released = InputKey::Jump;
+    CHECK(encodePlayerInput(sampler.sample(1)) == encodePlayerInput(physical));
+    baseline.pressed = InputKey::None;
+    sync.submitLocalInput(3, std::nullopt);
+    CHECK(sync.scheduledThroughFrame() == 4);
+    checkPending({{2, baseline}, {3, baseline}, {4, baseline}});
+    REQUIRE(sync.session().advanceTo(4));
+    for (uint64_t f = 2; f <= 4; ++f)
+    {
+        FrameInput input;
+        input.frame = f;
+        PlayerInput remote;
+        remote.slot = 0;
+        input.players = {remote, baseline};
+        restored.tick(input);
+    }
+    checkWorld(restored);
+    sync.start(buildWorld(setup), 6000, 3000);
+    CHECK(sync.scheduledThroughFrame() == 0);
+    CHECK(sync.localInputDelayFrames() == 0);
+    checkPending({});
+    sync.submitLocalInput(1, std::nullopt);
+    checkPending({{1, neutral}});
 }
 
 TEST_CASE("NetBattleSync local input delay keeps lead plus delay and gates one tick when it shrinks")

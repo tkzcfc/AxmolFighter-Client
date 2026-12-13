@@ -59,8 +59,13 @@ void runRoomTransfer(World& world)
         // 先在临时地图上准入实际传送目的地；失败只取消请求，不拆房或扣钥匙。
         MapRegion targetRegion;
         targetRegion.mapKey = config->mapKey;
-        if (!config->mapKey.empty())
-            targetRegion.load(config->mapKey.ends_with(".layer") ? config->mapKey : "/mugen/map/" + config->mapKey + ".layer");
+        if (!config->mapKey.empty() &&
+            !targetRegion.load(config->mapKey.ends_with(".layer") ? config->mapKey : "/mugen/map/" + config->mapKey + ".layer"))
+        {
+            MG_LOG_E("Failed to load target map for room {}", target);
+            room::rules::cancelPortalTransfers(world);
+            return;
+        }
         std::vector<room::rules::PlayerRoomSpawn> playerSpawns;
         std::string spawnError;
         if (!room::rules::queryTransferPlayerSpawns(world, targetRegion, position, toward, playerSpawns, spawnError))

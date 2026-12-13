@@ -1,4 +1,7 @@
 #include "doctest.h"
+#include "mugen/sim/present/ResourcePlanQuery.h"
+#include "mugen/sim/town/TownCommands.h"
+#include "mugen/sim/debug/DebugCommands.h"
 #include "../support/ContentVfs.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/input/InputSampler.h"
@@ -129,6 +132,28 @@ TEST_CASE("Replay save and load roundtrip")
     std::filesystem::remove(path, ec);
 }
 
+TEST_CASE("DebugCommands queues an available player cast")
+{
+    loadAssets();
+    World world;
+    WorldSetup setup;
+    setup.seed = 1;
+    setup.mode = WorldMode::Town;
+    const int32_t roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    REQUIRE(world.init(setup));
+    const Entity player = town::spawnTownRole(world, roleId, 1, {}, 1, std::nullopt);
+    REQUIRE(world.ecs().alive(player));
+
+    const SkillEntryKey attack = basicActionKey(conf::EnumBasicAction::Attack);
+    const IntentComponent original = world.ecs().get<IntentComponent>(player);
+    CHECK_FALSE(debug::debugCastEntry(world, {}, attack));
+    CHECK(debug::debugCastEntry(world, player, attack));
+    const auto& intent = world.ecs().get<IntentComponent>(player);
+    CHECK(intent.castSource == CastSource::PlayerKey);
+    CHECK(intent.presetSkillIndex >= 0);
+    world.ecs().get<IntentComponent>(player) = original;
+}
+
 TEST_CASE("Town spawn walk puppet visual entities and destroy")
 {
     loadAssets();
@@ -146,7 +171,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     REQUIRE(world.init(setup));
     world.ecs().singleton<MapRegion>().moveRanges = {{"-10000"_fx, "-10000"_fx, "20000"_fx, "20000"_fx}};
 
-    const Entity hero = spawnTownRole(world, roleId, 1, {"10"_fx, {}, {}}, 1, 0);
+    const Entity hero = town::spawnTownRole(world, roleId, 1, {"10"_fx, {}, {}}, 1, 0);
     REQUIRE(world.ecs().alive(hero));
     CHECK(world.ecs().has<PlayerControlComponent>(hero));
 
@@ -161,7 +186,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     CHECK(moved.moving);
     CHECK(world.ecs().get<RoleStateComponent>(hero).state == RoleStateId::Run);
 
-    const Entity puppet = spawnTownPuppet(world, 1001, *character_class::defaultRoleId(CharacterClass::kSwordman),
+    const Entity puppet = town::spawnTownPuppet(world, *character_class::defaultRoleId(CharacterClass::kSwordman),
                                          {"100"_fx, {}, "20"_fx}, -1);
     REQUIRE(world.ecs().alive(puppet));
     FrameInput puppetInput;
@@ -203,7 +228,7 @@ TEST_CASE("Town spawn walk puppet visual entities and destroy")
     CHECK(foundHero);
     CHECK(foundPuppet);
 
-    destroyTownEntity(world, hero);
+    town::destroyTownEntity(world, hero);
     CHECK_FALSE(world.ecs().alive(hero));
     CHECK(world.ecs().singleton<PlayerSlots>().entities.find(0) ==
           world.ecs().singleton<PlayerSlots>().entities.end());
@@ -276,7 +301,7 @@ TEST_CASE("WorldView role activity follows state and resets reused non-role view
         state.state = RoleStateId::Run;
         world.ecs().add(entity, state);
     }
-    destroyTownEntity(world, role);
+    town::destroyTownEntity(world, role);
     collectVisualsWithoutMutation(world, visuals);
     REQUIRE(visuals.size() == 4);
     for (const auto& visual : visuals)
@@ -302,7 +327,7 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     playerSetup.clickRunMode = ClickRunMode::Run;
     setup.players.push_back(playerSetup);
     REQUIRE(world.init(setup));
-    const Entity player = spawnTownRole(world, roleId, 1, {}, 1, 0);
+    const Entity player = town::spawnTownRole(world, roleId, 1, {}, 1, 0);
     REQUIRE(world.ecs().alive(player));
 
     const auto basic = basicActionRows(world, player);
@@ -542,7 +567,7 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     playerSetup.clickRunMode = ClickRunMode::Run;
     setup.players.push_back(playerSetup);
     REQUIRE(world.init(setup));
-    const Entity player = spawnTownRole(world, roleId, 1, {"5"_fx, {}, {}}, 1, 0);
+    const Entity player = town::spawnTownRole(world, roleId, 1, {"5"_fx, {}, {}}, 1, 0);
     REQUIRE(playerEntity(world, 0) == player);
 
     std::vector<ColliderDebugView> colliders;
@@ -556,16 +581,16 @@ TEST_CASE("DebugView colliders role debug and role effect spines")
     CHECK(roles.front().roleId == *character_class::defaultRoleId(CharacterClass::kSwordman));
     CHECK(roles.front().position.x == "5"_fx);
 
-    const auto ids = collectRoleEffectSpineIds(101);
+    const auto ids = present::collectRoleEffectSpineIds(101);
     REQUIRE_FALSE(ids.empty());
     CHECK(std::is_sorted(ids.begin(), ids.end()));
     CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
     for (const int32_t id : ids)
         CHECK(conf::Config::instance().find<conf::ResSpineConfig>(id) != nullptr);
-    CHECK(collectRoleEffectSpineIds(0).empty());
+    CHECK(present::collectRoleEffectSpineIds(0).empty());
 
     const auto playerIds =
-        collectPlayerEffectSpineIds(loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman)));
+        present::collectPlayerEffectSpineIds(loadout::defaultSetup(*character_class::defaultRoleId(CharacterClass::kSwordman)));
     REQUIRE_FALSE(playerIds.empty());
     CHECK(std::is_sorted(playerIds.begin(), playerIds.end()));
     CHECK(std::adjacent_find(playerIds.begin(), playerIds.end()) == playerIds.end());

@@ -91,23 +91,4 @@ void collectRoleDebug(const World& world, std::vector<RoleDebugView>& out)
     });
 }
 
-// 调试面板 Cast：对空闲或可移动角色按槽位开始施法。
-bool debugCastEntry(World& world, Entity player, SkillEntryKey entry)
-{
-    auto& ecs = world.ecs();
-    if (!ecs.alive(player) || hidden(ecs, player) || !ecs.has<SkillBookComponent>(player))
-        return false;
-    const auto* state = ecs.tryGet<RoleStateComponent>(player);
-    if (!state)
-        return false;
-    if (state->state != RoleStateId::Idle && !role::isMoveState(state->state))
-        return false;
-    const int32_t next = skill::rules::resolveCastSkill(world, player, entry);
-    if (skill::rules::queryCastAvailability(world, player, next, CastSource::PlayerKey) != skill::rules::CastAvailability::Ok)
-        return false;
-    auto& intent = ecs.get<IntentComponent>(player);
-    intent.presetSkillIndex = next;
-    intent.castSource = CastSource::PlayerKey;
-    return true;
-}
 }  // namespace mugen::sim::view

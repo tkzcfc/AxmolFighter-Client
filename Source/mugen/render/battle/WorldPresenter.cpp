@@ -1,4 +1,5 @@
 #include "WorldPresenter.h"
+#include "mugen/sim/present/ResourcePlanQuery.h"
 
 #ifdef RUNTIME_IN_AXMOL
 
@@ -294,13 +295,27 @@ void WorldPresenter::synchronizeMap(sim::World& world)
 
 void WorldPresenter::present(sim::World& world, float interpolationAlpha, float renderDelta)
 {
+    presentBatch(world, interpolationAlpha, renderDelta, EventPolicy::LiveWorldSequence);
+}
+
+void WorldPresenter::presentBatch(sim::World& world, float interpolationAlpha, float renderDelta, EventPolicy policy,
+                                  const std::vector<sim::PresentationEvent>& deliveredEvents)
+{
     synchronizeMap(world);
     m_bossWarning.reconcile(sim::view::readBossWarning(world));
     if (m_map.loadedKey().empty())
         return;
     m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
     m_townNpcs.present(renderDelta);
-    consumeEvents(sim::view::worldEvents(world), world, true);
+    switch (policy)
+    {
+    case EventPolicy::LiveWorldSequence:
+        consumeEvents(sim::view::worldEvents(world), world, policy);
+        break;
+    case EventPolicy::DeliveredBatch:
+        consumeEvents(deliveredEvents, world, policy);
+        break;
+    }
     // 生命周期事件派发会退役生产者行；重新取得本帧借用行集后核对完整条集。
     const std::span<const OverheadHpRow> overheadRows = m_avatars.overheadHpRows();
     m_overheadHp.present(overheadRows, m_map.entityLayer());
@@ -325,7 +340,7 @@ bool WorldPresenter::presentationReady() const
 
 void WorldPresenter::prewarmEffects(const sim::WorldSetup& setup)
 {
-    m_avatars.prewarmEffects(sim::view::collectBattleEffectIds(setup));
+    m_avatars.prewarmEffects(sim::present::collectBattleEffectIds(setup));
 }
 
 void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& events,
@@ -333,27 +348,7 @@ void WorldPresenter::presentEvents(const std::vector<sim::PresentationEvent>& ev
                                    float interpolationAlpha,
                                    float renderDelta)
 {
-    synchronizeMap(world);
-    m_bossWarning.reconcile(sim::view::readBossWarning(world));
-    if (m_map.loadedKey().empty())
-        return;
-    m_avatars.present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
-    m_townNpcs.present(renderDelta);
-    consumeEvents(events, world, false);
-    // 联机批次同样先消费已接受的退役事件，再重新取得行集进行对账。
-    const std::span<const OverheadHpRow> overheadRows = m_avatars.overheadHpRows();
-    m_overheadHp.present(overheadRows, m_map.entityLayer());
-    m_avatars.presentBuffSpines(renderDelta);
-    m_hurtNumbers.update(renderDelta);
-    m_roleBubbles.update(world, renderDelta, m_map.entityLayer());
-    m_displaySpines.update(renderDelta);
-    m_inkScreen.update(renderDelta);
-    if (m_map.camera())
-        m_map.camera()->setViewPortSize(ax::Director::getInstance()->getVisibleSize());
-    m_camera.follow(world, m_followEntity);
-    m_camera.update(renderDelta);
-    m_debugDraw.present(world, &m_avatars, std::clamp(interpolationAlpha, 0.0f, 1.0f));
-    m_presented = true;
+    presentBatch(world, interpolationAlpha, renderDelta, EventPolicy::DeliveredBatch, events);
 }
 
 std::vector<sim::PresentationEvent> WorldPresenter::takeTextBatch()
@@ -376,16 +371,16 @@ void WorldPresenter::resetPortalDeniedPresentation()
 
 void WorldPresenter::consumeEvents(const std::vector<sim::PresentationEvent>& events,
                                    sim::World& world,
-                                   bool dedupeBySeq)
+                                   EventPolicy policy)
 {
     const uint64_t frame = sim::view::worldFrame(world);
     const uint64_t enteredFrame = m_mapPresentation->enteredFrame;
     for (const auto& event : events)
     {
-        if (dedupeBySeq && event.seq < m_lastEventSequence)
+        if (policy == EventPolicy::LiveWorldSequence && event.seq < m_lastEventSequence)
             continue;
-        // 本地游标也越过被入口或未来帧边界丢弃的事件；联机批次的序号由会话拥有。
-        if (dedupeBySeq)
+        // 世界队列游标也越过被入口或未来帧边界丢弃的事件；交付批次的序号由调用方拥有。
+        if (policy == EventPolicy::LiveWorldSequence)
             m_lastEventSequence = std::max(m_lastEventSequence, event.seq + 1);
         // 换房在 P12，入口帧 P11 产生的事件仍属于离开的房间；初始入口允许引导帧零。
         if (event.frame > frame || (enteredFrame > 0 && event.frame <= enteredFrame))

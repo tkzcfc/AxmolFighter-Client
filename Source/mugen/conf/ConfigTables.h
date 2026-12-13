@@ -15,6 +15,7 @@
 #include "battle/SkillDef.h"
 #include "battle/CommandDef.h"
 #include "battle/BossWarningDef.h"
+#include "keys/AttributeCurveKey.h"
 
 #include <cstdint>
 #include <utility>
@@ -140,9 +141,9 @@ struct KeyByProfileAndLevel
 {
     // 从属性行提取曲线与等级。
     template <class T>
-    static std::pair<int32_t, int32_t> get(const T& row)
+    static AttributeCurveKey get(const T& row)
     {
-        return {row.profileId, row.level};
+        return {AttributeProfileId{row.profileId}, AttributeLevel{row.level}};
     }
 };
 // 保留源表顺序的一基序号键策略。

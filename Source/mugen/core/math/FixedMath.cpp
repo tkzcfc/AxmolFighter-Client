@@ -1,4 +1,5 @@
 #include "FixedMath.h"
+#include "detail/UnsignedMagnitude.h"
 
 #include <cstdint>
 
@@ -45,13 +46,6 @@ Fixed interpolate(const int32_t* table, int index, int64_t fractionRaw)
     const int64_t first = table[index];
     const int64_t delta = static_cast<int64_t>(table[index + 1]) - first;
     return Fixed::fromRaw(first + fixed_detail::multiplyIntrinsic(delta, fractionRaw));
-}
-
-// 无溢出地取得定点原始值的无符号幅值。
-uint64_t absRaw(Fixed value)
-{
-    const uint64_t bits = static_cast<uint64_t>(value.raw);
-    return value.raw < 0 ? (~bits + 1) : bits;
 }
 
 // 用逐位除法生成指定数量的二进制小数位。
@@ -137,8 +131,8 @@ Fixed atan2Deg(Fixed y, Fixed x)
         return Fixed{};
     }
 
-    const uint64_t ax          = absRaw(x);
-    const uint64_t ay          = absRaw(y);
+    const uint64_t ax          = fixed_detail::magnitude(x.raw);
+    const uint64_t ay          = fixed_detail::magnitude(y.raw);
     const bool steep           = ay > ax;
     const uint64_t minor       = steep ? ax : ay;
     const uint64_t major       = steep ? ay : ax;

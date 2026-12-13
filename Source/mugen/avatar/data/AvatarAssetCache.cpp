@@ -1,4 +1,5 @@
 #include "AvatarAssetCache.h"
+#include "mugen/avatar/MissingAvatarMotion.h"
 
 #include "mugen/core/io/FileUtils.h"
 
@@ -43,34 +44,17 @@ void AvatarAssetCache::destroy()
 // 清空全部缓存项并复位加载状态，用于重新加载或加载失败回滚。
 void AvatarAssetCache::clear()
 {
+    resetMissingAvatarMotions();
     m_isLoaded = false;
-    aniDatas.clear();
-    combatTimelines.clear();
-    motionMaps.clear();
+    m_archive.aniDatas.clear();
+    m_archive.combatTimelines.clear();
+    m_archive.motionMaps.clear();
 }
 
 // 返回归档是否已成功加载。
 bool AvatarAssetCache::isLoaded() const
 {
     return m_isLoaded;
-}
-
-// Insert AniData; key is a standard VFS path (/xxx/yyy).
-void AvatarAssetCache::putAniData(const std::string& key, const AniData& value)
-{
-    aniDatas[key] = value;
-}
-
-// Insert CombatTimeline; key is a standard VFS path (/xxx/yyy).
-void AvatarAssetCache::putCombatTimeline(const std::string& key, const CombatTimeline& value)
-{
-    combatTimelines[key] = value;
-}
-
-// Insert MotionMap; key is a standard VFS path (/xxx/yyy).
-void AvatarAssetCache::putMotionMap(const std::string& key, const MotionMap& value)
-{
-    motionMaps[key] = value;
 }
 
 // Lookup by exact VFS path key; nullptr if missing.
@@ -85,26 +69,26 @@ const T* AvatarAssetCache::findByPath(const std::map<std::string, T>& map, const
 // 按路径查询帧动画，未命中返回 nullptr。
 const AniData* AvatarAssetCache::getAniData(const std::string& path) const
 {
-    return findByPath(aniDatas, path);
+    return findByPath(m_archive.aniDatas, path);
 }
 
 // 按路径查询战斗时间轴，未命中返回 nullptr。
 const CombatTimeline* AvatarAssetCache::getCombatTimeline(const std::string& path) const
 {
-    return findByPath(combatTimelines, path);
+    return findByPath(m_archive.combatTimelines, path);
 }
 
 // 按路径查询动作图，未命中返回 nullptr。
 const MotionMap* AvatarAssetCache::getMotionMap(const std::string& path) const
 {
-    return findByPath(motionMaps, path);
+    return findByPath(m_archive.motionMaps, path);
 }
 
 // 遍历全部动作图，让每个动作图通过本缓存的查询接口绑定其战斗时间轴；
 // 任一条绑定失败则整体加载失败。
 bool AvatarAssetCache::bindTimelines()
 {
-    for (auto& kv : motionMaps)
+    for (auto& kv : m_archive.motionMaps)
     {
         if (!kv.second.bindTimelines([this](const std::string& boxPath) { return getCombatTimeline(boxPath); }))
         {
@@ -152,7 +136,7 @@ bool AvatarAssetCache::load(const std::string& path)
     }
 
     BinaryReader reader(buffer);
-    if (!reader.read(*this) || !bindTimelines())
+    if (!reader.read(m_archive) || !bindTimelines())
     {
 #if defined(OLUA_AUTOCONF)
         std::fprintf(stderr, "AvatarAssetCache deserialize failed: %s", path.c_str());
@@ -163,29 +147,10 @@ bool AvatarAssetCache::load(const std::string& path)
         return false;
     }
 
-    MG_LOG_I("Loaded avatar assets: ani={} box={} motion={}", aniDatas.size(), combatTimelines.size(),
-             motionMaps.size());
+    MG_LOG_I("Loaded avatar assets: ani={} box={} motion={}", m_archive.aniDatas.size(), m_archive.combatTimelines.size(),
+             m_archive.motionMaps.size());
     m_isLoaded = true;
     return true;
-#endif
-}
-
-// 将当前缓存写入归档文件：头部与 load 对称，依次写魔数、版本和结构哈希，再写反射数据。
-bool AvatarAssetCache::saveToFile(const std::string& path) const
-{
-#if defined(MG_NO_VFS)
-    (void)path;
-    return false;
-#else
-    ByteBuffer buffer;
-    for (uint8_t byte : kAvatarMagic)
-        buffer.writeByte(byte);
-    buffer.writeUint32(kAvatarVersion);
-    buffer.writeUint64(avatarSchemaHash());
-    BinaryWriter writer(buffer);
-    writer.write(*this);
-    writer.finish();
-    return io::vfs()->writeFile(path, buffer.data(), buffer.len()) == vfs::Error::OK;
 #endif
 }
 

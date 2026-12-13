@@ -71,8 +71,8 @@ public:
     ax::Rect bounds() const;
 
 #    if _DEBUG
-    // 校验 motion 引用的 spine 动画存在且时长与 .box 一致
-    void validateMotion(const Motion& motion) const;
+    // 只读校验并报告资源差异，返回本次报告数；不同实例独立校验。
+    size_t validateMotion(const Motion& motion) const;
 #    endif
 
 private:
@@ -129,6 +129,8 @@ private:
     // 当前动作片段索引、轨道状态和轨道时间。
     size_t m_clipIndex = static_cast<size_t>(-1);
     bool m_hasTrack    = false;
+    // 静态骨架动画只采样零时刻，不改变共享动作时间轴。
+    bool m_zeroDurationTrack = false;
     float m_trackSec   = 0.0f;
     // 下次进入新片段时恢复 setup pose；身体未就绪时保持，就绪后第一次 applyClip 消费
     bool m_resetPose = false;

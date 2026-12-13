@@ -1,4 +1,5 @@
 #include "LayerLoader.h"
+#include "map/LayerDocument.h"
 
 #include "mugen/core/io/FileUtils.h"
 #include "vfs/VirtualFileSystem.h"
@@ -21,13 +22,6 @@ const JsonValue* member(const JsonValue& object, const char* key)
     if (!object.IsObject() || !object.HasMember(key))
         return nullptr;
     return &object[key];
-}
-
-// 读取数值成员，缺失或类型不符时返回默认值。
-float numberOr(const JsonValue& object, const char* key, float fallback)
-{
-    const JsonValue* value = member(object, key);
-    return value && value->IsNumber() ? value->GetFloat() : fallback;
 }
 
 // 读取整数成员，数值成员按四舍五入转换。
@@ -208,19 +202,20 @@ LayerLoadResult LayerLoader::load(const std::string& layerFile)
         return result;
     }
 
-    const std::string json(reinterpret_cast<const char*>(data.data()), data.size());
-    rapidjson::Document document;
-    document.Parse(json.c_str(), json.size());
+    const LayerDocument layerDocument(data);
+    const rapidjson::Document& document = layerDocument.document();
     if (document.HasParseError())
     {
+        result.status = LayerLoadStatus::ParseFailure;
         MG_LOG_E("LayerLoader: failed to parse '{}': {}", layerFile,
                  rapidjson::GetParseError_En(document.GetParseError()));
         return result;
     }
 
-    const JsonValue* root = member(document, "root");
-    if (!root || !root->IsObject())
+    const JsonValue* root = layerDocument.root();
+    if (!root)
     {
+        result.status = LayerLoadStatus::InvalidRoot;
         MG_LOG_E("LayerLoader: '{}' does not contain root object", layerFile);
         return result;
     }
@@ -245,6 +240,7 @@ LayerLoadResult LayerLoader::load(const std::string& layerFile)
 
     parseMoveRanges(document, result.moveRanges);
     parseRootMeta(*root, result);
+    result.status = LayerLoadStatus::Success;
     return result;
 }
 

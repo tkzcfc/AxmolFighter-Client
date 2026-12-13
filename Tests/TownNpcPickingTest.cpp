@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "mugen/render/battle/TownNpcPresenter.h"
 
@@ -605,7 +606,7 @@ TEST_SUITE("TownNpcPicking")
         setup.mode = sim::WorldMode::Town;
         setup.roomId = 41;
         REQUIRE(world.init(setup));
-        const auto heroEntity = sim::view::spawnTownPuppet(world, 1001, 101,
+        const auto heroEntity = sim::town::spawnTownPuppet(world, 101,
             {Fixed::fromInt(target.groundX), {}, Fixed::fromInt(target.groundZ)}, 1);
         REQUIRE_NE(heroEntity.value, 0U);
         auto hero = visualHero(world, heroEntity);
@@ -693,7 +694,7 @@ TEST_SUITE("TownNpcPicking")
         setup.mode = sim::WorldMode::Town;
         setup.roomId = 41;
         REQUIRE(world.init(setup));
-        const auto entity = sim::view::spawnTownPuppet(world, 1001, 101,
+        const auto entity = sim::town::spawnTownPuppet(world, 101,
             {Fixed::fromInt(524), {}, Fixed::fromInt(236)}, 1);
         const auto hero = visualHero(world, entity);
         REQUIRE(fixture.npcs().queryContact(handle, hero).has_value());
@@ -746,7 +747,7 @@ TEST_SUITE("TownNpcPicking")
         player.clickRunMode = sim::ClickRunMode::Run;
         setup.players.push_back(player);
         REQUIRE(world.init(setup));
-        const auto heroEntity = sim::view::spawnTownRole(world, 101, 1,
+        const auto heroEntity = sim::town::spawnTownRole(world, 101, 1,
             {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);
         REQUIRE_NE(heroEntity.value, 0U);
 
@@ -1018,7 +1019,7 @@ TEST_SUITE("TownNpcPicking")
         setup.mode = sim::WorldMode::Town;
         setup.roomId = 41;
         REQUIRE(world.init(setup));
-        const auto entity = sim::view::spawnTownPuppet(world, 1001, 101,
+        const auto entity = sim::town::spawnTownPuppet(world, 101,
             {Fixed::fromInt(524), {}, Fixed::fromInt(230)}, 1);
         const auto hero = visualHero(world, entity);
         const auto hash = world.hash();

@@ -7,6 +7,7 @@
 #include "mugen/sim/World.h"
 #include "mugen/sim/buff/BuffInternal.h"
 #include "mugen/sim/combat/CombatRules.h"
+#include "mugen/sim/combat/ContactRules.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/BattleConst.h"

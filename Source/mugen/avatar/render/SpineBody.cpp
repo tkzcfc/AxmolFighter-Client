@@ -211,6 +211,7 @@ void SpineBody::resetClip()
 {
     m_clipIndex = static_cast<size_t>(-1);
     m_hasTrack  = false;
+    m_zeroDurationTrack = false;
     m_trackSec  = 0.0f;
     m_resetPose = true;
 }
@@ -234,12 +235,13 @@ void SpineBody::applyClip(size_t clipIndex, const MotionClip& clip, int localMs)
         }
         // 轨道不自行结束，时间完全由 Avatar 以绝对值驱动
         m_node->keepCurrentTrackAlive(0);
+        m_zeroDurationTrack = m_node->findAnimation(clip.source).duration() == 0.0f;
     }
     if (!m_poseEnabled || !m_hasTrack)
         return;
 
     const int clamped = clip.durationMs > 0 ? std::clamp(localMs, 0, clip.durationMs) : std::max(0, localMs);
-    m_trackSec        = static_cast<float>(clamped) / 1000.0f;
+    m_trackSec        = m_zeroDurationTrack ? 0.0f : static_cast<float>(clamped) / 1000.0f;
     applyPose();
 }
 
@@ -266,32 +268,37 @@ ax::Rect SpineBody::bounds() const
 }
 
 #    if _DEBUG
-void SpineBody::validateMotion(const Motion& motion) const
+size_t SpineBody::validateMotion(const Motion& motion) const
 {
+    size_t mismatches = 0;
     for (size_t i = 0; i < motion.clips.size(); ++i)
     {
         const MotionClip& clip = motion.clips[i];
         if (clip.type != MotionEntryType::kSpine)
         {
             MG_LOG_W("SpineBody: motion '{}' clip '{}' is not a spine clip", motion.name, clip.id);
+            ++mismatches;
             continue;
         }
         const MgAnimation anim = m_node->findAnimation(clip.source);
         if (!anim)
         {
             MG_LOG_W("SpineBody: animation '{}' not found in '{}'", clip.source, m_skeleton);
+            ++mismatches;
             continue;
         }
         const double spineMsExact = static_cast<double>(anim.duration()) * 1000.0;
         const int coveredMs       = std::max(0, static_cast<int>(std::ceil(spineMsExact - 1e-4)));
-        // 0 时长动画的盒子至少为 1 毫秒。末片段改跟动画时长，动作总时长不动。
-        if (coveredMs == 0 && clip.durationMs != 0 && !const_cast<Motion&>(motion).alignClipToSpine(i, 0))
+        // 静态动画的逻辑时长仍来自框时间轴；差异仅报告，视觉采样在实例内适配。
+        if ((coveredMs == 0 && clip.durationMs != 0) || clip.durationMs < coveredMs)
         {
-            MG_LOG_E("SpineBody: clip '{}' durationMs {} cannot align to spine 0 in motion '{}'", clip.id,
-                     clip.durationMs, motion.name);
+            ++mismatches;
+            MG_LOG_W("SpineBody: motion '{}' clip '{}' durationMs {} spine coverageMs {} in '{}'", motion.name,
+                     clip.id, clip.durationMs, coveredMs, m_skeleton);
         }
         MG_ASSERT(clip.durationMs >= coveredMs);
     }
+    return mismatches;
 }
 #    endif
 

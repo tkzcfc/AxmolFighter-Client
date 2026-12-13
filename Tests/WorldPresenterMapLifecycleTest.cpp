@@ -1,9 +1,12 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/present/ResourcePlanQuery.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "mugen/render/battle/WorldPresenter.h"
 
 #ifdef RUNTIME_IN_AXMOL
 
+#    include "FairyGUI.h"
 #    include "mugen/avatar/AvatarAccessoryRules.h"
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
@@ -13,6 +16,7 @@
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/sim/BattleBootstrap.h"
 #    include "mugen/sim/room/RoomRules.h"
+#    include "mugen/sim/room/RoomSpawnRules.h"
 #    include "mugen/sim/skill/LoadoutRules.h"
 #    include "ui/battle/LocalPresentationBatch.h"
 #    include "../TestsHeadless/support/AdmittedTransfer.h"
@@ -185,6 +189,28 @@ size_t countNumber(ax::Node& overlay, int64_t value)
     return count;
 }
 
+// 按正式包的背景图帧识别血条，不读取 Presenter 的行缓存或私有条集。
+size_t countHpBars(ax::Node& entityLayer)
+{
+    auto* package = fairygui::UIPackage::getByName("Screen_Battle");
+    REQUIRE(package);
+    auto* item = package->getItem("d0tdi");
+    REQUIRE(item);
+    REQUIRE(item->spriteFrame);
+    size_t count = 0;
+    for (auto* child : entityLayer.getChildren())
+    {
+        auto* sprite = dynamic_cast<ax::Sprite*>(child);
+        if (!sprite)
+            continue;
+        auto* frame = sprite->getSpriteFrame();
+        if (frame && frame->getTexture() == item->spriteFrame->getTexture() &&
+            frame->getRectInPixels().equals(item->spriteFrame->getRectInPixels()))
+            ++count;
+    }
+    return count;
+}
+
 // 析构记录不持有节点，必须在帧池排空后才断言真实释放顺序。
 class ReleaseObserver final : public ax::Object
 {
@@ -261,7 +287,7 @@ World battleWorld(int32_t roleId = 101)
 {
     World world;
     REQUIRE_FALSE(bootstrapBattle(world, battleSetup(roleId)).empty());
-    view::setTownEntityPosition(world, view::playerEntity(world, 0), {Fixed::fromInt(700), {}, Fixed::fromInt(210)});
+    town::setTownEntityPosition(world, view::playerEntity(world, 0), {Fixed::fromInt(700), {}, Fixed::fromInt(210)});
     return world;
 }
 
@@ -444,7 +470,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         playerSetup.clickRunMode = ClickRunMode::Run;
         setup.players.push_back(playerSetup);
         REQUIRE(world.init(setup));
-        const auto player = view::spawnTownRole(world, 101, 1, {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);
+        const auto player = town::spawnTownRole(world, 101, 1, {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);
         REQUIRE_EQ(view::readMapPresentation(world).enteredFrame, 0U);
         SceneFixture scene;
         const auto& town = conf::Config::instance().get<conf::TownConfig>(41);
@@ -465,7 +491,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         REQUIRE(petNode);
         observeRelease(*petNode, releases, "pet");
 
-        const auto effects = view::collectBattleEffectIds(battleSetup());
+        const auto effects = present::collectBattleEffectIds(battleSetup());
         const auto effect = std::find_if(effects.begin(), effects.end(), [](int32_t id) {
             return conf::Config::instance().get<conf::battle::EffectDef>(id).preloadCount > 0;
         });
@@ -680,9 +706,9 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
             setup.players.push_back(remote);
             World world;
             REQUIRE_EQ(bootstrapBattle(world, setup).size(), 2U);
-            view::setTownEntityPosition(world, view::playerEntity(world, 0),
+            town::setTownEntityPosition(world, view::playerEntity(world, 0),
                                         {Fixed::fromInt(700), {}, Fixed::fromInt(210)});
-            view::setTownEntityPosition(world, view::playerEntity(world, 1),
+            town::setTownEntityPosition(world, view::playerEntity(world, 1),
                                         {Fixed::fromInt(900), {}, Fixed::fromInt(210)});
             return world;
         };
@@ -705,7 +731,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         pool.clear();
         transfer(world, world.setup().roomId);
         // P12 会把玩家放在同一入口；公开定位让远端身体查找保持唯一。
-        view::setTownEntityPosition(world, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
+        town::setTownEntityPosition(world, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
         scene.empty(world);
         CHECK(playerAvatar(scene.root(), world, player) == nullptr);
         CHECK(findSkeleton(scene.root(), petData.get()) == nullptr);
@@ -721,7 +747,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         REQUIRE(view::playerEntity(replacement, 1) == player);
         transfer(replacement, replacement.setup().roomId);
         transfer(replacement, replacement.setup().roomId);
-        view::setTownEntityPosition(replacement, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
+        town::setTownEntityPosition(replacement, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
         ByteBuffer snapshot;
         replacement.serialize(snapshot);
         snapshot.resetPosition();
@@ -892,6 +918,56 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         CHECK_EQ(countNumber(scene.overlay(), 8303), 1U);
         CHECK_EQ(countNumber(scene.overlay(), 8304), 1U);
         scene.settle(world, player);
+    }
+
+    TEST_CASE("both entry paths reconcile HP after accepted retirement without changing world hash")
+    {
+        bool liveWorld = true;
+        SUBCASE("live world sequence") {}
+        SUBCASE("delivered batch") { liveWorld = false; }
+        REQUIRE(ensureResources());
+        World world = battleWorld();
+        const auto player = view::playerEntity(world, 0);
+        // 隔离生命条准入事实；沿用正式出生的角色及其健康与显示资源。
+        world.ecs().get<IdentityComponent>(player).roleType = EntityRoleType::kMonster;
+        ax::AutoreleasePool pool;
+        SceneFixture scene;
+        scene.presenter().setFollowEntity(player);
+        REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        scene.settle(world, player);
+        auto* layer = LayerRuntimeLoader::findLayer(*mapNode(scene.root()), "entity");
+        REQUIRE(layer);
+        const auto before = countHpBars(*layer);
+        REQUIRE_GT(before, 0U);
+
+        std::vector<VisualEntityView> visuals;
+        view::collectVisualEntities(world, visuals);
+        std::vector<PresentationEvent> batch;
+        for (const auto& visual : visuals)
+            if (visual.showOverheadHp)
+                batch.push_back({world.frame() + 1, visual.entity, 0, batch.size(),
+                                 EntityDespawned{PresentEntityKind::Role, visual.configId}});
+        REQUIRE_EQ(batch.size(), before);
+        auto present = [&] {
+            if (liveWorld)
+                world.ecs().singleton<PresentationEvents>().events = batch;
+            const auto hash = world.hash();
+            if (liveWorld)
+                scene.presenter().present(world, 1.0f, 0.0f);
+            else
+                scene.presenter().presentEvents(batch, world, 1.0f, 0.0f);
+            CHECK_EQ(world.hash(), hash);
+        };
+        present();
+        CHECK_EQ(countHpBars(*layer), before);
+        // 未来帧丢弃也会推进世界队列游标，因此重新交付必须使用更大的序号。
+        for (auto& event : batch)
+        {
+            event.frame = world.frame();
+            event.seq += batch.size();
+        }
+        present();
+        CHECK_EQ(countHpBars(*layer), 0U);
     }
 
     TEST_CASE("accepted text waits without a HUD and drains once in order on both entry paths")

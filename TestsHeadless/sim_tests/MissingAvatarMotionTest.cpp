@@ -1,9 +1,11 @@
 #include "doctest.h"
 
 #include "../support/ContentVfs.h"
+#include "../support/ScopedAvatarAssetOverride.h"
 
 #include "mugen/avatar/MissingAvatarMotion.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/core/serialize/BinaryArchive.h"
 
 #include <filesystem>
 #include <iostream>
@@ -12,6 +14,20 @@
 
 namespace
 {
+
+// 测试直接写被动归档，缓存只负责加载与查询。
+bool writeArchive(const mugen::AvatarAssetArchive& archive, const std::string& path)
+{
+    mugen::ByteBuffer buffer;
+    for (uint8_t byte : mugen::kAvatarMagic)
+        buffer.writeByte(byte);
+    buffer.writeUint32(mugen::kAvatarVersion);
+    buffer.writeUint64(mugen::avatarSchemaHash());
+    mugen::BinaryWriter writer(buffer);
+    writer.write(archive);
+    writer.finish();
+    return mugen::io::vfs()->writeFile(path, buffer.data(), buffer.len()) == vfs::Error::OK;
+}
 
 const char* kYouliMotion = "/mugen/motion/effect/tx_youli_zidongsheji.motion";
 
@@ -47,6 +63,61 @@ std::string captureCerr(Action&& action)
 }
 
 }  // namespace
+
+TEST_CASE("Avatar reload clears stale missing name suppression")
+{
+    REQUIRE(mugen::test::ensureContentVfs());
+    auto* cache = mugen::AvatarAssetCache::getInstance();
+    // 恢复完整归档；所有借用均在下一次加载前结束。
+    struct Restore
+    {
+        ~Restore() { mugen::AvatarAssetCache::getInstance()->load("/mugen/config/avatar.bin"); }
+    } restore;
+    constexpr const char* path = "/mugen/motion/audit_reload.motion";
+    constexpr const char* archive = "/user/missing-avatar-motion-reload.bin";
+    mugen::AvatarAssetArchive source;
+    mugen::CombatTimeline timeline;
+    timeline.duration = 33;
+    source.combatTimelines["/audit.box"] = timeline;
+    mugen::MotionMap map;
+    map.sourcePath = path;
+    map.defs.push_back({"present", {{"clip", mugen::MotionEntryType::kSpine, "0", "/audit.box"}}});
+    source.motionMaps[path] = map;
+    REQUIRE(writeArchive(source, archive));
+    REQUIRE(cache->load(archive));
+    {
+        const auto* firstMap = cache->getMotionMap(path);
+        REQUIRE(firstMap);
+        const auto* present = mugen::findAvatarMotion(*firstMap, path, "present");
+        REQUIRE(present);
+        const auto text = captureCerr([&] {
+            CHECK_FALSE(mugen::findAvatarMotion(*firstMap, path, "later"));
+            for (int i = 0; i < 3; ++i)
+            {
+                CHECK(cache->getMotionMap(path) == firstMap);
+                CHECK(mugen::AvatarAssetCache::getInstance() == cache);
+                CHECK(mugen::findAvatarMotion(*firstMap, path, "present") == present);
+                CHECK_FALSE(mugen::findAvatarMotion(*firstMap, path, "later"));
+            }
+        });
+        CHECK(countOf(text, "Avatar: motion 'later' not found") == 1);
+    }
+    map.defs.push_back({"later", {{"clip", mugen::MotionEntryType::kSpine, "0", "/audit.box"}}});
+    source.motionMaps[path] = map;
+    REQUIRE(writeArchive(source, archive));
+    REQUIRE(cache->load(archive));
+    {
+        const auto* reloaded = cache->getMotionMap(path);
+        REQUIRE(reloaded);
+        const auto* expected = reloaded->findMotion("later");
+        REQUIRE(expected);
+        CHECK(mugen::findAvatarMotion(*reloaded, path, "later") == expected);
+    }
+    CHECK_FALSE(cache->load("/user/absent-avatar-reload-input.bin"));
+    CHECK_FALSE(cache->isLoaded());
+    CHECK_FALSE(cache->getMotionMap(path));
+    CHECK(mugen::test::ScopedAvatarAssetOverride::isEmpty(*cache));
+}
 
 TEST_CASE("Missing avatar motion warns once for an absent tx_youli name")
 {

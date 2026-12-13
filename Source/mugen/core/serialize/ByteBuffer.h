@@ -14,8 +14,14 @@ public:
     ByteBuffer();
     // 构造指定初始容量的自有缓冲区。
     ByteBuffer(uint32_t capacity);
-    // 接管调用方提供的缓冲区及容量。
-    ByteBuffer(uint8_t* buffer, uint32_t capacity);
+    // 复制调用方提供的 capacity 个有效字节，源内存仍归调用方所有。
+    ByteBuffer(const uint8_t* buffer, uint32_t capacity);
+    // 禁止复制自有内存及游标。
+    ByteBuffer(const ByteBuffer&) = delete;
+    // 禁止通过赋值复制所有权。
+    ByteBuffer& operator=(const ByteBuffer&) = delete;
+    // 禁止通过赋值替换所有权。
+    ByteBuffer& operator=(ByteBuffer&&) = delete;
     // 转移另一缓冲区的内存和游标所有权。
     ByteBuffer(ByteBuffer&& other) noexcept;
 

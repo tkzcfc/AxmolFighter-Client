@@ -10,22 +10,22 @@ namespace
 using namespace conf::battle;
 
 // 主体。事件目标或施加者无效时退回自身。
-Entity subjectOf(const Exec& exec, Subject subject)
+Entity subjectOf(const Query& query, Subject subject)
 {
-    auto* inst = findInstance(*exec.world, exec.self, exec.serial);
+    const auto* inst = findInstance(query.world, query.self, query.serial);
     if (!inst)
-        return exec.self;
-    if (subject == Subject::EventTarget && exec.world->ecs().alive(inst->eventTarget) &&
-        exec.world->ecs().has<IdentityComponent>(inst->eventTarget))
+        return query.self;
+    if (subject == Subject::EventTarget && query.world.ecs().alive(inst->eventTarget) &&
+        query.world.ecs().has<IdentityComponent>(inst->eventTarget))
         return inst->eventTarget;
-    if (subject == Subject::Applicator && exec.world->ecs().alive(inst->applicator) &&
-        exec.world->ecs().has<IdentityComponent>(inst->applicator))
+    if (subject == Subject::Applicator && query.world.ecs().alive(inst->applicator) &&
+        query.world.ecs().has<IdentityComponent>(inst->applicator))
         return inst->applicator;
-    return exec.self;
+    return query.self;
 }
 
 // 上限。
-Fixed resourceMax(World& world, Entity entity, ResourceId res)
+Fixed resourceMax(const World& world, Entity entity, ResourceId res)
 {
     if (!world.ecs().has<HealthComponent>(entity))
         return {};
@@ -40,7 +40,7 @@ Fixed resourceMax(World& world, Entity entity, ResourceId res)
 }
 
 // 当前值。
-Fixed resourceCur(World& world, Entity entity, ResourceId res)
+Fixed resourceCur(const World& world, Entity entity, ResourceId res)
 {
     if (!world.ecs().has<HealthComponent>(entity))
         return {};
@@ -55,7 +55,7 @@ Fixed resourceCur(World& world, Entity entity, ResourceId res)
 }
 
 // 不含 Buff 加成的生命上限。
-Fixed baseMaxHp(World& world, Entity entity)
+Fixed baseMaxHp(const World& world, Entity entity)
 {
     if (!world.ecs().has<StatsComponent>(entity))
         return {};
@@ -63,7 +63,7 @@ Fixed baseMaxHp(World& world, Entity entity)
 }
 
 // 池中属于这些 buffType 的实例数。
-int32_t countTypes(World& world, Entity entity, const std::vector<int32_t>& types)
+int32_t countTypes(const World& world, Entity entity, const std::vector<int32_t>& types)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
         return 0;
@@ -82,7 +82,7 @@ int32_t countTypes(World& world, Entity entity, const std::vector<int32_t>& type
 }
 
 // 冷却中的基础装配栏数；同栏续段只计一次，爆气模式与额外链不计。
-int32_t coolingBaseSkills(World& world, Entity entity)
+int32_t coolingBaseSkills(const World& world, Entity entity)
 {
     if (!world.ecs().has<SkillBookComponent>(entity))
         return 0;
@@ -102,7 +102,7 @@ int32_t coolingBaseSkills(World& world, Entity entity)
 }
 
 // 是否持有规则。
-bool hasRule(World& world, Entity entity, int32_t rule, int32_t minStacks)
+bool hasRule(const World& world, Entity entity, int32_t rule, int32_t minStacks)
 {
     if (!world.ecs().has<BuffListComponent>(entity))
         return false;
@@ -120,7 +120,7 @@ bool hasRule(World& world, Entity entity, int32_t rule, int32_t minStacks)
 }
 
 // 标记是否生效。
-bool flagOn(World& world, Entity entity, BuffFlag flag)
+bool flagOn(const World& world, Entity entity, BuffFlag flag)
 {
     if (flag == BuffFlag::Crazy || flag == BuffFlag::NotCrazy)
     {
@@ -141,7 +141,7 @@ bool flagOn(World& world, Entity entity, BuffFlag flag)
 }
 
 // 当前施法技能。
-const SkillRuntime* casting(World& world, Entity entity)
+const SkillRuntime* casting(const World& world, Entity entity)
 {
     if (!world.ecs().has<SkillCastComponent>(entity) || !world.ecs().has<SkillBookComponent>(entity))
         return nullptr;
@@ -165,7 +165,7 @@ const SkillRuntime* skillById(const World& world, Entity entity, int32_t configI
 }
 
 // 技能运行下标对应的条目键。
-SkillEntryKey entryKey(World& world, Entity entity, int32_t slot)
+SkillEntryKey entryKey(const World& world, Entity entity, int32_t slot)
 {
     if (!world.ecs().has<SkillBookComponent>(entity))
         return {};
@@ -176,7 +176,7 @@ SkillEntryKey entryKey(World& world, Entity entity, int32_t slot)
 }
 
 // 技能谓词。
-bool evalSkill(World& world, Entity entity, const Predicate& pred, const BuffInstance& inst)
+bool evalSkill(const World& world, Entity entity, const Predicate& pred, const BuffInstance& inst)
 {
     const auto* skill = casting(world, entity);
     const auto kind   = static_cast<SkillCheck>(pred.subKind);
@@ -289,6 +289,17 @@ BuffInstance* findInstance(World& world, Entity entity, uint32_t serial)
     return nullptr;
 }
 
+// 只读查找保留移除中实例的可见性，与执行侧一致。
+const BuffInstance* findInstance(const World& world, Entity entity, uint32_t serial)
+{
+    if (!world.ecs().has<BuffListComponent>(entity))
+        return nullptr;
+    for (const auto& inst : world.ecs().get<BuffListComponent>(entity).instances)
+        if (inst.serial == serial)
+            return &inst;
+    return nullptr;
+}
+
 // 配置查找。
 const BuffDef* buffDef(int32_t id)
 {
@@ -296,12 +307,12 @@ const BuffDef* buffDef(int32_t id)
 }
 
 // 取值表达式。
-Fixed evalValue(Exec& exec, const ValueExpr& expr)
+Fixed evalValue(const Query& query, const ValueExpr& expr)
 {
-    auto& world = *exec.world;
-    auto* inst  = findInstance(world, exec.self, exec.serial);
+    const auto& world = query.world;
+    const auto* inst  = findInstance(world, query.self, query.serial);
     const int32_t stacks = inst ? inst->stacks : 1;
-    const Entity self    = exec.self;
+    const Entity self    = query.self;
     switch (expr.kind)
     {
     case ValueKind::None:
@@ -398,23 +409,23 @@ Fixed evalValue(Exec& exec, const ValueExpr& expr)
     case ValueKind::LastDamage:
         return (inst ? inst->damage : Fixed{}) * expr.a;
     case ValueKind::Reg:
-        return exec.reg * expr.a;
+        return query.reg * expr.a;
     case ValueKind::RegOfMax:
-        return resourceMax(world, self, expr.res) * exec.reg * expr.a;
+        return resourceMax(world, self, expr.res) * query.reg * expr.a;
     }
     return {};
 }
 
 // 条件谓词。
-bool evalPredicate(Exec& exec, const Predicate& pred)
+bool evalPredicate(const Query& query, const Predicate& pred)
 {
     if (pred.kind == PredKind::None)
         return true;
     if (pred.effect != OpEffect::Active)
         return false;
-    auto& world      = *exec.world;
-    const Entity who = subjectOf(exec, pred.subject);
-    auto* inst       = findInstance(world, exec.self, exec.serial);
+    const auto& world = query.world;
+    const Entity who = subjectOf(query, pred.subject);
+    const auto* inst = findInstance(world, query.self, query.serial);
     switch (pred.kind)
     {
     case PredKind::HasRule:
@@ -478,7 +489,7 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
         case MotionCheck::Air:
         case MotionCheck::NotAir:
         {
-            Entity subject = exec.self;
+            Entity subject = query.self;
             if (pred.subject == Subject::EventTarget)
                 subject = inst ? inst->eventTarget : Entity{};
             else if (pred.subject == Subject::Applicator)
@@ -589,9 +600,9 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
     case PredKind::Event:
     {
         // 能力只读取持有者当前同步命中作用域，不把事件载荷当作暴击历史。
-        if (exec.fromAbility && pred.subKind == static_cast<int32_t>(EventCheck::AbilityCrit))
+        if (query.fromAbility && pred.subKind == static_cast<int32_t>(EventCheck::AbilityCrit))
         {
-            const auto* abilities = world.ecs().tryGet<AbilityListComponent>(exec.self);
+            const auto* abilities = world.ecs().tryGet<AbilityListComponent>(query.self);
             return abilities && abilities->hitCritical;
         }
         if (!inst)
@@ -608,7 +619,7 @@ bool evalPredicate(Exec& exec, const Predicate& pred)
         case EventCheck::DarkHit:
         case EventCheck::LightHit:
         {
-            const auto* hit = world.ecs().tryGet<HitStateComponent>(exec.self);
+            const auto* hit = world.ecs().tryGet<HitStateComponent>(query.self);
             if (!hit || hit->beHitEffectId <= 0)
                 return false;
             const auto* effect = conf::Config::instance().find<EffectDef>(hit->beHitEffectId);

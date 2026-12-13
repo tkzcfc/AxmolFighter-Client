@@ -1,4 +1,5 @@
 #include "doctest/doctest.h"
+#include "mugen/sim/town/TownCommands.h"
 
 #include "mugen/render/battle/AvatarPresenter.h"
 
@@ -272,7 +273,7 @@ public:
         player.clickRunMode = sim::ClickRunMode::Run;
         setup.players.push_back(player);
         REQUIRE(m_world.init(setup));
-        m_entity = sim::view::spawnTownRole(
+        m_entity = sim::town::spawnTownRole(
             m_world, 101, 1, {Fixed::fromInt(460), Fixed::fromInt(80), Fixed::fromInt(220)}, 1, 0);
         REQUIRE_NE(m_entity.value, 0U);
         m_root.setPosition(31.0f, 19.0f);

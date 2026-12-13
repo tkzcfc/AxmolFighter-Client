@@ -7,6 +7,7 @@
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 
 #include <cstring>

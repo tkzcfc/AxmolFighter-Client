@@ -6,12 +6,12 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/role/RoleState.h"
+#include "mugen/sim/room/CampHealthSummary.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/tables/ActionTables.h"
 #include "mugen/conf/tables/EntityTables.h"
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,26 +31,6 @@ void emit(World& world, Entity entity, uint64_t& ordinal, PresentationPayload pa
         out.nextSeq++,
         std::move(payload),
     });
-}
-
-// 按阵营累加玩家英雄生命比例，供决斗结束漂字使用。
-std::map<int32_t, Fixed> campHpRatios(World& world)
-{
-    std::map<int32_t, Fixed> hpSum;
-    std::map<int32_t, Fixed> maxHpSum;
-    world.ecs().each<IdentityComponent, RoleStateComponent, HealthComponent>(
-        [&](Entity entity, const IdentityComponent& identity, const RoleStateComponent&, const HealthComponent& health) {
-            if (world.ecs().has<DespawningComponent>(entity) || world.ecs().has<InactiveComponent>(entity))
-                return;
-            if (identity.roleType != EntityRoleType::kHero || !identity.playerSlot)
-                return;
-            hpSum[static_cast<int32_t>(identity.camp)] += health.hp;
-            maxHpSum[static_cast<int32_t>(identity.camp)] += health.maxHp;
-        });
-    std::map<int32_t, Fixed> ratios;
-    for (const auto& [camp, hp] : hpSum)
-        ratios[camp] = maxHpSum[camp] > Fixed{} ? hp / maxHpSum[camp] : Fixed{};
-    return ratios;
 }
 
 // 命中漂字的屏幕平面接触点（横向 + 高度加纵深，再叠加受击者偏移）。
@@ -225,7 +205,8 @@ void runPresentation(World& world)
             break;
         case RoomEventKind::PvpEnded:
             emit(world, ev.entity, ordinal,
-                 PvpRoundEnd{ev.payload, static_cast<PvpRoundEndReason>(ev.param), campHpRatios(world)});
+                 PvpRoundEnd{ev.payload, static_cast<PvpRoundEndReason>(ev.param),
+                             room::queryCampHealthSummary(world).ratios});
             break;
         case RoomEventKind::PortalDenied:
         {

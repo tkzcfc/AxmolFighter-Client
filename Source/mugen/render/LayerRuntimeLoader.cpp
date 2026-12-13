@@ -7,6 +7,7 @@
 #    include "mugen/render/spine/MgSpineUtils.h"
 
 #    include "mugen/core/io/FileUtils.h"
+#    include "mugen/conf/map/LayerDocument.h"
 #    include "vfs/VirtualFileSystem.h"
 #    include "rapidjson/document.h"
 #    include "rapidjson/error/en.h"
@@ -499,9 +500,8 @@ ax::ParallaxNode* LayerRuntimeLoader::loadNode(const std::string& layerFile)
         return nullptr;
     }
 
-    const std::string json(reinterpret_cast<const char*>(data.data()), data.size());
-    rapidjson::Document document;
-    document.Parse(json.c_str(), json.size());
+    const LayerDocument layerDocument(data);
+    const rapidjson::Document& document = layerDocument.document();
     if (document.HasParseError())
     {
         MG_LOG_E("LayerRuntimeLoader: failed to parse '{}': {}", layerFile,
@@ -509,8 +509,8 @@ ax::ParallaxNode* LayerRuntimeLoader::loadNode(const std::string& layerFile)
         return nullptr;
     }
 
-    const JsonValue* root = member(document, "root");
-    if (!root || !root->IsObject())
+    const JsonValue* root = layerDocument.root();
+    if (!root)
     {
         MG_LOG_E("LayerRuntimeLoader: '{}' does not contain root object", layerFile);
         return nullptr;
@@ -555,9 +555,8 @@ LayerResourceList LayerRuntimeLoader::collectResources(const std::string& layerF
         return result;
     }
 
-    const std::string json(reinterpret_cast<const char*>(data.data()), data.size());
-    rapidjson::Document document;
-    document.Parse(json.c_str(), json.size());
+    const LayerDocument layerDocument(data);
+    const rapidjson::Document& document = layerDocument.document();
     if (document.HasParseError())
     {
         MG_LOG_E("LayerRuntimeLoader: failed to parse '{}': {}", layerFile,
@@ -565,8 +564,8 @@ LayerResourceList LayerRuntimeLoader::collectResources(const std::string& layerF
         return result;
     }
 
-    const JsonValue* root = member(document, "root");
-    if (!root || !root->IsObject())
+    const JsonValue* root = layerDocument.root();
+    if (!root)
     {
         MG_LOG_E("LayerRuntimeLoader: '{}' does not contain root object", layerFile);
         return result;

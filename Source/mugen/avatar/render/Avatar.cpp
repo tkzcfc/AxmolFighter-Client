@@ -239,6 +239,7 @@ void Avatar::onBodyLoaded()
     if (!m_body->isReady())
         return;
 #    if _DEBUG
+    // 校验只报告资源差异，不改写共享动作。
     if (m_motion)
         m_body->validateMotion(*m_motion);
 #    endif

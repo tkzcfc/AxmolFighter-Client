@@ -5,6 +5,21 @@
 
 namespace mugen::sim::buff::detail
 {
+// 单次求值的只读采样；实例始终按身份回查，不跨回调借用。
+struct Query
+{
+    // 只读世界。
+    const World& world;
+    // Buff 持有者。
+    const Entity self;
+    // 当前实例序号。
+    const uint32_t serial;
+    // 本次求值前的寄存器值。
+    const Fixed reg;
+    // 来自特殊能力。
+    const bool fromAbility;
+};
+
 // 一次 op 列表的执行环境。寄存器只在这一次列表内有效。
 struct Exec
 {
@@ -14,8 +29,6 @@ struct Exec
     Entity self;
     // 当前实例序号。执行中可能被删，用序号回查。
     uint32_t serial = 0;
-    // 当前钩子位。
-    int32_t hook = 0;
     // 这一次列表的寄存器。
     Fixed reg;
     // 是否刚把门闩合上。
@@ -46,6 +59,8 @@ enum class AbilityEnd
 
 // 按序号查找实例。
 BuffInstance* findInstance(World& world, Entity entity, uint32_t serial);
+// 按序号只读查找实例。
+const BuffInstance* findInstance(const World& world, Entity entity, uint32_t serial);
 // 读取配置。
 const conf::battle::BuffDef* buffDef(int32_t id);
 // 子 Buff 按自身选择器分派，持有者是施加者；事件目标仅参与路由。
@@ -63,9 +78,9 @@ void dropLayer(World& world, Entity entity, uint32_t serial);
 // Exit 清理已触发的状态子效果；层退出还按释放钩子清理 Kids。
 void exitChildren(World& world, Entity entity, uint32_t serial, bool layerExit = false);
 // 求值。
-Fixed evalValue(Exec& exec, const conf::battle::ValueExpr& expr);
+Fixed evalValue(const Query& query, const conf::battle::ValueExpr& expr);
 // 谓词。种类 None 为真。
-bool evalPredicate(Exec& exec, const conf::battle::Predicate& pred);
+bool evalPredicate(const Query& query, const conf::battle::Predicate& pred);
 // 执行一条 op。
 void execOp(Exec& exec, const conf::battle::BuffOp& op);
 // 执行一组瞬时 op。

@@ -7,7 +7,7 @@
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/life/EntityFactory.h"
-#include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/view/WorldView.h"
 

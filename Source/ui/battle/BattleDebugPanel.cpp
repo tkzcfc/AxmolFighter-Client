@@ -1,4 +1,5 @@
 #include "ui/battle/BattleDebugPanel.h"
+#include "mugen/sim/debug/DebugCommands.h"
 
 #include "imgui.h"
 
@@ -43,7 +44,7 @@ void BattleDebugPanel::render(mugen::sim::World& world, bool& paused, bool& sing
                     ImGui::SameLine();
                     ImGui::PushID(index);
                     if (ImGui::Button("Cast"))
-                        mugen::sim::view::debugCastEntry(world, player, *row.entry);
+                        mugen::sim::debug::debugCastEntry(world, player, *row.entry);
                     ImGui::PopID();
                 }
                 ++index;

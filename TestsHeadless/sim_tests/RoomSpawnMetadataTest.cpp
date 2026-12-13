@@ -7,7 +7,7 @@
 #include "mugen/conf/tables/MapTables.h"
 #include "mugen/sim/life/EntityFactory.h"
 #include "mugen/sim/role/RoleSpawn.h"
-#include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 
 #include <vector>
 

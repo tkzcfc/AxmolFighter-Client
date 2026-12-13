@@ -1,19 +1,14 @@
 #pragma once
 
-#include "AniData.h"
-#include "CombatTimeline.h"
-#include "MotionMap.h"
-
-#include "mugen/core/reflect/SchemaHash.h"
-
-#include <map>
+#include "AvatarAssetArchive.h"
 
 NS_MG_BEGIN
 
-// 角色资源归档的固定魔数。
-inline constexpr std::array<uint8_t, 4> kAvatarMagic{'M', 'G', 'A', 'V'};
-// 角色资源归档格式版本。
-inline constexpr uint32_t kAvatarVersion = 1;
+namespace test
+{
+// 测试仅临时替换单个动作图，不向运行时开放可变归档。
+class ScopedAvatarAssetOverride;
+}
 
 // 缓存动作图与战斗时间轴资源的进程只读数据。
 class AvatarAssetCache
@@ -28,8 +23,6 @@ public:
     void clear();
     // 从 VFS 加载归档数据，路径必须是虚拟路径（例如 /mugen/config/avatar.bin）。
     bool load(const std::string& path);
-    // 将归档写入可写的 VFS 路径（优先 /user/...）。
-    bool saveToFile(const std::string& path) const;
     // 返回归档是否已成功加载。
     bool isLoaded() const;
 
@@ -38,33 +31,19 @@ public:
     const CombatTimeline* getCombatTimeline(const std::string& path) const;
     const MotionMap* getMotionMap(const std::string& path) const;
 
-    // 写入帧动画、战斗时间轴和动作图缓存项。
-    void putAniData(const std::string& key, const AniData& value);
-    void putCombatTimeline(const std::string& key, const CombatTimeline& value);
-    void putMotionMap(const std::string& key, const MotionMap& value);
-
-    // 按规范路径索引的帧动画、时间轴和动作图。
-    std::map<std::string, AniData> aniDatas;
-    std::map<std::string, CombatTimeline> combatTimelines;
-    std::map<std::string, MotionMap> motionMaps;
-
-    MG_REFLECT(AvatarAssetCache, aniDatas, combatTimelines, motionMaps)
-
 private:
+    friend class test::ScopedAvatarAssetOverride;
+
     // 在路径键映射中查找资源。
     template <typename T>
     const T* findByPath(const std::map<std::string, T>& map, const std::string& path) const;
     // 将动作图片段绑定到对应战斗时间轴。
     bool bindTimelines();
 
+    // 持有查询返回对象及已绑定时间轴的完整存储。
+    AvatarAssetArchive m_archive;
     // 当前缓存是否包含有效归档数据。
     bool m_isLoaded = false;
 };
-
-// 计算角色资源归档的结构哈希。
-inline uint64_t avatarSchemaHash()
-{
-    return reflect::schemaHash<AvatarAssetCache>();
-}
 
 NS_MG_END

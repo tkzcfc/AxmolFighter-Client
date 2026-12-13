@@ -15,6 +15,7 @@
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/RoomSpawnRules.h"
 #include "mugen/sim/replay/Replay.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 

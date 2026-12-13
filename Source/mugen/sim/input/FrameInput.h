@@ -175,6 +175,15 @@ using SystemCommand = std::variant<ReviveCommand,
                                    StoryBeginCommand,
                                    StoryResumeCommand,
                                    RemoveParticipantCommand>;
+// 保留变体编号，但未实现的命令不可进入确定性帧或命令队列。
+inline bool isValidSystemCommand(const SystemCommand& command)
+{
+    if (command.valueless_by_exception() || std::holds_alternative<PauseCommand>(command) ||
+        std::holds_alternative<SlowMotionCommand>(command))
+        return false;
+    const auto* story = std::get_if<StoryBeginCommand>(&command);
+    return !story || story->storyId > 0;
+}
 // 外部控制角色在一帧内的同步状态。
 struct PuppetUpdate
 {
@@ -218,7 +227,7 @@ inline bool isValidFrameInput(const FrameInput& input)
                 return false;
     }
     for (const auto& command : input.systemCommands)
-        if (const auto* story = std::get_if<StoryBeginCommand>(&command); story && story->storyId <= 0)
+        if (!isValidSystemCommand(command))
             return false;
     return true;
 }

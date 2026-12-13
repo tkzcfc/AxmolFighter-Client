@@ -10,6 +10,8 @@
 #include "mugen/conf/battle/ClipDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/core/serialize/Hash.h"
+#include "mugen/sim/rollback/PresentationDelivery.h"
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -67,6 +69,8 @@ TEST_CASE("transform system inactivates old form and links the new role")
     const Entity hero = roleByConfig(world, 101);
     REQUIRE(hero.value != 0);
     REQUIRE(conf::Config::instance().find<conf::battle::RoleDef>(102) != nullptr);
+    world.ecs().get<HealthComponent>(hero).hp -= Fixed::fromInt(1);
+    world.ecs().get<TransformComponent>(hero).position.x += Fixed::fromInt(7);
     const Fixed hp = world.ecs().get<HealthComponent>(hero).hp;
     const auto pos = world.ecs().get<TransformComponent>(hero).position;
 
@@ -92,11 +96,77 @@ TEST_CASE("transform system inactivates old form and links the new role")
     CHECK(world.ecs().get<HealthComponent>(neu).hp == hp);
     CHECK(world.ecs().get<TransformComponent>(neu).position.x == pos.x);
     CHECK(world.ecs().get<IdentityComponent>(neu).camp == EntityCamp::Our);
-    bool sawSwap = false;
+    CHECK(hero.generation() > 0);
+    CHECK(neu.generation() > 0);
+    CHECK(oldLink.members[0] == hero);
+    CHECK(oldLink.members[1] == neu);
+    CHECK(oldLink.index == 0);
+    CHECK(newLink.index == 1);
+    CHECK(world.ecs().singleton<EventQueue<TransformRequest>>().empty());
+    size_t swapCues = 0;
     for (const auto& cue : world.ecs().singleton<EventQueue<CueEvent>>().items)
-        if (cue.kind == CueKind::TransformSwap && cue.entity == neu)
-            sawSwap = true;
-    CHECK(sawSwap);
+        if (cue.kind == CueKind::TransformSwap)
+        {
+            ++swapCues;
+            CHECK(cue.entity == hero);
+            CHECK(cue.id == 102);
+            CHECK(static_cast<uint32_t>(cue.param) == neu.value);
+        }
+    CHECK(swapCues == 1);
+
+    const auto presentationStart = world.ecs().singleton<PresentationEvents>().events.size();
+    const auto sequenceStart = world.ecs().singleton<PresentationEvents>().nextSeq;
+    runPresentation(world);
+    const auto& presented = world.ecs().singleton<PresentationEvents>();
+    size_t swaps = 0;
+    size_t newSpawns = 0;
+    for (size_t i = presentationStart; i < presented.events.size(); ++i)
+    {
+        const auto& event = presented.events[i];
+        CHECK(event.frame == world.frame());
+        CHECK(event.ordinal == i - presentationStart);
+        CHECK(event.seq == sequenceStart + i - presentationStart);
+        if (const auto* spawned = std::get_if<EntitySpawned>(&event.payload))
+            if (event.entity == neu)
+            {
+                ++newSpawns;
+                CHECK(spawned->configId == 102);
+            }
+        if (const auto* swap = std::get_if<TransformSwap>(&event.payload))
+        {
+            ++swaps;
+            CHECK(event.entity == hero);
+            CHECK(swap->oldEntity == hero);
+            CHECK(swap->newEntity == neu);
+            CHECK(newSpawns == 1);
+        }
+    }
+    CHECK(swaps == 1);
+    CHECK(newSpawns == 1);
+    CHECK(presented.nextSeq == sequenceStart + presented.events.size() - presentationStart);
+
+    World cloned = world.clone();
+    CHECK(cloned.hash() == world.hash());
+    CHECK(hashCanonical(cloned.ecs().singleton<PresentationEvents>()) == hashCanonical(presented));
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    CHECK(restored.hash() == world.hash());
+    CHECK(hashCanonical(restored.ecs().singleton<PresentationEvents>()) == hashCanonical(presented));
+    CHECK(restored.ecs().has<InactiveComponent>(hero));
+    CHECK(restored.ecs().get<TransformLinkComponent>(neu).members == newLink.members);
+
+    rollback::PresentationDelivery delivery(8);
+    delivery.collect(world.frame(), presented.events);
+    delivery.collect(world.frame(), restored.ecs().singleton<PresentationEvents>().events);
+    REQUIRE(delivery.events().size() == presented.events.size());
+    for (size_t i = 0; i < presented.events.size(); ++i)
+        CHECK(hashCanonical(delivery.events()[i]) == hashCanonical(presented.events[i]));
+    delivery.clearPending();
+    delivery.collect(world.frame(), cloned.ecs().singleton<PresentationEvents>().events);
+    CHECK(delivery.events().empty());
 }
 
 TEST_CASE("transform cue on role clip emits TransformRequest once")

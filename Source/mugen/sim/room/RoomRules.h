@@ -4,26 +4,16 @@
 #include "mugen/conf/tables/MapTables.h"
 #include "mugen/conf/tables/EntityTables.h"
 #include "mugen/sim/room/PortalDenialReason.h"
-#include "mugen/sim/base/SpawnStage.h"
 #include <optional>
 #include <string>
 
 namespace mugen::sim
 {
 class World;
-struct SpawnRequest;
 struct WorldSetup;
 struct MapRegion;
 namespace room::rules
 {
-// 收集入口决定是否允许尚未落地的运行时物品。
-enum class GoodsCollectMode : uint8_t
-{
-    // 物理接触只接纳待机物品。
-    Physical,
-    // FinalBoss 自动拾取也接纳抛射中的物品。
-    Automatic
-};
 // 传送门查询的准入成本与可展示拒绝事实；其他无效情况保持不可用。
 struct PortalAdmission
 {
@@ -70,9 +60,6 @@ bool isRoomVisited(const World& world, int32_t roomId);
 bool isPlacementReleased(const World& world, const RoomPlacement& placement);
 // 仅记录实体携带的配置放置身份；运行时生成实体与重复释放均不追加记录。
 void recordPlacementReleased(World& world, Entity entity);
-// 一次性准入收集：锁定拾取者、记录放置、授予钥匙并共用收集动作与音效。
-bool acceptGoodsCollect(World& world, Entity goods, Entity collector, const conf::GoodsConfig& config,
-                        GoodsCollectMode mode);
 // 纯查询指定开放或传送阶段的门是否可换房。
 PortalAdmission queryPortalAdmission(const World& world, const PortalStateComponent& portal, PortalPhase requiredPhase);
 // 仅副本战斗入口具有 PlotScene 胜利自动拾取期限。
@@ -91,20 +78,6 @@ void advanceRunClock(World& world);
 void enter(World& world, const conf::RoomConfig& config);
 // 使用边界已完成几何校验的出生结果进入房间，不重复执行可失败的放置查询。
 void enter(World& world, const conf::RoomConfig& config, const std::vector<PlayerRoomSpawn>& playerSpawns);
-// 房间怪物按角色类型取 monsterLevels 档位得到的基础等级（未含 levelBonus）；该类型不能出现在房间怪物列表时断言。
-int32_t monsterBaseLevel(const conf::RoomConfig& config, EntityRoleType type);
-// 初始怪物与波次共用规则房间的难度、等级和掉率，只从放置房间读取角色与坐标。
-void spawnRoomMonster(World& world, const conf::RoomConfig& ruleRoom, const conf::RoomConfig& placementRoom,
-                      size_t configIndex, std::optional<RoomPlacement> placement = std::nullopt);
-// 按房间配置生成障碍、物品与传送门（移植旧实现 RoomDirector::load）。
-void load(World& world, const conf::RoomConfig& config);
-// 生成单个障碍物并返回实体。
-Entity spawnObstacle(World& world, int32_t id, const TransformComponent& transform, int32_t level);
-// 生成单个物品并返回实体；spurt 为 true 时按抛射阶段出生。
-Entity spawnGoods(World& world, int32_t id, const TransformComponent& transform, bool spurt);
-// 生成单个传送门并返回实体。
-Entity spawnPortal(World& world, int32_t id, const TransformComponent& transform, int32_t destRoom, int32_t toward,
-                   PortalLimitType limit, int32_t limitValue, const FixedVec3& destination);
 // 传送门阶段 → Spine 动作名；支持字符串与整数动作名，缺配置时回退 transfer/active/close。
 std::string portalMotion(const conf::PortalConfig& row, PortalPhase phase);
 // 传送门阶段是否循环播放；配置第 2 项为 0 时不循环，缺配置时返回 defaultLoop。
@@ -115,7 +88,5 @@ void drop(World& world, Entity entity);
 void openPortals(World& world);
 // 复活全部已死亡队员：回满 MP/EP、清 CD、挂无敌 Buff，并置复活请求位。
 void revivePlayers(World& world);
-// 按生成请求装配房间实体（物品/障碍/传送门），由 SpawnFlushSystem 在同步点调用。
-Entity materialize(World& world, const SpawnRequest& request, SpawnStage stage);
 }  // namespace room::rules
 }  // namespace mugen::sim

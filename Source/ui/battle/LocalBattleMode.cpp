@@ -220,7 +220,11 @@ void LocalBattleMode::onUpdate(float delta)
         }
         else if (const auto playerInput = m_autoFight.sample(m_world, m_localPlayer, m_sampler))
             input.players.push_back(*playerInput);
-        m_world.tick(input);
+        if (!m_world.tick(input))
+        {
+            AXLOGE("World rejected frame input");
+            break;
+        }
         m_presentationBatch.collect(m_world);
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
         for (const auto& event : mugen::sim::view::worldEvents(m_world))

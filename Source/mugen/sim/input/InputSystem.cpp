@@ -4,8 +4,10 @@
 // 消费：—
 // 产生：`RoomRequest`、`DespawnRequest`（权威成员退场）
 #include "mugen/sim/Systems.h"
+#include "mugen/sim/input/InputHistory.h"
 #include "mugen/sim/room/ParticipantRules.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/view/WorldFacts.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/InputTables.h"
 #include "mugen/sim/room/RoomWarning.h"
@@ -76,24 +78,6 @@ constexpr std::array<InputKey, 19> kRequestKeyOrder = {
     InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12, InputKey::Jump, InputKey::Skill,
     InputKey::Artifact1, InputKey::Artifact2,
 };
-// 历史记录的键顺序：全部合法单键。
-constexpr std::array<InputKey, 20> kHistoryKeyOrder = {
-    InputKey::Attack,  InputKey::Jump,    InputKey::Skill,    InputKey::Dodge,    InputKey::Crazy,    InputKey::Awaken,
-    InputKey::Artifact1, InputKey::Artifact2,
-    InputKey::Hotbar1, InputKey::Hotbar2, InputKey::Hotbar3,  InputKey::Hotbar4,  InputKey::Hotbar5,  InputKey::Hotbar6,
-    InputKey::Hotbar7, InputKey::Hotbar8, InputKey::Hotbar9,  InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12,
-};
-
-// 追加一条历史；满了覆盖最旧的。
-void pushHistory(PlayerInputStateComponent& state, const InputHistoryEntry& entry)
-{
-    ++state.nextHistorySerial;
-    state.history[state.historyHead] = entry;
-    state.historyHead                = (state.historyHead + 1) % kInputHistoryCapacity;
-    if (state.historyCount < kInputHistoryCapacity)
-        ++state.historyCount;
-}
-
 // 把一帧输入写入按键状态：方向变化生成方向请求（施法中改向的依据；移动本身由 PlayerIntentSystem 按当前方向电平决定），
 // 方向变化与按下边沿记入历史；警告只更新协议电平，不生成玩法请求或历史。
 void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, PlayerInputStateComponent& state,
@@ -114,11 +98,9 @@ void applyPlayerInput(World& world, Entity entity, const PlayerInput& input, Pla
     {
         state.direction = input.direction;
         control.requests.push_back({input.direction, InputKey::None, KeyEdge::Pressed});
-        pushHistory(state, {world.frame(), input.direction, InputKey::None, facing});
+        input::history::appendEntry(state, {world.frame(), input.direction, InputKey::None, facing});
     }
-    for (const InputKey key : kHistoryKeyOrder)
-        if (hasAny(input.pressed, key))
-            pushHistory(state, {world.frame(), state.direction, key, facing});
+    input::history::appendPressed(state, input.pressed, world.frame(), facing, state.direction);
     state.held = input.held;
 }
 
@@ -182,7 +164,7 @@ void emitKeyRequests(PlayerInputStateComponent& state, PlayerControlComponent& c
 // 系统 InputSystem：1.1 行，见 DESIGN.md §3.2。把帧输入写入按键状态，并按状态生成移动/按键请求。
 void runInput(World& world)
 {
-    const auto& input = world.input();
+    const auto& input = view::readTickInput(world);
     // 权威退场先于本帧输入及战斗，缺席槽位随后自然忽略迟到输入。
     for (const auto& command : input.systemCommands)
         if (const auto* removal = std::get_if<RemoveParticipantCommand>(&command))

@@ -13,6 +13,7 @@
 #include "mugen/sim/anim/HitboxRules.h"
 #include "mugen/sim/room/RoomComponents.h"
 #include "mugen/sim/room/RoomRules.h"
+#include "mugen/sim/room/GoodsRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/BattleConst.h"
 #include <algorithm>
