@@ -70,12 +70,12 @@ public:
     int32_t storyRoleClassId() const;
     // HUD 暂停按钮复用调试暂停开关，只停止本地推进。
     void setPaused(bool paused) override { m_debugPaused = paused; }
-    // 自动战斗开关：仅本地模式支持。
-    bool isAutoFightSupported() const override { return true; }
+    // 练习模式只有对手使用独立的自动控制器，玩家始终手动操作。
+    bool isAutoFightSupported() const override { return !m_offlinePractice; }
     // 开启重新武装本地自动战斗；关闭立即交还控制权。
     void setAutoFightEnabled(bool enabled) override
     {
-        if (enabled)
+        if (enabled && isAutoFightSupported())
             m_autoFight.reset();
         else
             m_autoFight.stop();

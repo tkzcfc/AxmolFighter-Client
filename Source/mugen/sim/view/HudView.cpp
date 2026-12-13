@@ -1,4 +1,5 @@
 #include "mugen/sim/view/HudView.h"
+#include "mugen/sim/view/AutoPortalView.h"
 
 #include "mugen/sim/World.h"
 #include "mugen/sim/artifact/ArtifactRules.h"
@@ -37,21 +38,6 @@ conf::SkillLeafId slotLeafId(const SkillBookComponent& book, int32_t slotIndex)
 bool hidden(const WorldECS& ecs, Entity entity)
 {
     return ecs.has<DespawningComponent>(entity) || ecs.has<InactiveComponent>(entity);
-}
-
-// 房间是否还有可进入的下一间。
-bool roomHasNextRoom(const conf::RoomConfig& room)
-{
-    const size_t count = room.portalIds.size();
-    for (size_t i = 0; i < count; ++i)
-    {
-        if (room.portalIds[i] <= 0 || i >= room.portalDestRoomIds.size())
-            continue;
-        for (const int32_t dest : room.portalDestRoomIds[i])
-            if (dest > 0)
-                return true;
-    }
-    return false;
 }
 
 // 怪物血条倍率按源角色类型槽位读取，其他类型没有倍率槽位。
@@ -330,7 +316,7 @@ BattleRoomView readBattleRoom(const World& world, Entity localPlayer)
     view.roomId       = room.roomId;
     view.stageId      = stage ? stage->id : 0;
     view.gameSeconds  = room.pvp ? room.gameSeconds : run.elapsedSeconds;
-    view.hasNextRoom  = roomHasNextRoom(room.config);
+    view.hasNextRoom  = hasRoomExit(world);
     view.returnToTown = room.returnToTown;
     view.state        = room.state;
     view.pendingEmpty = room.pending.empty();
