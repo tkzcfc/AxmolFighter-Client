@@ -1,6 +1,7 @@
 #include "mugen/sim/view/AutoPortalView.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/anim/HitboxRules.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/room/RoomRules.h"
 #include <algorithm>
@@ -96,6 +97,49 @@ FixedVec3 steerAroundObstacles(const WorldECS& ecs, Entity player, FixedVec3 pos
     return direction;
 }
 
+// 防守波次复用房间表，怪物已在本房生成，波次模板和自环都不是下一间。
+bool isRoomExit(const conf::RoomConfig& source, int32_t dest)
+{
+    if (dest <= 0 || dest == source.id)
+        return false;
+    const auto& waves = source.battleRuleParam;
+    return source.battleRuleType != static_cast<int32_t>(EnumBattleRule::Defense) ||
+           std::find(waves.begin(), waves.end(), dest) == waves.end();
+}
+
+// 门心允许在地图外。将站位收进移动半径后，用实际受击盒检查边缘能否产生正体积接触。
+std::optional<FixedVec3> portalApproach(const MapRegion& map, const HitboxesComponent& body, FixedVec3 position,
+                                        FixedVec3 gate, Fixed radius)
+{
+    if (map.moveRanges.empty())
+        return gate - position;
+    const Fixed span = radius + radius;
+    const WorldBox volume{{gate.x - radius, gate.z - radius, gate.y}, {span, span, span}};
+    std::optional<FixedVec3> best;
+    for (const auto& range : map.moveRanges)
+    {
+        const Fixed left = range.x + body.radius, right = range.x + range.width - body.radius;
+        const Fixed bottom = range.y + body.radius, top = range.y + range.height - body.radius;
+        if (left > right || bottom > top)
+            continue;
+        const FixedVec3 point{std::clamp(gate.x, left, right), {}, std::clamp(gate.z, bottom, top)};
+        // 门心本身可站立时保留直接寻门，不因动作切换时短暂缺框而改选其他门。
+        if (point.x == gate.x && point.z == gate.z)
+            return gate - position;
+        const auto delta = point - position;
+        for (auto box : body.damage)
+        {
+            // WorldBox 的第二轴是纵深，第三轴是高度。
+            box.pos.x += delta.x;
+            box.pos.y += delta.z;
+            box.pos.z += delta.y;
+            if (worldBoxesOverlap(volume, box, nullptr) && (!best || delta.lengthSq() < best->lengthSq()))
+                best = delta;
+        }
+    }
+    return best;
+}
+
 // 与房间生成一致，每扇房间门只使用首个目的地。这里只检查结构，保留尚未解锁的门。
 std::optional<PortalStateComponent> configuredExit(const conf::RoomConfig& source, size_t i)
 {
@@ -106,7 +150,7 @@ std::optional<PortalStateComponent> configuredExit(const conf::RoomConfig& sourc
     const auto& config = conf::Config::instance();
     const auto* row = config.find<conf::PortalConfig>(source.portalIds[i]);
     const int32_t dest = source.portalDestRoomIds[i].front();
-    if (!row || row->radius <= 0 || dest <= 0 || dest == source.id || !config.find<conf::RoomConfig>(dest))
+    if (!row || row->radius <= 0 || !isRoomExit(source, dest) || !config.find<conf::RoomConfig>(dest))
         return std::nullopt;
     const auto limit = portalLimitTypeFromCode(i < source.portalLimitType.size() ? source.portalLimitType[i] : 0);
     if (!limit || (*limit == PortalLimitType::Key &&
@@ -127,6 +171,28 @@ bool admissible(const World& world, const PortalStateComponent& gate)
            room::rules::queryPortalAdmission(world, gate, PortalPhase::Active).keyCost.has_value();
 }
 
+// 当前房间和回访房间均只考虑余额能容纳的钥匙。
+bool grantsKey(int32_t goodsId, int32_t balance)
+{
+    const auto* row = conf::Config::instance().find<conf::GoodsConfig>(goodsId);
+    return row && row->radius > 0 && row->portalKey > 0 && balance >= 0 &&
+           balance <= std::numeric_limits<int32_t>::max() - row->portalKey;
+}
+
+// 未拾取的配置物品重进时会再次生成。动态掉落没有跨房间放置身份。
+bool hasRemainingKey(const World& world, const conf::RoomConfig& source)
+{
+    const auto balance = world.ecs().singleton<CopyRunState>().portalKeys;
+    for (size_t i = 0; i < source.goodIds.size(); ++i)
+    {
+        const RoomPlacement placement{source.id, RoomPlacementKind::Goods, static_cast<uint32_t>(i)};
+        if (source.goodIds[i] > 0 && grantsKey(source.goodIds[i], balance) &&
+            !room::rules::isPlacementReleased(world, placement))
+            return true;
+    }
+    return false;
+}
+
 // 只追逐已落地、可由英雄接触拾取的钥匙。多把钥匙按创建顺序逐个拾取。
 std::optional<AutoPortalView> keyTarget(const WorldECS& ecs, FixedVec3 position)
 {
@@ -138,8 +204,7 @@ std::optional<AutoPortalView> keyTarget(const WorldECS& ecs, FixedVec3 position)
             if (result || state.phase != GoodsPhase::Idle || boxes.radius <= Fixed{} ||
                 ecs.has<InactiveComponent>(goods) || ecs.has<DespawningComponent>(goods))
                 return;
-            const auto* row = conf::Config::instance().find<conf::GoodsConfig>(state.configId);
-            if (row && row->portalKey > 0 && balance >= 0 && balance <= std::numeric_limits<int32_t>::max() - row->portalKey)
+            if (grantsKey(state.configId, balance))
                 result = AutoPortalView{transform.position - position, false};
         });
     return result;
@@ -160,6 +225,9 @@ std::optional<AutoPortalView> findFrontier(const World& world, std::vector<Retur
     {
         const auto step = queue[head];
         const auto& source = conf::Config::instance().get<conf::RoomConfig>(step.roomId);
+        // 漏捡的钥匙也是探索目标，避免先绕去更远的支路再原路折返。
+        if (hasRemainingKey(world, source))
+            return step.first;
         for (size_t i = 0; i < source.portalIds.size(); ++i)
         {
             auto gate = configuredExit(source, i);
@@ -217,13 +285,17 @@ std::optional<AutoPortalView> readAutoPortal(const World& world, Entity player)
                 return;
             if (state.phase == PortalPhase::Transfer)
                 pending = true;
-            if (pending || result || boxes.radius <= Fixed{} || state.roomId == current.roomId || !admissible(world, state))
+            if (pending || result || boxes.radius <= Fixed{} || !isRoomExit(current.config, state.roomId) ||
+                !admissible(world, state))
                 return;
 
-            std::optional<AutoPortalView> target = AutoPortalView{transform.position - position, false};
+            const auto& map = ecs.singleton<MapRegion>();
+            const auto& body = ecs.get<HitboxesComponent>(player);
+            std::optional<AutoPortalView> target;
             if (std::find(memory.contacts.begin(), memory.contacts.end(), player) != memory.contacts.end())
-                target = nearestExit(ecs.singleton<MapRegion>(), position, ecs.get<HitboxesComponent>(player),
-                                     transform.position, boxes.radius);
+                target = nearestExit(map, position, body, transform.position, boxes.radius);
+            else if (const auto delta = portalApproach(map, body, position, transform.position, boxes.radius))
+                target = AutoPortalView{*delta, false};
             if (!target)
                 return;
             if (!room::rules::isRoomVisited(world, state.roomId))

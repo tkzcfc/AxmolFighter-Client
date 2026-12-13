@@ -42,6 +42,9 @@ struct Visit
     int32_t id;
     int32_t pickup = 0;
     int32_t exitCost = 0;
+    bool leaveKey = false;
+    int32_t exitPortal = 0;
+    int32_t expectedWaves = 0;
 };
 
 // 每次重访也占一项，回程走错或多走一步即失败。
@@ -91,18 +94,30 @@ void followRoute(int32_t copyId, const std::vector<Visit>& route, bool lockExit 
         CAPTURE(i);
         CAPTURE(visit.id);
         REQUIRE(state.roomId == visit.id);
+        if (i > 0 && route[i - 1].leaveKey)
+        {
+            REQUIRE_FALSE(room::rules::isPlacementReleased(world, {route[i - 1].id, RoomPlacementKind::Goods, 0}));
+            controller.reset();
+        }
         const bool last = i + 1 == route.size();
         const auto entered = ecs.singleton<MapRegion>().enteredFrame;
         bool collected = false;
         bool checkedTarget = false;
         bool transferred = false;
         int idle = 0;
+        int32_t waves = 0;
         for (int frame = 0; frame < 1800; ++frame)
         {
             CAPTURE(frame);
             REQUIRE_FALSE(state.failure);
             REQUIRE(run.portalKeys == balance);
             REQUIRE(ecs.singleton<MapRegion>().enteredFrame == entered);
+            if (visit.expectedWaves && state.wave != waves)
+            {
+                REQUIRE(state.wave == waves + 1);
+                REQUIRE_FALSE(state.victory);
+                waves = state.wave;
+            }
             if (state.state == mugen::RoomState::Process)
                 clearWave(world, hero);
             const auto pending = state.transferRoom;
@@ -118,9 +133,17 @@ void followRoute(int32_t copyId, const std::vector<Visit>& route, bool lockExit 
                 }
                 checkedTarget = target.has_value();
             }
-            const auto input = controller.sample(world, hero, sampler);
+            const bool manual = visit.leaveKey && state.victory;
+            if (manual && controller.isActive())
+                controller.stop();
+            auto input = controller.sample(world, hero, sampler);
             REQUIRE(input.has_value());
-            if (last && state.victory)
+            if (manual)
+            {
+                // 入口和返回门同一纵深，手动向左离开，保留右侧的钥匙。
+                input->direction = InputDirection::Left;
+            }
+            else if (last && state.victory)
             {
                 REQUIRE(controller.isActive() == lockExit);
                 REQUIRE(input->direction == InputDirection::Neutral);
@@ -171,7 +194,11 @@ void followRoute(int32_t copyId, const std::vector<Visit>& route, bool lockExit 
                     [&](Entity, const PortalStateComponent& gate, const ContactMemoryComponent& memory) {
                         if (gate.roomId == state.transferRoom && gate.phase == PortalPhase::Transfer &&
                             std::find(memory.contacts.begin(), memory.contacts.end(), hero) != memory.contacts.end())
+                        {
+                            if (visit.exitPortal)
+                                REQUIRE(gate.configId == visit.exitPortal);
                             contacted = true;
+                        }
                     });
                 REQUIRE(contacted);
             }
@@ -180,6 +207,8 @@ void followRoute(int32_t copyId, const std::vector<Visit>& route, bool lockExit 
         }
         REQUIRE(collected == (visit.pickup > 0));
         REQUIRE(transferred == !last);
+        if (visit.expectedWaves)
+            REQUIRE(waves == visit.expectedWaves);
         if (last)
         {
             REQUIRE(idle == 120);
@@ -190,6 +219,23 @@ void followRoute(int32_t copyId, const std::vector<Visit>& route, bool lockExit 
     }
 }
 }  // namespace
+
+TEST_CASE("AutoPortalRoute: unreachable first door yields to the reachable door with the same destination")
+{
+    SUBCASE("802") { followRoute(802, {{2050201, 0, 0, false, 101}, {2050202}, {2050203}}); }
+    SUBCASE("907") { followRoute(907, {{2051701, 0, 0, false, 101}, {2051702}, {2051703}, {2051704}}); }
+}
+
+TEST_CASE("AutoPortalRoute: 808 resumes after manually leaving the key and pays once after recovering it")
+{
+    followRoute(808, {{2050801}, {2050804}, {2050806}, {2050805}, {2050802}, {2050803, 0, 0, true},
+                      {2050802}, {2050803, 1}, {2050802}, {2050805}, {2050806, 0, 1}, {2050808}, {2050809}});
+}
+
+TEST_CASE("AutoPortalRoute: 408 finishes all four defense waves without transferring into a wave template")
+{
+    followRoute(408, {{2030801, 0, 0, false, 0, 4}});
+}
 
 TEST_CASE("AutoPortalRoute: 808 and 2808 collect the key and return through three visited rooms before paying once")
 {
