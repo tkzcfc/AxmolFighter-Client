@@ -61,6 +61,14 @@ Fixed absFixed(Fixed value)
     return value < Fixed{} ? -value : value;
 }
 
+// 距离条件按单轴绝对值判断，两端各容许一帧移动量。
+bool matchesDistance(const std::vector<int32_t>& bounds, Fixed delta, Fixed tolerance)
+{
+    const Fixed distance = absFixed(delta);
+    return bounds.size() >= 2 && Fixed::fromInt(bounds[0]) - tolerance <= distance &&
+           distance <= Fixed::fromInt(bounds[1]) + tolerance;
+}
+
 // 只读 AI 技能的冷却、次数和战场条件。概率抽样留到准备阶段。
 bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
 {
@@ -88,19 +96,13 @@ bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
         {
         case 1:
         {
-            if (!oppValid || !selfPos || !oppPos || row->oppDisX.size() < 2)
-                return false;
-            const Fixed ox = absFixed(oppPos->position.x - selfPos->position.x);
-            return Fixed::fromInt(row->oppDisX[0]) - skill.aiMoveDistanceFrame <= ox &&
-                   ox <= Fixed::fromInt(row->oppDisX[1]) + skill.aiMoveDistanceFrame;
+            return oppValid && selfPos && oppPos &&
+                   matchesDistance(row->oppDisX, oppPos->position.x - selfPos->position.x, skill.aiMoveDistanceFrame);
         }
         case 2:
         {
-            if (!oppValid || !selfPos || !oppPos || row->oppDisZ.size() < 2)
-                return false;
-            const Fixed oz = absFixed(oppPos->position.z - selfPos->position.z);
-            return Fixed::fromInt(row->oppDisZ[0]) - skill.aiMoveDistanceFrame <= oz &&
-                   oz <= Fixed::fromInt(row->oppDisZ[1]) + skill.aiMoveDistanceFrame;
+            return oppValid && selfPos && oppPos &&
+                   matchesDistance(row->oppDisZ, oppPos->position.z - selfPos->position.z, skill.aiMoveDistanceFrame);
         }
         case 3:
             return oppValid && matchesStatus(world, opp, row->oppStatus);
@@ -168,6 +170,31 @@ bool checkSkillAi(const World& world, Entity self, const SkillRuntime& skill)
     return true;
 }
 } // namespace
+
+// 非距离条件不限制站位。任选组含无条件或非空间分支时，距离本身不能排除该技能。
+bool skillAiInRange(const conf::battle::SkillAiDef& row, const FixedVec3& delta, Fixed tolerance)
+{
+    const auto matches = [&](int32_t condition) {
+        if (condition == 1)
+            return matchesDistance(row.oppDisX, delta.x, tolerance);
+        if (condition == 2)
+            return matchesDistance(row.oppDisZ, delta.z, tolerance);
+        return true;
+    };
+    return std::all_of(row.mustAll.begin(), row.mustAll.end(), matches) &&
+           (row.mustAny.empty() || std::any_of(row.mustAny.begin(), row.mustAny.end(), matches));
+}
+
+// 任选组中只要有非横向分支，横向条件就不是该组的必要条件。
+std::optional<Fixed> skillAiMaxGap(const conf::battle::SkillAiDef& row, Fixed tolerance)
+{
+    const auto horizontal = [](int32_t condition) { return condition == 1; };
+    const bool required = std::any_of(row.mustAll.begin(), row.mustAll.end(), horizontal) ||
+                          (!row.mustAny.empty() && std::all_of(row.mustAny.begin(), row.mustAny.end(), horizontal));
+    if (!required || row.oppDisX.size() < 2)
+        return std::nullopt;
+    return Fixed::fromInt(row.oppDisX[1]) + tolerance;
+}
 
 namespace detail
 {

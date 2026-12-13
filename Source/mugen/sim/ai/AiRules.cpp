@@ -87,16 +87,6 @@ int32_t hpPercent(const HealthComponent& health)
         return 0;
     return static_cast<int32_t>((health.hp * Fixed::fromInt(100) / health.maxHp).toInt());
 }
-// 难度从 1 起算，零或越界时使用最后一项。
-int32_t resolveAiId(const conf::battle::RoleDef& role, int32_t aiDifficulty)
-{
-    if (role.aiId.empty())
-        return 0;
-    const size_t difficulty = aiDifficulty > 0 && static_cast<size_t>(aiDifficulty) <= role.aiId.size()
-                                  ? static_cast<size_t>(aiDifficulty - 1)
-                                  : role.aiId.size() - 1;
-    return role.aiId[difficulty];
-}
 // 角色状态与死亡标记共同决定存活，不按当前生命值推断。
 bool alive(World& world, Entity entity)
 {
@@ -851,6 +841,17 @@ void buildMonsterSkillBook(World& world, Entity entity, const conf::battle::AiDe
 
 namespace rules
 {
+// 难度从 1 起算，零或越界时使用最后一项。
+int32_t resolveAiId(const conf::battle::RoleDef& role, int32_t aiDifficulty)
+{
+    if (role.aiId.empty())
+        return 0;
+    const size_t difficulty = aiDifficulty > 0 && static_cast<size_t>(aiDifficulty) <= role.aiId.size()
+                                  ? static_cast<size_t>(aiDifficulty - 1)
+                                  : role.aiId.size() - 1;
+    return role.aiId[difficulty];
+}
+
 // 只选首条命中的规则，不执行动作。概率判断仍使用本场随机流。
 int8_t pickRule(World& world, const AiFacts& facts, std::span<const AiRule> rules,
                 std::span<const Fixed> ruleCooldownMs)

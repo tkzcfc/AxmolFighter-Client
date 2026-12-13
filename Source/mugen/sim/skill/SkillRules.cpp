@@ -1,4 +1,5 @@
 #include "mugen/sim/skill/SkillRules.h"
+#include "mugen/sim/skill/CastQuery.h"
 #include "mugen/sim/skill/SkillRulesInternal.h"
 #include "mugen/sim/skill/TimelineRules.h"
 #include "mugen/sim/buff/BuffRules.h"
@@ -472,6 +473,19 @@ bool continuingSprint(const SkillBookComponent& book, int32_t currentIndex)
 }
 }  // namespace
 
+// 按键预检和实际请求必须选择同一条目，才能检查对应连段的消耗。
+std::optional<SkillEntryKey> resolvePlayerKeyEntry(const World& world, Entity entity, InputKey key)
+{
+    if (key == InputKey::Attack)
+    {
+        const auto& ecs = world.ecs();
+        if (continuingSprint(ecs.get<SkillBookComponent>(entity), ecs.get<SkillCastComponent>(entity).skill) ||
+            ecs.get<RoleStateComponent>(entity).state == RoleStateId::Run)
+            return basicActionKey(conf::EnumBasicAction::Sprint);
+    }
+    return inputEntryKey(key);
+}
+
 // 同键可能同时对应排队招和当前招。先记下排队期间的松开，再处理当前招的释放段。
 void releaseHeldCast(World& world, Entity entity, InputKey key)
 {
@@ -546,7 +560,7 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
         break;
     }
     const bool reportRejection = source != CastSource::AiDirect && edge == KeyEdge::Pressed;
-    auto slot = inputEntryKey(key);
+    const auto slot = resolvePlayerKeyEntry(world, entity, key);
     if (!slot)
     {
         if (reportRejection)
@@ -558,10 +572,6 @@ bool resolveKeyPress(World& world, Entity entity, InputKey key, KeyEdge edge, Ca
     if (edge == KeyEdge::Held && cast.skill != kNoSkill && cast.castKey == key &&
         usesHoldRelease(book.skills[static_cast<size_t>(cast.skill)].leafId))
         return false;
-
-    const auto& state = world.ecs().get<RoleStateComponent>(entity);
-    if (key == InputKey::Attack && (continuingSprint(book, cast.skill) || state.state == RoleStateId::Run))
-        slot = basicActionKey(conf::EnumBasicAction::Sprint);
 
     const int32_t next = resolveCastSkill(world, entity, *slot);
     const auto prepared = prepareCast(world, entity, next, source, key);

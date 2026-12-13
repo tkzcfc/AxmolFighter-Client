@@ -8,6 +8,11 @@
 
 namespace mugen
 {
+namespace conf::battle
+{
+struct RoleDef;
+}
+
 namespace sim
 {
 class World;
@@ -98,6 +103,8 @@ struct AiFacts
 
 namespace rules
 {
+// 按难度解析角色 AI 配置标识，列表为空时返回零。
+int32_t resolveAiId(const conf::battle::RoleDef& role, int32_t aiDifficulty);
 // 返回第一条命中且未在冷却的规则下标；攻击中或没有更高优先级可抢占时返回 -1。
 int8_t pickRule(World& world, const AiFacts& facts, std::span<const AiRule> rules,
                 std::span<const Fixed> ruleCooldownMs);
