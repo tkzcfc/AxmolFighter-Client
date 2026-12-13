@@ -706,24 +706,51 @@ void NetBattleMode::sendResync(uint32_t frame)
     AXLOGW("NetBattleMode: hash mismatch at frame {}, requesting resync", frame);
 }
 
+bool NetBattleMode::partyLeaveRejected() const
+{
+    return m_partyLeave && *m_partyLeave == PartyLeave::Rejected && currentParticipation() &&
+           !AppContext::get().gameSession()->party.dungeonParticipation()->leavePending;
+}
+
+void NetBattleMode::sendPartyLeave(std::function<void(const PartyOpResult&)> callback)
+{
+    AppContext::get().partyClient()->leaveParty(std::move(callback));
+}
+
+void NetBattleMode::sendDuelLeave(const PB::Battle::BattleLeaveReq& request)
+{
+    m_agent.notify(request);
+}
+
 void NetBattleMode::requestLeave()
 {
     if (m_leaveSent || hasEnded())
         return;
     if (m_params.kind == NetBattleKind::PartyDungeon)
     {
-        if (!AppContext::get().gameSession()->party.matches(m_partyIdentity))
+        if (!currentParticipation() || AppContext::get().gameSession()->party.dungeonParticipation()->leavePending ||
+            (m_partyLeave && (*m_partyLeave == PartyLeave::Pending || *m_partyLeave == PartyLeave::Accepted)))
             return;
-        AppContext::get().partyClient()->leaveParty([](const PartyOpResult& result) {
-            if (!result.accepted())
-                AXLOGW("NetBattleMode: party leave rejected (code={}, message={})", result.code, result.message);
+        m_partyLeave = std::make_shared<PartyLeave>(PartyLeave::Pending);
+        sendPartyLeave([attempt = std::weak_ptr(m_partyLeave)](const PartyOpResult& result) {
+            auto state = attempt.lock();
+            if (!state || *state != PartyLeave::Pending)
+                return;
+            // 本地保留码也用于传输失败，无法证明服务端拒绝。
+            if (result.accepted())
+                *state = PartyLeave::Accepted;
+            else
+            {
+                *state = result.code == kPartyLocalRejected ? PartyLeave::Unknown : PartyLeave::Rejected;
+                AXLOGW("NetBattleMode: party leave not confirmed (code={})", result.code);
+            }
         });
         return;
     }
     m_leaveSent = true;
     PB::Battle::BattleLeaveReq req;
     req.set_battle_id(m_params.battleId);
-    m_agent.notify(req);
+    sendDuelLeave(req);
     AXLOGI("NetBattleMode: leave requested (battle={})", m_params.battleId);
 }
 

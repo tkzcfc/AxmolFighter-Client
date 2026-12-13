@@ -17,9 +17,11 @@ public:
 protected:
     std::vector<std::string> getPackages() const override { return {"UI/Common_Base", "UI/Screen_Battle"}; }
 
+    const ComponentExport* requiredComponent() const override { return &kComponent; }
+
     GComponent* onCreatePanelContent() override
     {
-        return UIPackage::createObject("Screen_Battle", "BattleResultPanel")->as<GComponent>();
+        return UIPackage::createObject(kComponent.packageName, kComponent.itemName)->as<GComponent>();
     }
 
     void onCreate() override;
@@ -27,6 +29,8 @@ protected:
     void onStopAnimations() override;
 
 private:
+    static constexpr ComponentExport kComponent{"Screen_Battle", "BattleResultPanel"};
+
     void onClickReturn(EventContext* context);
     void onClickRetry(EventContext* context);
 

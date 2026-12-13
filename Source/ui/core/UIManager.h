@@ -2,6 +2,7 @@
 
 #include "FairyGUI.h"
 #include "UITypes.h"
+#include "axmol.h"
 #include <memory>
 #include <utility>
 #include <vector>
@@ -20,6 +21,8 @@ class UIManager
 public:
     UIManager();
     ~UIManager();
+    UIManager(const UIManager&) = delete;
+    UIManager& operator=(const UIManager&) = delete;
 
     void init(ScreenManager* screenManager, GComponent* layer);
     void update(float dt);
@@ -42,6 +45,10 @@ public:
     void closeAll();
     void closeByOwner(Screen* owner);
     void setVisibleByOwner(Screen* owner, bool visible);
+    bool requestBack();
+    void bindScreenBack(GButton& button);
+    void setBackBlocked(bool blocked) { m_backBlocked = blocked; }
+    bool backBlocked() const { return m_backBlocked; }
 
     UIWidget* getTopWidget() const;
     bool hasVisibleWidget() const;
@@ -68,6 +75,11 @@ private:
     GComponent* m_layer        = nullptr;
     std::vector<std::shared_ptr<UIWidget>> m_widgets;
     uint16_t m_nextOpenOrder = 0;
+    ax::RefPtr<ax::EventListenerKeyboard> m_keyboard;
+    std::shared_ptr<const void> m_lifetime = std::make_shared<int>(0);
+    bool m_backBlocked = false;
+    bool m_dispatchingBack = false;
+    bool m_closing = false;
 };
 
 }  // namespace gameui

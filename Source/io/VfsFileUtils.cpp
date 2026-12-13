@@ -16,8 +16,10 @@
 #include <cstdint>
 
 #if _AX_TESTS
+#    include <chrono>
 #    include <cstdlib>
 #    include <filesystem>
+#    include <fstream>
 #    include "doctest/doctest.h"
 #    ifdef _WIN32
 #        include <io.h>
@@ -28,6 +30,22 @@
 
 namespace
 {
+#if (AX_TARGET_PLATFORM != AX_PLATFORM_ANDROID)
+bool mountContentDirectory(vfs::VirtualFileSystem& fs, const std::string& content)
+{
+    // 桌面直接只读挂载 Content 目录，原生资源仍由平台文件接口查找。
+    const auto error = mugen::io::mountContentRoot(fs, content);
+    if (error != vfs::Error::OK)
+    {
+        AXLOGE("VfsFileUtils: failed to mount Content directory '{}' read-only at /: {} ({})", content,
+               vfs::errorName(error), vfs::errorMessage(error));
+        return false;
+    }
+    AXLOGI("VfsFileUtils: mounted Content directory '{}' read-only at /", content);
+    return true;
+}
+#endif
+
 #if _AX_TESTS
 bool validateTestWritableRoot(const char* root)
 {
@@ -177,15 +195,8 @@ VfsFileUtils* VfsFileUtils::install()
         AXLOGI("VfsFileUtils: mounted Android AssetManager at / (no content.vfs)");
     }
 #else
-    const vfs::Error contentErr = mugen::io::mountContentRoot(*fs, content);
-    if (contentErr != vfs::Error::OK)
-    {
-        AXLOGE("VfsFileUtils: failed to mount '{}' at /: {} ({})", content, vfs::errorName(contentErr),
-               vfs::errorMessage(contentErr));
+    if (!mountContentDirectory(*fs, content))
         return nullptr;
-    }
-    // mountContentRoot prefers Content/content.vfs (Android APK parity) when present.
-    AXLOGI("VfsFileUtils: mounted Content root '{}' at / (archive content.vfs if present; else loose dir)", content);
 #endif
 
     const vfs::Error userErr = mugen::io::mountUserWritable(*fs, nativeUser);
@@ -451,6 +462,35 @@ bool VfsFileUtils::renameFile(std::string_view path, std::string_view oldname, s
 }
 
 #if _AX_TESTS
+#    if (AX_TARGET_PLATFORM != AX_PLATFORM_ANDROID)
+TEST_CASE("VfsFileUtils mounts the real Content directory read-only" * doctest::test_suite("RuntimeIsolation"))
+{
+    const auto* root = std::getenv("AXMOL_TEST_WRITABLE_ROOT");
+    REQUIRE(validateTestWritableRoot(root));
+    const auto directory = std::string(root) + "/mount-" +
+                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto path = std::filesystem::u8path(directory);
+    vfs::VirtualFileSystem fs;
+    CHECK_FALSE(mountContentDirectory(fs, directory));
+    CHECK(fs.mounts().empty());
+    REQUIRE(std::filesystem::create_directory(path));
+    {
+        std::ofstream(path / "content.vfs") << "not an archive";
+        std::ofstream(path / "loose.txt") << "loose";
+    }
+    CHECK_FALSE(mountContentDirectory(fs, directory + "/loose.txt"));
+    CHECK(fs.mounts().empty());
+    CHECK(mountContentDirectory(fs, directory + "/"));
+    std::string bytes;
+    CHECK(fs.readFile("/loose.txt", bytes) == vfs::Error::OK);
+    CHECK(bytes == "loose");
+    CHECK(fs.writeFile("/loose.txt", "changed") == vfs::Error::READ_ONLY);
+    CHECK(std::filesystem::remove(path / "loose.txt"));
+    CHECK(std::filesystem::remove(path / "content.vfs"));
+    CHECK(std::filesystem::remove(path));
+}
+#    endif
+
 TEST_CASE("VfsFileUtils releases only its own VFS binding" * doctest::test_suite("RuntimeIsolation"))
 {
     vfs::VirtualFileSystem previous;

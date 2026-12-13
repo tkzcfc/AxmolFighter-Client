@@ -6,7 +6,6 @@
 #include <functional>
 #include <cstdint>
 #include <memory>
-#include <string>
 #include "FairyGUI.h"
 #include "GLoader3D.h"
 #include "ScreenManager.h"
@@ -37,6 +36,8 @@ public:
     virtual void onEnter() {}
     virtual void onExit() {}
     virtual void onUpdate(float /*dt*/) {}
+    virtual void onBack() {}
+    virtual bool allowsLoadingBack() const { return false; }
     // ImGui 渲染回调
     virtual void onImGUIRender() {}
     // 内容可见前的子类就绪条件；普通界面无需延迟揭盖。
@@ -72,14 +73,13 @@ protected:
     // 本 Screen 专属的加载器，第一次调用时创建，持有到本 Screen 销毁为止。
     gameres::ResourceLoader& getResourceLoader();
 
-    // 使用一个外部共同持有的加载器（例如 AppContext::globalLoader()），和 getResourceLoader()
+    // 使用一个外部共同持有的加载器，和 getResourceLoader()
     // 二选一。本 Screen 只会在它还没 start() 时调用 start()，销毁时只是释放自己的引用，
     // 不会影响其他持有者继续使用它。
     void setResourceLoader(std::shared_ptr<gameres::ResourceLoader> loader);
 
     // 预加载的资源里有失败项时调用一次。默认打印警告日志并返回 true（不算致命，继续
-    // 创建正式内容，运行时按老办法自行处理资源缺失）；返回 false 表示致命，弹窗并结束程序
-    // （例如 LaunchScreen 的配置表）。
+    // 创建正式内容）。返回 false 则退回原页，栈底显示退出提示。
     virtual bool onResourceLoadFailed(const std::vector<gameres::ResourcePtr>& failedResources);
 
 private:
@@ -90,14 +90,17 @@ private:
         None,
         Loading,
         Active,
+        Failed,
     };
 
+    bool _acquirePackages();
     void _create();
     void _destroy();
     bool _updateLoading(float dt);
     void _finishLoading();
     void _createContent();
     void _revealLoading();
+    void _removeLoading();
     void _setDisplayVisible(bool visible);
     virtual void onLoadingRevealed() {}
     void _failFatal(std::string_view message);
@@ -106,6 +109,8 @@ private:
     GComponent* m_root         = nullptr;
     GComponent* m_loadingRoot  = nullptr;
     ScreenManager* m_screenManager = nullptr;
+    std::vector<std::string> m_acquiredPackages;
+    std::shared_ptr<const void> m_clickLifetime = std::make_shared<int>(0);
 
 private:
     // 资源加载器持有到 Screen 销毁，加载遮盖持有到揭盖。
@@ -114,7 +119,8 @@ private:
     // 当前遮盖层消息，避免无变化时重复更新文本。
     std::string m_loadingMessage;
     bool m_resourcesDone = false;
-    bool m_loadFatal     = false;
+    bool m_resourceFailure = false;
+    bool m_revealNotified = false;
     // 当前界面状态
     ScreenState m_state = ScreenState::None;
 };

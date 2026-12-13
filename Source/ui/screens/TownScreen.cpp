@@ -9,7 +9,6 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/render/battle/WorldPresenter.h"
-#include "AppContext.h"
 #include "core/event/EventDispatcher.h"
 #include "core/event/GameEvents.h"
 #include "mugen/sim/input/FrameInput.h"
@@ -81,6 +80,14 @@ int64_t monotonicNowMs()
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
+
+bool canEnterDuel(PartySessionIdentity identity)
+{
+    const auto& session = *AppContext::get().gameSession();
+    return session.party.matches(identity) && session.account.playerID == identity.playerId.value &&
+           session.selectedCharacter.characterID == identity.characterId &&
+           session.selectedCharacterID == identity.characterId && !session.party.dungeonParticipation();
+}
 }  // namespace
 
 class TownScreen::WorldPresenterHolder
@@ -135,13 +142,28 @@ TownScreen::TownScreen() : TownScreen(TownBootParams{}) {}
 
 TownScreen::~TownScreen()
 {
-    m_entryRetryLifetime.reset();
+    stopTownSync();
     if (m_npcInteraction)
         m_npcInteraction->shutdown();
 }
 
+void TownScreen::stopTownSync()
+{
+    if (!m_townSync)
+        return;
+    // 推送监听挂在页面上，初始化失败时页面仍可能存活。先撤销回调，再释放同步器和表现层。
+    m_entryRetryLifetime.reset();
+    detach();
+    m_townSync->clear();
+    m_townSync.reset();
+}
+
 TownScreen::TownScreen(TownBootParams boot) : m_boot(std::move(boot))
 {
+    const auto& session = *AppContext::get().gameSession();
+    m_identity = session.party.identity();
+    m_playerId = session.account.playerID;
+    m_characterId = session.selectedCharacter.characterID;
     if (m_boot.townId <= 0)
         m_boot.townId = DEFAULT_TOWN_ID;
     m_townSync = std::make_unique<TownSync>(m_world, *this);
@@ -151,14 +173,33 @@ TownScreen::TownScreen(TownBootParams boot) : m_boot(std::move(boot))
     m_townSync->start();
 }
 
+bool TownScreen::sameSession() const
+{
+    const auto& session = *AppContext::get().gameSession();
+    return session.party.identity() == m_identity && session.account.playerID == m_playerId &&
+           session.selectedCharacter.characterID == m_characterId && session.selectedCharacterID == m_characterId;
+}
+
+bool TownScreen::isCurrentTown() const
+{
+    return getScreenManager()->getCurrentScreen() == this && !getScreenManager()->isLeaving(*this) && sameSession();
+}
+
 void TownScreen::onEnter()
 {
     Super::onEnter();
+    if (!sameSession())
+    {
+        stopTownSync();
+        return;
+    }
     m_entryRetryLifetime = std::make_shared<EntryRetryLifetime>(EntryRetryLifetime{this});
     bindMainMenuUi();
     bindJoystick();
     if (!initTown())
     {
+        stopTownSync();
+        m_presenter.reset();
         MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
         return;
     }
@@ -173,7 +214,7 @@ void TownScreen::onEnter()
 
 void TownScreen::onExit()
 {
-    m_entryRetryLifetime.reset();
+    stopTownSync();
     if (m_npcInteraction)
         m_npcInteraction->shutdown();
     m_npcInteraction.reset();
@@ -189,7 +230,11 @@ void TownScreen::onExit()
     }
     m_mainMenuAnimating = false;
     m_joystick.release();
-    InputFocus::setSampler(nullptr);
+    if (InputFocus::sampler() == &m_sampler)
+    {
+        InputFocus::releaseHeld();
+        InputFocus::setSampler(nullptr);
+    }
 
     if (m_keyboardListener)
     {
@@ -198,9 +243,6 @@ void TownScreen::onExit()
     }
     if (auto* ed = AppContext::get().eventDispatcher())
         ed->unsubscribeAll(this);
-    if (m_townSync)
-        m_townSync->clear();
-    m_townSync.reset();
     m_presenter.reset();
     m_presentationBatch.clear();
     m_lastAck = PresentationAck::Preparing;
@@ -208,13 +250,18 @@ void TownScreen::onExit()
     m_entryFailureShown = false;
     m_freezeHeldReleased = false;
     m_initialized = false;
+    m_enteredScene = false;
+    m_pendingEnterNetworkError.reset();
+    m_pendingCorrection.reset();
     Super::onExit();
 }
 
 void TownScreen::onUpdate(float delta)
 {
-    if (!m_initialized)
+    if (!m_initialized || !isCurrentTown())
         return;
+    if (m_pendingEnterNetworkError)
+        presentEnterNetworkError();
     if (InputFocus::sampler() != &m_sampler)
     {
         cancelNpcInteraction();
@@ -268,13 +315,17 @@ void TownScreen::onUpdate(float delta)
     presentEntryFailure();
     if (m_enteredScene && m_initialized)
         updatePortalTriggers();
+    // 传送与进副本都延迟提交，本帧就要停止原城镇的交互和上报。
+    if (!isCurrentTown())
+        return;
     updatePartyInvitation();
-    reportLocalState(delta);
+    if (isCurrentTown())
+        reportLocalState(delta);
 }
 
 bool TownScreen::isReadyToReveal() const
 {
-    return m_initialized && m_hasPublishedPresentation && m_presenter &&
+    return m_initialized && isCurrentTown() && m_hasPublishedPresentation && m_presenter &&
            m_presenter->presenter->presentationReady();
 }
 
@@ -294,8 +345,15 @@ void TownScreen::presentEntryFailure()
     if (!m_hasPublishedPresentation)
     {
         setLoadingMessage("场景准备失败");
-        MessageDialog::show("无法进入场景，请返回。", [this]() {
-            getScreenManager()->switchScreen<TownScreen>(m_boot);
+        const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+        MessageDialog::show("无法进入场景，请返回。", [weak]() {
+            const auto lifetime = weak.lock();
+            if (!lifetime)
+                return;
+            auto& town = *lifetime->screen;
+            town.m_entryFailureShown = false;
+            if (town.isCurrentTown() && !town.m_hasPublishedPresentation && town.m_lastAck == PresentationAck::Failed)
+                town.getScreenManager()->switchFrom<TownScreen>(town, town.m_boot);
         });
         return;
     }
@@ -313,8 +371,15 @@ void TownScreen::bindMainMenuUi()
 
     setupMainMenuButtonIcon();
 
-    addClickListener(m_mainMenuButton, AX_CALLBACK_1(TownScreen::onClickMainMenuButton, this));
-    addClickListener(m_maskLayer, AX_CALLBACK_1(TownScreen::onClickMaskLayer, this));
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+    addClickListener(m_mainMenuButton, [weak](EventContext* event) {
+        if (const auto owner = weak.lock())
+            owner->screen->onClickMainMenuButton(event);
+    });
+    addClickListener(m_maskLayer, [weak](EventContext*) {
+        if (const auto owner = weak.lock(); owner && owner->screen->isCurrentTown())
+            owner->screen->getScreenManager()->requestBack();
+    });
 }
 
 void TownScreen::setupMainMenuButtonIcon()
@@ -343,14 +408,15 @@ void TownScreen::setupMainMenuButtonIcon()
 
 void TownScreen::onClickMainMenuButton(EventContext*)
 {
-    if (m_mainMenuAnimating || m_mainMenu)
+    if (!isCurrentTown() || m_mainMenuAnimating || m_mainMenu ||
+        getScreenManager()->getUIManager()->getTopRenderedWidget())
         return;
     openMainMenu();
 }
 
-void TownScreen::onClickMaskLayer(EventContext*)
+void TownScreen::onBack()
 {
-    if (m_mainMenuAnimating || !m_mainMenu)
+    if (!isCurrentTown() || m_showDuelInvite || m_duelPopupVisible || m_mainMenuAnimating || !m_mainMenu)
         return;
     closeMainMenu();
 }
@@ -379,11 +445,20 @@ void TownScreen::layoutMainMenu(bool offscreen)
 
 void TownScreen::bindMainMenuFeatureButtons()
 {
-    auto bind = [this](const char* childName, FeatureId featureId) {
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+    const auto active = [weak, menu = m_mainMenu]() {
+        const auto owner = weak.lock();
+        if (!owner)
+            return false;
+        auto& town = *owner->screen;
+        return town.m_mainMenu == menu && !town.m_mainMenuAnimating && town.isCurrentTown() &&
+               town.getContent()->isVisible() && !town.getScreenManager()->getUIManager()->getTopRenderedWidget();
+    };
+    auto bind = [this, active](const char* childName, FeatureId featureId) {
         auto* button = m_mainMenu->getChild(childName)->as<GComponent>();
         AXASSERT(button, ("MainMenu child not found: " + std::string(childName)).c_str());
-        addClickListener(button, [this, featureId](EventContext*) {
-            if (m_mainMenuAnimating)
+        addClickListener(button, [this, active, featureId](EventContext*) {
+            if (!active())
                 return;
             FeatureEntry::open(featureId);
             closeMainMenu();
@@ -399,10 +474,8 @@ void TownScreen::bindMainMenuFeatureButtons()
     // 主菜单副本入口：节点名冻结为 dungeonButton；发布包尚未包含该节点时整体跳过并只告警一次。
     if (auto* dungeonButton = m_mainMenu->getChild("dungeonButton"))
     {
-        auto* menu = m_mainMenu;
-        addClickListener(dungeonButton, [this, menu](EventContext*) {
-            if (m_mainMenuAnimating || m_mainMenu != menu || getScreenManager()->getCurrentScreen() != this ||
-                !getContent()->isVisible())
+        addClickListener(dungeonButton, [this, active](EventContext*) {
+            if (!active())
                 return;
             // 菜单入口不带门上下文：Stage 全量可见目录；返城来源取当前站位。
             openDungeonSelect(DungeonEntryCategory::Stage);
@@ -422,10 +495,8 @@ void TownScreen::bindMainMenuFeatureButtons()
     // 主菜单组队入口：与其它功能入口同级的必备节点。
     auto* teamButton = m_mainMenu->getChild("teamButton")->as<GButton>();
     AXASSERT(teamButton, "MainMenu teamButton is required");
-    auto* teamMenu = m_mainMenu;
-    addClickListener(teamButton, [this, teamMenu](EventContext*) {
-        if (m_mainMenuAnimating || m_mainMenu != teamMenu || getScreenManager()->getCurrentScreen() != this ||
-            !getContent()->isVisible())
+    addClickListener(teamButton, [this, active](EventContext*) {
+        if (!active())
             return;
         cancelNpcInteraction();
         m_joystick.release();
@@ -436,10 +507,8 @@ void TownScreen::bindMainMenuFeatureButtons()
 
     auto* setupButton = m_mainMenu->getChild("setupButton")->as<GButton>();
     AXASSERT(setupButton, "MainMenu setupButton is required");
-    auto* menu = m_mainMenu;
-    addClickListener(setupButton, [this, menu](EventContext*) {
-        if (m_mainMenuAnimating || m_mainMenu != menu || getScreenManager()->getCurrentScreen() != this ||
-            !getContent()->isVisible())
+    addClickListener(setupButton, [this, active](EventContext*) {
+        if (!active())
             return;
         cancelNpcInteraction();
         m_joystick.release();
@@ -485,10 +554,13 @@ void TownScreen::openMainMenu()
     m_mainMenuAnimating = true;
     setMainMenuInteractive(false);
 
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
     GTween::to(startX, endX, MAIN_MENU_SLIDE_TIME)
         ->setEase(EaseType::CubicOut)
         ->setTarget(m_mainMenu, TweenPropType::X)
-        ->onComplete([this]() {
+        ->onComplete([this, weak, menu = m_mainMenu]() {
+            if (weak.expired() || m_mainMenu != menu || !sameSession())
+                return;
             m_mainMenuAnimating = false;
             setMainMenuInteractive(true);
         });
@@ -507,10 +579,14 @@ void TownScreen::closeMainMenu()
     setMainMenuInteractive(false);
     GTween::kill(m_mainMenu, TweenPropType::X, false);
 
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
     GTween::to(startX, endX, MAIN_MENU_SLIDE_TIME)
         ->setEase(EaseType::CubicIn)
         ->setTarget(m_mainMenu, TweenPropType::X)
-        ->onComplete([this]() {
+        ->onComplete([this, weak, menu = m_mainMenu]() {
+            // 选关页可能已盖住城镇，仍须收完原菜单的遮罩。
+            if (weak.expired() || m_mainMenu != menu || !sameSession())
+                return;
             destroyMainMenu();
             m_maskLayer->setVisible(false);
             m_maskLayer->setTouchable(false);
@@ -574,10 +650,7 @@ bool TownScreen::initTown()
     // loadMap 仍是预载包装；候选暂存与失败保留已发布房间由 WorldPresenter 拥有。
     m_presenter->presenter->loadMap(town->mapKey);
     if (!m_presenter->presenter->setupTownNpcs(m_boot.townId))
-    {
-        m_presenter.reset();
         return false;
-    }
     m_presenter->presenter->setFollowEntity(m_localEntity);
     m_townSync->setPresenter(*m_presenter->presenter);
     if (auto* session = AppContext::get().gameSession())
@@ -585,12 +658,7 @@ bool TownScreen::initTown()
     m_presenter->presenter->setEntityPet(m_localEntity, PetLocalState::instance().activeId());
     initPortals();
     if (!initInput())
-    {
-        m_townSync->clear();
-        m_townSync.reset();
-        m_presenter.reset();
         return false;
-    }
     m_initialized = true;
     initNpcInteraction();
     m_presentationBatch.collect(m_world);
@@ -630,7 +698,7 @@ void TownScreen::initNpcInteraction()
 
     TownNpcInteractionServices services;
     services.townActive = [this]() {
-        return m_initialized && m_enteredScene && getScreenManager()->getCurrentScreen() == this &&
+        return m_initialized && m_enteredScene && isCurrentTown() &&
                getContent()->isVisible() && InputFocus::sampler() == &m_sampler;
     };
     services.overlayPresent = [this](const UIWidget* excluded) { return npcOverlayPresent(excluded); };
@@ -730,9 +798,34 @@ void TownScreen::refreshLocalPet()
 }
 
 
+void TownScreen::requestEnterScene(const PB::Game::EnterSceneReq& request,
+                                   std::function<void(const PB::Game::EnterSceneResp*, std::string_view)> reply)
+{
+    call(request, std::move(reply));
+}
+
+void TownScreen::presentEnterNetworkError()
+{
+    // 选关页出栈不会再次调用 onEnter；原城镇重新可见时消费一次失败信息。
+    if (!isCurrentTown() || !getContent()->isVisible())
+        return;
+    const auto error = std::move(*m_pendingEnterNetworkError);
+    m_pendingEnterNetworkError.reset();
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+    MessageDialog::showNetErr(error, [weak, enterId = m_enterId]() {
+        const auto lifetime = weak.lock();
+        if (!lifetime)
+            return;
+        auto& town = *lifetime->screen;
+        if (town.m_enterId == enterId && town.isCurrentTown() && town.getContent()->isVisible())
+            town.sendEnterScene();
+    });
+}
+
 void TownScreen::sendEnterScene()
 {
     cancelNpcInteraction();
+    m_pendingEnterNetworkError.reset();
     const uint64_t enterId = m_townSync->beginEnterAttempt();
     m_enterId = enterId;
     m_enteredScene = false;
@@ -746,22 +839,15 @@ void TownScreen::sendEnterScene()
     req.set_map_id(static_cast<uint32_t>(m_boot.townId));
     fillLocalMovement(req.mutable_movement());
 
-    this->call(req, [this, enterId](const PB::Game::EnterSceneResp* resp, std::string_view error) {
-        if (!m_townSync->isCurrentEnterAttempt(enterId))
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+    requestEnterScene(req, [this, weak, enterId](const PB::Game::EnterSceneResp* resp, std::string_view error) {
+        if (weak.expired() || !sameSession() || !m_townSync->isCurrentEnterAttempt(enterId))
             return;
         if (!resp)
         {
             m_townSync->abortEnterAttempt(enterId);
-            const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
-            MessageDialog::showNetErr(error, [weak, enterId]() {
-                const auto lifetime = weak.lock();
-                if (!lifetime)
-                    return;
-                auto& town = *lifetime->screen;
-                if (town.m_enterId == enterId && town.getScreenManager()->getCurrentScreen() == &town &&
-                    town.getContent()->isVisible())
-                    town.sendEnterScene();
-            });
+            m_pendingEnterNetworkError.emplace(error);
+            presentEnterNetworkError();
             return;
         }
 
@@ -771,7 +857,8 @@ void TownScreen::sendEnterScene()
         if (resp->code() != 0)
         {
             m_townSync->abortEnterAttempt(enterId);
-            MessageDialog::show(resp->message().empty() ? "进入城镇失败" : resp->message());
+            if (isCurrentTown())
+                MessageDialog::show(resp->message().empty() ? "进入城镇失败" : resp->message());
             return;
         }
 
@@ -792,7 +879,7 @@ std::optional<bool> TownScreen::acceptsNewerServerEnter(std::uint64_t enterId) c
 {
     if (!m_townSync)
         return std::nullopt;
-    return enterId > m_townSync->currentEnterId();
+    return sameSession() && enterId > m_townSync->currentEnterId();
 }
 
 void TownScreen::applyServerReturn()
@@ -893,6 +980,8 @@ void TownScreen::addMessagePushReceiver()
     this->listenPush([this](PB::Town::TownPositionCorrectionPush& push) { receivePositionCorrection(push); });
 
     this->listenPush([this](PB::Game::DuelInvitePush& push) {
+        if (!isCurrentTown())
+            return;
         cancelNpcInteraction();
         m_joystick.release();
         m_duelInviterId        = push.from_player_id();
@@ -902,7 +991,13 @@ void TownScreen::addMessagePushReceiver()
     });
 
     this->listenPush([this](PB::Game::DuelStartPush& push) {
-        cancelNpcInteraction();
+        // 决斗可能在选关页覆盖城镇后才成立，入场只依赖原会话和有效场次。
+        if (!canEnterDuel(m_identity) || !push.battle_id() || push.room_id() <= 0 || push.class_ids_size() != 2 ||
+            push.opponent_player_id() <= 0 || push.opponent_player_id() == m_playerId ||
+            !conf::Config::instance().find<conf::RoomConfig>(push.room_id()))
+            return;
+        if (m_duelEntry && m_duelBattleId == push.battle_id())
+            return;
         NetBattleParams params;
         params.battleId        = push.battle_id();
         params.roomId          = push.room_id();
@@ -918,23 +1013,31 @@ void TownScreen::addMessagePushReceiver()
             }
             params.players.push_back(std::move(*setup));
         }
-        AXLOGI("TownScreen: duel started, entering net battle {}", params.battleId);
-        getScreenManager()->switchScreen<GameScreen>(params);
+        cancelNpcInteraction();
+        m_duelEntry.cancel();
+        m_duelBattleId = params.battleId;
+        m_duelEntry = getScreenManager()->switchFor<GameScreen>(
+            NavigationPriority::Entry, [identity = m_identity]() { return canEnterDuel(identity); }, std::move(params));
+        if (!m_duelEntry)
+            AXLOGW("TownScreen: duel entry rejected for battle {}", m_duelBattleId);
     });
 
     this->listenPush([this](PB::Game::DuelEndPush& push) {
+        if (!sameSession())
+            return;
         cancelNpcInteraction();
         m_duelPopupVisible    = false;
         m_showDuelInvite      = false;
         m_interactingPlayerId = 0;
-        MessageDialog::show(push.message().empty() ? "决斗已取消" : push.message());
+        if (isCurrentTown())
+            MessageDialog::show(push.message().empty() ? "决斗已取消" : push.message());
     });
 }
 
 void TownScreen::receivePositionCorrection(const PB::Town::TownPositionCorrectionPush& push)
 {
     // 同时验证请求编号与进入状态，拒绝换城、重试和等待响应期间的旧校正。
-    if (!m_enteredScene || push.enter_id() != m_enterId ||
+    if (!sameSession() || !m_enteredScene || push.enter_id() != m_enterId ||
         !m_townSync->isCurrentEnterAttempt(push.enter_id()))
         return;
     if (push.client_seq() < m_lastCorrectionSeq)
@@ -1032,8 +1135,8 @@ bool TownScreen::initInput()
 
 void TownScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event*)
 {
-    if (isLoadingCovered() || gameplayControlsFrozen() ||
-        getScreenManager()->getCurrentScreen() != this || npcOverlayPresent())
+    if (code == ax::EventKeyboard::KeyCode::KEY_ESCAPE || gameplayControlsFrozen() || !isCurrentTown() ||
+        npcOverlayPresent())
         return;
     setInputFromKey(code, true);
 }
@@ -1060,7 +1163,7 @@ void TownScreen::bindJoystick()
             m_sampler.setDirectionKey(key, pressed, mugen::sim::InputSource::Touch);
         }, [this]() {
             return m_initialized && m_enteredScene && !gameplayControlsFrozen() &&
-                   getScreenManager()->getCurrentScreen() == this && !npcOverlayPresent();
+                   isCurrentTown() && !npcOverlayPresent();
         }))
     {
         static bool s_warnedMissingJoystick = false;
@@ -1083,7 +1186,7 @@ void TownScreen::initializePortalLatches()
 void TownScreen::updatePortalTriggers()
 {
     // 门禁：任意遮罩/加载盖、非栈顶或输入焦点不在本机操控采样器期间，只跟踪圈内状态。
-    const bool gated = npcOverlayPresent() || getScreenManager()->getCurrentScreen() != this ||
+    const bool gated = npcOverlayPresent() || !isCurrentTown() ||
                        InputFocus::sampler() != &m_sampler;
     m_portalTrigger.setGated(gated);
     mugen::FixedVec3 position;
@@ -1113,7 +1216,7 @@ void TownScreen::onPortalTriggered(const TownPortal& portal)
         boot.spawnX = portal.destPosX;
         boot.spawnZ = portal.destPosZ;
         boot.facing = portal.destFacing;
-        getScreenManager()->switchScreen<TownScreen>(boot);
+        getScreenManager()->switchFrom<TownScreen>(*this, boot);
         return;
     }
 
@@ -1146,6 +1249,8 @@ void TownScreen::onPortalTriggered(const TownPortal& portal)
 
 void TownScreen::openDungeonSelect(DungeonEntryCategory category)
 {
+    if (!isCurrentTown())
+        return;
     // 捕获返城来源：战后回到本城镇、触发时刻的站位附近；来源只属于客户端启动上下文。
     const auto move = mugen::sim::view::readTownMovement(m_world, m_localEntity);
     DungeonSelectParams params;
@@ -1157,7 +1262,7 @@ void TownScreen::openDungeonSelect(DungeonEntryCategory category)
     m_joystick.release();
     InputFocus::releaseHeld();
     AXLOGI("TownScreen: open dungeon select, category={} town={}", static_cast<int>(category), m_boot.townId);
-    getScreenManager()->pushScreen<DungeonSelectScreen>(params);
+    getScreenManager()->pushFrom<DungeonSelectScreen>(*this, params);
 }
 
 // 新到组队邀请的弹窗调度：同一邀请只弹一次，已有弹窗处理期间不叠加。
@@ -1170,7 +1275,7 @@ void TownScreen::updatePartyInvitation()
     const std::uint64_t invitationId = invitation ? invitation->invitationId : 0;
     if (invitationId == 0 || invitationId == m_lastPromptedInvitationId)
         return;
-    if (getScreenManager()->getCurrentScreen() != this || !getContent()->isVisible())
+    if (!isCurrentTown() || !getContent()->isVisible())
         return;
     if (auto existing = m_partyPrompt.lock())
         return;
@@ -1181,7 +1286,7 @@ void TownScreen::updatePartyInvitation()
 
 void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 {
-    if (targetPlayerId == 0)
+    if (!isCurrentTown() || !m_enteredScene || targetPlayerId <= 0)
         return;
 
     cancelNpcInteraction();
@@ -1197,7 +1302,10 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 
     req.set_target_player_id(targetPlayerId);
     m_interactingPlayerId = targetPlayerId;
-    this->call(req, [this, targetPlayerId](const PB::Game::DuelInviteResp* resp, std::string_view err) {
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+    call(req, [this, weak, targetPlayerId](const PB::Game::DuelInviteResp* resp, std::string_view err) {
+        if (weak.expired() || !isCurrentTown())
+            return;
         if ((!resp || resp->code() != 0) && m_interactingPlayerId == targetPlayerId)
             m_interactingPlayerId = 0;
         if (!resp)
@@ -1212,13 +1320,18 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
 
 void TownScreen::respondDuelInvite(int32_t accept)
 {
+    if (!isCurrentTown() || !m_duelPopupVisible || (accept != 0 && accept != 1))
+        return;
     cancelNpcInteraction();
     const int64_t interactingPlayerId = m_interactingPlayerId;
     if (accept == 0)
         m_interactingPlayerId = 0;
     PB::Game::DuelRespondReq req;
     req.set_accept(accept);
-    this->call(req, [this, interactingPlayerId](const PB::Game::DuelRespondResp* resp, std::string_view err) {
+    const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
+    call(req, [this, weak, interactingPlayerId](const PB::Game::DuelRespondResp* resp, std::string_view err) {
+        if (weak.expired() || !isCurrentTown())
+            return;
         if ((!resp || resp->code() != 0) && m_interactingPlayerId == interactingPlayerId)
             m_interactingPlayerId = 0;
         if (!resp)
@@ -1233,6 +1346,8 @@ void TownScreen::respondDuelInvite(int32_t accept)
 
 void TownScreen::onImGUIRender()
 {
+    if (!isCurrentTown())
+        return;
     ImGui::SetNextWindowPos(ImVec2(20.0f, 60.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(260.0f, 280.0f), ImGuiCond_FirstUseEver);
     ImGui::Begin("城镇");

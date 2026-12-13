@@ -130,7 +130,11 @@ void drainRenderer()
 class ScreenBattleHold final
 {
 public:
-    ScreenBattleHold() { gameui::FGUIPackageManager::getInstance().load({std::string(kPackagePath)}); }
+    ScreenBattleHold()
+    {
+        if (!gameui::FGUIPackageManager::getInstance().load({std::string(kPackagePath)}))
+            FAIL("Overhead HP tests require UI/Screen_Battle");
+    }
     ~ScreenBattleHold() { gameui::FGUIPackageManager::getInstance().unload({std::string(kPackagePath)}); }
 
     fairygui::UIPackage* package() const { return fairygui::UIPackage::getByName(std::string(kPackageName)); }

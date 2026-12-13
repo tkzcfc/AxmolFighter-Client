@@ -218,8 +218,8 @@ void NpcDialogue::onCreate()
     });
     addClickListener(m_close, [weak](EventContext* context) {
         context->stopPropagation();
-        if (auto widget = weak.lock())
-            static_cast<NpcDialogue&>(*widget).cancel();
+        if (auto widget = weak.lock(); widget && widget->getUIManager()->getTopRenderedWidget() == widget.get())
+            widget->getUIManager()->requestBack();
     });
 
     // UIManager 不更新被所属界面隐藏的控件，因此独立观察所属界面的可见性。
@@ -247,8 +247,8 @@ void NpcDialogue::onShow()
         if (!dialogue.m_heldKeys.insert(key).second)
             return;
         using Key = ax::EventKeyboard::KeyCode;
-        if (key == Key::KEY_ESCAPE || key == Key::KEY_BACKSPACE)
-            dialogue.cancel();
+        if (key == Key::KEY_BACKSPACE)
+            dialogue.getUIManager()->requestBack();
         else if (key == Key::KEY_RETURN || key == Key::KEY_ENTER || key == Key::KEY_KP_ENTER || key == Key::KEY_SPACE)
             dialogue.advance();
     };
@@ -261,6 +261,11 @@ void NpcDialogue::onShow()
         }
     };
     ax::Director::getInstance()->getEventDispatcher()->addEventListenerWithFixedPriority(m_keyboard, -10);
+}
+
+void NpcDialogue::onBack()
+{
+    cancel();
 }
 
 bool NpcDialogue::ownsInput() const

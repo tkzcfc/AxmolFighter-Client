@@ -45,10 +45,9 @@ std::string_view fileName(std::string_view path)
 
 OverheadHpPresenter::OverheadHpPresenter()
 {
-    gameui::FGUIPackageManager::getInstance().load({std::string(kPackagePath)});
-    // load 是 void 且失败也会登记引用，因此无论校验结果都必须平衡释放。
-    m_holdsPackage = true;
-    m_ready        = validatePackage();
+    // 导出项校验失败仍须归还已经取得的包引用。
+    m_holdsPackage = gameui::FGUIPackageManager::getInstance().load({std::string(kPackagePath)});
+    m_ready        = m_holdsPackage && validatePackage();
 }
 
 OverheadHpPresenter::~OverheadHpPresenter()

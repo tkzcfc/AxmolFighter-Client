@@ -51,6 +51,7 @@ private:
     bool m_metadataReady     = false;
     std::string m_metadataError;
 
+    const bool m_holdsPackage;
     bool m_playbackChecked = false;
     bool m_playbackReady   = false;
 

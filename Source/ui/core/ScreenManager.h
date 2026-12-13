@@ -1,7 +1,16 @@
 #pragma once
 
+#include "Navigation.h"
 #include "axmol.h"
 #include "FairyGUI.h"
+
+#include <functional>
+#include <memory>
+#include <tuple>
+#include <type_traits>
+#include <typeindex>
+#include <utility>
+#include <vector>
 
 namespace gameui
 {
@@ -15,83 +24,100 @@ class ScreenManager
 public:
     ScreenManager();
     ~ScreenManager();
-
     void init(ax::Scene* scene);
     void update(float dt);
 
-    // 排队切换；真正销毁旧 Screen / 挂载新 Screen 在 flushPendingScreens 时执行。
-    // 返回指向 pending Screen 的指针（已构造，尚未 _create / 入栈）。
-    // flush 前 getCurrentScreen() 仍返回当前栈顶。
+    // 仅启动和夹具可借用当前栈顶。页面回调显式传入原来的所有者。
     template <typename T, typename... Args>
-    T* switchScreen(Args&&... args)
+    NavigationTicket switchScreen(Args&&... args)
     {
-        if (isLoading())
-        {
-            AXLOGW("ScreenManager: ignore switchScreen while current Screen is loading");
-            return nullptr;
-        }
-
-        auto screen = std::make_unique<T>(std::forward<Args>(args)...);
-        T* ptr    = screen.get();
-        _queuePending(PendingScreenAction::Switch, std::move(screen));
-        return ptr;
+        return _queue<T>(Action::Switch, getCurrentScreen(), NavigationPriority::Page, {}, std::forward<Args>(args)...);
     }
 
-    // 压入新的 Screen 到栈顶
     template <typename T, typename... Args>
-    T* pushScreen(Args&&... args)
+    NavigationTicket pushScreen(Args&&... args)
     {
-        if (isLoading())
-        {
-            AXLOGW("ScreenManager: ignore pushScreen while current Screen is loading");
-            return nullptr;
-        }
-
-        auto screen = std::make_unique<T>(std::forward<Args>(args)...);
-        T* ptr    = screen.get();
-        _queuePending(PendingScreenAction::Push, std::move(screen));
-        return ptr;
+        return _queue<T>(Action::Push, getCurrentScreen(), NavigationPriority::Page, {}, std::forward<Args>(args)...);
     }
 
-    // 弹出当前栈顶 Screen
-    bool popScreen();
+    NavigationTicket popScreen();
 
-    // 在安全点应用排队中的 switch/push
-    void flushPendingScreens();
+    template <typename T, typename... Args>
+    NavigationTicket switchFrom(Screen& source, Args&&... args)
+    {
+        return _queue<T>(Action::Switch, &source, NavigationPriority::Page, {}, std::forward<Args>(args)...);
+    }
 
-    // 获取当前栈顶 Screen；如果栈为空，返回 nullptr。
-    Screen* getCurrentScreen() const { return m_screenStack.empty() ? nullptr : m_screenStack.back().get(); }
+    template <typename T, typename... Args>
+    NavigationTicket pushFrom(Screen& source, Args&&... args)
+    {
+        return _queue<T>(Action::Push, &source, NavigationPriority::Page, {}, std::forward<Args>(args)...);
+    }
 
-    // 当前Screen是否正在加载资源（即处于 ScreenState::Loading 状态）
+    NavigationTicket popFrom(Screen& source);
+
+    // 权威消息跨页面有效。校验函数只捕获身份值或弱引用，在交付前重验。
+    template <typename T, typename... Args>
+    NavigationTicket switchFor(NavigationPriority priority, std::function<bool()> stillValid, Args&&... args)
+    {
+        if (priority == NavigationPriority::Page || !stillValid)
+            return NavigationTicket(m_nextId++, NavigationStatus::Rejected);
+        return _queue<T>(Action::Switch, nullptr, priority, std::move(stillValid), std::forward<Args>(args)...);
+    }
+
+    bool requestBack();
     bool isLoading() const;
-
-    // 获取 UIManager 实例，用于管理 UIWidget
+    bool canPop(const Screen& screen) const;
+    bool isLeaving(const Screen& screen) const;
+    Screen* getCurrentScreen() const { return m_screenStack.empty() ? nullptr : m_screenStack.back().get(); }
     UIManager* getUIManager() const { return m_uiManager.get(); }
 
 private:
-    enum class PendingScreenAction : uint8_t
+    enum class Action : uint8_t { Switch, Push, Pop };
+    using Factory = std::function<std::unique_ptr<Screen>()>;
+    struct Intent
     {
-        None,
-        Switch,
-        Push,
+        NavigationTicket ticket;
+        Action action;
+        NavigationPriority priority;
+        uint64_t generation;
+        std::type_index target;
+        std::function<bool()> stillValid;
+        Factory create;
     };
 
-    void _queuePending(PendingScreenAction action, std::unique_ptr<Screen> newScreen);
-    void _switchScreen(std::unique_ptr<Screen> newScreen);
-    void _pushScreen(std::unique_ptr<Screen> newScreen);
-    void _destroyScreen(std::unique_ptr<Screen>& screen);
-    void _showScreen(Screen* screen, bool visible);
+    template <typename T, typename... Args>
+    NavigationTicket _queue(Action action, Screen* source, NavigationPriority priority, std::function<bool()> stillValid,
+                            Args&&... args)
+    {
+        // 只保存参数，避免未获选的候选页提前订阅网络消息。工厂只消费一次，也支持只移动的参数。
+        auto values = std::make_shared<std::tuple<std::decay_t<Args>...>>(std::forward<Args>(args)...);
+        return _enqueue(action, source, priority, typeid(T), std::move(stillValid), [values]() {
+            return std::apply([](auto&&... params) { return std::make_unique<T>(std::move(params)...); }, std::move(*values));
+        });
+    }
 
-    GRoot* m_groot          = nullptr;
+    NavigationTicket _enqueue(Action action, Screen* source, NavigationPriority priority, std::type_index target,
+                              std::function<bool()> stillValid, Factory create);
+    bool _allowed(Action action, NavigationPriority priority) const;
+    void _commit();
+    bool _apply(Intent& intent);
+    void _attachContent(Screen& screen);
+    void _destroyTop();
+    void _showScreen(Screen& screen, bool visible);
+
+    GRoot* m_groot = nullptr;
     GComponent* m_screenLayer = nullptr;
-    GComponent* m_uiLayer   = nullptr;
+    GComponent* m_uiLayer = nullptr;
     std::vector<std::unique_ptr<Screen>> m_screenStack;
     std::unique_ptr<UIManager> m_uiManager;
-
-    PendingScreenAction m_pendingAction = PendingScreenAction::None;
-    std::unique_ptr<Screen> m_pendingScreen;
-
-    // _switchScreen 之后延后到新 Screen 进入 Active 才清理共享 Spine 数据（见 ScreenManager.cpp 的说明）
+    std::vector<Intent> m_intents;
+    uint64_t m_nextId = 1;
+    uint64_t m_generation = 0;
+    bool m_updating = false;
+    bool m_dispatchingBack = false;
+    bool m_destroying = false;
+    bool m_departing = false;
     bool m_purgeSpineCachePending = false;
 };
 

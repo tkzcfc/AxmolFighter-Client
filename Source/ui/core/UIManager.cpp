@@ -1,5 +1,6 @@
 #include "UIManager.h"
 #include "UIWidget.h"
+#include "Screen.h"
 #include "ScreenManager.h"
 #include <algorithm>
 #include <limits>
@@ -11,6 +12,9 @@ UIManager::UIManager() {}
 
 UIManager::~UIManager()
 {
+    m_lifetime.reset();
+    if (m_keyboard)
+        ax::Director::getInstance()->getEventDispatcher()->removeEventListener(m_keyboard.get());
     closeAll();
 }
 
@@ -18,6 +22,19 @@ void UIManager::init(ScreenManager* screenManager, GComponent* layer)
 {
     m_screenManager = screenManager;
     m_layer       = layer;
+    if (m_keyboard)
+        return;
+
+    // 先于城镇方向键和对话监听处理返回。松开事件仍交给原持有者。
+    m_keyboard = ax::EventListenerKeyboard::create();
+    const std::weak_ptr<const void> lifetime = m_lifetime;
+    m_keyboard->onKeyPressed = [this, lifetime](ax::EventKeyboard::KeyCode key, ax::Event* event) {
+        if (lifetime.expired() || key != ax::EventKeyboard::KeyCode::KEY_ESCAPE)
+            return;
+        if (static_cast<ax::EventKeyboard*>(event)->isRepeat() || requestBack())
+            event->stopPropagation();
+    };
+    ax::Director::getInstance()->getEventDispatcher()->addEventListenerWithFixedPriority(m_keyboard.get(), -30);
 }
 
 void UIManager::update(float dt)
@@ -25,22 +42,26 @@ void UIManager::update(float dt)
     auto snapshot = m_widgets;
     for (auto& w : snapshot)
     {
-        if (_isActiveVisible(w.get()))
+        if (_isActiveVisible(w.get()) && (!w->m_ownerScreen || !m_screenManager->isLeaving(*w->m_ownerScreen)))
             w->onUpdate(dt);
     }
 }
 
 void UIManager::_open(std::shared_ptr<UIWidget> widget, const UIOpenOptions& options)
 {
+    // 强制关闭时所属页面即将销毁，隐藏回调不能再为它挂接新控件。
+    if (m_closing)
+        return;
     AXASSERT(m_nextOpenOrder != std::numeric_limits<uint16_t>::max(), "UIManager open order overflow");
 
+    if (!widget->_create())
+        return;
     const uint16_t openOrder = m_nextOpenOrder++;
     const uint32_t zorder    = (static_cast<uint32_t>(options.layer) << 16) | openOrder;
     AXASSERT(zorder <= static_cast<uint32_t>(std::numeric_limits<int>::max()),
              "UI zorder exceeds FairyGUI sortingOrder range");
 
     UIWidget* ptr = widget.get();
-    ptr->_create();
     ptr->getRoot()->setSortingOrder(static_cast<int>(zorder));
     m_layer->addChild(ptr->getRoot());
     ptr->m_manager      = this;
@@ -72,41 +93,41 @@ void UIManager::close(UIWidget* widget)
 
 void UIManager::closeAll()
 {
-    // 销毁所有控件，无动画效果
-    for (auto& w : m_widgets)
-    {
-        w->m_manager   = nullptr;
-        w->m_ownerScreen = nullptr;
-        w->_destroy();
-    }
-    m_widgets.clear();
+    if (m_closing)
+        return;
+    m_closing = true;
+    // 先摘掉本批控件，避免隐藏回调修改正在遍历的列表。
+    auto closing = std::exchange(m_widgets, {});
     m_nextOpenOrder = 0;
+    for (auto& widget : closing)
+    {
+        widget->m_manager = nullptr;
+        widget->m_ownerScreen = nullptr;
+    }
+    for (auto it = closing.rbegin(); it != closing.rend(); ++it)
+        (*it)->_destroy();
+    m_closing = false;
 }
 
 void UIManager::closeByOwner(Screen* owner)
 {
-    for (auto it = m_widgets.begin(); it != m_widgets.end();)
-    {
-        if ((*it)->m_ownerScreen == owner)
-        {
-            // 如果 Widget 设置为独立生命周期，则不跟随 Screen 销毁
-            if ((*it)->m_lifecycle == UIWidgetLifecycle::Independent)
-            {
-                (*it)->m_ownerScreen = nullptr;
-                ++it;
-                continue;
-            }
-
-            (*it)->m_manager   = nullptr;
-            (*it)->m_ownerScreen = nullptr;
-            (*it)->_destroy();
-            it = m_widgets.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+    if (m_closing)
+        return;
+    m_closing = true;
+    std::vector<std::shared_ptr<UIWidget>> closing;
+    std::erase_if(m_widgets, [&](const auto& widget) {
+        if (widget->m_ownerScreen != owner)
+            return false;
+        widget->m_ownerScreen = nullptr;
+        if (widget->m_lifecycle == UIWidgetLifecycle::Independent)
+            return false;
+        widget->m_manager = nullptr;
+        closing.push_back(widget);
+        return true;
+    });
+    for (auto it = closing.rbegin(); it != closing.rend(); ++it)
+        (*it)->_destroy();
+    m_closing = false;
     _updateBackgrounds();
     _notifyFullscreenChange();
 }
@@ -167,6 +188,43 @@ UIWidget* UIManager::getTopRenderedWidget() const
 ScreenManager* UIManager::getScreenManager() const
 {
     return m_screenManager;
+}
+
+bool UIManager::requestBack()
+{
+    if (m_backBlocked || m_dispatchingBack || m_closing)
+        return true;
+    m_dispatchingBack = true;
+    bool handled = true;
+    if (auto* top = getTopRenderedWidget())
+    {
+        // 开合动画仍遮挡下层。无动画的控件可能在回调内从管理器移除。
+        if (top->getState() == UIState::Visible &&
+            (!top->m_ownerScreen || !m_screenManager->isLeaving(*top->m_ownerScreen)))
+        {
+            auto keepAlive = top->shared_from_this();
+            keepAlive->onBack();
+        }
+    }
+    else
+        handled = m_screenManager && m_screenManager->requestBack();
+    m_dispatchingBack = false;
+    return handled;
+}
+
+void UIManager::bindScreenBack(GButton& button)
+{
+    const std::weak_ptr<const void> lifetime = m_lifetime;
+    button.addClickListener([this, lifetime](EventContext* event) {
+        event->stopPropagation();
+        if (lifetime.expired() || hasRenderedWidget())
+            return;
+        // 按下后可能已揭盖或切屏。旧按钮不应把返回转送给现在的页面。
+        auto* parent = static_cast<GButton*>(event->getSender())->getParent();
+        const auto* current = m_screenManager->getCurrentScreen();
+        if (current && parent && current->getDisplayContent() == parent)
+            requestBack();
+    });
 }
 
 bool UIManager::_isActiveVisible(const UIWidget* widget) const
@@ -247,12 +305,11 @@ void UIManager::_removeWidget(UIWidget* widget)
                            [widget](const std::shared_ptr<UIWidget>& w) { return w.get() == widget; });
     if (it != m_widgets.end())
     {
-        // 断开控件与 UIManager 的关联，避免在销毁过程中 UIManager 再次访问控件
-        (*it)->m_manager   = nullptr;
-        (*it)->m_ownerScreen = nullptr;
-        // 直接销毁控件实例，避免等待 shared_ptr 的引用计数归零
-        (*it)->_destroy();
+        auto closing = std::move(*it);
         m_widgets.erase(it);
+        closing->m_manager = nullptr;
+        closing->m_ownerScreen = nullptr;
+        closing->_destroy();
     }
 }
 

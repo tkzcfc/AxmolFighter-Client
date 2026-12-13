@@ -93,14 +93,28 @@ bool ensureStateGraphics()
 class PartyStateFixture
 {
 private:
+    // 场景初始化的断言可能中止夹具构造，由已构造的成员归还包引用。
+    class TownPackage final
+    {
+    public:
+        TownPackage()
+        {
+            if (!FGUIPackageManager::getInstance().load({"UI/Screen_Town"}))
+                FAIL("Party UI state tests require UI/Screen_Town");
+        }
+        ~TownPackage() { FGUIPackageManager::getInstance().unload({"UI/Screen_Town"}); }
+    };
+
     std::unique_ptr<gameui::test::WidgetTestContext> m_context =
         std::make_unique<gameui::test::WidgetTestContext>();
+    std::optional<TownPackage> m_townPackage;
 
 public:
     PartyStateFixture()
     {
         REQUIRE(ensureStateGraphics());
         m_context->create();
+        m_townPackage.emplace();
         m_scene = ax::Scene::create();
         AppContext::get().init(m_scene.get());
         // Construction publishes this ScreenManager's root even when _inst still
@@ -117,8 +131,6 @@ public:
         m_layer->setSize(m_root->getWidth(), m_root->getHeight());
         m_root->addChild(m_layer);
         manager().init(AppContext::get().screenManager(), m_layer);
-        // Keep pooled rows and autoreleased trees valid through widget teardown.
-        FGUIPackageManager::getInstance().load({"UI/Screen_Town"});
         AppContext::get().gameSession()->account.playerID = kLocal.value;
         session().begin(kLocal, 99);
     }
@@ -135,7 +147,7 @@ public:
         renderer->render();
         m_context->clearAutoreleasedObjects();
         renderer->render();
-        FGUIPackageManager::getInstance().unload({"UI/Screen_Town"});
+        m_townPackage.reset();
         m_root.reset();
         m_context.reset();
         m_scene.reset();

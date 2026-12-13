@@ -26,8 +26,8 @@ class FGUIPackageManager
 public:
     static FGUIPackageManager& getInstance();
 
-    // 加载 FairyGUI 包资源，支持引用计数，重复加载不会重复加载包
-    void load(const std::vector<std::string>& paths);
+    // 整批成功才持有引用。失败时已逆序回滚，调用方不能再卸载这批包。
+    bool load(const std::vector<std::string>& paths);
 
     // 卸载 FairyGUI 包资源，支持引用计数，只有当引用计数为 0 时才会真正卸载包
     void unload(const std::vector<std::string>& paths);
@@ -43,6 +43,7 @@ public:
 
 private:
     FGUIPackageManager() = default;
+    bool acquire(const std::string& path);
 
     std::map<std::string, int> m_refCounts;
 };

@@ -30,9 +30,10 @@ protected:
 
     void onClickToRegisterButton(EventContext* context);
 
-    void onLoginSuccess();
-
 private:
+    bool canSubmit() const;
+
+    bool m_loginPending = false;
     GTextInput* m_usernameInput = nullptr;
     GTextInput* m_passwordInput = nullptr;
 };

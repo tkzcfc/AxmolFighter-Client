@@ -22,7 +22,7 @@ namespace
 constexpr const char* kStoryPanelUrl     = "ui://mipzrni9stry5";
 constexpr const char* kStoryPanelPackage = "UI/Screen_Battle";
 constexpr const char* kStoryMetadataPath = "/UI/story_metadata.json";
-// P5-B 客户端的播放资源尚未发布：即使条目出现，也不存在可绑定的 StoryPanel 运行时类。
+// 当前没有可绑定的剧情面板，命中剧情条目也无法播放。
 constexpr bool kStoryPanelRuntimeBound = false;
 
 const char* gateReasonText(game::model::StoryEligibilityReason reason)
@@ -57,13 +57,14 @@ const char* gateReasonText(game::model::StoryEligibilityReason reason)
 }  // namespace
 
 StoryController::StoryController()
+    : m_holdsPackage(FGUIPackageManager::getInstance().load({kStoryPanelPackage}))
 {
-    FGUIPackageManager::getInstance().load({kStoryPanelPackage});
 }
 
 StoryController::~StoryController()
 {
-    FGUIPackageManager::getInstance().unload({kStoryPanelPackage});
+    if (m_holdsPackage)
+        FGUIPackageManager::getInstance().unload({kStoryPanelPackage});
 }
 
 void StoryController::update(LocalBattleMode& battle)
@@ -73,7 +74,7 @@ void StoryController::update(LocalBattleMode& battle)
         m_resumePending = false;
         battle.requestStoryResume();
     }
-    if (m_finished)
+    if (m_finished || !m_holdsPackage)
         return;
 
     ensureMetadata();
@@ -102,7 +103,7 @@ void StoryController::update(LocalBattleMode& battle)
         if (room.state == mugen::RoomState::StoryDoing)
         {
             // 必须先观察到权威 StoryDoing，且保留的房间/剧情身份仍匹配，才允许打开播放。
-            // 本切片没有已发布的 StoryPanel 运行时绑定，因而不打开任何界面，也不写已看。
+            // 未绑定播放面板时不打开界面，也不写已看。
             AXLOGW("StoryController: StoryDoing observed for room {} story {}; StoryPanel playback is unavailable",
                    m_roomId, m_storyId);
             cancel();

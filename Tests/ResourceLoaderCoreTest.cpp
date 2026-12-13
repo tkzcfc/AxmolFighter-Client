@@ -1,12 +1,22 @@
 #include "doctest/doctest.h"
+#include "WidgetTestContext.h"
+#include "mugen/core/io/FileUtils.h"
+#include "vfs/VirtualFileSystem.h"
+#include "ui/widgets/common/MessageDialog.h"
 
 #include "resource/LoadTask.h"
 #include "resource/Resource.h"
 #include "resource/ResourceLoaderRegistry.h"
+#include "resource/ResourceLoader.h"
 #include "resource/detail/LoaderCore.h"
+#include "resource/builtin/FguiPackageResource.h"
+#include "ui/core/FGUIPackageManager.h"
+#include "FairyGUI.h"
+#include "axmol.h"
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace gameres;
@@ -20,9 +30,12 @@ public:
     FakeResource(ResourceType type, std::string key) : Resource(type), m_key(std::move(key)) {}
 
     std::string getKey() const override { return m_key; }
+    void releaseHold() override { ++m_releases; }
+    int releases() const { return m_releases; }
 
 private:
     std::string m_key;
+    int m_releases = 0;
 };
 
 using FakePtr = std::shared_ptr<FakeResource>;
@@ -84,10 +97,340 @@ ResourcePtr makeFake(ResourceType type, std::string key)
     return std::make_shared<FakeResource>(type, std::move(key));
 }
 
+constexpr const char* kBuffDescriptor = "UI/Res_BuffIcons/Res_BuffIcons.fui";
+
+class BuffDescriptorOverlay final
+{
+public:
+    explicit BuffDescriptorOverlay(const std::string& bytes)
+    {
+        auto memory = vfs::MemoryBackend::create();
+        REQUIRE(memory->addFile(kBuffDescriptor, std::string_view(bytes)) == vfs::Error::OK);
+        m_mount = mugen::io::vfs()->mount("/", memory, {100, vfs::MountFlags::ReadOnly});
+        REQUIRE(m_mount != 0);
+    }
+    ~BuffDescriptorOverlay() { CHECK(mugen::io::vfs()->unmount(m_mount) == vfs::Error::OK); }
+
+private:
+    vfs::MountId m_mount = 0;
+};
+
+class ResidentDialogFixture final
+{
+public:
+    ResidentDialogFixture()
+    {
+        REQUIRE_FALSE(AppContext::exists());
+        auto* director = ax::Director::getInstance();
+        if (!director->getRenderView())
+        {
+            auto* view = ax::RenderViewImpl::createWithRect("PackageIdentity", ax::Rect(0, 0, 1136, 640));
+            REQUIRE(view);
+            director->setRenderView(view);
+            view->setDesignResolutionSize(1136, 640, ResolutionPolicy::SHOW_ALL);
+        }
+        m_context.create();
+        REQUIRE(AppContext::exists());
+        m_scene = ax::Scene::create();
+        AppContext::get().init(m_scene.get());
+        m_scene->onEnter();
+    }
+    ~ResidentDialogFixture()
+    {
+        AppContext::get().uiManager()->closeAll();
+        m_scene->onExit();
+    }
+
+private:
+    ax::RefPtr<ax::Scene> m_scene;
+    gameui::test::WidgetTestContext m_context;
+};
+
 }  // namespace
 
 TEST_SUITE("ResourceLoader.Core")
 {
+    TEST_CASE("one slot shares one child across two parents and finalizes in order")
+    {
+        ResourceLoaderRegistry registry;
+        auto core = makeCore(registry);
+        core->setMaxConcurrent(1);
+        core->setFrameBudget(0);
+        std::vector<std::string> events;
+        LoadTaskPtr child;
+        LoadTaskPtr first;
+        bool cancelFirst = false;
+        bool asyncFailure = false;
+        SUBCASE("synchronous success") {}
+        SUBCASE("asynchronous failure") { asyncFailure = true; }
+        SUBCASE("one parent cancels with finalization queued") { cancelFirst = true; }
+        registry.registerType<FakeResource>(kCompositeType, [&](FakePtr res, const LoadTaskPtr& task) {
+            events.push_back(res->getKey());
+            if (!first)
+                first = task;
+            task->spawn<FakeResource>(kAsyncType, "shared");
+            task->onChildrenDone([&, res, task]() {
+                events.push_back("finish " + res->getKey());
+                if (task->anyChildFailed())
+                    task->fail("child failed");
+                else
+                    task->complete();
+            });
+        });
+        registry.registerType<FakeResource>(kAsyncType, [&](FakePtr res, const LoadTaskPtr& task) {
+            events.push_back(res->getKey());
+            child = task;
+            if (!asyncFailure)
+                task->complete();
+        });
+        auto a = core->addRoot(makeFake(kCompositeType, "A"));
+        auto b = core->addRoot(makeFake(kCompositeType, "B"));
+        // 预先将共享项列为第三个根项，两个父项才能在单名额下先后订阅同一个待加载条目。
+        auto shared = core->addRoot(makeFake(kAsyncType, "shared"));
+        std::vector<ResourcePtr> failed;
+        core->start([&](const LoadProgress&) { core->tick(0); }, [&](const auto& result) {
+            events.push_back("done");
+            failed = result;
+        });
+
+        core->tick(0);
+        CHECK(events == std::vector<std::string>{"A"});
+        core->tick(0);
+        CHECK(events == std::vector<std::string>({"A", "B"}));
+        core->tick(0);
+        REQUIRE(child);
+        CHECK(events == std::vector<std::string>({"A", "B", "shared"}));
+        if (asyncFailure)
+        {
+            CHECK(shared->getState() == ResourceState::Loading);
+            child->fail("shared child failed");
+        }
+        child->complete();
+        CHECK_FALSE(child->isActive());
+        if (cancelFirst)
+        {
+            REQUIRE(first);
+            first->cancel();
+            first->fail("late failure");
+            CHECK(first->isCancelled());
+        }
+        core->tick(0);
+        const auto result = asyncFailure ? ResourceState::Failed : ResourceState::Loaded;
+        CHECK(a->getState() == (cancelFirst ? ResourceState::Cancelled : result));
+        CHECK(b->getState() == ResourceState::Loading);
+        core->tick(0);
+        core->tick(0);
+        std::vector<std::string> expected{"A", "B", "shared"};
+        if (!cancelFirst)
+            expected.push_back("finish A");
+        expected.push_back("finish B");
+        expected.push_back("done");
+        CHECK(events == expected);
+        CHECK(core->isFinished());
+        CHECK(b->getState() == result);
+        CHECK(shared->getState() == result);
+        CHECK(failed == core->getFailedResources());
+        if (asyncFailure)
+            CHECK(failed == std::vector<ResourcePtr>({a, b, shared}));
+        else if (cancelFirst)
+            CHECK(failed == std::vector<ResourcePtr>{a});
+        else
+            CHECK(failed.empty());
+    }
+
+    TEST_CASE("cancel during loading suppresses progress and completion")
+    {
+        ResourceLoaderRegistry registry;
+        auto core = makeCore(registry);
+        registry.registerType<FakeResource>(kSyncType, [&](FakePtr, const LoadTaskPtr& task) {
+            core->cancel();
+            task->complete();
+        });
+        auto item = core->addRoot(makeFake(kSyncType, "cancel"));
+        core->start([](const auto&) { FAIL("unexpected progress"); },
+                    [](const auto&) { FAIL("unexpected completion"); });
+        core->tick(0);
+        CHECK(item->getState() == ResourceState::Cancelled);
+    }
+
+    TEST_CASE("synchronous and asynchronous shared child failures finish both parents")
+    {
+        for (bool synchronous : {true, false})
+        {
+            ResourceLoaderRegistry registry;
+            auto core = makeCore(registry);
+            core->setMaxConcurrent(1);
+            core->setFrameBudget(0);
+            LoadTaskPtr child;
+            int childLoads = 0;
+            registry.registerType<FakeResource>(kCompositeType, [](FakePtr, const LoadTaskPtr& task) {
+                task->spawn<FakeResource>(kAsyncType, "shared-failure");
+                task->onChildrenDone([task]() {
+                    if (task->anyChildFailed())
+                        task->fail("shared child failed");
+                    else
+                        task->complete();
+                });
+            });
+            registry.registerType<FakeResource>(kAsyncType, [&](FakePtr, const LoadTaskPtr& task) {
+                ++childLoads;
+                child = task;
+                if (synchronous)
+                    task->fail("synchronous child failure");
+            });
+            auto a = core->addRoot(makeFake(kCompositeType, "A"));
+            auto b = core->addRoot(makeFake(kCompositeType, "B"));
+            core->start(nullptr, nullptr);
+            for (int i = 0; i < 20 && !core->isFinished(); ++i)
+            {
+                core->tick(0);
+                if (!synchronous && child && child->isActive())
+                    child->fail("asynchronous child failure");
+            }
+            CHECK(core->isFinished());
+            CHECK(childLoads == 1);
+            CHECK(a->getState() == ResourceState::Failed);
+            CHECK(b->getState() == ResourceState::Failed);
+            CHECK(core->getFailedResources() == std::vector<ResourcePtr>({a, b}));
+        }
+    }
+
+    TEST_CASE("last holder destroyed in final progress releases shared and failed resources exactly once")
+    {
+        constexpr auto parentType = customType(51);
+        constexpr auto childType = customType(52);
+        auto& registry = ResourceLoaderRegistry::getInstance();
+        registry.registerType<FakeResource>(parentType, [childType](FakePtr, const LoadTaskPtr& task) {
+            task->spawn<FakeResource>(childType, "shared");
+            task->onChildrenDone([task]() { task->fail("preload failed"); });
+        });
+        registry.registerType<FakeResource>(childType, [](FakePtr, const LoadTaskPtr& task) { task->complete(); });
+        auto loader = std::make_shared<ResourceLoader>();
+        auto holder = loader;
+        loader->setMaxConcurrent(1);
+        loader->setFrameBudget(0);
+        auto a = loader->add<FakeResource>(parentType, "A");
+        auto b = loader->add<FakeResource>(parentType, "B");
+        auto shared = loader->add<FakeResource>(childType, "shared");
+        int completions = 0;
+        loader->start([&](const LoadProgress& p) {
+            if (p.finishedCount != p.totalCount)
+                return;
+            holder->cancel();
+            CHECK(a->releases() == 0);
+            CHECK(shared->releases() == 0);
+            holder.reset();
+            CHECK(a->releases() == 1);
+            CHECK(shared->releases() == 1);
+        }, [&](const auto&) { ++completions; });
+        loader.reset();
+        auto* scheduler = ax::Director::getInstance()->getScheduler();
+        for (int i = 0; i < 8; ++i)
+            scheduler->update(0.0f);
+        CHECK_FALSE(holder);
+        CHECK(a->getState() == ResourceState::Failed);
+        CHECK(b->getState() == ResourceState::Failed);
+        CHECK(shared->isLoaded());
+        CHECK(a->releases() == 1);
+        CHECK(b->releases() == 1);
+        CHECK(shared->releases() == 1);
+        CHECK(completions == 0);
+    }
+
+    TEST_CASE("FairyGUI rejects conflicting descriptors before changing resident indexes")
+    {
+        using fairygui::UIPackage;
+        auto& manager = gameui::FGUIPackageManager::getInstance();
+        REQUIRE_FALSE(UIPackage::getByName("Common_Base"));
+        REQUIRE_FALSE(UIPackage::getByName("Res_BuffIcons"));
+        std::string residentId;
+        std::string buffId;
+        {
+            ResidentDialogFixture fixture;
+            auto* resident = UIPackage::getByName("Common_Base");
+            REQUIRE(resident);
+            residentId = resident->getId();
+            REQUIRE(UIPackage::getById(residentId) == resident);
+
+            std::string bytes;
+            REQUIRE(mugen::io::vfs()->readFile(kBuffDescriptor, bytes) == vfs::Error::OK);
+            // 保留完整导出文件，只替换等长的 ID 字段，包名和索引表不变。
+            constexpr size_t idOffset = 11;
+            REQUIRE(bytes.size() >= idOffset);
+            const size_t idSize = (static_cast<unsigned char>(bytes[9]) << 8) | static_cast<unsigned char>(bytes[10]);
+            REQUIRE(idSize == residentId.size());
+            REQUIRE(idSize > 0);
+            REQUIRE(bytes.size() > idOffset + idSize + 2);
+            buffId = bytes.substr(idOffset, idSize);
+            REQUIRE(buffId != residentId);
+            SUBCASE("complete resident file under the buff path")
+            {
+                REQUIRE(mugen::io::vfs()->readFile("UI/Common_Base/Common_Base.fui", bytes) == vfs::Error::OK);
+            }
+            SUBCASE("correct name but resident ID") { bytes.replace(idOffset, idSize, residentId); }
+            SUBCASE("wrong name with unused ID") { bytes.at(idOffset + idSize + 2) = 'X'; }
+            SUBCASE("truncated ID") { bytes.resize(idOffset + idSize - 1); }
+            SUBCASE("truncated name length") { bytes.resize(idOffset + idSize + 1); }
+            SUBCASE("truncated name payload") { bytes.resize(idOffset + idSize + 3); }
+            SUBCASE("unsupported compression flag") { bytes[8] = 1; }
+            {
+                BuffDescriptorOverlay overlay(bytes);
+                const bool loaded = manager.load({"UI/Common_Base", "UI/Res_BuffIcons"});
+                if (loaded)
+                    manager.unload({"UI/Res_BuffIcons", "UI/Common_Base"});
+                REQUIRE_FALSE(loaded);
+                REQUIRE(UIPackage::getByName("Common_Base") == resident);
+                REQUIRE(UIPackage::getById(residentId) == resident);
+                CHECK_FALSE(UIPackage::getByName("Res_BuffIcons"));
+                CHECK_FALSE(UIPackage::getById(buffId));
+                CHECK_FALSE(UIPackage::getById("UI/Res_BuffIcons/Res_BuffIcons"));
+                auto dialog = gameui::MessageDialog::showGlobal("Package identity test").lock();
+                REQUIRE(dialog);
+                REQUIRE(dialog->getContent());
+                REQUIRE(dialog->getContent()->getPackageItem());
+                CHECK(dialog->getContent()->getPackageItem()->owner == resident);
+            }
+            REQUIRE(manager.load({"UI/Res_BuffIcons"}));
+            auto* restored = UIPackage::getByName("Res_BuffIcons");
+            CHECK(restored != nullptr);
+            CHECK(UIPackage::getById(buffId) == restored);
+            manager.unload({"UI/Res_BuffIcons"});
+            CHECK_FALSE(UIPackage::getByName("Res_BuffIcons"));
+            CHECK_FALSE(UIPackage::getById(buffId));
+            CHECK_FALSE(UIPackage::getById("UI/Res_BuffIcons/Res_BuffIcons"));
+            CHECK(UIPackage::getById(residentId) == resident);
+        }
+        CHECK_FALSE(UIPackage::getByName("Common_Base"));
+        CHECK_FALSE(UIPackage::getById(residentId));
+        CHECK_FALSE(UIPackage::getById("UI/Common_Base/Common_Base"));
+    }
+
+    TEST_CASE("missing FairyGUI package rolls back only this batch and fails again on retry")
+    {
+        auto& manager = gameui::FGUIPackageManager::getInstance();
+        const std::string existing = "UI/Panel_Pet";
+        const std::string added = "UI/Panel_Weapon";
+        const std::string missing = "UI/MissingResourceLoaderTestPackage";
+        auto* before = fairygui::UIPackage::getByName("Panel_Pet");
+        auto* other = fairygui::UIPackage::getByName("Panel_Weapon");
+        REQUIRE(manager.load({existing}));
+        auto* held = fairygui::UIPackage::getByName("Panel_Pet");
+        CHECK_FALSE(manager.load({existing, added, existing, missing}));
+        CHECK_FALSE(manager.load({missing}));
+        CHECK(fairygui::UIPackage::getByName("Panel_Pet") == held);
+        CHECK(fairygui::UIPackage::getByName("Panel_Weapon") == other);
+
+        auto core = std::make_shared<detail::LoaderCore>();
+        auto item = core->addRoot(std::make_shared<FguiPackageResource>(missing, false, false));
+        core->start(nullptr, nullptr);
+        core->tick(0);
+        CHECK(item->getState() == ResourceState::Failed);
+        CHECK(core->getFailedResources() == std::vector<ResourcePtr>{item});
+        item->releaseHold();
+        manager.unload({existing});
+        CHECK(fairygui::UIPackage::getByName("Panel_Pet") == before);
+    }
+
     TEST_CASE("synchronous completion finishes on the first tick")
     {
         ResourceLoaderRegistry registry;

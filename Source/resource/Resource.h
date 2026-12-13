@@ -53,7 +53,7 @@ public:
     bool isLoaded() const { return m_state == ResourceState::Loaded; }
 
     // 释放加载期间持有的结果（例如 RefPtr<Texture2D>、MgSkeletonDataPtr、FGUI 包引用计数）。
-    // 由 ResourceLoader 在析构之后的下一帧调用，详见 ResourceLoader.h 的生命周期说明。
+    // 由 ResourceLoader 在析构时同步调用一次，取消本身不释放引用。
     // 取消或失败的资源也会被调用：从未真正拿到结果时必须安全地空操作。
     virtual void releaseHold() {}
 

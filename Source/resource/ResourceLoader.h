@@ -77,7 +77,7 @@ public:
 
     float getProgress() const;
     bool isFinished() const;
-    // 已结束且失败的顶层资源；配合轮询式的加载流程使用（不依赖 onComplete 回调）。
+    // 未成功的顶层资源（含主动取消的单项），整批取消不触发完成回调。
     std::vector<ResourcePtr> getFailedResources() const;
 
 private:

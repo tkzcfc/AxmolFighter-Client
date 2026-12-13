@@ -2,6 +2,7 @@
 #include "RegisterDialog.h"
 #include "AppContext.h"
 #include "ui/screens/CharacterLobbyScreen.h"
+#include "ui/screens/LoginScreen.h"
 #include "ui/widgets/common/MessageDialog.h"
 #include <net/client_game.pb.h>
 
@@ -26,10 +27,21 @@ void LoginDialog::onCreate()
     this->addClickListener(toRegisterButton, AX_CALLBACK_1(LoginDialog::onClickToRegisterButton, this));
 }
 
+bool LoginDialog::canSubmit() const
+{
+    if (getState() != UIState::Visible || !m_stackVisible || !m_ownerScreen)
+        return false;
+    auto* screens = getUIManager()->getScreenManager();
+    return screens->getCurrentScreen() == m_ownerScreen && dynamic_cast<LoginScreen*>(m_ownerScreen) &&
+           !screens->isLeaving(*m_ownerScreen);
+}
+
 void LoginDialog::onClickLoginButton(EventContext* context)
 {
-    auto username = m_usernameInput->getText();
-    auto password = m_passwordInput->getText();
+    if (m_loginPending || !canSubmit())
+        return;
+    const std::string username(m_usernameInput->getText());
+    const std::string password(m_passwordInput->getText());
 
     if (username.empty() || password.empty())
     {
@@ -43,7 +55,20 @@ void LoginDialog::onClickLoginButton(EventContext* context)
     req.set_account(username);
     req.set_password(password);
 
-    this->call(req, [this](const PB::Game::LoginResp* resp, std::string_view error) {
+    const auto& session = *AppContext::get().gameSession();
+    const auto identity = session.party.identity();
+    const auto playerId = session.account.playerID;
+    m_loginPending = true;
+    const auto requestId = call(req, [weak = weak_from_this(), owner = m_ownerScreen, identity, playerId,
+                                      username, password](const PB::Game::LoginResp* resp, std::string_view error) {
+        const auto dialog = std::static_pointer_cast<LoginDialog>(weak.lock());
+        if (!dialog)
+            return;
+        dialog->m_loginPending = false;
+        auto& current = *AppContext::get().gameSession();
+        if (owner != dialog->m_ownerScreen || !dialog->canSubmit() || current.party.identity() != identity ||
+            current.account.playerID != playerId)
+            return;
         if (!resp)
         {
             MessageDialog::showNetErr(error);
@@ -52,13 +77,19 @@ void LoginDialog::onClickLoginButton(EventContext* context)
 
         if (resp->code() == 0)
         {
-            if (auto* session = AppContext::get().gameSession())
+            if (resp->player_id() <= 0 || (resp->has_account_info() &&
+                (resp->account_info().player_id() != resp->player_id() || resp->account_info().account() != username)))
             {
-                session->setFromLoginResp(*resp, m_usernameInput->getText());
+                AXLOGE("LoginDialog: login response identity mismatch");
+                MessageDialog::show("登录失败");
+                return;
             }
-
+            // 回包只对应提交时的账号，输入框可能已经被修改。
+            current.setFromLoginResp(*resp, username);
             AXLOGI("Login success, player_id={}, nickname={}", resp->player_id(), resp->nickname());
-            onLoginSuccess();
+            ax::UserDefault::getInstance()->setStringForKey("account", username);
+            ax::UserDefault::getInstance()->setStringForKey("password", password);
+            owner->getScreenManager()->switchFrom<CharacterLobbyScreen>(*owner);
         }
         else
         {
@@ -66,20 +97,16 @@ void LoginDialog::onClickLoginButton(EventContext* context)
             MessageDialog::show(resp->message().empty() ? "登录失败" : resp->message());
         }
     });
+    if (!requestId)
+        m_loginPending = false;
 }
 
 void LoginDialog::onClickToRegisterButton(EventContext* context)
 {
+    if (!canSubmit())
+        return;
     getUIManager()->open<RegisterDialog>();
     this->close();
-}
-
-void LoginDialog::onLoginSuccess()
-{
-    ax::UserDefault::getInstance()->setStringForKey("account", m_usernameInput->getText());
-    ax::UserDefault::getInstance()->setStringForKey("password", m_passwordInput->getText());
-
-    getUIManager()->getScreenManager()->switchScreen<CharacterLobbyScreen>();
 }
 
 }  // namespace gameui

@@ -5,6 +5,7 @@
 #include "model/GameSessionModel.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "ui/core/ScreenManager.h"
+#include "ui/core/UIManager.h"
 #include "ui/party/PartyClient.h"
 #include "ui/party/PartyPermissions.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -70,19 +71,30 @@ void DungeonSelectScreen::onEnter()
     refreshEmptyState();
 }
 
-void DungeonSelectScreen::onUpdate(float)
+void DungeonSelectScreen::onExit()
 {
-    if (m_requestClose)
-    {
-        m_requestClose = false;
-        getScreenManager()->popScreen();
-    }
+    m_lifetime.reset();
+    getChild<GButton>("btnBack")->removeEventListener(UIEventType::Click);
+    Super::onExit();
+}
+
+void DungeonSelectScreen::bindAction(GButton* button, std::function<void()> action)
+{
+    const std::weak_ptr<const void> lifetime = m_lifetime;
+    addClickListener(button, [this, lifetime, action = std::move(action)](EventContext*) {
+        if (lifetime.expired())
+            return;
+        auto* screens = getScreenManager();
+        auto* ui = screens->getUIManager();
+        if (screens->isLeaving(*this) || isLoadingCovered() || ui->backBlocked() || ui->hasRenderedWidget())
+            return;
+        action();
+    });
 }
 
 void DungeonSelectScreen::bindContent()
 {
-    // 根节点只有 btnBack；其余控件都在 container 展开的内层组件上。
-    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { requestClose(); });
+    getScreenManager()->getUIManager()->bindScreenBack(*getChild<GButton>("btnBack"));
 
     m_container          = getChild<GLoader>("container")->getComponent();
     m_chapterList        = m_container->getChild("chapterList")->as<GList>();
@@ -95,8 +107,8 @@ void DungeonSelectScreen::bindContent()
     m_btnStart           = m_detail->getChild("btnStart")->as<GButton>();
     m_btnPractice        = m_detail->getChild("btnPractice")->as<GButton>();
     m_emptyText->setVisible(false);
-    addClickListener(m_btnStart, [this](EventContext*) { launchSelected(false); });
-    addClickListener(m_btnPractice, [this](EventContext*) { launchSelected(true); });
+    bindAction(m_btnStart, [this]() { launchSelected(false); });
+    bindAction(m_btnPractice, [this]() { launchSelected(true); });
 }
 
 void DungeonSelectScreen::loadDungeonText()
@@ -176,7 +188,7 @@ void DungeonSelectScreen::rebuildChapterList()
         // 选中态完全由 C++ 驱动 selection 可见性；池化复用的条目同样显式重置。
         item->getChild("selection")->setVisible(index == m_selectedGroup);
         const size_t groupIndex = index;
-        addClickListener(item, [this, groupIndex](EventContext*) { selectChapter(groupIndex); });
+        bindAction(item, [this, groupIndex]() { selectChapter(groupIndex); });
     }
 }
 
@@ -195,7 +207,7 @@ void DungeonSelectScreen::rebuildCopyList()
         item->setData(reinterpret_cast<void*>(static_cast<intptr_t>(entry.copyId)));
         const int32_t copyId = entry.copyId;
         // 列表点击只做选择，绝不直接开战。
-        addClickListener(item, [this, copyId](EventContext*) { selectCopy(copyId); });
+        bindAction(item, [this, copyId]() { selectCopy(copyId); });
     }
 }
 
@@ -263,10 +275,9 @@ void DungeonSelectScreen::setActionsEnabled(bool enabled)
     m_btnPractice->setTouchable(enabled);
 }
 
-void DungeonSelectScreen::requestClose()
+void DungeonSelectScreen::onBack()
 {
-    // 弹栈会销毁正在派发事件的控件树，延后到下一帧的安全点执行。
-    m_requestClose = true;
+    getScreenManager()->popFrom(*this);
 }
 
 void DungeonSelectScreen::launchSelected(bool offlinePractice)
@@ -315,11 +326,14 @@ void DungeonSelectScreen::launchSelected(bool offlinePractice)
         }
         // 队长发起组队副本：本页不切换，全体成员由开始推送统一进战。
         auto* partyClient = AppContext::get().partyClient();
-        partyClient->startDungeon(m_selectedCopyId, stage->roomId, [](const PartyOpResult& result) {
+        const std::weak_ptr<const void> lifetime = m_lifetime;
+        partyClient->startDungeon(m_selectedCopyId, stage->roomId, [this, lifetime](const PartyOpResult& result) {
             if (result.accepted())
                 return;
             AXLOGW("DungeonSelectScreen: startDungeon rejected (code={}, message={})", result.code, result.message);
-            MessageDialog::show(partyUserText(result, "无法开始组队副本"));
+            // 关页只结束这次提示的观察，入场推送仍由队伍会话负责。
+            if (!lifetime.expired() && !getScreenManager()->isLeaving(*this))
+                MessageDialog::show(partyUserText(result, "无法开始组队副本"));
         });
         AXLOGI("DungeonSelectScreen: captain requests party dungeon, copy={}", m_selectedCopyId);
         return;
@@ -335,7 +349,7 @@ void DungeonSelectScreen::launchSelected(bool offlinePractice)
     params.returnSource = m_params.returnSource;
     AXLOGI("DungeonSelectScreen: launch copy={} room={} chapter={} category={} practice={}", params.copyId,
            params.roomId, entry->chapterId, static_cast<int>(m_params.category), offlinePractice);
-    getScreenManager()->switchScreen<GameScreen>(params);
+    getScreenManager()->switchFrom<GameScreen>(*this, params);
 }
 
 }  // namespace gameui

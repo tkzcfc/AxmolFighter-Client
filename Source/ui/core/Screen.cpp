@@ -2,6 +2,7 @@
 #include "FGUIPackageManager.h"
 #include "ui/widgets/common/LoadingLayer.h"
 #include "ui/widgets/common/MessageDialog.h"
+#include "LoadingBack.h"
 
 namespace gameui
 {
@@ -41,10 +42,17 @@ bool Screen::onResourceLoadFailed(const std::vector<gameres::ResourcePtr>& faile
     return true;
 }
 
+bool Screen::_acquirePackages()
+{
+    auto packages = getPackages();
+    if (!FGUIPackageManager::getInstance().load(packages))
+        return false;
+    m_acquiredPackages = std::move(packages);
+    return true;
+}
+
 void Screen::_create()
 {
-    m_state = ScreenState::None;
-
     onPrepareLoad();
 
     if (!m_resourceLoader)
@@ -59,72 +67,46 @@ void Screen::_create()
     m_loadingLayer->setMessage(m_loadingMessage);
     m_loadingRoot  = m_loadingLayer->getRoot();
     m_state        = ScreenState::Loading;
+    if (m_screenManager->canPop(*this) && allowsLoadingBack())
+        installLoadingBack(*m_loadingRoot, *this);
 }
 
 void Screen::_createContent()
 {
-    FGUIPackageManager::getInstance().load(getPackages());
-    GComponent* content = onCreateContent();
-    m_root              = content ? content : GComponent::create();
-    m_root->setSize(GRoot::getInstance()->getWidth(), GRoot::getInstance()->getHeight());
-    m_root->addRelation(GRoot::getInstance(), RelationType::Size);
-
+    // 准备或创建回调可能要求离场。若意图被撤回，下轮从停下的位置继续。
+    if (m_screenManager->isLeaving(*this))
+        return;
+    if (!m_root)
+    {
+        GComponent* content = onCreateContent();
+        m_root = content ? content : GComponent::create();
+        m_root->setSize(GRoot::getInstance()->getWidth(), GRoot::getInstance()->getHeight());
+        m_root->addRelation(GRoot::getInstance(), RelationType::Size);
+    }
+    if (m_screenManager->isLeaving(*this))
+        return;
     m_state = ScreenState::Active;
     onEnter();
 }
 
 void Screen::_destroy()
 {
+    m_clickLifetime.reset();
     detach();
 
-    switch (m_state)
-    {
-    case ScreenState::Loading:
-    {
-        // 此时应该还没有创建正式内容
-        AX_ASSERT(m_root == nullptr);
-
-        if (m_loadingRoot)
-        {
-            m_loadingRoot->removeFromParent();
-            m_loadingRoot = nullptr;
-        }
-        m_loadingLayer.reset();
-        break;
-    }
-    case ScreenState::Active:
-    {
-        // 确保和 onEnter 成对调用
+    // 只有执行过 onEnter 才能调用 onExit。准备、加载和创建中途离开也要归还已取得的引用。
+    if (isActive())
         onExit();
-
-        if (m_root)
-        {
-            m_root->removeFromParent();
-            m_root = nullptr;
-        }
-        if (m_loadingRoot)
-        {
-            m_loadingRoot->removeFromParent();
-            m_loadingRoot = nullptr;
-        }
-        m_loadingLayer.reset();
-        FGUIPackageManager::getInstance().unload(getPackages());
-        break;
-    }
-    case ScreenState::None:
+    if (m_root)
     {
-        // 不应该出现这种情况
-        AX_ASSERT(false);
-        break;
+        m_root->removeFromParent();
+        m_root = nullptr;
     }
-    };
-
-    // 加载器持有到这里才释放：
-    // - 自己 getResourceLoader() 创建的那份，析构时会立即释放持有的全部资源；
-    // - setResourceLoader() 借用的那份，这里只是释放本 Screen 的引用，不影响其他持有者
-    //   （例如 AppContext::globalLoader()）继续使用。
+    _removeLoading();
+    FGUIPackageManager::getInstance().unload(m_acquiredPackages);
+    m_acquiredPackages.clear();
+    // 借用的加载器仍由其他持有者驱动，不能主动取消。
     m_resourceLoader.reset();
-
     m_state = ScreenState::None;
 }
 
@@ -132,9 +114,6 @@ bool Screen::_updateLoading(float dt)
 {
     AX_ASSERT(m_state == ScreenState::Loading);
     AX_ASSERT(m_resourceLoader);
-
-    if (m_loadFatal)
-        return false;
 
     if (!m_resourcesDone)
     {
@@ -149,16 +128,19 @@ bool Screen::_updateLoading(float dt)
             return false;
         }
 
-        if (auto failed = m_resourceLoader->getFailedResources(); !failed.empty())
-        {
-            if (!onResourceLoadFailed(failed))
-            {
-                _failFatal("资源加载失败");
-                m_loadingLayer->update(dt);
-                return false;
-            }
-        }
         m_resourcesDone = true;
+        if (auto failed = m_resourceLoader->getFailedResources(); !failed.empty())
+            m_resourceFailure = !onResourceLoadFailed(failed);
+        if (m_screenManager->isLeaving(*this))
+            return false;
+    }
+    if (m_resourceFailure)
+    {
+        if (!m_screenManager->canPop(*this))
+            _failFatal("资源加载失败");
+        else
+            m_screenManager->popFrom(*this);
+        return false;
     }
 
     m_loadingLayer->finish();
@@ -179,7 +161,23 @@ void Screen::_revealLoading()
     if (!m_loadingRoot)
         return;
 
-    onLoadingRevealed();
+    if (!m_revealNotified)
+    {
+        m_revealNotified = true;
+        onLoadingRevealed();
+    }
+    if (m_screenManager->isLeaving(*this))
+        return;
+    _removeLoading();
+}
+
+void Screen::_removeLoading()
+{
+    if (!m_loadingRoot)
+        return;
+    // 外部可能还保留按钮，撤盖后迟到的点击不能再触达页面。
+    if (auto* back = m_loadingRoot->getChild("loadingBack"))
+        back->removeEventListener(UIEventType::Click);
     m_loadingRoot->removeFromParent();
     m_loadingRoot = nullptr;
     m_loadingLayer.reset();
@@ -195,10 +193,10 @@ void Screen::_setDisplayVisible(bool visible)
 
 void Screen::_failFatal(std::string_view message)
 {
-    if (m_loadFatal)
-        return;
-    m_loadFatal = true;
-    MessageDialog::showGlobal(message, []() { ax::Director::getInstance()->end(); });
+    // 栈底没有可恢复的页面。只保留错误状态及随本页关闭的退出提示。
+    _destroy();
+    m_state = ScreenState::Failed;
+    MessageDialog::show(message, []() { ax::Director::getInstance()->end(); });
 }
 
 void Screen::addClickListener(UIEventDispatcher* dispatcher, const std::function<void(EventContext*)>& callback)
@@ -208,7 +206,12 @@ void Screen::addClickListener(UIEventDispatcher* dispatcher, const std::function
         AXLOGW("Screen::addClickListener: dispatcher is null");
         return;
     }
-    dispatcher->addEventListener(UIEventType::Click, callback);
+    // 事件派发者可能由动画或测试继续持有，先确认页面仍存活且处于可操作的栈顶。
+    const std::weak_ptr<const void> lifetime = m_clickLifetime;
+    dispatcher->addEventListener(UIEventType::Click, [this, lifetime, callback](EventContext* event) {
+        if (!lifetime.expired() && isActive() && !isLoadingCovered() && !m_screenManager->isLeaving(*this))
+            callback(event);
+    });
 }
 
 }  // namespace gameui

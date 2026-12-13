@@ -27,7 +27,7 @@
 
 #include "axmol.h"
 
-#include "ui/battle/BattleBootParams.h"
+#include <memory>
 
 class MainScene : public ax::Scene
 {
@@ -46,10 +46,6 @@ private:
     void setupImGui();
 
     void onImGuiRender();
-    bool parseOfflineLaunch();
-    void startOfflineBattle();
-
-    gameui::LocalBattleParams m_offline;
-    bool m_offlineRequested = false;
-    bool m_offlineStarted   = false;
+    std::unique_ptr<class StartupController> m_startup;
+    bool m_runningApp = false;
 };

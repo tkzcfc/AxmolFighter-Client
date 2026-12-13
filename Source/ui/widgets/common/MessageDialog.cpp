@@ -31,8 +31,10 @@ MessageDialog::~MessageDialog() {}
 
 void MessageDialog::setMessage(std::string_view message,
                                std::function<void()> onConfirm,
-                               std::function<void()> onCancel)
+                               std::function<void()> onCancel,
+                               BackPolicy backPolicy)
 {
+    m_backPolicy = backPolicy;
     m_onConfirm = onConfirm;
     m_onCancel  = onCancel;
 
@@ -65,34 +67,44 @@ void MessageDialog::onCreate()
     this->addClickListener(cancelButton, AX_CALLBACK_1(MessageDialog::onClickCancelButton, this));
 }
 
-void MessageDialog::onClickCancelButton(EventContext* context)
+void MessageDialog::onClickCancelButton(EventContext*)
 {
-    if (m_onCancel)
-    {
-        auto onCancel = m_onCancel;
-        m_onConfirm   = nullptr;
-        m_onCancel    = nullptr;
-        onCancel();
-    }
-    this->close();
+    choose(false);
 }
 
-void MessageDialog::onClickConfirmButton(EventContext* context)
+void MessageDialog::onClickConfirmButton(EventContext*)
 {
-    if (m_onConfirm)
-    {
-        auto onConfirm = m_onConfirm;
-        m_onConfirm    = nullptr;
-        m_onCancel     = nullptr;
-        onConfirm();
-    }
-    this->close();
+    choose(true);
+}
+
+void MessageDialog::choose(bool confirm)
+{
+    if (getState() != UIState::Visible || getUIManager()->backBlocked() ||
+        getUIManager()->getTopRenderedWidget() != this)
+        return;
+    auto callback = std::move(confirm ? m_onConfirm : m_onCancel);
+    m_onConfirm = nullptr;
+    m_onCancel = nullptr;
+    if (callback)
+        callback();
+    close();
+}
+
+void MessageDialog::onBack()
+{
+    // 连接询问的取消会退出游戏，只允许明确声明安全的操作响应返回。
+    if (m_onCancel && m_backPolicy == BackPolicy::Cancel)
+        choose(false);
+    else if (!m_onConfirm && !m_onCancel)
+        close();
 }
 
 std::weak_ptr<MessageDialog> MessageDialog::showGlobal(std::string_view message,
                                                        std::function<void()> onConfirm,
                                                        std::function<void()> onCancel)
 {
+    if (!AppContext::exists())
+        return {};
     auto uiManager = AppContext::get().uiManager();
     if (uiManager)
     {
@@ -109,8 +121,11 @@ std::weak_ptr<MessageDialog> MessageDialog::showGlobal(std::string_view message,
 
 std::weak_ptr<MessageDialog> MessageDialog::show(std::string_view message,
                                                  std::function<void()> onConfirm,
-                                                 std::function<void()> onCancel)
+                                                 std::function<void()> onCancel,
+                                                 BackPolicy backPolicy)
 {
+    if (!AppContext::exists())
+        return {};
     auto uiManager = AppContext::get().uiManager();
     if (uiManager)
     {
@@ -118,7 +133,7 @@ std::weak_ptr<MessageDialog> MessageDialog::show(std::string_view message,
             uiManager->openWithOptions<MessageDialog>(UIOpenOptions{.layer = UI_OPTIONS_LAYER_MAXVALUE - 1});
         if (auto popup = popupWeakPtr.lock())
         {
-            popup->setMessage(message, onConfirm, onCancel);
+            popup->setMessage(message, onConfirm, onCancel, backPolicy);
         }
         return popupWeakPtr;
     }
@@ -192,7 +207,7 @@ std::weak_ptr<MessageDialog> MessageDialog::showNetErr(std::string_view error, s
 
     if (canRetry && onRetry)
     {
-        return show(fmt::format("{},是否重试?", message), onRetry, []() {});
+        return show(fmt::format("{},是否重试?", message), onRetry, []() {}, BackPolicy::Cancel);
     }
     else
     {

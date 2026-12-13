@@ -54,10 +54,21 @@ public:
     GComponent* createCenteredComponent(const std::string& pkgName, const std::string& resName);
 
 protected:
+    // 默认拦住返回，避免绕过编辑确认、邀请或战斗离场规则。
+    virtual void onBack() {}
+
     // 返回此控件依赖的 FairyGUI 包资源路径。
     // 例如 { "UI/Common_Base", "UI/Panel_Xxx" }
     // UIManager 会在创建控件时加载这些包，在销毁控件时卸载这些包。
     virtual std::vector<std::string> getPackages() const { return {}; }
+
+    // 需要让调用方处理导出缺失的控件，在创建节点前声明必需的组件。
+    struct ComponentExport
+    {
+        const char* packageName;
+        const char* itemName;
+    };
+    virtual const ComponentExport* requiredComponent() const { return nullptr; }
 
     // 子类自行创建 UI
     virtual GComponent* onCreateContent() { return nullptr; }
@@ -91,7 +102,7 @@ protected:
 protected:
     friend class UIManager;
 
-    void _create();
+    bool _create();
     void _destroy();
     void _doShow();
     void _doHide();

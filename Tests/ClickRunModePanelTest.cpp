@@ -171,10 +171,15 @@ public:
     ~PanelFixture()
     {
         // 城镇与其加载器必须先退出；基础 Screen 的空内容留有显式引用直到管理器销毁。
-        if (m_ownerScreen)
-            while (AppContext::get().screenManager()->getCurrentScreen() != m_ownerScreen)
-                if (!AppContext::get().screenManager()->popScreen())
-                    break;
+        auto* screens = AppContext::get().screenManager();
+        // 本夹具只在栈底上再压入一页。失败时也不能在析构里无界驱动。
+        if (m_ownerScreen && screens->getCurrentScreen() != m_ownerScreen)
+        {
+            const auto pop = screens->popScreen();
+            screens->update(0.0f);
+            CHECK(pop.committed());
+            CHECK(screens->getCurrentScreen() == m_ownerScreen);
+        }
         manager().closeAll();
         m_layer->removeFromParent();
         m_root->setSize(m_originalSize.width, m_originalSize.height);
@@ -198,9 +203,12 @@ public:
         if (!m_ownerScreen)
         {
             auto* screens = AppContext::get().screenManager();
-            m_ownerScreen = screens->pushScreen<Screen>();
+            const auto owner = screens->pushScreen<Screen>();
+            REQUIRE(owner.pending());
+            screens->update(0.0f);
+            REQUIRE(owner.committed());
+            m_ownerScreen = screens->getCurrentScreen();
             REQUIRE(m_ownerScreen);
-            screens->flushPendingScreens();
             m_ownerContent = m_ownerScreen->getContent();
             REQUIRE(m_ownerContent);
         }
@@ -211,14 +219,19 @@ public:
     {
         ownerScreen();
         auto* screens = AppContext::get().screenManager();
-        auto* town = screens->pushScreen<TownScreen>(TownBootParams{41});
+        const auto push = screens->pushScreen<TownScreen>(TownBootParams{41});
+        REQUIRE(push.pending());
+        REQUIRE(screens->getCurrentScreen() == m_ownerScreen);
+        screens->update(0.0f);
+        REQUIRE(push.committed());
+        auto* town = dynamic_cast<TownScreen*>(screens->getCurrentScreen());
         REQUIRE(town);
-        screens->flushPendingScreens();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while ((!town->isActive() || town->isLoadingCovered()) && std::chrono::steady_clock::now() < deadline)
         {
             ax::Director::getInstance()->getScheduler()->update(1.0f / 60.0f);
             screens->update(1.0f / 60.0f);
+            REQUIRE(screens->getCurrentScreen() == town);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         REQUIRE(town->isActive());
@@ -989,9 +1002,13 @@ TEST_SUITE("ClickRunModePanel")
         for (const bool showing : {true, false})
         {
             INFO("Forced teardown during Showing: ", showing);
-            auto* owner = screens->pushScreen<Screen>();
+            const auto push = screens->pushScreen<Screen>();
+            REQUIRE(push.pending());
+            screens->update(0.0f);
+            REQUIRE(push.committed());
+            auto* owner = screens->getCurrentScreen();
             REQUIRE(owner);
-            screens->flushPendingScreens();
+            REQUIRE(owner != fixture.ownerScreen());
             ax::RefPtr<GComponent> ownerContent(owner->getContent());
             auto panel = fixture.manager().open<ClickRunModePanel>(kCharacterA).lock();
             REQUIRE(panel);
@@ -1011,7 +1028,13 @@ TEST_SUITE("ClickRunModePanel")
             const std::string draft = mode->getSelectedPage();
             REQUIRE(GTween::isTweening(content.get()));
             DelayedButtonClick lateSave(*save);
-            REQUIRE(screens->popScreen());
+            const auto pop = screens->popScreen();
+            REQUIRE(pop.pending());
+            REQUIRE(screens->getCurrentScreen() == owner);
+            REQUIRE(GTween::isTweening(content.get()));
+            screens->update(0.0f);
+            REQUIRE(pop.committed());
+            REQUIRE(screens->getCurrentScreen() == fixture.ownerScreen());
             CHECK(panel->getState() == UIState::None);
             CHECK(panel->getUIManager() == nullptr);
             CHECK(panel->getContent() == nullptr);

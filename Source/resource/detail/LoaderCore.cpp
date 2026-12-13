@@ -113,8 +113,12 @@ void LoaderCore::cancel()
     m_cancelled = true;
     m_pending.clear();
     m_mainThreadJobs.clear();
+    m_onProgress = nullptr;
+    m_onComplete = nullptr;
     for (auto& e : m_entries)
     {
+        releaseSlot(e.get());
+        e->onChildrenDoneFn = nullptr;
         if (!e->isFinished())
             e->resource->markCancelled();
     }
@@ -171,7 +175,7 @@ void LoaderCore::startEntry(Entry* e)
     const auto* loaderFn = m_registry.find(e->resource->getType());
     if (!loaderFn)
     {
-        finishEntry(e, false, "no loader registered for this resource type");
+        failEntry(e, "no loader registered for this resource type");
         return;
     }
 
@@ -181,22 +185,31 @@ void LoaderCore::startEntry(Entry* e)
 
 void LoaderCore::completeEntry(Entry* e)
 {
-    finishEntry(e, true, {});
+    finishEntry(e, EntryStatus::Succeeded, {});
 }
 
 void LoaderCore::failEntry(Entry* e, std::string error)
 {
-    finishEntry(e, false, std::move(error));
+    finishEntry(e, EntryStatus::Failed, std::move(error));
 }
 
-void LoaderCore::finishEntry(Entry* e, bool success, std::string error)
+void LoaderCore::cancelEntry(Entry* e)
 {
-    if (e->isFinished())
+    finishEntry(e, EntryStatus::Cancelled, {});
+}
+
+void LoaderCore::finishEntry(Entry* e, EntryStatus status, std::string error)
+{
+    if (m_cancelled || e->isFinished())
         return;
 
-    e->status = success ? EntryStatus::Succeeded : EntryStatus::Failed;
+    e->status = status;
     ++m_finishedEntries;
-    if (success)
+    if (status == EntryStatus::Cancelled)
+    {
+        e->resource->markCancelled();
+    }
+    else if (e->succeeded())
     {
         e->resource->markLoaded();
     }
@@ -207,14 +220,19 @@ void LoaderCore::finishEntry(Entry* e, bool success, std::string error)
         e->resource->markFailed(std::move(error));
     }
 
+    releaseSlot(e);
+    e->onChildrenDoneFn = nullptr;
+    for (auto* parent : e->parents)
+        checkChildrenDone(parent);
+}
+
+void LoaderCore::releaseSlot(Entry* e)
+{
     if (e->holdsSlot)
     {
         e->holdsSlot = false;
         --m_inFlight;
     }
-
-    for (auto* parent : e->parents)
-        checkChildrenDone(parent);
 }
 
 Entry* LoaderCore::spawnChild(Entry* parent, ResourcePtr child)
@@ -227,11 +245,7 @@ Entry* LoaderCore::spawnChild(Entry* parent, ResourcePtr child)
     c->parents.push_back(parent);
 
     // 父条目开始等待子条目，让出并发名额（见 Entry::holdsSlot）
-    if (parent->holdsSlot)
-    {
-        parent->holdsSlot = false;
-        --m_inFlight;
-    }
+    releaseSlot(parent);
     return c;
 }
 
@@ -256,13 +270,18 @@ void LoaderCore::checkChildrenDone(Entry* parent)
 
     // 收尾回调可能很重（例如 FGUI 接管纹理、解析 plist），排队到 tick 的时间预算内执行
     parent->childrenNotified = true;
-    postMainThreadJob(std::move(parent->onChildrenDoneFn));
+    postMainThreadJob(parent, std::move(parent->onChildrenDoneFn));
 }
 
-void LoaderCore::postMainThreadJob(std::function<void()> job)
+void LoaderCore::postMainThreadJob(Entry* owner, std::function<void()> job)
 {
-    if (!m_cancelled)
-        m_mainThreadJobs.push_back(std::move(job));
+    if (m_cancelled || owner->isFinished())
+        return;
+    // 收尾入队后父项仍可能单独失败，共享子项及其他父项继续执行。
+    m_mainThreadJobs.emplace_back([owner, job = std::move(job)]() {
+        if (!owner->isFinished())
+            job();
+    });
 }
 
 float LoaderCore::getProgress() const
@@ -309,29 +328,36 @@ void LoaderCore::reportProgress()
     progress.totalCount    = m_roots.size();
     progress.finishedCount = static_cast<size_t>(
         std::count_if(m_roots.begin(), m_roots.end(), [](const Entry* r) { return r->isFinished(); }));
-    m_onProgress(progress);
+    // 回调内可能取消并清空成员，当前调用要持有自己的闭包。
+    auto callback = std::move(m_onProgress);
+    callback(progress);
+    if (!m_cancelled)
+        m_onProgress = std::move(callback);
 }
 
 void LoaderCore::tick(float /*dt*/)
 {
-    if (m_cancelled || m_phase == LoaderPhase::Completed)
+    if (m_cancelled || m_phase != LoaderPhase::Running)
         return;
 
+    // 回调可能销毁加载器或重入 tick，不能重复消费本帧预算和完成通知。
+    const auto keepAlive = shared_from_this();
+    m_phase = LoaderPhase::Ticking;
     runMainThreadWork();
-    reportProgress();
-
-    if (isFinished())
+    if (!m_cancelled)
+        reportProgress();
+    if (m_cancelled)
+        return;
+    if (!isFinished())
     {
-        m_phase = LoaderPhase::Completed;
-        std::vector<ResourcePtr> failed;
-        for (auto* r : m_roots)
-        {
-            if (!r->succeeded())
-                failed.push_back(r->resource);
-        }
-        if (m_onComplete)
-            m_onComplete(failed);
+        m_phase = LoaderPhase::Running;
+        return;
     }
+
+    m_phase = LoaderPhase::Completed;
+    m_onProgress = nullptr;
+    if (auto callback = std::move(m_onComplete))
+        callback(getFailedResources());
 }
 
 }  // namespace gameres::detail

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "net/NetAgent.h"
-#include "ui/party/PartyDungeonLedger.h"
+#include "ui/core/Navigation.h"
 #include "ui/party/PartySession.h"
 #include "ui/party/PartyWire.h"
 
@@ -11,12 +11,16 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace PB::Game { class PartyEnterDungeonResp; }
 
 namespace gameui
 {
 
-struct TownBootParams;
+class MessageDialog;
+
 struct NetBattleParams;
 
 // 组队客户端工作流。规则全部在 game 服：本类只发起请求、投递结果、
@@ -31,7 +35,7 @@ public:
 
     PartyClient();
     ~PartyClient() override;
-    // 加载结束后投递已验证的入战或未入战即结束的权威返城。
+    // 页面调度前确认上次挂接，再投递本轮的权威通知。
     void update();
 
     // —— 请求：均由 game 服裁可；回执只在会话身份未变化时投递 ——
@@ -58,15 +62,23 @@ public:
     // 会话身份下的权威队伍快照（存于 GameSessionModel；登录/断线时整体失效）。
     const PartySession& session() const;
     PartySession& session();
+#if _AX_TESTS
+    std::size_t returnCandidateAttemptsForTest() const noexcept { return m_returnCandidateAttempts; }
+    NavigationTicket ticketForTest() const { return m_ticket; }
+#endif
 
-    // 组队副本返城参数（1424）：battle 匹配且身份未变时取走，取走即消耗。
-    std::optional<TownBootParams> takeDungeonReturnBoot(std::uint32_t battleId);
+protected:
+    void onDungeonStartResponse(PartySessionIdentity identity, const OpCallback& callback,
+                                const PB::Game::PartyEnterDungeonResp* response, std::string_view error);
 
 private:
+    class PartyReturnScreen;
     // 注册 1420..1425 推送解码入口。
     void registerPartyPushes();
     bool sessionActive() const;
-    void discardStalePending();
+    void confirmNavigation();
+    void updateReturnFailure();
+    void onPush(std::uint16_t msgId, const std::string_view& payload) override;
 
     void onStatePush(const PB::Game::PartyStatePush& push);
     void onInvitePush(const PB::Game::PartyInvitePush& push);
@@ -77,12 +89,15 @@ private:
     // 1423 受理后的入战参数装配：roster/class_ids 槽位对齐；职业不可解析返回空。
     std::optional<NetBattleParams> buildPartyDungeonParams(const PartyDungeonLaunch& launch);
 
-    // 待应用的返城参数盒（内含 TownBootParams；完整类型只在 .cpp 可见）。
-    struct PendingTownReturn;
-    std::unique_ptr<PendingTownReturn> m_pendingReturn;
-    // 跨当前界面加载保留入战参数；副本结束推送可在真正入战前撤销它。
-    struct PendingDungeonLaunch;
-    std::unique_ptr<PendingDungeonLaunch> m_pendingLaunch;
+    // 结果只对应投递时的那一份载荷，晚到的确认不能清掉下一场。
+    NavigationTicket m_ticket;
+    std::weak_ptr<const NetBattleParams> m_entering;
+    std::weak_ptr<PartyTownDelivery> m_returning;
+    std::weak_ptr<MessageDialog> m_returnFailureDialog;
+    std::uint64_t m_returnFailureTicket = 0;
+#if _AX_TESTS
+    std::size_t m_returnCandidateAttempts = 0;
+#endif
     // 全局更新持续推进，不依赖队伍窗口是否打开。
     std::chrono::steady_clock::time_point m_lastTimerUpdate = std::chrono::steady_clock::now();
 };

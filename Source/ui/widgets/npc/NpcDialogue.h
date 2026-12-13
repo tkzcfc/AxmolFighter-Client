@@ -42,6 +42,7 @@ protected:
     GComponent* onCreateContent() override;
     void onCreate() override;
     void onShow() override;
+    void onBack() override;
     void onHide() override;
     void onDestroy() override;
     void onUpdate(float dt) override;

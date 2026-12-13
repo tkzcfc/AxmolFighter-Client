@@ -4,7 +4,9 @@
 #include "PartyStore.h"
 
 #include <cstdint>
+#include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -12,6 +14,9 @@
 
 namespace gameui
 {
+
+struct NetBattleParams;
+struct PartyTownDelivery;
 
 // 1425 结果推送的处置：只有本会话发出的未决动作才产生提示，且只提示一次。
 enum class PartyActionDisposition : std::uint8_t
@@ -57,9 +62,15 @@ public:
     // UI 纯查询本机发给该目标的邀请；收到邀请不代表已向邀请人发送请求。
     PartyInvitationStatus invitationStatus(PartyPlayerId target) const noexcept;
     // 副本入场与个人返城只接受当前身份的精确 battle/run/copy，不以队伍墓碑代替结果。
-    bool startDungeon(PartySessionIdentity identity, std::uint32_t battleId, std::uint64_t runId, std::int32_t copyId);
+    bool startDungeon(PartySessionIdentity identity, std::uint32_t battleId, std::uint64_t runId, std::int32_t copyId,
+                      std::shared_ptr<const NetBattleParams> launch = {});
     bool acceptDungeonReturn(PartySessionIdentity identity, std::uint32_t battleId,
-                             std::uint64_t runId, std::int32_t copyId);
+                             std::uint64_t runId, std::int32_t copyId, std::shared_ptr<PartyTownDelivery> delivery = {});
+    // 建房失败没有参战记录，只有当前城镇已证明入场编号更新才允许关闭该场次。
+    bool restoreBeforeStart(PartySessionIdentity identity, std::uint32_t battleId, std::uint64_t runId,
+                            std::int32_t copyId, std::shared_ptr<PartyTownDelivery> delivery);
+    bool launchPending() const noexcept { return !!m_launch; }
+    std::size_t pendingReturnCount() const noexcept { return m_returns.size(); }
     bool requestDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId);
     void cancelDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId);
     const std::optional<PartyDungeonParticipation>& dungeonParticipation() const noexcept { return m_dungeonParticipation; }
@@ -70,12 +81,12 @@ public:
     // 本会话发出且仍在等待结果的入队申请。
     const std::optional<PartyJoinRequest>& pendingJoin() const noexcept { return m_pendingJoin; }
     // 组队副本运行簿记；随会话整体作废。
-    PartyDungeonLedger& dungeonLedger() noexcept { return m_dungeonLedger; }
     const PartyDungeonLedger& dungeonLedger() const noexcept { return m_dungeonLedger; }
     // 快照/邀请/队列的变更序号；界面轮询它决定是否重绘。
     std::uint64_t changeSequence() const noexcept { return m_changeSequence; }
 
 private:
+    friend class PartyClient;
     // 快照落地后按权威状态收敛审批队列：换队长、进副本或换队立即作废。
     void reconcileJoinQueue();
 
@@ -112,6 +123,9 @@ private:
     std::set<std::pair<PartyActionKind, std::uint64_t>> m_consumedActions;
     PartyDungeonLedger m_dungeonLedger;
     std::optional<PartyDungeonParticipation> m_dungeonParticipation;
+    // 界面参数只由投递方解读。旧场返城尚未挂接时，下一场可能也已结束。
+    std::shared_ptr<const NetBattleParams> m_launch;
+    std::deque<std::shared_ptr<PartyTownDelivery>> m_returns;
     std::uint64_t m_changeSequence = 0;
 };
 

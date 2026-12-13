@@ -1,11 +1,12 @@
 #pragma once
 
+#include "ui/core/Navigation.h"
 #include "ui/core/Screen.h"
 #include "ui/battle/BattleBootParams.h"
 #include "ui/battle/BattleMode.h"
 #include "ui/input/KeyBindings.h"
 
-#include <map>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -15,6 +16,7 @@ namespace gameui
 class LocalBattleMode;
 class NetBattleMode;
 class BattleRecoveryPanel;
+class BattleResultPanel;
 class StoryController;
 
 class GameScreen : public Screen
@@ -33,11 +35,18 @@ public:
     void onUpdate(float delta) override;
     virtual void onImGUIRender() override;
     bool isReadyToReveal() const override;
+    bool isPartyBattle(std::uint32_t battleId) const;
 
     void onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
 
 private:
+    friend class GameScreenFailureFixture;
+    enum class Failure { None, Widget, Return, AwaitingConfirmation, AwaitingPartyReturn, AwaitingDuelEnd };
+    void returnToTown();
+    void presentFailure();
+    bool dialogAvailable() const;
+    void recoverNavigation();
     void onLoadingRevealed() override;
     void onPrepareLoad() override;
     bool initInput();
@@ -46,17 +55,19 @@ private:
     // 进入战斗（本地副本）时通知 game 服离开城镇场景。
     void leaveTownScene();
     // 终点房胜利或失败后暂停，并打开结算界面。
-    void openDungeonResult(LocalBattleMode& local);
+    void openDungeonResult(LocalBattleMode& local, const DungeonBattleResult& result);
     // 复活等待只读取本地房间事实，选择由屏幕更新提交。
     void updateBattleRecovery(LocalBattleMode& local);
     // 组队副本全员复活等待：成员共享已用/上限复活次数，提交后等待权威帧改变房间事实。
     void updateNetRecovery(NetBattleMode& net);
     void closeBattleRecovery();
-    // 初次 Failed 保留遮盖；本地与决斗确认后切城，组队确认后走既有 requestLeave 等 1424。转场 Failed 保留已发布房间，弹窗一次。
+    // 初次 Failed 保留遮盖，联网离场等待权威结果。转场 Failed 保留已发布房间，弹窗一次。
     void presentEntryFailure();
     void presentNetEnding(NetBattleMode& net);
 
 private:
+    struct CallbackLifetime {};
+    std::shared_ptr<CallbackLifetime> m_callbacks = std::make_shared<CallbackLifetime>();
     std::optional<LocalBattleParams> m_local;
     std::optional<NetBattleParams> m_net;
     std::unique_ptr<IBattleMode> m_battleMode;
@@ -69,10 +80,13 @@ private:
     bool m_battleInitialized                    = false;
     bool m_hudOpened                              = false;
     bool m_resultShown                            = false;
-    // 权威返城参数取走后只排队切屏一次，旧屏幕不再推进战斗或打开面板。
-    bool m_netTownReturnQueued                     = false;
     bool m_entryFailureShown                       = false;
     bool m_finalPoseVisible                        = false;
+    NavigationTicket m_navigation;
+    Failure m_failure = Failure::None;
+    float m_dialogDelay = 0;
+    std::weak_ptr<BattleResultPanel> m_resultPanel;
+    std::optional<DungeonBattleResult> m_retryResult;
     std::weak_ptr<BattleRecoveryPanel> m_recoveryPanel;
 };
 

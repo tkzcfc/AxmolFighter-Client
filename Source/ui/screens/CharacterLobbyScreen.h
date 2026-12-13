@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/core/Screen.h"
+#include "ui/core/Navigation.h"
 
 namespace gameui
 {
@@ -15,7 +16,8 @@ public:
         return UIPackage::createObject("Screen_CharacterLobby", "CharacterLobbyScreen")->as<GComponent>();
     }
 
-    virtual void onEnter() override;
+    void onEnter() override;
+    void onExit() override;
 
     void requestCharacterList();
     void refreshCharacterList();
@@ -27,9 +29,10 @@ private:
 
     void onClickCreatePlayerButton(EventContext* context);
 
-    long long m_selectedCharacterID = 0;
-
-    bool m_isWillEnterGame = false;
+    struct CallbackSource;
+    std::shared_ptr<CallbackSource> m_source;
+    NavigationTicket m_entry;
+    bool m_selecting = false;
 
     GButton* m_startGameBtn = nullptr;
 };

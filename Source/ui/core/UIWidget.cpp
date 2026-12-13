@@ -1,5 +1,4 @@
 #include "UIWidget.h"
-#include "AppContext.h"
 #include "FGUIPackageManager.h"
 
 using namespace fairygui;
@@ -39,10 +38,24 @@ UIWidget::UIWidget() {}
 
 UIWidget::~UIWidget() {}
 
-void UIWidget::_create()
+bool UIWidget::_create()
 {
+    const auto packages = getPackages();
+    auto& manager = FGUIPackageManager::getInstance();
+    if (!manager.load(packages))
+        return false;
+    if (const auto* component = requiredComponent())
+    {
+        auto* package = UIPackage::getByName(component->packageName);
+        auto* item = package ? package->getItemByName(component->itemName) : nullptr;
+        if (!item || item->type != PackageItemType::COMPONENT)
+        {
+            AXLOGE("UIWidget: missing or invalid component '{}/{}'", component->packageName, component->itemName);
+            manager.unload(packages);
+            return false;
+        }
+    }
     m_state = UIState::Hidden;
-    FGUIPackageManager::getInstance().load(getPackages());
 
     m_root = GComponent::create();
     m_root->setSize(GRoot::getInstance()->getWidth(), GRoot::getInstance()->getHeight());
@@ -62,7 +75,10 @@ void UIWidget::_create()
 
         if (m_options.closeOnClickBg)
         {
-            m_background->addClickListener([this](EventContext*) { close(); });
+            addClickListener(m_background, [this](EventContext*) {
+                if (m_manager->getTopRenderedWidget() == this && !m_manager->backBlocked())
+                    close();
+            });
         }
         m_root->addChild(m_background);
     }
@@ -76,20 +92,18 @@ void UIWidget::_create()
     }
 
     onCreate();
+    return true;
 }
 
 void UIWidget::_destroy()
 {
-    // 从网络层解绑：取消未完成请求与推送监听
-    // 这儿调用 detach 是因为 UIWidget 是智能指针管理的,UI
-    // UIWidget被UIManager关闭时,需要立即取消网络请求,避免回调已经被定义为已关闭的无效UI
+    // 外部可能仍持有控件引用，关闭时就解除网络订阅。
     detach();
 
     // 让子类有机会停止动画，避免动画结束后回调访问已经销毁的对象
     onStopAnimations();
 
-    // 如果界面已经显示完毕了(即onShow被调用过),但是还未完全隐藏(即onHide尚未调用),
-    // 为了让他们被成对调用,这儿手动调用onHide
+    // 已执行 onShow 的控件在强制关闭时也需要配对一次 onHide。
     if (m_state == UIState::Visible || m_state == UIState::Hiding)
     {
         onHide();
@@ -125,7 +139,7 @@ void UIWidget::_doShow()
     std::weak_ptr<UIWidget> weak = weak_from_this();
     doShowAnimation(onceCallback([weak]() {
         auto self = weak.lock();
-        if (!self || self->m_state == UIState::None)
+        if (!self || !self->m_manager || self->m_state != UIState::Showing)
             return;
         self->m_state = UIState::Visible;
         self->onShow();
@@ -138,7 +152,7 @@ void UIWidget::_doHide()
     std::weak_ptr<UIWidget> weak = weak_from_this();
     doHideAnimation(onceCallback([weak]() {
         auto self = weak.lock();
-        if (!self || self->m_state == UIState::None)
+        if (!self || !self->m_manager || self->m_state != UIState::Hiding)
             return;
         self->m_state = UIState::Hidden;
         self->m_root->setVisible(false);

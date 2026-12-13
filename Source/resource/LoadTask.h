@@ -18,11 +18,7 @@ class LoaderCore;
 }  // namespace detail
 
 // 交给已注册加载函数（见 ResourceLoaderRegistry）的任务句柄，只能在主线程使用。
-// 加载函数必须恰好调用一次 complete() 或 fail()：要么直接调用，要么在
-// spawn() + onChildrenDone() 的回调里调用。
-//
-// 所属的 ResourceLoader 被取消或销毁后，本对象的所有方法都会变成空操作，
-// 不需要在回调里额外判空。
+// 加载函数同步或异步结束本项。任务结束后不再接受新工作，外部回调写入资源前须检查 isActive()。
 class LoadTask
 {
 public:
@@ -30,7 +26,10 @@ public:
     void complete();
     void fail(std::string_view error);
 
+    // 仅取消本项，不取消共享依赖。顶层单项取消也会列入批次的未成功项。
+    void cancel();
     bool isCancelled() const;
+    bool isActive() const;
 
     // 在 JobSystem 的工作线程执行 work，完成后在主线程执行 then（受 ResourceLoader 的每帧时间预算
     // 约束，可能延后到之后的帧）；任务已取消时跳过 then。
@@ -50,7 +49,7 @@ public:
 
     // 所有已 spawn 的子资源都结束（成功或失败）后，在主线程调用一次 fn（受每帧时间预算约束，
     // 在之后某次 tick 中执行），由 fn 负责收尾并调用 complete()/fail()。
-    // 必须在所有 spawn() 之后、加载函数返回之前注册；没有 spawn 过子资源时在下一次处理时执行。
+    // 在所有 spawn() 之后注册；没有子资源时在下一次处理时执行。
     void onChildrenDone(std::function<void()> fn);
 
     // 是否有子资源失败；在 onChildrenDone 的回调里用来决定走 complete() 还是 fail()。
@@ -61,6 +60,7 @@ private:
     LoadTask(std::weak_ptr<detail::LoaderCore> core, detail::Entry* entry) : m_core(std::move(core)), m_entry(entry) {}
 
     ResourcePtr spawnResource(ResourcePtr child);
+    std::shared_ptr<detail::LoaderCore> activeCore() const;
 
     std::weak_ptr<detail::LoaderCore> m_core;
     detail::Entry* m_entry;

@@ -95,7 +95,8 @@ class HudPackages final
 public:
     explicit HudPackages(gameui::test::WidgetTestContext& context) : m_context(context)
     {
-        gameui::FGUIPackageManager::getInstance().load(m_paths);
+        if (!gameui::FGUIPackageManager::getInstance().load(m_paths))
+            FAIL("Failed to load the required battle HUD packages");
     }
     ~HudPackages()
     {

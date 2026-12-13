@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ui/core/Screen.h"
+#include "ui/core/Navigation.h"
+#include "ui/party/PartyState.h"
 #include "ui/battle/LocalPresentationBatch.h"
 #include "ui/widgets/common/VirtualJoystick.h"
 #include "mugen/sim/World.h"
@@ -13,10 +15,12 @@
 #include "ui/dungeon/DungeonEntry.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <net/game_types.pb.h>
@@ -27,6 +31,11 @@ class TownMovement;
 }
 
 namespace PB::Town { class TownPositionCorrectionPush; }
+namespace PB::Game
+{
+class EnterSceneReq;
+class EnterSceneResp;
+}
 
 namespace gameui
 {
@@ -83,12 +92,18 @@ public:
     virtual void onExit() override;
     virtual void onUpdate(float delta) override;
     virtual void onImGUIRender() override;
+    void onBack() override;
     bool isReadyToReveal() const override;
     // 未建立 TownSync 时暂不判断；已有同步状态只接纳严格更新的权威入场编号。
     std::optional<bool> acceptsNewerServerEnter(std::uint64_t enterId) const;
+#if _AX_TESTS
+    const TownSync* townSyncForTest() const { return m_townSync.get(); }
+#endif
 
 private:
     void onPrepareLoad() override;
+    bool sameSession() const;
+    bool isCurrentTown() const;
 
     struct TownPortal
     {
@@ -107,7 +122,11 @@ private:
     };
 
     bool initTown();
+    void stopTownSync();
     void sendEnterScene();
+    virtual void requestEnterScene(const PB::Game::EnterSceneReq& request,
+                                   std::function<void(const PB::Game::EnterSceneResp*, std::string_view)> reply);
+    void presentEnterNetworkError();
     // 组队副本返城：服务端已代办入场，直接落地权威场景与玩家快照。
     void applyServerReturn();
     void fillLocalMovement(PB::Types::TownMovement* movement) const;
@@ -125,7 +144,7 @@ private:
     void openDungeonSelect(DungeonEntryCategory category);
 
     void addMessagePushReceiver();
-    bool initInput();
+    virtual bool initInput();
     void onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed);
@@ -144,7 +163,6 @@ private:
     void bindMainMenuUi();
     void setupMainMenuButtonIcon();
     void onClickMainMenuButton(EventContext* context);
-    void onClickMaskLayer(EventContext* context);
     void openMainMenu();
     void closeMainMenu();
     void destroyMainMenu();
@@ -169,6 +187,9 @@ private:
     };
 
     TownBootParams m_boot;
+    PartySessionIdentity m_identity;
+    int64_t m_playerId = 0;
+    int64_t m_characterId = 0;
     std::shared_ptr<EntryRetryLifetime> m_entryRetryLifetime;
     std::vector<TownPortal> m_portals;
     mugen::sim::World m_world;
@@ -193,8 +214,9 @@ private:
     std::unique_ptr<WorldPresenterHolder> m_presenter;
 
     bool m_enteredScene = false;
-    // 当前成功进入或正在等待响应的场景请求编号。
+    // 保留最近一次入场编号，包含已中止但仍可确认重试的请求。
     uint64_t m_enterId = 0;
+    std::optional<std::string> m_pendingEnterNetworkError;
     float m_reportTimer = 0.0f;
 
     // 本地玩家角色半径（来自 RoleDef），用于传送门触发圆判定。
@@ -221,6 +243,8 @@ private:
     int64_t m_interactingPlayerId = 0;
 
     bool m_showDuelInvite   = false;
+    NavigationTicket m_duelEntry;
+    uint32_t m_duelBattleId = 0;
     bool m_duelPopupVisible = false;
     int64_t m_duelInviterId = 0;
     std::string m_duelInviterName;

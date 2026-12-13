@@ -31,7 +31,7 @@ public:
     bool preloadTextures() const { return m_preloadTextures; }
     bool preloadSpine() const { return m_preloadSpine; }
 
-    // 加载函数调用 FGUIPackageManager::load() 后立即标记，失败或取消时也能对称释放引用计数。
+    // 仅在包加载成功后标记，预热结果不影响引用归属。
     void markAcquired() { m_acquired = true; }
 
     void releaseHold() override;

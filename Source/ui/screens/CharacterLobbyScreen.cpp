@@ -18,43 +18,87 @@
 namespace gameui
 {
 
+struct CharacterLobbyScreen::CallbackSource
+{
+    CallbackSource(CharacterLobbyScreen& screen, int64_t account, PartySessionIdentity sessionIdentity)
+        : lobby(screen), playerId(account), identity(sessionIdentity)
+    {
+    }
+
+    CharacterLobbyScreen& lobby;
+    int64_t playerId;
+    PartySessionIdentity identity;
+
+    bool current() const
+    {
+        const auto& session = *AppContext::get().gameSession();
+        auto* screens = lobby.getScreenManager();
+        return screens->getCurrentScreen() == &lobby && !screens->isLeaving(lobby) &&
+               session.account.playerID == playerId && session.party.identity() == identity;
+    }
+};
+
 void CharacterLobbyScreen::onEnter()
 {
+    const auto& session = *AppContext::get().gameSession();
+    m_source = std::make_shared<CallbackSource>(*this, session.account.playerID, session.party.identity());
     auto startGameBtn    = this->getChild<GButton>("startGameBtn");
     auto createPlayerBtn = this->getChild<GButton>("createPlayerBtn");
 
     m_startGameBtn = startGameBtn;
 
-    this->addClickListener(startGameBtn, AX_CALLBACK_1(CharacterLobbyScreen::onClickStartGameButton, this));
-    this->addClickListener(createPlayerBtn, AX_CALLBACK_1(CharacterLobbyScreen::onClickCreatePlayerButton, this));
+    const std::weak_ptr<CallbackSource> weak = m_source;
+    addClickListener(startGameBtn, [weak](EventContext* event) {
+        if (const auto source = weak.lock())
+            source->lobby.onClickStartGameButton(event);
+    });
+    addClickListener(createPlayerBtn, [weak](EventContext* event) {
+        if (const auto source = weak.lock())
+            source->lobby.onClickCreatePlayerButton(event);
+    });
 
     requestCharacterList();
 }
 
+void CharacterLobbyScreen::onExit()
+{
+    m_source.reset();
+    m_startGameBtn->getTransition("t_click")->stop(false, false);
+    if (m_entry)
+        game::AudioManager::getInstance()->stopBGM();
+}
+
 void CharacterLobbyScreen::requestCharacterList()
 {
+    if (!m_source->current())
+        return;
+    const std::weak_ptr<CallbackSource> weak = m_source;
     PB::Game::FetchCharacterListReq req;
-    this->call(req, [this](const PB::Game::FetchCharacterListResp* resp, std::string_view error) {
+    call(req, [weak, identity = m_source->identity](const PB::Game::FetchCharacterListResp* resp, std::string_view error) {
+        const auto source = weak.lock();
+        if (!source || source->identity != identity || !source->current())
+            return;
         if (!resp)
         {
-            MessageDialog::showNetErr(error, [this]() { requestCharacterList(); });
+            MessageDialog::showNetErr(error, [weak, identity]() {
+                if (const auto retry = weak.lock(); retry && retry->identity == identity && retry->current())
+                    retry->lobby.requestCharacterList();
+            });
             return;
         }
 
         if (resp->code() != 0)
         {
             const std::string msg = resp->message().empty() ? "获取角色列表失败" : resp->message();
-            MessageDialog::show(msg, []() { ax::Director::getInstance()->end(); });
+            MessageDialog::show(msg, [weak, identity]() {
+                if (const auto failed = weak.lock(); failed && failed->identity == identity && failed->current())
+                    ax::Director::getInstance()->end();
+            });
             return;
         }
 
-        if (auto* session = AppContext::get().gameSession())
-        {
-            session->setCharacterListFromResp(*resp);
-            m_selectedCharacterID = session->selectedCharacterID;
-        }
-
-        updateCharacterList();
+        AppContext::get().gameSession()->setCharacterListFromResp(*resp);
+        source->lobby.updateCharacterList();
     });
 }
 
@@ -148,12 +192,13 @@ void CharacterLobbyScreen::updateCharacterList()
 
 void CharacterLobbyScreen::refreshCharacterList()
 {
-    updateCharacterList();
+    if (m_source->current())
+        updateCharacterList();
 }
 
 void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
 {
-    if (m_isWillEnterGame)
+    if (!m_source->current() || m_selecting || m_startGameBtn->getTransition("t_click")->isPlaying())
     {
         return;
     }
@@ -168,13 +213,24 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
         return;
     }
 
-    m_selectedCharacterID        = session->characters[static_cast<size_t>(selectedIndex)].characterID;
-    session->selectedCharacterID = m_selectedCharacterID;
+    const auto characterId = session->characters[static_cast<size_t>(selectedIndex)].characterID;
+    session->selectedCharacterID = characterId;
 
     PB::Game::SelectCharacterReq req;
-    req.set_character_id(m_selectedCharacterID);
+    req.set_character_id(characterId);
 
-    this->call(req, [this](const PB::Game::SelectCharacterResp* resp, std::string_view error) {
+    m_selecting = true;
+    const std::weak_ptr<CallbackSource> weak = m_source;
+    const auto requestId = call(req, [weak, characterId, identity = m_source->identity](
+                                         const PB::Game::SelectCharacterResp* resp, std::string_view error) {
+        const auto source = weak.lock();
+        if (!source || source->identity != identity)
+            return;
+        auto& lobby = source->lobby;
+        lobby.m_selecting = false;
+        auto& current = *AppContext::get().gameSession();
+        if (!source->current() || current.selectedCharacterID != characterId)
+            return;
         if (!resp)
         {
             MessageDialog::showNetErr(error);
@@ -187,13 +243,16 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
             return;
         }
 
-        if (auto* session = AppContext::get().gameSession())
+        if (!resp->has_character() || characterId <= 0 || resp->character().character_id() != characterId)
         {
-            session->setSelectedFromSelectResp(*resp);
+            AXLOGE("CharacterLobbyScreen: selected character mismatch, expected {}", characterId);
+            MessageDialog::show("进入游戏失败");
+            return;
         }
 
-        // 账号仍在进行中的联网战斗里（关闭客户端 / 断线后重新登录）：game 服已把本会话接回战斗，
-        // 不进城镇，直接进入战斗界面，由 BattleReadyReq 触发开始参数 + 快照同步。
+        // 选角确认会推进会话代次，动画只能使用确认后的身份。
+        current.setSelectedFromSelectResp(*resp);
+        source->identity = current.party.identity();
         std::optional<NetBattleParams> rejoin;
         if (resp->has_rejoin())
         {
@@ -201,8 +260,7 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
             params.battleId = resp->rejoin().battle_id();
             params.roomId   = resp->rejoin().room_id();
             bool validClasses = true;
-            // 重连预热只有 class_ids：本机会话职业会叠到同 class 槽位，对端只用该职业基础默认。
-            // 实际战斗以 BattleStartPush.WorldSetup 为准。完整 players spec 需协议扩展。
+            // 职业仅用于预热，实际装配取自战斗开始推送。
             for (const int32_t classId : resp->rejoin().class_ids())
             {
                 auto setup = resolveClassPlayerSetup(classId);
@@ -218,20 +276,29 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
                 rejoin = params;
         }
 
-        m_isWillEnterGame = true;
-        m_startGameBtn->getTransition("t_click")->play([this, rejoin]() {
-            game::AudioManager::getInstance()->stopBGM();
+        auto* transition = lobby.m_startGameBtn->getTransition("t_click");
+        transition->play([weak, selected = source->identity, rejoin = std::move(rejoin)]() {
+            const auto confirmed = weak.lock();
+            if (!confirmed || confirmed->identity != selected || !confirmed->current())
+                return;
+            const auto& model = *AppContext::get().gameSession();
+            if (!model.party.matches(selected) || model.selectedCharacterID != selected.characterId ||
+                model.selectedCharacter.characterID != selected.characterId)
+                return;
+            auto& page = confirmed->lobby;
             if (rejoin)
-                getScreenManager()->switchScreen<GameScreen>(*rejoin);
+                page.m_entry = page.getScreenManager()->switchFrom<GameScreen>(page, *rejoin);
             else
-                getScreenManager()->switchScreen<TownScreen>();
+                page.m_entry = page.getScreenManager()->switchFrom<TownScreen>(page);
         });
     });
+    if (!requestId)
+        m_selecting = false;
 }
 
 void CharacterLobbyScreen::onClickCreatePlayerButton(EventContext* context)
 {
-    if (m_isWillEnterGame)
+    if (!m_source->current() || m_selecting || m_startGameBtn->getTransition("t_click")->isPlaying())
     {
         return;
     }

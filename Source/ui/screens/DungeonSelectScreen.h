@@ -6,6 +6,8 @@
 #include "ui/dungeon/DungeonText.h"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -33,7 +35,9 @@ public:
     std::vector<std::string> getPackages() const override;
     GComponent* onCreateContent() override;
     void onEnter() override;
-    void onUpdate(float delta) override;
+    void onExit() override;
+    void onBack() override;
+    bool allowsLoadingBack() const override { return true; }
 
 private:
     // 目录按章节聚合后的展示分组；目录条目恒带正数 chapterId（无章副本不进目录）。
@@ -44,6 +48,7 @@ private:
     };
 
     void bindContent();
+    void bindAction(GButton* button, std::function<void()> action);
     // 读取副本文本域字节并交给纯校验 Store；整体拒绝或任一条目缺名都进入不可用状态。
     void loadDungeonText();
     // 目录 → 章节分组，并校验文本完整性。
@@ -58,7 +63,6 @@ private:
     void refreshDetail();
     void refreshEmptyState();
     void setActionsEnabled(bool enabled);
-    void requestClose();
     // 开战提交：复核只走 findRunnableCopy，通过后装配本地战斗参数。
     void launchSelected(bool offlinePractice);
 
@@ -70,8 +74,7 @@ private:
     bool m_textUsable = false;
     size_t m_selectedGroup = 0;
     int32_t m_selectedCopyId = 0;
-    // 弹栈延后到更新帧执行，避免在控件事件派发中销毁自身树。
-    bool m_requestClose = false;
+    std::shared_ptr<const void> m_lifetime = std::make_shared<int>(0);
 
     GComponent* m_container       = nullptr;
     GList* m_chapterList          = nullptr;

@@ -36,7 +36,8 @@ class PartyUiPackages final
 public:
     explicit PartyUiPackages(gameui::test::WidgetTestContext& context) : m_context(context)
     {
-        gameui::FGUIPackageManager::getInstance().load(m_paths);
+        if (!gameui::FGUIPackageManager::getInstance().load(m_paths))
+            FAIL("Failed to load the required party UI packages");
     }
 
     ~PartyUiPackages()

@@ -15,7 +15,6 @@
 #include "ui/battle/StoryController.h"
 #include "ui/core/ScreenManager.h"
 #include "ui/input/InputFocus.h"
-#include "ui/party/PartyClient.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <net/client_game.pb.h>
@@ -49,6 +48,12 @@ GameScreen::GameScreen(LocalBattleParams local) : m_local(std::move(local)) {}
 GameScreen::GameScreen(NetBattleParams net) : m_net(std::move(net)) {}
 
 GameScreen::~GameScreen() = default;
+
+bool GameScreen::isPartyBattle(std::uint32_t battleId) const
+{
+    // 加载期间模式还没创建，场次由已挂接的入场参数确定。
+    return m_net && m_net->kind == NetBattleKind::PartyDungeon && m_net->battleId == battleId;
+}
 
 void GameScreen::onPrepareLoad()
 {
@@ -149,8 +154,14 @@ void GameScreen::onEnter()
 
 void GameScreen::onExit()
 {
+    m_callbacks.reset();
     m_battleInitialized = false;
     closeBattleRecovery();
+    if (m_battleMode)
+    {
+        m_battleMode->touchInput().cancel();
+        InputFocus::releaseHeld();
+    }
     // 强制退出不写已看集合；网络确认由控制器析构取消。
     if (m_story)
     {
@@ -175,23 +186,15 @@ void GameScreen::onExit()
 
 void GameScreen::onUpdate(float delta)
 {
-    if (m_netTownReturnQueued)
+    if (getScreenManager()->isLeaving(*this) || m_navigation)
         return;
-
-    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && net->kind() == NetBattleKind::PartyDungeon)
+    if (m_navigation.status() != NavigationStatus::Empty)
     {
-        // 战斗服离线时可能只有权威返城载荷；不能等待结束推送或结果确认才消费。
-        if (auto boot = AppContext::get().partyClient()->takeDungeonReturnBoot(net->params().battleId))
-        {
-            m_netTownReturnQueued = true;
-            closeBattleRecovery();
-            net->touchInput().cancel();
-            InputFocus::releaseHeld();
-            // serverReturn 随载荷传入，TownScreen 直接应用已代办的入场而不重发 EnterSceneReq。
-            getScreenManager()->switchScreen<TownScreen>(std::move(*boot));
-            return;
-        }
+        recoverNavigation();
+        return;
     }
+    if (m_dialogDelay > 0)
+        m_dialogDelay -= delta;
 
     if (m_battleMode)
         m_battleMode->onUpdate(delta);
@@ -218,10 +221,35 @@ void GameScreen::onUpdate(float delta)
         }
     }
 
+    if (m_failure == Failure::AwaitingDuelEnd)
+    {
+        if (static_cast<NetBattleMode&>(*m_battleMode).hasEnded())
+            returnToTown();
+        return;
+    }
+    if (m_failure == Failure::AwaitingPartyReturn)
+    {
+        auto& net = static_cast<NetBattleMode&>(*m_battleMode);
+        if (net.hasEnded())
+            presentNetEnding(net);
+        else if (net.partyLeaveRejected())
+            presentFailure();
+        return;
+    }
+    if (m_failure != Failure::None)
+    {
+        presentFailure();
+        return;
+    }
     if (m_battleMode && m_battleMode->hasPublishedPresentation() && m_battleMode->presentationReady() && !m_hudOpened)
     {
-        m_hudOpened = true;
-        getScreenManager()->getUIManager()->open<BattleHudPanel>(*m_battleMode);
+        m_hudOpened = !getScreenManager()->getUIManager()->open<BattleHudPanel>(*m_battleMode).expired();
+        if (!m_hudOpened)
+        {
+            m_failure = Failure::Widget;
+            presentFailure();
+            return;
+        }
     }
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && net->hasEnded())
     {
@@ -243,17 +271,15 @@ void GameScreen::onUpdate(float delta)
             else
                 m_story->update(*local);
         }
-        if (!m_resultShown && local->result())
-            openDungeonResult(*local);
         if (local->returnToTownRequested())
         {
             if (m_story)
                 m_story->cancel();
             closeBattleRecovery();
-            // 返城来源随本地参数携带：有来源回到入口附近站位，无来源保持默认返城。
-            getScreenManager()->switchScreen<TownScreen>(
-                townBootFromReturn(m_local ? m_local->returnSource : std::nullopt));
+            returnToTown();
         }
+        else if (!m_resultShown && local->result())
+            openDungeonResult(*local, *local->result());
         else if (!m_resultShown && m_hudOpened && !recoveryFrozen)
             updateBattleRecovery(*local);
     }
@@ -265,6 +291,75 @@ void GameScreen::onUpdate(float delta)
         else if (m_hudOpened && !recoveryFrozen && net->kind() == NetBattleKind::PartyDungeon)
             updateNetRecovery(*net);
     }
+}
+
+void GameScreen::returnToTown()
+{
+    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get());
+        net && (net->kind() == NetBattleKind::PartyDungeon || !net->hasEnded()))
+    {
+        // 确认时重验终局。组队返城始终由 PartyClient 投递，决斗投降等本人结束推送。
+        m_failure = net->kind() == NetBattleKind::PartyDungeon ? Failure::AwaitingPartyReturn : Failure::AwaitingDuelEnd;
+        net->touchInput().cancel();
+        InputFocus::releaseHeld();
+        if (!net->hasEnded())
+            net->requestLeave();
+        return;
+    }
+    m_navigation = getScreenManager()->switchFrom<TownScreen>(*this,
+        townBootFromReturn(m_local ? m_local->returnSource : std::nullopt));
+}
+
+void GameScreen::recoverNavigation()
+{
+    // Pending/Committed 不再更新旧页。其余非空终态均保留了原页。
+    m_navigation = {};
+    if (auto panel = m_resultPanel.lock())
+        panel->close();
+    m_resultPanel.reset();
+    if (m_retryResult)
+    {
+        // 结算按钮是一次性的，重新挂接才能再次选择。挂接失败不能遗留暂停。
+        m_resultShown = false;
+        auto& local = static_cast<LocalBattleMode&>(*m_battleMode);
+        openDungeonResult(local, *m_retryResult);
+        if (!m_resultShown)
+            local.setPaused(false);
+        m_retryResult.reset();
+        return;
+    }
+    // 自动返城事实会持续为真，必须等用户确认才能再次提交。
+    m_failure = Failure::Return;
+}
+
+bool GameScreen::dialogAvailable() const
+{
+    return m_dialogDelay <= 0 && !dynamic_cast<MessageDialog*>(getScreenManager()->getUIManager()->getTopRenderedWidget());
+}
+
+void GameScreen::presentFailure()
+{
+    if (m_failure == Failure::AwaitingConfirmation || !dialogAvailable())
+        return;
+    const char* message = m_failure == Failure::Return ? "返回城镇失败，请重试。" : "战斗界面加载失败，请返回。";
+    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && !net->hasEnded())
+    {
+        if (net->kind() == NetBattleKind::Duel)
+            message = "战斗界面加载失败。确认将投降并返回城镇。";
+        else if (m_failure == Failure::AwaitingPartyReturn)
+            message = "退出队伍被拒绝。确认后重新申请退出队伍并返回城镇。";
+        else
+            message = "战斗界面加载失败。确认后申请退出队伍并返回城镇。";
+    }
+    auto dialog = MessageDialog::show(message, [this, life = std::weak_ptr(m_callbacks)]() {
+        if (life.expired())
+            return;
+        returnToTown();
+    });
+    if (dialog.expired())
+        m_dialogDelay = 1.0f;
+    else
+        m_failure = Failure::AwaitingConfirmation;
 }
 
 void GameScreen::presentNetEnding(NetBattleMode& net)
@@ -283,19 +378,20 @@ void GameScreen::presentNetEnding(NetBattleMode& net)
             return;
         }
     }
-    if (dynamic_cast<MessageDialog*>(getScreenManager()->getUIManager()->getTopRenderedWidget()))
+    if (!dialogAvailable())
         return;
-    m_resultShown = true;
     if (net.kind() == NetBattleKind::PartyDungeon)
     {
-        // 个人离场提示只负责确认。切城仍由下一次更新优先消费 1424。
-        MessageDialog::show(ending.dialog());
-        return;
+        // 个人离场提示只负责确认，PartyClient 独立投递 1424。
+        m_resultShown = !MessageDialog::show(ending.dialog()).expired();
     }
-    MessageDialog::show(ending.dialog(), [this]() {
-        m_netTownReturnQueued = true;
-        getScreenManager()->switchScreen<TownScreen>();
-    });
+    else
+        m_resultShown = !MessageDialog::show(ending.dialog(), [this, life = std::weak_ptr(m_callbacks)]() {
+            if (!life.expired())
+                returnToTown();
+        }).expired();
+    if (!m_resultShown)
+        m_dialogDelay = 1.0f;
 }
 
 bool GameScreen::isReadyToReveal() const
@@ -311,29 +407,26 @@ void GameScreen::presentEntryFailure()
     const bool initialFailure = !m_battleMode->hasPublishedPresentation();
     if (initialFailure)
         setLoadingMessage("场景准备失败");
-    if (m_entryFailureShown || dynamic_cast<MessageDialog*>(getScreenManager()->getUIManager()->getTopRenderedWidget()))
+    if (m_entryFailureShown || !dialogAvailable())
         return;
-    m_entryFailureShown = true;
     if (initialFailure)
     {
-        MessageDialog::show("无法进入场景，请返回。", [this]() {
+        const char* message = "无法进入场景，请返回。";
+        if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
+            message = net->kind() == NetBattleKind::Duel ? "无法进入场景。确认将投降并返回城镇。"
+                                                         : "无法进入场景。确认后申请退出队伍并返回城镇。";
+        m_entryFailureShown = !MessageDialog::show(message, [this, life = std::weak_ptr(m_callbacks)]() {
+            if (life.expired())
+                return;
             if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()); net && net->hasEnded())
                 return;
-            if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get());
-                net && net->kind() == NetBattleKind::PartyDungeon)
-            {
-                // 组队副本不本地裁定返城：硬认走既有离场请求，切城等待权威 1424。
-                net->touchInput().cancel();
-                InputFocus::releaseHeld();
-                net->requestLeave();
-                return;
-            }
-            getScreenManager()->switchScreen<TownScreen>(
-                townBootFromReturn(m_local ? m_local->returnSource : std::nullopt));
-        });
-        return;
+            returnToTown();
+        }).expired();
     }
-    MessageDialog::show("无法进入场景，请返回。");
+    else
+        m_entryFailureShown = !MessageDialog::show("无法进入场景，请返回。").expired();
+    if (!m_entryFailureShown)
+        m_dialogDelay = 1.0f;
 }
 
 void GameScreen::onLoadingRevealed()
@@ -346,7 +439,7 @@ void GameScreen::onLoadingRevealed()
 void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
     if (isLoadingCovered() || (m_battleMode && m_battleMode->gameplayControlsFrozen()) ||
-        getScreenManager()->getCurrentScreen() != this)
+        getScreenManager()->isLeaving(*this))
         return;
 
     if (code == ax::EventKeyboard::KeyCode::KEY_F8)
@@ -360,7 +453,7 @@ void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*even
 
 void GameScreen::onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
-    if (isLoadingCovered() || getScreenManager()->getCurrentScreen() != this)
+    if (isLoadingCovered() || getScreenManager()->isLeaving(*this))
         return;
     setInputFromKey(code, false);
 }
@@ -408,20 +501,32 @@ std::unique_ptr<IBattleMode> GameScreen::createBattleMode()
     return std::make_unique<LocalBattleMode>();
 }
 
-void GameScreen::openDungeonResult(LocalBattleMode& local)
+void GameScreen::openDungeonResult(LocalBattleMode& local, const DungeonBattleResult& result)
 {
     closeBattleRecovery();
     if (m_story)
         m_story->cancel();
-    m_resultShown = true;
-    local.setPaused(true);
-    getScreenManager()->getUIManager()->open<BattleResultPanel>(*local.result(), [&local]() {
+    const std::weak_ptr life = m_callbacks;
+    m_resultPanel = getScreenManager()->getUIManager()->open<BattleResultPanel>(result, [life, &local]() {
+        if (life.expired())
+            return;
         local.setPaused(false);
         local.requestReturnToTown();
-    }, [this]() {
-        if (m_local)
-            getScreenManager()->switchScreen<GameScreen>(*m_local);
+    }, [this, life, result]() {
+        if (life.expired())
+            return;
+        m_retryResult = result;
+        m_navigation = m_local ? getScreenManager()->switchFrom<GameScreen>(*this, *m_local)
+                               : getScreenManager()->switchFrom<GameScreen>(*this);
     });
+    if (m_resultPanel.expired())
+    {
+        m_failure = Failure::Widget;
+        presentFailure();
+        return;
+    }
+    m_resultShown = true;
+    local.setPaused(true);
 }
 
 void GameScreen::updateBattleRecovery(LocalBattleMode& local)

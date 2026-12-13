@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -29,6 +30,7 @@ class NetAgent;
 
 namespace gameui
 {
+struct PartyOpResult;
 
 // 联网战斗的一秒窗口统计，供调试面板区分「回滚 / 模拟」与「表现层」的耗时，不参与任何模拟逻辑。
 struct NetBattlePerfWindow
@@ -168,6 +170,7 @@ public:
     bool currentParticipation() const;
     // 投降：发送 BattleLeaveReq。仅由玩家显式操作触发，关闭客户端 / 断线 / 切屏都不会调用。
     void requestLeave();
+    bool partyLeaveRejected() const;
     // 组队副本全员复活请求：服务端校验全灭暂停态后排队 ReviveCommand，重复提交由服务端合并；
     // 复活生效以权威帧改写房间事实为准，客户端不做乐观本地复活。
     void requestRevive();
@@ -181,6 +184,8 @@ public:
     const NetBattleParams& params() const noexcept { return m_params; }
 
 private:
+    virtual void sendPartyLeave(std::function<void(const PartyOpResult&)> callback);
+    virtual void sendDuelLeave(const PB::Battle::BattleLeaveReq& request);
     void registerPushes();
     void sendReady();
     void sendInputPush();
@@ -243,6 +248,9 @@ private:
     bool m_awaitSnapshot = false;
     BattleEndingFlow m_ending;
     bool m_leaveSent     = false;
+    // 每次申请独占一份结果，旧回执不能影响下一次申请或已销毁的战斗。
+    enum class PartyLeave { Pending, Accepted, Rejected, Unknown };
+    std::shared_ptr<PartyLeave> m_partyLeave;
     bool m_resyncPending = false;
     // 渲染插值进度：从最近一次逻辑 tick 起算，与逻辑 tick 同相。
     mugen::TickAlpha m_tickAlpha;

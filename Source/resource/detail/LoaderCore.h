@@ -27,6 +27,7 @@ enum class EntryStatus : uint8_t
     Loading,
     Succeeded,
     Failed,
+    Cancelled,
 };
 
 struct Entry
@@ -41,7 +42,7 @@ struct Entry
     EntryStatus status = EntryStatus::Pending;
 
     bool isStarted() const { return status != EntryStatus::Pending; }
-    bool isFinished() const { return status == EntryStatus::Succeeded || status == EntryStatus::Failed; }
+    bool isFinished() const { return status != EntryStatus::Pending && status != EntryStatus::Loading; }
     bool succeeded() const { return status == EntryStatus::Succeeded; }
 
     // 是否占用一个并发名额。条目一旦 spawn 子条目就让出名额，只等子条目完成，
@@ -62,8 +63,7 @@ float computeEntryProgress(const Entry& e);
 // 总权重 <= 0 时退化为按已完成个数计算。
 float computeWeightedProgress(const std::vector<Entry*>& roots);
 
-// ResourceLoader 的内部状态。LoadTask 只持有 weak_ptr<LoaderCore>，
-// ResourceLoader 销毁或 cancel 之后所有异步回调都会安全地变成空操作。
+// LoadTask 只弱引用调度状态，迟到回调不能延长资源持有期。
 class LoaderCore : public std::enable_shared_from_this<LoaderCore>
 {
 public:
@@ -83,24 +83,24 @@ public:
     float getProgress() const;
     bool isFinished() const;
     bool isCancelledFlag() const { return m_cancelled; }
-    // 正常完成或被取消，ResourceLoader 据此停止 tick。
-    bool isDone() const { return m_cancelled || isFinished(); }
+    // 完成或被整批取消后停止 tick。
+    bool isDone() const { return m_cancelled || m_phase == LoaderPhase::Completed; }
 
-    // 加载函数已经被调用过的资源（不限于加载成功），ResourceLoader 析构时据此延迟释放：
-    // 有些资源在加载过程中就已经拿到了需要释放的东西（例如 FGUI 包的引用计数）。
+    // 加载失败前也可能已持有资源包。加载器析构时先取消任务，再立即释放所有已启动项的引用。
     std::vector<ResourcePtr> collectHeldResources() const;
 
-    // 已结束且失败的顶层资源；配合轮询式的加载流程使用（不依赖 onComplete 回调）。
+    // 与完成回调使用同一份顶层未成功项判定。
     std::vector<ResourcePtr> getFailedResources() const;
 
     // 以下给 LoadTask 使用
     void completeEntry(Entry* e);
     void failEntry(Entry* e, std::string error);
+    void cancelEntry(Entry* e);
     Entry* spawnChild(Entry* parent, ResourcePtr child);
     void setOnChildrenDone(Entry* parent, std::function<void()> fn);
     bool anyChildFailed(const Entry* parent) const;
     // 主线程收尾工作（onChildrenDone、runOnWorker 的 then）统一排队，在 tick 的时间预算内执行
-    void postMainThreadJob(std::function<void()> job);
+    void postMainThreadJob(Entry* owner, std::function<void()> job);
 
 private:
     Entry* findOrCreateEntry(const ResourcePtr& resource, bool isRoot);
@@ -108,7 +108,8 @@ private:
     void runMainThreadWork();
     bool canStartEntry() const;
     void startEntry(Entry* e);
-    void finishEntry(Entry* e, bool success, std::string error);
+    void releaseSlot(Entry* e);
+    void finishEntry(Entry* e, EntryStatus status, std::string error);
     void checkChildrenDone(Entry* parent);
     void reportProgress();
 
@@ -137,6 +138,7 @@ private:
     {
         Idle,
         Running,
+        Ticking,
         Completed,
     };
     LoaderPhase m_phase = LoaderPhase::Idle;

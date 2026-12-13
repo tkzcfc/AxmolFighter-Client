@@ -48,9 +48,11 @@ protected:
         return {"UI/Common_Base", "UI/Res_SkillIcons", "UI/Res_BuffIcons", "UI/Screen_Battle"};
     }
 
+    const ComponentExport* requiredComponent() const override { return &kComponent; }
+
     GComponent* onCreatePanelContent() override
     {
-        return UIPackage::createObject("Screen_Battle", "BattleHudPanel")->as<GComponent>();
+        return UIPackage::createObject(kComponent.packageName, kComponent.itemName)->as<GComponent>();
     }
 
     void onCreate() override;
@@ -58,6 +60,8 @@ protected:
     void onDestroy() override;
 
 private:
+    static constexpr ComponentExport kComponent{"Screen_Battle", "BattleHudPanel"};
+
     struct SkillButtonBinding
     {
         GButton* button = nullptr;

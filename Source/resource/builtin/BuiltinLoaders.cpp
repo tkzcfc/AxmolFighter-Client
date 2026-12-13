@@ -61,14 +61,15 @@ std::string deriveSpriteFramesTexture(const std::string& plist)
     return (pos == std::string::npos ? plist : plist.substr(0, pos)) + ".png";
 }
 
-// 说明：LoadTask 在取消后所有方法都是空操作，下面的异步回调不需要再判断 isCancelled()。
-
 void registerTexture(ResourceLoaderRegistry& registry)
 {
     registry.registerType<TextureResource>(ResourceType::Texture,
                                            [](std::shared_ptr<TextureResource> res, const LoadTaskPtr& task) {
         ax::Director::getInstance()->getTextureCache()->addImageAsync(res->getPath(),
                                                                       [res, task](ax::Texture2D* texture) {
+            // 取消后引擎仍可能回调，不能在 releaseHold 后重新持有结果。
+            if (!task->isActive())
+                return;
             if (!texture)
             {
                 task->fail(fmt::format("failed to decode texture: {}", res->getPath()));
@@ -106,6 +107,8 @@ void registerSpine(ResourceLoaderRegistry& registry)
     registry.registerType<SpineResource>(ResourceType::Spine,
                                          [](std::shared_ptr<SpineResource> res, const LoadTaskPtr& task) {
         auto onDone = [res, task](mugen::MgSkeletonDataPtr data) {
+            if (!task->isActive())
+                return;
             if (!data)
             {
                 task->fail("failed to load spine skeleton");
@@ -127,16 +130,14 @@ void registerFguiPackage(ResourceLoaderRegistry& registry)
 {
     registry.registerType<FguiPackageResource>(ResourceType::FguiPackage,
                                                [](std::shared_ptr<FguiPackageResource> res, const LoadTaskPtr& task) {
-        gameui::FGUIPackageManager::getInstance().load({res->getPath()});
-        // 引用计数已经加上，不管后续是否成功都要在 releaseHold() 里对称释放
-        res->markAcquired();
-
-        auto* pkg = fairygui::UIPackage::getByName(gameui::FGUIPackageManager::getPackageName(res->getPath()));
-        if (!pkg)
+        if (!gameui::FGUIPackageManager::getInstance().load({res->getPath()}))
         {
             task->fail("failed to add FairyGUI package");
             return;
         }
+        // 包已取得，后续预热失败或取消也要在析构时归还引用。
+        res->markAcquired();
+        auto* pkg = fairygui::UIPackage::getByName(gameui::FGUIPackageManager::getPackageName(res->getPath()));
 
         const bool preloadTextures = res->preloadTextures();
         const bool preloadSpine    = res->preloadSpine();

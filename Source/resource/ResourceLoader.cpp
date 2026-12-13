@@ -16,7 +16,7 @@ ResourceLoader::ResourceLoader() : m_core(std::make_shared<detail::LoaderCore>()
 
 ResourceLoader::~ResourceLoader()
 {
-    // 立即释放，不延迟一帧：调用方（通常是 Screen）负责把本对象持有到不再需要资源的那一刻。
+    // 取消先封住迟到回调，再同步归还加载过程中可能已取得的引用。
     cancel();
     for (auto& resource : m_core->collectHeldResources())
         resource->releaseHold();
@@ -62,8 +62,10 @@ void ResourceLoader::unschedule()
 
 void ResourceLoader::cancel()
 {
-    m_core->cancel();
+    // 清理回调可能释放最后一个持有者，必须先解除调度并保住本次取消所需的状态。
+    auto core = m_core;
     unschedule();
+    core->cancel();
 }
 
 float ResourceLoader::getProgress() const

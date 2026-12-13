@@ -41,6 +41,8 @@ void PartySession::clear() noexcept
     m_consumedActions.clear();
     m_dungeonLedger = PartyDungeonLedger{};
     m_dungeonParticipation.reset();
+    m_launch.reset();
+    m_returns.clear();
     ++m_changeSequence;
 }
 
@@ -371,27 +373,39 @@ PartyInvitationStatus PartySession::invitationStatus(PartyPlayerId target) const
 }
 
 bool PartySession::startDungeon(PartySessionIdentity identity, std::uint32_t battleId,
-                                std::uint64_t runId, std::int32_t copyId)
+                                std::uint64_t runId, std::int32_t copyId, std::shared_ptr<const NetBattleParams> launch)
 {
     if (!matches(identity) || m_dungeonParticipation ||
         (partyActive(state()) && partyOnlineCount(state()) != state().members.size()) ||
         !m_dungeonLedger.tryStart(battleId, runId, copyId))
         return false;
     m_dungeonParticipation = PartyDungeonParticipation{battleId, runId, copyId};
+    m_launch = std::move(launch);
     ++m_changeSequence;
     return true;
 }
 
 bool PartySession::acceptDungeonReturn(PartySessionIdentity identity, std::uint32_t battleId,
-                                      std::uint64_t runId, std::int32_t copyId)
+                                      std::uint64_t runId, std::int32_t copyId, std::shared_ptr<PartyTownDelivery> delivery)
 {
     if (!matches(identity) || (m_dungeonParticipation &&
         (m_dungeonParticipation->battleId != battleId || m_dungeonParticipation->runId != runId ||
          m_dungeonParticipation->copyId != copyId)) || !m_dungeonLedger.acceptReturn(battleId, runId, copyId))
         return false;
     m_dungeonParticipation.reset();
+    m_launch.reset();
+    if (delivery)
+        m_returns.push_back(std::move(delivery));
     ++m_changeSequence;
     return true;
+}
+
+bool PartySession::restoreBeforeStart(PartySessionIdentity identity, std::uint32_t battleId, std::uint64_t runId,
+                                      std::int32_t copyId, std::shared_ptr<PartyTownDelivery> delivery)
+{
+    if (!matches(identity) || m_dungeonParticipation || !delivery || !m_dungeonLedger.tryStart(battleId, runId, copyId))
+        return false;
+    return acceptDungeonReturn(identity, battleId, runId, copyId, std::move(delivery));
 }
 
 bool PartySession::requestDungeonLeave(PartySessionIdentity identity, std::uint32_t battleId)
