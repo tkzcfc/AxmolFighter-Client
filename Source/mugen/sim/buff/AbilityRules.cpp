@@ -1,5 +1,6 @@
 #include "mugen/sim/buff/AbilityRules.h"
 #include "mugen/sim/buff/BuffInternal.h"
+#include "mugen/sim/artifact/ArtifactRules.h"
 #include "mugen/sim/base/Rng.h"
 #include "mugen/sim/effect/EffectRules.h"
 #include "mugen/sim/life/EntityFactory.h"
@@ -330,7 +331,9 @@ private:
 void triggerAbility(World& world, Entity holder, uint32_t serial, TriggerPoint point,
                     const BuffContext& context)
 {
-    AbilityRuntime(world, holder, serial).trigger(point, context);
+    // 普通广播与特效定向事件都没有本次施放的槽位所有权。
+    if (point != TriggerPoint::ArtifactButton)
+        AbilityRuntime(world, holder, serial).trigger(point, context);
 }
 
 // 先确定本轮持有者，再逐人采样序号。前一人的回调可能改变后一人的能力列表。
@@ -381,25 +384,25 @@ uint32_t firstAbilitySerial(const AbilityListComponent& list, int32_t abilityId)
             return instance.serial;
     return 0;
 }
-}  // namespace
 
-// 先应用对战模式的配置替换，再按替换后的标识决定是否复用实例。只有新实例收到初始化事件。
-void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator, std::optional<int32_t> boundSkill)
+// 返回本次准入的实例序号；INIT 可能增删实例，调用方不能依赖列表位置。
+uint32_t admitAbilitySerial(World& world, Entity entity, int32_t abilityId, Entity applicator,
+                            std::optional<int32_t> boundSkill)
 {
     if (!acceptsAbility(world, entity))
-        return;
+        return 0;
     const auto* ability = conf::Config::instance().find<AbilityDef>(abilityId);
     if (!ability)
-        return;
+        return 0;
     if (world.setup().pvp)
     {
         if (ability->pvpSetting == 0)
-            return;
+            return 0;
         if (ability->pvpSetting > 1)
             ability = conf::Config::instance().find<AbilityDef>(ability->pvpSetting);
     }
     if (!ability || ability->status == LowerStatus::Unsupported)
-        return;
+        return 0;
 
     const AbilityDef def = *ability;
     uint32_t serial = 0;
@@ -426,6 +429,47 @@ void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applica
     if (boundSkill && def.bindSkillType == 1)
         if (auto* admitted = detail::findAbility(world, entity, serial))
             admitted->boundSkill = *boundSkill;
+    return serial;
+}
+}  // namespace
+
+// 普通准入由配置决定是否复用，只有新实例收到初始化事件。
+void admitAbility(World& world, Entity entity, int32_t abilityId, Entity applicator, std::optional<int32_t> boundSkill)
+{
+    admitAbilitySerial(world, entity, abilityId, applicator, boundSkill);
+}
+
+// 到期时重新核对槽位。按钮能力按需准入，复用同一实例的冷却与根特效历史。
+void fireArtifactButton(World& world, Entity holder, int32_t index, int32_t artifactId)
+{
+    if (!acceptsAbility(world, holder) || world.setup().pvp || world.setup().mode == WorldMode::Town ||
+        index < 1 || static_cast<size_t>(index) > kArtifactSlotCount || artifactId <= 0)
+        return;
+    const auto* slots = world.ecs().tryGet<ArtifactSlotsComponent>(holder);
+    if (!slots)
+        return;
+    const auto& slot = slots->slots[static_cast<size_t>(index - 1)];
+    if (slot.armamentId <= 0 || slot.skillId != artifactId || slot.uses <= 0 || slot.delayLeft > Fixed{})
+        return;
+    const auto* row = artifact::rules::findStarRow(slot.armamentId, slot.occupation, slot.star);
+    if (!row || row->skillId != artifactId)
+        return;
+
+    BuffContext ctx;
+    ctx.applicator    = holder;
+    ctx.target        = holder;
+    ctx.artifactId    = artifactId;
+    ctx.artifactIndex = index;
+    for (const int32_t id : artifact::rules::buttonAbilityIds(*row))
+    {
+        if (!acceptsAbility(world, holder))
+            return;
+        uint32_t serial = firstAbilitySerial(world.ecs().get<AbilityListComponent>(holder), id);
+        if (serial == 0)
+            serial = admitAbilitySerial(world, holder, id, holder, std::nullopt);
+        if (serial != 0 && acceptsAbility(world, holder))
+            detail::AbilityRuntime(world, holder, serial).trigger(TriggerPoint::ArtifactButton, ctx);
+    }
 }
 
 // 只触发指定能力，供特效的正面命中配置选择对应能力事件。

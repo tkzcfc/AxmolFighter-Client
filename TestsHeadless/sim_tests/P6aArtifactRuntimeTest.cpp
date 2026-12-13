@@ -1,5 +1,12 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
+#include "../support/AdmittedTransfer.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/sim/BattleBootstrap.h"
+#include "mugen/sim/input/InputSampler.h"
+#include "mugen/sim/present/ResourcePlanQuery.h"
+#include "mugen/sim/skill/LoadoutRules.h"
+#include "ui/battle/LocalAutoFightController.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/battle/BuffDef.h"
 #include "mugen/conf/battle/SkillDef.h"
@@ -373,7 +380,7 @@ TEST_CASE("P6aArtifact one and two authored slots build identities and admit aut
     artifacts.add(std::move(one));
     artifacts.add(std::move(two));
 
-    // 作者 buff 行存在即被准入；specialAbilityIds 不属于玩法链，不构造也不准入。
+    // 此合成行只配置出生 Buff。
     buffs.add(makeBuff(authoredBuff));
 
     World world;
@@ -576,38 +583,186 @@ TEST_CASE("P6aArtifact empty authored skillCd stays zero while explicit cooldown
     CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(2)));
 }
 
-TEST_CASE("P6aArtifact authored delay keeps the slot busy and expiry never starts ArtifactButton")
+namespace
 {
-    ArtifactWorld h(std::vector<int64_t>{}, std::vector<int64_t>{2});
+void artifactStep(World& world)
+{
+    REQUIRE(world.tick(FrameInput{world.frame() + 1, {}, {}, {}}));
+}
+
+// 真实装配、出生和房间流程；关闭怪物 AI，避免受击干扰计时。
+Entity equipArtifacts(World& world)
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+    WorldSetup setup;
+    setup.seed = 314159;
+    setup.copyId = 101;
+    setup.roomId = 2010101;
+    setup.aiEnabled = false;
+    auto player = loadout::defaultSetup(101);
+    player.slot = 0;
+    player.level = 1;
+    player.camp = static_cast<int32_t>(EntityCamp::Our);
+    REQUIRE(player.artifactSlots.empty());
+    player.artifactSlots = {{141007, 1, 1}, {141002, 2, 1}};
+    setup.players.push_back(player);
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    const auto& room = world.ecs().singleton<mugen::sim::RoomState>();
+    for (int i = 0; i < 600 && room.state != mugen::RoomState::Process; ++i)
+        artifactStep(world);
+    REQUIRE(room.state == mugen::RoomState::Process);
+    return world.ecs().singleton<PlayerSlots>().entities.at(0);
+}
+
+// 累计出生数能观察同帧退场的根特效，也能识别后续空帧重复生成。
+uint32_t effectBirths(const World& world, int32_t id)
+{
+    const auto& counts = world.ecs().singleton<SpawnRegistry>().ordinalCounts;
+    const auto found = counts.find(id);
+    return found == counts.end() ? 0u : found->second;
+}
+
+void checkArtifactEffects(const World& world, uint32_t delayed, uint32_t immediate)
+{
+    CAPTURE(world.frame());
+    CHECK(effectBirths(world, 2000300) == delayed);   // 148060
+    CHECK(effectBirths(world, 2006000) == delayed);   // 200060
+    CHECK(effectBirths(world, 2000800) == immediate); // 148010
+}
+}  // namespace
+
+TEST_CASE("P6aArtifact 30060 fires both roots once on unpaused tick six alongside an ordinary attack")
+{
+    World world;
+    const Entity player = equipArtifacts(world);
+    const auto* row = artifact::rules::findStarRow(141007, 1, 1);
+    REQUIRE(row != nullptr);
+    REQUIRE(row->skillId == 30060);
+    REQUIRE(row->skill.delay == std::vector<int64_t>{180});
+    REQUIRE((row->skill.specialAbilityIds == std::vector<int64_t>{148060, 200060}));
+    REQUIRE(row->skill.skillCd.empty());
+    const auto resources = present::collectBattleEffectIds(world.setup());
+    for (const int32_t id : {2000300, 2006000, 2000800})
+        CHECK(std::binary_search(resources.begin(), resources.end(), id));
     BuffGuard probes;
-    const int32_t before = addAngerProbe(probes, TriggerPoint::BeforeArtifactSkill);
-    BuffContext spawnBuff;
-    spawnBuff.applicator = h.player;
-    spawnBuff.target     = h.player;
-    buff::rules::admit(h.world, h.player, before, spawnBuff);
-
-    // Before/After 在施放当帧立即触发；延迟只保持占用，不推迟事件。
-    artifact::rules::cast(h.world, h.player, h.slot(1), 1);
-    CHECK(angerOf(h.world, h.player) == "1"_fx);
-    CHECK(h.slot(1).delayLeft == Fixed::fromInt(2));
-    CHECK_FALSE(artifact::rules::canCast(h.world, h.player, h.slot(1)));
-
-    // 无按键空帧推进到延迟归零；期间点按被门拒绝。
-    int frames = 0;
-    while (!artifact::rules::canCast(h.world, h.player, h.slot(1)) && frames < 70)
+    for (const auto point : {TriggerPoint::BeforeArtifactSkill, TriggerPoint::AfterArtifactSkill})
+        buff::rules::admit(world, player, addAngerProbe(probes, point));
+    const auto initial = angerOf(world, player);
+    checkArtifactEffects(world, 0, 0);
+    REQUIRE(world.tick(tapFrame(world, 0, InputKey::Attack | InputKey::Artifact1)));
+    // 点按在同帧松开，按住键已经清空。按实际激活的技能条目核对普攻。
+    const auto active = world.ecs().get<SkillCastComponent>(player).skill;
+    REQUIRE(active != kNoSkill);
+    const auto& book = world.ecs().get<SkillBookComponent>(player);
+    CHECK(book.entries.at(book.skills.at(active).slot) == basicActionKey(EnumBasicAction::Attack));
+    CHECK(angerOf(world, player) == initial + "2"_fx);
+    const auto& slot = world.ecs().get<ArtifactSlotsComponent>(player).slots[0];
+    REQUIRE(slot.skillId == 30060);
+    REQUIRE(slot.uses == 1);
+    CHECK(slot.cdLeft == Fixed{});
+    CHECK_FALSE(artifact::rules::canCast(world, player, slot));
+    checkArtifactEffects(world, 0, 0);
+    // 按键帧计作第一个有效步。忙碌时再次点按不消耗，也不能重新计时。
+    REQUIRE(world.tick(tapFrame(world, 0, InputKey::Artifact1)));
+    checkArtifactEffects(world, 0, 0);
+    auto& room = world.ecs().singleton<mugen::sim::RoomState>();
+    room.paused = true;
+    for (int i = 0; i < 6; ++i)
     {
-        FrameInput empty;
-        empty.frame = h.world.frame() + 1;
-        h.world.tick(empty);
-        ++frames;
+        artifactStep(world);
+        checkArtifactEffects(world, 0, 0);
     }
-    CHECK(h.slot(1).delayLeft == Fixed{});
-    CHECK(artifact::rules::canCast(h.world, h.player, h.slot(1)));
+    room.paused = false;
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    REQUIRE(restored.hash() == world.hash());
+    for (int tick = 3; tick <= 12; ++tick)
+    {
+        artifactStep(world);
+        artifactStep(restored);
+        CHECK(restored.hash() == world.hash());
+        checkArtifactEffects(world, tick < 6 ? 0 : 1, 0);
+        CHECK(slot.uses == 1);
+    }
+    CHECK(angerOf(world, player) == initial + "2"_fx);
+    CHECK(artifact::rules::canCast(world, player, slot));
+}
 
-    // 延迟到点不启动任何 specialability；能力列表保持为空，点按可再施放。
-    CHECK(h.world.ecs().get<AbilityListComponent>(h.player).instances.empty());
-    h.world.tick(tapFrame(h.world, 0, InputKey::Artifact1));
-    CHECK(h.slot(1).uses == 2);
+TEST_CASE("P6aArtifact zero delay slot fires independently while the other slot is pending")
+{
+    World world;
+    const Entity player = equipArtifacts(world);
+    REQUIRE(world.tick(tapFrame(world, 0, InputKey::Artifact1)));
+    checkArtifactEffects(world, 0, 0);
+    REQUIRE(world.tick(tapFrame(world, 0, InputKey::Artifact2)));
+    checkArtifactEffects(world, 0, 1);
+    for (int tick = 3; tick <= 12; ++tick)
+    {
+        artifactStep(world);
+        checkArtifactEffects(world, tick < 6 ? 0 : 1, 1);
+    }
+    const auto& slots = world.ecs().get<ArtifactSlotsComponent>(player).slots;
+    CHECK(slots[0].uses == 1);
+    CHECK(slots[1].uses == 1);
+}
+
+TEST_CASE("P6aArtifact pending button survives room transfer without a second use")
+{
+    World world;
+    const Entity player = equipArtifacts(world);
+    REQUIRE(world.tick(tapFrame(world, 0, InputKey::Artifact1)));
+    test::admitTransferRequest(world, 2010102, {"300"_fx, {}, "300"_fx});
+    artifactStep(world);
+    REQUIRE(world.ecs().singleton<mugen::sim::RoomState>().roomId == 2010102);
+    REQUIRE(world.ecs().singleton<PlayerSlots>().entities.at(0) == player);
+    checkArtifactEffects(world, 0, 0);
+    for (int i = 0; i < 60; ++i)
+        artifactStep(world);
+    checkArtifactEffects(world, 1, 0);
+    CHECK(world.ecs().get<ArtifactSlotsComponent>(player).slots[0].uses == 1);
+}
+
+TEST_CASE("P6aArtifact auto taps both slots and does not repeat a continuously ready button")
+{
+    World world;
+    const Entity player = equipArtifacts(world);
+    auto& ecs = world.ecs();
+    auto position = ecs.get<TransformComponent>(player).position;
+    position.x += "200"_fx;
+    ecs.each<IdentityComponent, TransformComponent>([&](Entity, const IdentityComponent& id, TransformComponent& t) {
+        if (id.kind == SpawnKind::Role && id.camp == EntityCamp::Enemy)
+            t.position = position;
+    });
+    gameui::LocalAutoFightController controller;
+    controller.reset();
+    InputSampler sampler;
+    const auto& slots = ecs.get<ArtifactSlotsComponent>(player).slots;
+    for (int tick = 1; tick <= 30; ++tick)
+    {
+        const auto input = controller.sample(world, player, sampler);
+        REQUIRE(input.has_value());
+        if (tick <= 2)
+        {
+            const auto key = tick == 1 ? InputKey::Artifact1 : InputKey::Artifact2;
+            REQUIRE(input->pressed == key);
+            REQUIRE(input->released == key);
+        }
+        else
+            CHECK_FALSE(hasAny(input->pressed, InputKey::Artifact1 | InputKey::Artifact2));
+        REQUIRE(world.tick(FrameInput{world.frame() + 1, {*input}, {}, {}}));
+        CHECK(slots[0].uses == 1);
+        CHECK(slots[1].uses == (tick >= 2 ? 1 : 0));
+        checkArtifactEffects(world, tick >= 6 ? 1 : 0, tick >= 2 ? 1 : 0);
+    }
 }
 
 TEST_CASE("P6aArtifact disable and hit or death states block the cast gate")
@@ -677,7 +832,7 @@ TEST_CASE("P6aArtifact input requests are drained by ArtifactSystem and cast via
 
 TEST_CASE("P6aArtifact and ordinary skill taps observe different cooldown and hitstop boundaries")
 {
-    ArtifactWorld h({3}, {1});
+    ArtifactWorld h({3}, {1000});
     auto& ecs = h.world.ecs();
     ecs.add(h.player, HitStateComponent{});
 

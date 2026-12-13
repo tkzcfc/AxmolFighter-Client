@@ -1,4 +1,5 @@
 #include "mugen/sim/WorldSetup.h"
+#include "mugen/sim/artifact/ArtifactRules.h"
 #include "mugen/sim/present/ResourcePlanQuery.h"
 #include "mugen/sim/skill/SkillRules.h"
 #include "mugen/conf/ProfessionRules.h"
@@ -35,10 +36,20 @@ public:
         addRoleConfig(roleId, aiDifficulty, nullptr);
     }
 
-    // 玩家装配同时引入主动技能与已学被动的 Buff。
+    // 神器按玩家装配展开，两个同角色玩家可能携带不同的星级技能。
     void addPlayer(const PlayerSetup& setup)
     {
         addRoleConfig(setup.roleId, setup.aiDifficulty, &setup);
+        for (const auto& slot : setup.artifactSlots)
+        {
+            if (slot.armamentId <= 0)
+                continue;
+            const auto* row = artifact::rules::findStarRow(slot.armamentId, slot.occupation, slot.star);
+            if (!row)
+                continue;
+            for (const int32_t id : artifact::rules::buttonAbilityIds(*row))
+                addAbility(id);
+        }
     }
 
     // 同一角色的固有特效只展开一次，装配和 AI 难度仍按每次传入的参数处理。
@@ -117,7 +128,7 @@ private:
         {
             if (op.kind == conf::battle::BuffOpKind::SpawnEffect)
             {
-                addEffect(op.i0);
+                // 能力的 i0 是放置方式，特效编号统一来自 ids。
                 for (const int32_t id : op.ids)
                     addEffect(id);
             }

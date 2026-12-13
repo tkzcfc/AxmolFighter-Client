@@ -245,7 +245,7 @@ mugen::sim::PlayerInput LocalAutoFightController::sampleCombat(const mugen::sim:
 std::optional<mugen::sim::InputKey> LocalAutoFightController::chooseArtifact(
     const mugen::sim::World& world, mugen::Entity player, bool allowAttack)
 {
-    // 移动和攻击中也要观察就绪中断，单纯离开射程不重置标记。
+    // 延迟只是同一次施放的等待期。没有冷却时，不能因为效果到期就再次点按。
     // 选键只取首个（槽位 1 先于 2）未发过键的就绪槽；即使已选中也不提前返回，
     // 否则本次采样里条件断开的后续槽会残留旧标记，之后永远发不出键。
     // 槽位行缺失（组件被移除或行数不足）同样视为条件断开，清零该槽标记。
@@ -259,13 +259,12 @@ std::optional<mugen::sim::InputKey> LocalAutoFightController::chooseArtifact(
             continue;
         }
         const auto& row = rows[index];
-        const bool eligible = row.occupied && row.castReady && row.skillAiAutoPermitted;
-        if (!eligible)
+        if (!row.occupied || row.disabled || !row.skillAiAutoPermitted || row.cdLeft > Fixed{})
         {
             m_artifactEmitted[index] = false;
             continue;
         }
-        if (!allowAttack || selected || m_artifactEmitted[index])
+        if (!row.castReady || !allowAttack || selected || m_artifactEmitted[index])
             continue;
         const auto key = artifactKey(row.index);
         if (view::autoFightArtifactInRange(world, player, m_target, key))
