@@ -4,6 +4,7 @@
 #include "mugen/sim/buff/BuffComponents.h"
 #include "mugen/sim/combat/HealthRules.h"
 #include "mugen/sim/life/EntityFactory.h"
+#include "mugen/sim/life/LifeComponents.h"
 #include "mugen/sim/room/RoomRules.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -388,6 +389,36 @@ EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity)
     view.roleType = identity->roleType;
     view.camp     = identity->camp;
     return view;
+}
+
+// 仅活动角色或含活动形态的变身组能承载外观意图；组首身份稳定代表原形。
+std::optional<AppearanceOwnerView> readAppearanceOwner(const World& world, Entity entity)
+{
+    const auto& ecs = world.ecs();
+    const auto* identity = ecs.tryGet<IdentityComponent>(entity);
+    if (!identity || identity->kind != SpawnKind::Role || ecs.has<DespawningComponent>(entity))
+        return std::nullopt;
+
+    const auto* link = ecs.tryGet<TransformLinkComponent>(entity);
+    if (!link)
+    {
+        if (ecs.has<InactiveComponent>(entity))
+            return std::nullopt;
+        return AppearanceOwnerView{entity, identity->configId};
+    }
+    // 每次变身都休眠旧形态并追加新形态，只有末尾成员可能仍在场。
+    if (link->members.empty())
+        return std::nullopt;
+    const Entity active = link->members.back();
+    if (!ecs.alive(active) || hidden(ecs, active))
+        return std::nullopt;
+
+    const Entity original = link->members.front();
+    const auto* originalIdentity = ecs.tryGet<IdentityComponent>(original);
+    if (!originalIdentity || originalIdentity->kind != SpawnKind::Role ||
+        ecs.has<DespawningComponent>(original))
+        return std::nullopt;
+    return AppearanceOwnerView{original, originalIdentity->configId};
 }
 
 // 走跑状态取自状态机，位移速度单独提供。

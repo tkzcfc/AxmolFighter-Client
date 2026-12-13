@@ -176,6 +176,15 @@ struct EntityRoleInfoView
     EntityCamp camp = EntityCamp::Neutral;
 };
 
+// 保存换装意图的角色身份。
+struct AppearanceOwnerView
+{
+    // 普通角色自身或变身组原始实体。
+    Entity entity{};
+    // 外观拥有者的角色配置标识。
+    int32_t roleId = 0;
+};
+
 // 城镇角色移动只读摘要。
 struct TownMovementView
 {
@@ -226,6 +235,8 @@ void collectRolePositions(const World& world, std::vector<std::pair<Entity, Fixe
 bool readEntityPosition(const World& world, Entity entity, FixedVec3& outPos);
 // 读取实体角色身份。
 EntityRoleInfoView readEntityRoleInfo(const World& world, Entity entity);
+// 活动变身组的休眠成员也能查询原始外观拥有者。
+std::optional<AppearanceOwnerView> readAppearanceOwner(const World& world, Entity entity);
 // 读取城镇实体移动状态。
 TownMovementView readTownMovement(const World& world, Entity entity);
 }  // namespace view

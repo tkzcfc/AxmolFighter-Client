@@ -162,17 +162,14 @@ ax::Rect WorldPresenter::visibleWorldRect() const
 
 bool WorldPresenter::refreshLocalPlayerAppearance(sim::World& world)
 {
-    // 本地玩家即镜头跟随实体；联网对端玩家不套用本机会话时装。
-    const Entity local = m_followEntity;
-    if (local.value == 0)
-        return false;
-    const auto info = sim::view::readEntityRoleInfo(world, local);
-    if (!info.valid)
+    // 跟随任意形态时，换装仍归原始角色持有。
+    const auto owner = sim::view::readAppearanceOwner(world, m_followEntity);
+    if (!owner)
         return false;
     FashionAppearance appearance = gameui::buildSessionFashionAppearance();
     if (appearance.roleId == 0)
-        appearance.roleId = info.roleId;
-    return setEntityAppearance(local, appearance);
+        appearance.roleId = owner->roleId;
+    return setEntityAppearance(owner->entity, appearance);
 }
 
 WorldPresenter::WorldPresenter(ax::Node& root)

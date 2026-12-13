@@ -12,6 +12,7 @@
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/rollback/PresentationDelivery.h"
+#include "mugen/sim/view/WorldView.h"
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -157,6 +158,20 @@ TEST_CASE("transform system inactivates old form and links the new role")
     CHECK(hashCanonical(restored.ecs().singleton<PresentationEvents>()) == hashCanonical(presented));
     CHECK(restored.ecs().has<InactiveComponent>(hero));
     CHECK(restored.ecs().get<TransformLinkComponent>(neu).members == newLink.members);
+
+    // 休眠原形只接受外观更新，仍然不能作为活动角色被普通查询读到。
+    CHECK_FALSE(view::readEntityRoleInfo(restored, hero).valid);
+    for (Entity member : {hero, neu})
+    {
+        const auto owner = view::readAppearanceOwner(restored, member);
+        REQUIRE(owner.has_value());
+        CHECK(owner->entity == hero);
+        CHECK(owner->roleId == 101);
+    }
+    CHECK(restored.hash() == world.hash());
+    restored.ecs().add(neu, DespawningComponent{});
+    CHECK_FALSE(view::readAppearanceOwner(restored, hero).has_value());
+    CHECK_FALSE(view::readAppearanceOwner(restored, neu).has_value());
 
     rollback::PresentationDelivery delivery(8);
     delivery.collect(world.frame(), presented.events);

@@ -4,11 +4,13 @@
 
 #ifdef RUNTIME_IN_AXMOL
 
+#    include "WidgetTestContext.h"
 #    include "mugen/avatar/AvatarAccessoryRules.h"
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/render/battle/AvatarPresenter.h"
+#    include "mugen/render/battle/WorldPresenter.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/sim/Systems.h"
 #    include "mugen/sim/World.h"
@@ -528,18 +530,10 @@ TEST_SUITE("AvatarAppearanceReadiness")
         const Entity hero = life::rules::materialize(world, spawn, SpawnStage::Lifecycle);
         REQUIRE_NE(hero.value, 0U);
 
-        ax::Node root;
-        AvatarPresenter presenter;
-        presenter.setEntityLayer(root);
-        root.onEnter();
-        // 只给原始句柄下发一次非默认帽子和翅膀，回变时不得由测试重新下发。
         auto custom = appearance();
         custom.baseFashion[FashionPosition::kHat] = 101011;
         auto customPages = kFashionPages;
         customPages[1] = "/mugen/spine/fashion/shenyue/rw_sy_taozhuang_heizhishi_cap.png";
-        const auto wing = SpineSkeletonCache::getInstance()->getOrCreate(custom.baseFashion.at(FashionPosition::kWing));
-        REQUIRE(wing);
-        REQUIRE(presenter.setEntityAppearance(hero.value, custom));
         auto transform = [&](Entity from, int32_t roleId) {
             TransformRequest request;
             request.entity = from;
@@ -554,6 +548,123 @@ TEST_SUITE("AvatarAppearanceReadiness")
             return to;
         };
 
+        auto checkStand = [](Avatar& avatar, MgSkeletonAnimation& body, int32_t roleId) {
+            const auto spine = AvatarPaths::resolveRoleSpine(roleId);
+            REQUIRE(spine.valid);
+            const auto motionFile = AvatarPaths::motionFileFromSpine(spine.skeleton);
+            const auto* map = AvatarAssetCache::getInstance()->getMotionMap(motionFile);
+            REQUIRE(map);
+            const auto* stand = map->findMotion("stand");
+            REQUIRE(stand);
+            REQUIRE_EQ(avatar.getCurrentMotionName(), "stand");
+            CHECK_EQ(avatar.durationMs(), stand->durationMs());
+            int local = 0;
+            const auto* clip = stand->clipAt(0, &local);
+            REQUIRE(clip);
+            auto& inner = native(body);
+            REQUIRE(inner.isVisible());
+            REQUIRE_GT(inner.getState()->tracksCount, 0);
+            auto* track = inner.getState()->tracks[0];
+            REQUIRE(track);
+            REQUIRE(track->animation);
+            CHECK_EQ(std::string(track->animation->name), clip->source);
+        };
+
+        bool refreshSession = false;
+        bool followMonster = false;
+        bool updateWhileAway = false;
+        SUBCASE("refresh while following the inactive original") { refreshSession = true; }
+        SUBCASE("refresh while following the active monster and then the inactive intermediate")
+        {
+            refreshSession = true;
+            followMonster = true;
+        }
+        SUBCASE("retain the initial outfit") {}
+        SUBCASE("update the inactive original after consecutive transforms") { updateWhileAway = true; }
+        if (refreshSession)
+        {
+            gameui::test::WidgetTestContext context;
+            if (!AppContext::exists())
+                context.create();
+            REQUIRE(AppContext::exists());
+            // 借用其他套件的上下文时，断言提前退出也必须归还原选角数据。
+            class ScopedCharacter final
+            {
+            public:
+                explicit ScopedCharacter(game::model::CharacterModel& current)
+                    : m_current(current), m_saved(std::exchange(current, game::model::CharacterModel{}))
+                {}
+                ~ScopedCharacter() { m_current = std::move(m_saved); }
+
+            private:
+                game::model::CharacterModel& m_current;
+                game::model::CharacterModel m_saved;
+            };
+            auto& character = AppContext::get().gameSession()->selectedCharacter;
+            ScopedCharacter restore(character);
+            character.characterID = 99;
+            character.classID = static_cast<int32_t>(CharacterClass::kSwordman);
+            world.ecs().singleton<mugen::sim::RoomState>().roomId = setup.roomId;
+            ax::Node scene;
+            WorldPresenter display(scene);
+            display.setFollowEntity(hero);
+            auto visibleBody = [&](int32_t roleId) {
+                until([&] {
+                    const auto status = display.presentEvents({}, world, 1.0f, 0.0f);
+                    REQUIRE(status != PresentationStatus::Failed);
+                    return status == PresentationStatus::Presented;
+                });
+                REQUIRE(display.presentationReady());
+                Avatar* shown = nullptr;
+                const auto visit = [&](const auto& self, ax::Node& node) -> void {
+                    if (!node.isVisible())
+                        return;
+                    if (auto* avatar = dynamic_cast<Avatar*>(&node))
+                    {
+                        REQUIRE_FALSE(shown);
+                        shown = avatar;
+                        return;
+                    }
+                    for (auto* child : node.getChildren())
+                        self(self, *child);
+                };
+                visit(visit, scene);
+                REQUIRE(shown);
+                auto* body = bodyNode(*shown);
+                REQUIRE(body);
+                REQUIRE(body->isVisible());
+                checkStand(*shown, *body, roleId);
+                return body;
+            };
+            REQUIRE(atlasPages(*visibleBody(heroId)) == kFashionPages);
+            const Entity monster = transform(hero, targetId);
+            const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(targetId);
+            const auto data = SpineSkeletonCache::getInstance()->getOrCreate(role.resSpineId);
+            REQUIRE(data);
+            REQUIRE(visibleBody(targetId)->skeletonData() == data.get());
+            if (followMonster)
+                display.setFollowEntity(monster);
+            character.defaultSkins = {{static_cast<int32_t>(FashionPosition::kHat), 101011}};
+            REQUIRE(display.refreshLocalPlayerAppearance(world));
+            // 改动会话但暂不下发，确保回变使用的是上次被接受的外观。
+            character.defaultSkins.clear();
+            REQUIRE(visibleBody(targetId)->skeletonData() == data.get());
+            const Entity returned = transform(monster, heroId);
+            REQUIRE_NE(returned.value, hero.value);
+            REQUIRE(atlasPages(*visibleBody(heroId)) == customPages);
+            REQUIRE(display.refreshLocalPlayerAppearance(world));
+            REQUIRE(atlasPages(*visibleBody(heroId)) == kFashionPages);
+            ax::Director::getInstance()->getRenderer()->render();
+            return;
+        }
+
+        ax::Node root;
+        AvatarPresenter presenter;
+        presenter.setEntityLayer(root);
+        root.onEnter();
+        const auto wing = SpineSkeletonCache::getInstance()->getOrCreate(custom.baseFashion.at(FashionPosition::kWing));
+        REQUIRE(wing);
+        REQUIRE(presenter.setEntityAppearance(hero.value, custom));
         // 单角色场景中每次呈现都必须立即撤下旧身体，包括新身体尚在异步加载的帧。
         auto show = [&](Entity current, int32_t roleId, Entity previous, MgSkeletonAnimation* oldBody) {
             VisualPos offset;
@@ -601,25 +712,7 @@ TEST_SUITE("AvatarAppearanceReadiness")
                 checkGraft(*body, wing, AvatarAccessorySlot::kWing);
             }
 
-            const auto spine = AvatarPaths::resolveRoleSpine(roleId);
-            REQUIRE(spine.valid);
-            const auto motionFile = AvatarPaths::motionFileFromSpine(spine.skeleton);
-            const auto* map = AvatarAssetCache::getInstance()->getMotionMap(motionFile);
-            REQUIRE(map);
-            const auto* stand = map->findMotion("stand");
-            REQUIRE(stand);
-            REQUIRE_EQ(avatar->getCurrentMotionName(), "stand");
-            CHECK_EQ(avatar->durationMs(), stand->durationMs());
-            int local = 0;
-            const auto* clip = stand->clipAt(0, &local);
-            REQUIRE(clip);
-            auto& inner = native(*body);
-            REQUIRE(inner.isVisible());
-            REQUIRE_GT(inner.getState()->tracksCount, 0);
-            auto* track = inner.getState()->tracks[0];
-            REQUIRE(track);
-            REQUIRE(track->animation);
-            CHECK_EQ(std::string(track->animation->name), clip->source);
+            checkStand(*avatar, *body, roleId);
             return ax::RefPtr<MgSkeletonAnimation>(body);
         };
 
@@ -629,9 +722,19 @@ TEST_SUITE("AvatarAppearanceReadiness")
         REQUIRE(transformed->skeletonData() != source->skeletonData());
         ByteBuffer snapshot;
         world.serialize(snapshot);
-        const Entity reverted = transform(target, heroId);
+        Entity active = target;
+        auto activeBody = transformed;
+        if (updateWhileAway)
+        {
+            active = transform(target, targetId);
+            activeBody = show(active, targetId, target, transformed.get());
+            REQUIRE(presenter.setEntityAppearance(hero.value, appearance()));
+            customPages = kFashionPages;
+            activeBody = show(active, targetId, target, transformed.get());
+        }
+        const Entity reverted = transform(active, heroId);
         REQUIRE_NE(reverted.value, hero.value);
-        const auto returned = show(reverted, heroId, target, transformed.get());
+        const auto returned = show(reverted, heroId, active, activeBody.get());
         CHECK(returned->skeletonData() != transformed->skeletonData());
         // 回滚到不同形态，直接从世界事实恢复，不向表现层投递切换事件。
         snapshot.resetPosition();

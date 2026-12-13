@@ -117,7 +117,7 @@ public:
     bool setEntityAppearance(Entity entity, const FashionAppearance& appearance);
     // 仅覆盖已知角色身份的后续残影，nullopt 恢复其配置颜色。
     bool setEntityGhostColor(Entity entity, std::optional<ax::Color3B> color);
-    // Find local player Role (!isAi + playerSlot) and apply session fashion/weapon.
+    // 用会话外观刷新跟随角色或其变身组原形，原形休眠时保留到还原。
     bool refreshLocalPlayerAppearance(sim::World& world);
 
 private:
