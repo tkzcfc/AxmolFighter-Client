@@ -233,10 +233,8 @@ mugen::sim::PlayerInput LocalAutoFightController::sampleCombat(const mugen::sim:
         }
         else
         {
+            // 指令起手可能只提交转向，概率失败时由技能策略清除方向。
             m_skills.emit(world, player, m_target, skill, input);
-            // 概率未通过时丢弃预设转向；搓招的纯方向步骤必须保留。
-            if (input.pressed == InputKey::None && !m_skills.inCommand())
-                input.direction = InputDirection::Neutral;
         }
     }
     return input;

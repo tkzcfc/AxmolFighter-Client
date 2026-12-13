@@ -85,6 +85,8 @@ public:
         const auto& option = *m_selected;
         if (option.command)
         {
+            // 背向时先提交控制器给出的转向，下一帧再按实际朝向起手。
+            if (!m_command && input.direction != Direction::Neutral) return;
             if (!m_command)
                 m_command = CommandState{option.skillIndex, target, facts->towardX};
             auto& command = *m_command;
@@ -99,21 +101,25 @@ public:
                 command.neutral = facts->direction == want;
                 command.direction = command.neutral ? Direction::Neutral : want;
                 input.direction = command.direction;
-                return;
+                // 输入系统先记方向再记按键，末方向与终键必须一起提交，避免手动单键补齐。
+                if (command.neutral || command.step + 2 != option.steps.size()) return;
             }
-            // 终键附带转向会在历史中插入额外方向，打断此前的方向步骤。
-            input.direction = Direction::Neutral;
-            command.direction = input.direction;
-            command.key = keyFor(step.key);
-            if (command.step + 1 < option.steps.size())
+            else
             {
-                input.pressed = input.released = command.key;
-                return;
+                input.direction = command.direction = Direction::Neutral;
+                command.key = keyFor(step.key);
+                if (command.step + 1 < option.steps.size())
+                {
+                    input.pressed = input.released = command.key;
+                    return;
+                }
             }
             interrupt();
         }
         if (attempt(option, *facts, player))
             input.pressed = input.released = option.key;
+        else
+            input.direction = Direction::Neutral;
     }
 
 private:

@@ -1,12 +1,14 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "../support/ScopedConfigOverride.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/battle/AiDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/battle/SkillDef.h"
 #include "mugen/conf/tables/ArtifactTables.h"
+#include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/WorldSetup.h"
 #include "mugen/sim/artifact/ArtifactRules.h"
@@ -272,6 +274,72 @@ std::optional<PlayerInput> sampleAuto(AutoFightWorld& h, gameui::LocalAutoFightC
     return controller.sample(h.world, h.player, sampler);
 }
 }  // namespace
+
+TEST_CASE("LocalAutoFight: role 104 reverses a blocked patrol before detecting stationary enemies")
+{
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
+    auto& avatar = *AvatarAssetCache::getInstance();
+    if (!avatar.isLoaded())
+        REQUIRE(avatar.load("/mugen/config/avatar.bin"));
+
+    WorldSetup setup;
+    setup.seed = 314159;
+    setup.copyId = 101;
+    setup.roomId = 2010101;
+    setup.aiEnabled = false;
+    auto player = loadout::defaultSetup(104);
+    player.slot = 0;
+    player.level = 1;
+    player.camp = static_cast<int32_t>(EntityCamp::Our);
+    setup.players.push_back(player);
+    World world;
+    REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
+    auto& ecs = world.ecs();
+    const auto hero = ecs.singleton<PlayerSlots>().entities.at(0);
+    const auto& room = ecs.singleton<mugen::sim::RoomState>();
+    for (int i = 0; i < 600 && room.state != mugen::RoomState::Process; ++i)
+        REQUIRE(world.tick(FrameInput{world.frame() + 1, {}, {}, {}}));
+    REQUIRE(room.state == mugen::RoomState::Process);
+    auto& self = ecs.get<TransformComponent>(hero);
+    self.position.x = Fixed::fromInt(1350);
+    self.towardX = 1;
+    ecs.each<IdentityComponent, TransformComponent>([&](Entity, const IdentityComponent& id, TransformComponent& t) {
+        if (id.kind == SpawnKind::Role && id.camp == EntityCamp::Enemy)
+        {
+            t.position = self.position;
+            t.position.x = Fixed::fromInt(300);
+        }
+    });
+    REQUIRE_FALSE(view::readAutoFightTarget(world, hero, {}).has_value());
+    InputSampler sampler;
+    gameui::LocalAutoFightController controller;
+    controller.reset();
+    // 右侧路线可能先被传送门拦下，折返无需实际贴墙。
+    bool movedLeft = false;
+    for (int i = 0; i < 300; ++i)
+    {
+        REQUIRE(room.roomId == setup.roomId);
+        REQUIRE(room.state == mugen::RoomState::Process);
+        const auto x = ecs.get<TransformComponent>(hero).position.x;
+        movedLeft |= x < Fixed::fromInt(1350);
+        if (const auto target = view::readAutoFightTarget(world, hero, {}))
+        {
+            CHECK(movedLeft);
+            CHECK(x <= Fixed::fromInt(1300));
+            CHECK(target->delta.x >= Fixed::fromInt(-1000));
+            return;
+        }
+        const auto input = controller.sample(world, hero, sampler);
+        REQUIRE(input.has_value());
+        REQUIRE(input->pressed == InputKey::None);
+        REQUIRE(view::autoFightMoveSafe(world, hero, input->direction));
+        REQUIRE(world.tick(FrameInput{world.frame() + 1, {*input}, {}, {}}));
+    }
+    FAIL("Patrol failed to return within detection range in 300 frames");
+}
 
 TEST_CASE("LocalAutoFight: signed target scope and invalid locks")
 {

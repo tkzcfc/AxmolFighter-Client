@@ -44,13 +44,15 @@ struct AutoFightIdleTarget
     bool waiting = false;   // 本帧不允许巡逻。
     bool awaitingSpawn = false; // 等待下一波怪物。
     bool cleared = false;   // 已清场且没有后续波次。
+    bool patrolBlocked = false; // 当前巡逻方向已到横向边界或路径被传送门挡住。
 };
 
 // 优先保留存活可见的敌人，失效时按距离和创建顺序选取。
 std::optional<AutoFightTarget> readAutoFightTarget(const World& world, Entity player, Entity preferred);
 // 按配置索敌；传入独立确定性随机比例以生成巡逻点，不读取或消耗模拟随机流。
 AutoFightIdleTarget readAutoFightIdleTarget(const World& world, Entity player, Fixed randomX, Fixed randomZ,
-                                           std::optional<FixedVec3> retainedGoal = std::nullopt, Entity alertTarget = {});
+                                           std::optional<FixedVec3> retainedGoal = std::nullopt, Entity alertTarget = {},
+                                           bool reversePatrol = false);
 // 检查自动方向的一步移动是否越界或可能触发传送。
 bool autoFightMoveSafe(const World& world, Entity player, InputDirection direction);
 // 读取自动策略需要的玩家生命、位置、房间和帧事实。

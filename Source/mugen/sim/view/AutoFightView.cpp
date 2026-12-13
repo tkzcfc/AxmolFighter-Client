@@ -249,7 +249,7 @@ bool autoFightMoveSafe(const World& world, Entity player, InputDirection directi
 }
 
 AutoFightIdleTarget readAutoFightIdleTarget(const World& world, Entity player, Fixed randomX, Fixed randomZ,
-                                           std::optional<FixedVec3> retainedGoal, Entity alertTarget)
+                                           std::optional<FixedVec3> retainedGoal, Entity alertTarget, bool reversePatrol)
 {
     auto result = readAutoFightState(world, player);
     if (result.waiting)
@@ -304,16 +304,26 @@ AutoFightIdleTarget readAutoFightIdleTarget(const World& world, Entity player, F
             candidate = ecs.get<TransformComponent>(alertTarget).position;
         const auto x = offset(xs, randomX);
         const auto z = offset(zs, randomZ);
-        candidate.x += alert && candidate.x > position.x ? -x : x;
+        // 单侧巡逻区间给出每段步幅，折返只由本地路径决定。跨零区间保留原有符号。
+        const bool mirror = alert ? candidate.x > position.x : reversePatrol && (xs[0] >= 0 || xs[1] <= 0);
+        candidate.x += mirror ? -x : x;
         candidate.z += alert && candidate.z > position.z ? -z : z;
     }
     const Fixed radius = roleRadius(world, player);
     const auto goal = localGoal(ecs.singleton<MapRegion>(), radius, position, candidate, !retainedGoal);
-    if (!goal || !avoidsPortals(world, player, position, *goal, radius))
+    if (!goal)
         return result;
+    result.step = runStep(conf::Config::instance().get<conf::battle::RoleDef>(identity.configId));
+    // 只对新路段判定撞墙，避免把正常抵达保留点误判成折返。
+    const bool atEdge = !retainedGoal && goal->x != candidate.x &&
+                        goal->x >= position.x - result.step && goal->x <= position.x + result.step;
+    if ((!alert && atEdge) || !avoidsPortals(world, player, position, *goal, radius))
+    {
+        result.patrolBlocked = !alert;
+        return result;
+    }
     result.delta = *goal - position;
     result.goal = *goal;
-    result.step = runStep(conf::Config::instance().get<conf::battle::RoleDef>(identity.configId));
     result.waiting = result.step <= Fixed{};
     return result;
 }

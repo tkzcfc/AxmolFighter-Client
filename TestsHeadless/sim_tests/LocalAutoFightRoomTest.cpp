@@ -507,6 +507,16 @@ TEST_CASE("LocalAutoFight: approach and fight one configured monster")
             REQUIRE(first.direction == InputDirection::Left);
             REQUIRE(first.pressed == InputKey::None);
         };
+        auto restart = [&] {
+            // 中断前的后退可能已改变朝向，恢复时先转回目标再重新输入首步。
+            if (world.ecs().get<TransformComponent>(hero).towardX < 0)
+            {
+                const auto turn = step();
+                REQUIRE(turn.direction == InputDirection::Right);
+                REQUIRE(turn.pressed == InputKey::None);
+            }
+            begin();
+        };
         SUBCASE("two down steps require separate history entries")
         {
             auto& steps = command.value().steps;
@@ -521,10 +531,8 @@ TEST_CASE("LocalAutoFight: approach and fight one configured monster")
                 REQUIRE(input.direction == expected);
                 REQUIRE(input.pressed == InputKey::None);
             }
-            auto finish = step();
+            const auto finish = step();
             REQUIRE(finish.direction == InputDirection::Right);
-            if (finish.pressed == InputKey::None)
-                finish = step();
             REQUIRE(finish.pressed == InputKey::Skill);
             const auto cast = world.ecs().get<SkillCastComponent>(hero).skill;
             REQUIRE(cast != kNoSkill);
@@ -536,16 +544,70 @@ TEST_CASE("LocalAutoFight: approach and fight one configured monster")
             const auto down = step();
             REQUIRE(down.direction == InputDirection::Down);
             REQUIRE(down.pressed == InputKey::None);
-            auto finish = step();
+            const auto finish = step();
             REQUIRE(finish.direction == InputDirection::Right);
-            if (finish.pressed == InputKey::None)
-                finish = step();
             REQUIRE(finish.pressed == InputKey::Skill);
             const auto& book = world.ecs().get<SkillBookComponent>(hero);
             const auto cast = world.ecs().get<SkillCastComponent>(hero).skill;
             REQUIRE(cast != kNoSkill);
             CHECK(book.skills.at(cast).leafId == static_cast<conf::SkillLeafId>(11012));
             CHECK(book.commandHistoryFloor > 0);
+            CHECK(world.ecs().get<TransformComponent>(hero).towardX == 1);
+        }
+        SUBCASE("back-facing command turns before recording its first relative step on either side")
+        {
+            int side = 1;
+            SUBCASE("enemy to the left") { side = -1; }
+            SUBCASE("enemy to the right") { side = 1; }
+            auto& actor = world.ecs().get<TransformComponent>(hero);
+            actor.position.x = Fixed::fromInt(750);
+            actor.towardX = -side;
+            auto& enemy = world.ecs().get<TransformComponent>(targets.front());
+            enemy.position = actor.position;
+            enemy.position.x += Fixed::fromInt(200 * side);
+            replay = world.clone();
+            REQUIRE(replay.hash() == world.hash());
+            const auto forward = side > 0 ? InputDirection::Right : InputDirection::Left;
+            const auto back = side > 0 ? InputDirection::Left : InputDirection::Right;
+            // 起步到实际转身可能需要两个逻辑帧，首步必须使用转身后的朝向。
+            for (int i = 0; i < 2 && world.ecs().get<TransformComponent>(hero).towardX != side; ++i)
+            {
+                const auto turn = step();
+                REQUIRE(turn.direction == forward);
+                REQUIRE(turn.pressed == InputKey::None);
+            }
+            REQUIRE(world.ecs().get<TransformComponent>(hero).towardX == side);
+            for (const auto expected : {back, InputDirection::Down})
+            {
+                const auto input = step();
+                REQUIRE(input.direction == expected);
+                REQUIRE(input.pressed == InputKey::None);
+            }
+            const auto finish = step();
+            REQUIRE(finish.direction == forward);
+            REQUIRE(finish.pressed == InputKey::Skill);
+            const auto cast = world.ecs().get<SkillCastComponent>(hero).skill;
+            REQUIRE(cast != kNoSkill);
+            const auto& book = world.ecs().get<SkillBookComponent>(hero);
+            CHECK(book.skills.at(cast).leafId == leaf);
+            CHECK(book.commandHistoryFloor > 0);
+            CHECK(world.ecs().get<TransformComponent>(hero).towardX == side);
+        }
+        SUBCASE("manual Skill alone on f3 cannot complete the automatic prefix")
+        {
+            const auto startFrame = world.frame();
+            begin();
+            const auto down = step();
+            REQUIRE(down.direction == InputDirection::Down);
+            REQUIRE(down.pressed == InputKey::None);
+            sampler.setKey(InputKey::Skill, true);
+            sampler.setKey(InputKey::Skill, false);
+            const auto manual = step();
+            REQUIRE(world.frame() == startFrame + 3);
+            REQUIRE(manual.direction == InputDirection::Neutral);
+            REQUIRE(manual.pressed == InputKey::Skill);
+            CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
+            CHECK(world.ecs().get<SkillBookComponent>(hero).commandHistoryFloor == 0);
         }
         SUBCASE("manual control interrupts the sequence before its final key")
         {
@@ -561,9 +623,7 @@ TEST_CASE("LocalAutoFight: approach and fight one configured monster")
             }
             CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
             CHECK(world.ecs().get<SkillBookComponent>(hero).commandHistoryFloor == 0);
-            const auto restart = step();
-            CHECK(restart.direction == InputDirection::Left);
-            CHECK(restart.pressed == InputKey::None);
+            restart();
         }
         SUBCASE("the only target disappears mid-command")
         {
@@ -575,9 +635,7 @@ TEST_CASE("LocalAutoFight: approach and fight one configured monster")
             CHECK(world.ecs().get<SkillCastComponent>(hero).skill == kNoSkill);
             for (auto* branch : {&world, &replay})
                 branch->ecs().get<StatusFlagsComponent>(targets.front()).remove(ExtraState::Stealth);
-            const auto restart = step();
-            CHECK(restart.direction == InputDirection::Left);
-            CHECK(restart.pressed == InputKey::None);
+            restart();
         }
     }
 

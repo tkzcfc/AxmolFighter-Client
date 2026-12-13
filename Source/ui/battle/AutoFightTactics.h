@@ -24,6 +24,8 @@ public:
         m_alertFrame.reset();
         m_rng = 0;
         m_idleGoal.reset();
+        m_reversePatrol = false;
+        m_patrolResume = 0;
     }
 
     // 周期内只记录生命下降，十秒边界才重评；可见嘲讽冻结周期。
@@ -84,6 +86,8 @@ public:
             m_alertFrame.reset();
         }
         m_target = result->entity;
+        m_reversePatrol = false;
+        m_patrolResume = 0;
         return result;
     }
 
@@ -108,15 +112,19 @@ public:
                                m_alertDelayMs * mugen::Fixed::fromInt(30))
                 return mugen::sim::InputDirection::Neutral;
         }
+        if (!target && m_lastFrame < m_patrolResume)
+            return mugen::sim::InputDirection::Neutral;
         const auto previousRng = m_rng;
         const auto randomX = m_idleGoal ? mugen::Fixed{} : randomFraction();
         const auto randomZ = m_idleGoal ? mugen::Fixed{} : randomFraction();
         const auto status = mugen::sim::view::readAutoFightIdleTarget(
-            world, player, randomX, randomZ, m_idleGoal, target ? target->entity : mugen::Entity{});
+            world, player, randomX, randomZ, m_idleGoal, target ? target->entity : mugen::Entity{}, m_reversePatrol);
         if (status.waiting || reached(status.delta, status.step))
         {
             if ((!target && !status.hasEnemy) || status.awaitingSpawn)
                 m_rng = previousRng;
+            if (status.patrolBlocked)
+                turnPatrol();
             m_alertFrame.reset();
             m_idleGoal.reset();
             return mugen::sim::InputDirection::Neutral;
@@ -124,6 +132,8 @@ public:
         const auto result = direction(status.delta, status.step);
         if (!mugen::sim::view::autoFightMoveSafe(world, player, result))
         {
+            if (!target)
+                turnPatrol();
             m_alertFrame.reset();
             m_idleGoal.reset();
             return mugen::sim::InputDirection::Neutral;
@@ -133,6 +143,14 @@ public:
     }
 
 private:
+    // 首次受阻立即折返，两侧都走完后等待一个索敌周期，期间仍逐帧索敌。
+    void turnPatrol()
+    {
+        m_reversePatrol = !m_reversePatrol;
+        if (!m_reversePatrol)
+            m_patrolResume = m_lastFrame + 10 * 30;
+    }
+
     // 局部 xorshift 状态独立于模拟 RngState。
     uint64_t nextRandom()
     {
@@ -188,6 +206,8 @@ private:
     mugen::Fixed m_alertDelayMs; // 每次警戒只抽取一次延迟。
     mugen::Fixed m_previousHp;   // 最近观察到的生命值，用于发现受伤。
     uint64_t m_rng = 0;          // 与模拟随机流隔离的本地随机状态。
+    bool m_reversePatrol = false; // 单侧巡逻偏移是否已折返。
+    uint64_t m_patrolResume = 0; // 一轮巡逻结束后的恢复帧。
     std::optional<mugen::FixedVec3> m_idleGoal; // 世界原点也是合法巡逻目标。
 };
 }  // namespace gameui
