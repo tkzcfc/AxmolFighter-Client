@@ -46,12 +46,10 @@ struct AutoFightSkillOption
     std::vector<conf::battle::CommandStep> steps; // 已编译指令步骤。
 };
 
-// 调用前由目标视图确认敌人有效且玩家可攻击。纵深尚未对齐时仍提供追击距离。
+// 练习模式在近战带内优先点按首个可用热栏键，其次普攻。
 AutoFightSkill readAutoFightSkill(const World& world, Entity player, Entity target);
 // 读取当前目标上可检查的普通键与已装配指令；不消耗世界状态或随机数。
 std::vector<AutoFightSkillOption> readAutoFightSkillOptions(const World& world, Entity player, Entity target);
-// 当前已激活的配置技能。连续施放同段还需比较前帧进度。
-bool didAutoFightSkillBegin(const World& world, Entity player, int32_t skillId);
 // 上帧仍可观察的施放进度，用于区分持续施放和同段重新起手。
 struct AutoFightCastFacts
 {

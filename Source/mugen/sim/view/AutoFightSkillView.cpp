@@ -16,8 +16,7 @@ enum class Priority
     FirstProfession,
     Hotbar,
     Command,
-    Attack,
-    None
+    Attack
 };
 
 // 爆气变体没有 AI 运行计时器，距离仍由该段自身的配置决定。
@@ -57,24 +56,58 @@ Priority priorityOf(const SkillBookComponent& book, const SkillCastComponent& ca
             return Priority::FirstProfession;
     return Priority::Hotbar;
 }
+
+// 共用施放许可与射程查询。可追击但尚未进入射程的候选仍交给正式战斗策略。
+std::optional<AutoFightSkillOption> queryOption(const World& world, Entity player, const AutoFightTarget& target,
+                                               const SkillBookComponent& book, SkillEntryKey entry, InputKey key,
+                                               CastSource source)
+{
+    const int32_t index = skill::rules::resolveCastSkill(world, player, entry);
+    if (skill::rules::queryCastAvailability(world, player, index, source) != skill::rules::CastAvailability::Ok)
+        return std::nullopt;
+    const auto& runtime = book.skills[static_cast<size_t>(index)];
+    AutoFightSkillOption option;
+    option.key = key;
+    option.entry = entry;
+    option.leafId = runtime.leafId;
+    option.skillIndex = index;
+    option.skillId = runtime.configId;
+    option.maxGap = target.maxGap;
+    const auto* ai = aiDefinition(runtime);
+    if (ai)
+    {
+        const Fixed tolerance = runtime.aiConfigId > 0 ? runtime.aiMoveDistanceFrame : target.step;
+        const auto match = skill::rules::querySkillAiMatch(world, player, target.entity, *ai, tolerance);
+        if (!match.reachable)
+            return std::nullopt;
+        option.aiConfigId = ai->id;
+        option.inRange = match.matches;
+        option.maxGap = match.maxGap.value_or(target.maxGap);
+        option.probability = ai->prob;
+        option.loadCdMs = ai->loadCd;
+        option.checkCdMs = ai->checkCd;
+        option.useCount = ai->useCount;
+    }
+    // 终键为普攻的指令仍使用自身射程。
+    if (!ai || (source == CastSource::PlayerKey && key == InputKey::Attack))
+    {
+        const Fixed gap = target.delta.x < Fixed{} ? -target.delta.x : target.delta.x;
+        const Fixed depth = target.delta.z < Fixed{} ? -target.delta.z : target.delta.z;
+        option.maxGap = std::min(option.maxGap, target.maxGap);
+        option.inRange &= gap <= option.maxGap && depth <= target.zTolerance;
+    }
+    return option;
+}
 }  // namespace
 
-// 普通请求可在取消窗前预约，窗口只影响切招时机。已有预约时避免覆盖它。
+// 练习只按装配顺序点按，已装配指令叶子也使用热栏键。
 AutoFightSkill readAutoFightSkill(const World& world, Entity player, Entity target)
 {
     AutoFightSkill result;
     const auto& ecs = world.ecs();
     const auto* book = ecs.tryGet<SkillBookComponent>(player);
-    const auto* cast = ecs.tryGet<SkillCastComponent>(player);
-    if (!book || !cast)
+    if (!book || !ecs.has<SkillCastComponent>(player))
         return result;
-    const bool practice = world.setup().pvp;
-    result.casting = !practice && cast->skill != kNoSkill;
-    if (!practice && cast->nextSkill != kNoSkill)
-    {
-        result.pending = true;
-        return result;
-    }
     const auto facts = readAutoFightTarget(world, player, target);
     if (!facts || facts->entity != target || !facts->canAttack)
         return result;
@@ -82,50 +115,24 @@ AutoFightSkill readAutoFightSkill(const World& world, Entity player, Entity targ
     const auto& delta = facts->delta;
     const Fixed gap = delta.x < Fixed{} ? -delta.x : delta.x;
     const Fixed depth = delta.z < Fixed{} ? -delta.z : delta.z;
-    // 练习仅在近战带内按栏位顺序点按，贴墙时允许近身反击。
-    if (practice && (gap > facts->maxGap || depth > facts->zTolerance || (gap < facts->minGap && facts->canRetreat)))
+    // 即使 SkillAi 没有横向上限，也要进入近战带并对齐纵深。贴墙时允许近身反击。
+    if (gap > facts->maxGap || depth > facts->zTolerance || (gap < facts->minGap && facts->canRetreat))
         return result;
-    Priority best = Priority::None;
-    const auto consider = [&](InputKey key) {
-        if (practice && result.key != InputKey::None)
-            return;
+    const auto ready = [&](InputKey key) {
         const auto entry = skill::rules::resolvePlayerKeyEntry(world, player, key);
         if (!entry)
-            return;
-        const int32_t index = skill::rules::resolveCastSkill(world, player, *entry);
-        if (skill::rules::queryCastAvailability(world, player, index, CastSource::PlayerKey) !=
-            skill::rules::CastAvailability::Ok)
-            return;
-
-        const auto& next = book->skills[static_cast<size_t>(index)];
-        const auto* row = aiDefinition(next);
-        const Fixed tolerance = next.aiConfigId > 0 ? next.aiMoveDistanceFrame : facts->step;
-        const auto match = row ? skill::rules::querySkillAiMatch(world, player, target, *row, tolerance)
-                               : skill::rules::SkillAiMatch{true, true, std::nullopt};
-        if (!match.reachable) return;
-        const auto limit = match.maxGap;
-        // 普攻和跑攻的 AI 范围可能宽于实际攻击盒，起手限制在职业追击区内。
-        Fixed reach = limit.value_or(facts->maxGap);
-        if (key == InputKey::Attack)
-            reach = std::min(reach, facts->maxGap);
-        if (!practice && (!result.approachGap || reach > *result.approachGap))
-            result.approachGap = reach;
-        if (gap > reach || ((key == InputKey::Attack || !limit) && depth > facts->zTolerance) ||
-            !match.matches)
-            return;
-
-        const auto priority = practice ? Priority::Hotbar : priorityOf(*book, *cast, next, key);
-        if (priority < best)
-        {
-            result.key = key;
-            result.continuing = priority == Priority::Continuation;
-            best = priority;
-        }
+            return false;
+        const auto option = queryOption(world, player, *facts, *book, *entry, key, CastSource::PlayerKey);
+        return option && option->inRange && gap <= option->maxGap;
     };
     for (size_t i = 0; i < book->hotbar.size(); ++i)
-        if (book->hotbar[i] != kNoSkill)
-            consider(hotbarKey(i));
-    consider(InputKey::Attack);
+        if (book->hotbar[i] != kNoSkill && ready(hotbarKey(i)))
+        {
+            result.key = hotbarKey(i);
+            return result;
+        }
+    if (ready(InputKey::Attack))
+        result.key = InputKey::Attack;
     return result;
 }
 
@@ -157,51 +164,21 @@ std::vector<AutoFightSkillOption> readAutoFightSkillOptions(const World& world, 
     const auto facts = readAutoFightTarget(world, player, target);
     if (!book || !cast || !facts || facts->entity != target || !facts->canAttack)
         return result;
-    const auto gap = facts->delta.x < Fixed{} ? -facts->delta.x : facts->delta.x;
-    const auto depth = facts->delta.z < Fixed{} ? -facts->delta.z : facts->delta.z;
     std::vector<std::pair<Priority, AutoFightSkillOption>> ordered;
     const auto add = [&](SkillEntryKey entry, InputKey key, const conf::battle::CommandDef* command) {
-        const int32_t index = skill::rules::resolveCastSkill(world, player, entry);
         const auto source = command ? CastSource::Command : CastSource::PlayerKey;
-        if (skill::rules::queryCastAvailability(world, player, index, source) != skill::rules::CastAvailability::Ok)
+        auto option = queryOption(world, player, *facts, *book, entry, key, source);
+        if (!option)
             return;
-        const auto& runtime = book->skills[static_cast<size_t>(index)];
+        const auto& runtime = book->skills[static_cast<size_t>(option->skillIndex)];
         const auto priority = priorityOf(*book, *cast, runtime, command ? InputKey::None : key);
-        AutoFightSkillOption option;
-        option.key = key;
-        option.entry = entry;
-        option.leafId = runtime.leafId;
-        option.skillIndex = index;
-        option.skillId = runtime.configId;
-        option.continuing = priority == Priority::Continuation;
-        option.maxGap = facts->maxGap;
-        const bool attack = !command && key == InputKey::Attack;
-        if (const auto* ai = aiDefinition(runtime))
-        {
-            const Fixed tolerance = runtime.aiConfigId > 0 ? runtime.aiMoveDistanceFrame : facts->step;
-            const auto match = skill::rules::querySkillAiMatch(world, player, target, *ai, tolerance);
-            if (!match.reachable) return;
-            option.aiConfigId = ai->id;
-            option.inRange = match.matches;
-            option.maxGap = match.maxGap.value_or(facts->maxGap);
-            option.probability = ai->prob;
-            option.loadCdMs = ai->loadCd;
-            option.checkCdMs = ai->checkCd;
-            option.useCount = ai->useCount;
-        }
-        else
-            option.inRange = gap <= facts->maxGap && depth <= facts->zTolerance;
-        if (attack)
-        {
-            option.maxGap = std::min(option.maxGap, facts->maxGap);
-            option.inRange &= gap <= option.maxGap && depth <= facts->zTolerance;
-        }
+        option->continuing = priority == Priority::Continuation;
         if (command)
         {
-            option.command = true;
-            option.steps = command->steps;
+            option->command = true;
+            option->steps = command->steps;
         }
-        ordered.emplace_back(priority, std::move(option));
+        ordered.emplace_back(priority, std::move(*option));
     };
     // 已装配指令也走真实指令历史，不重复生成快捷键候选。
     const auto collect = [&](InputKey key) {
@@ -223,14 +200,6 @@ std::vector<AutoFightSkillOption> readAutoFightSkillOptions(const World& world, 
     for (auto& item : ordered)
         result.push_back(std::move(item.second));
     return result;
-}
-
-// 只读取保留到下一次采样的活动技能。
-bool didAutoFightSkillBegin(const World& world, Entity player, int32_t skillId)
-{
-    const auto* cast = world.ecs().tryGet<SkillCastComponent>(player);
-    const auto* book = world.ecs().tryGet<SkillBookComponent>(player);
-    return cast && book && cast->skill != kNoSkill && book->skills[static_cast<size_t>(cast->skill)].configId == skillId;
 }
 
 // 方向和按键均使用输入系统实际记入的历史，冻结期间的预约独立于已激活技能。
