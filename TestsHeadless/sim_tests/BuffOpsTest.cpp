@@ -327,6 +327,43 @@ TEST_CASE("buff op Resource Hp Mp Ep Anger")
     }
 }
 
+TEST_CASE("buff op Area selector 10 applies only to enemies inside both range axes and excludes self")
+{
+    Harness h;
+    // 自身阵营也在敌对掩码中，确保排除自身来自选择器而非阵营关系。
+    h.world.ecs().get<IdentityComponent>(h.self).hostileMask = static_cast<EntityCamp>(2 | 4);
+    const Entity ally = spawnActor(h.world, 1, 8, 4);
+    const Entity sameCampEnemy = spawnActor(h.world, 1, 2, 4);
+    const Entity outsideX = spawnActor(h.world, 4, 4, 2);
+    const Entity outsideZ = spawnActor(h.world, 4, 4, 2);
+    h.world.ecs().get<TransformComponent>(h.self).position = {"100"_fx, {}, "200"_fx};
+    h.world.ecs().get<TransformComponent>(h.other).position = {"110"_fx, {}, "220"_fx};
+    h.world.ecs().get<TransformComponent>(ally).position = {"100"_fx, {}, "200"_fx};
+    h.world.ecs().get<TransformComponent>(sameCampEnemy).position = {"90"_fx, {}, "180"_fx};
+    h.world.ecs().get<TransformComponent>(outsideX).position = {"111"_fx, {}, "200"_fx};
+    h.world.ecs().get<TransformComponent>(outsideZ).position = {"100"_fx, {}, "221"_fx};
+    BuffDef child = makeBuff(nextBuffId());
+    child.persistent.push_back(flagOp(BuffFlag::Stealth));
+    const int32_t childId = h.add(child);
+    BuffDef detector = makeBuff(nextBuffId());
+    BuffOp area = applyOp({childId}, ApplyTo::Area);
+    area.i0 = 10;
+    area.f0 = "10"_fx;
+    area.f1 = "20"_fx;
+    detector.onEnter = {area};
+    h.admit(h.add(detector));
+    for (const Entity accepted : {h.other, sameCampEnemy})
+    {
+        CHECK(findBuff(h.world, accepted, childId) != nullptr);
+        CHECK(hasFlag(h.world, accepted, ExtraState::Stealth));
+    }
+    for (const Entity rejected : {h.self, ally, outsideX, outsideZ})
+    {
+        CHECK(findBuff(h.world, rejected, childId) == nullptr);
+        CHECK_FALSE(hasFlag(h.world, rejected, ExtraState::Stealth));
+    }
+}
+
 TEST_CASE("buff op Apply Self Applicator EventTarget Area Sequential")
 {
     Harness h;

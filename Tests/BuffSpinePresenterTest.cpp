@@ -8,6 +8,8 @@
 
 #ifdef RUNTIME_IN_AXMOL
 
+#    include "PresenterFixtureReady.h"
+
 #    include "axmol.h"
 
 #    include <chrono>
@@ -81,7 +83,18 @@ public:
         present();
     }
 
-    ~RemoteBuffFixture() { m_presenter.clear(); }
+    ~RemoteBuffFixture()
+    {
+        m_presenter.clear();
+        m_root.removeAllChildren();
+        presenter_fixture::pumpCancelledCallbacks();
+    }
+
+    void presentZero()
+    {
+        m_presenter.present(m_world, 1.0f, 0.0f);
+        m_presenter.presentBuffSpines(0.0f);
+    }
 
     void present()
     {
@@ -92,16 +105,10 @@ public:
     // 排空本 fixture 的真实资源加载，避免控制台退出时仍有解析线程向 Scheduler 回投。
     void settle()
     {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        auto* body = avatar();
-        REQUIRE(body);
-        while (!body->isReady() && std::chrono::steady_clock::now() < deadline)
-        {
-            ax::Director::getInstance()->getScheduler()->update(1.0f / 60.0f);
-            present();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        REQUIRE(body->isReady());
+        REQUIRE_MESSAGE(presenter_fixture::waitForAppearances(m_root, [this] { presentZero(); }),
+                        "Current fixture appearances did not become ready");
+        REQUIRE(avatar());
+        REQUIRE(avatar()->currentAppearanceReady());
     }
 
     ax::Node* anchor(const char* name)
@@ -151,14 +158,14 @@ void checkRemoteBuffTeardown(RemoteTeardown teardown)
     int avatarsDestroyed = 0;
     ax::AutoreleasePool framePool;
     RemoteBuffFixture fixture;
+    fixture.settle();
     auto* front = fixture.anchor("buff_front");
     auto* back = fixture.anchor("buff_back");
     auto* avatar = fixture.avatar();
     REQUIRE(front);
     REQUIRE(back);
     REQUIRE(avatar);
-    fixture.settle();
-    REQUIRE(avatar->isReady());
+    REQUIRE(avatar->currentAppearanceReady());
     REQUIRE_EQ(front->getChildrenCount(), 1U);
     REQUIRE_EQ(back->getChildrenCount(), 0U);
     auto* buff = dynamic_cast<mugen::MgSkeletonAnimation*>(front->getChildren().at(0));
@@ -191,7 +198,9 @@ void checkRemoteBuffTeardown(RemoteTeardown teardown)
     case RemoteTeardown::Hidden:
         fixture.presenter().setTownRemotePresentation(fixture.entity(), {mugen::TownRemoteDetail::Hidden, false});
         CHECK_EQ(buffsDestroyed, 1);
-        CHECK_EQ(anchorsDestroyed, 0);
+        CHECK_EQ(anchorsDestroyed, 2);
+        CHECK(fixture.anchor("buff_front") == nullptr);
+        CHECK(fixture.anchor("buff_back") == nullptr);
         CHECK_EQ(avatarsDestroyed, 0);
         fixture.presenter().present(fixture.world(), 1.0f, 3.0f);
         break;

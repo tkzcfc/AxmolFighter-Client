@@ -25,6 +25,7 @@ public:
      *         Android：优先 content.vfs 只读挂载到 `/`，否则 AssetManager 挂 `/`；`/user` 始终挂载。
      *         可重复调用：先 destroyInstance 拆掉旧委托（含其 m_native），再新建，避免重复 addSearchPath / 泄漏。
      *         install 会在 m_native 上挂 native/ 与 axslc（与 ProgramManager 一致），因 fullPath 回落走 m_native。
+     *         _AX_TESTS 要求 AXMOL_TEST_WRITABLE_ROOT 为已存在、可写的绝对目录；失败即中止，不回落原生目录。
      */
     static VfsFileUtils* install();
 

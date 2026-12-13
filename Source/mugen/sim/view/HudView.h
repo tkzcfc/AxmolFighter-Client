@@ -6,7 +6,7 @@
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/SkillTables.h"
 
-#include "mugen/sim/skill/SkillEntryKey.h"
+#include "mugen/conf/SkillEntryKey.h"
 #include <optional>
 #include <cstdint>
 #include <string>

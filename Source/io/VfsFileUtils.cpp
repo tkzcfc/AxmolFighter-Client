@@ -15,8 +15,50 @@
 #include <cctype>
 #include <cstdint>
 
+#if _AX_TESTS
+#    include <cstdlib>
+#    include <filesystem>
+#    include "doctest/doctest.h"
+#    ifdef _WIN32
+#        include <io.h>
+#    else
+#        include <unistd.h>
+#    endif
+#endif
+
 namespace
 {
+#if _AX_TESTS
+bool validateTestWritableRoot(const char* root)
+{
+    if (!root || !*root)
+    {
+        AXLOGE("VfsFileUtils: AXMOL_TEST_WRITABLE_ROOT is required for tests; aborting startup");
+        return false;
+    }
+
+    const auto path = std::filesystem::u8path(root);
+    std::error_code error;
+    if (!path.is_absolute() || !std::filesystem::is_directory(path, error) || error)
+    {
+        AXLOGE("VfsFileUtils: AXMOL_TEST_WRITABLE_ROOT must be an existing absolute directory; aborting startup");
+        return false;
+    }
+#    ifdef _WIN32
+    const bool writable = _waccess(path.c_str(), 2) == 0;
+#    else
+    const bool writable = access(path.c_str(), W_OK | X_OK) == 0;
+#    endif
+    if (!writable)
+    {
+        AXLOGE("VfsFileUtils: AXMOL_TEST_WRITABLE_ROOT must be writable; aborting startup");
+        return false;
+    }
+
+    return true;
+}
+#endif
+
 bool looksNativeAbsolute(std::string_view path)
 {
     if (path.size() >= 2 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':')
@@ -70,6 +112,8 @@ VfsFileUtils::VfsFileUtils(std::shared_ptr<vfs::VirtualFileSystem> fs, ax::FileU
 
 VfsFileUtils::~VfsFileUtils()
 {
+    // 重装可能在挂载新实例前失败，不能让进程绑定指向即将释放的 m_fs。
+    mugen::io::clearVfsIfCurrent(m_fs.get());
     delete m_native;
     m_native = nullptr;
 }
@@ -80,7 +124,17 @@ VfsFileUtils* VfsFileUtils::install()
     // destroyInstance == AX_SAFE_DELETE(s_sharedFileUtils)；setDelegate 也会 delete 旧实例。
     ax::FileUtils::destroyInstance();
 
-    auto* native                 = ax::FileUtils::getInstance();
+    auto* native = ax::FileUtils::getInstance();
+#if _AX_TESTS
+    const char* testWritableRoot = std::getenv("AXMOL_TEST_WRITABLE_ROOT");
+    if (!validateTestWritableRoot(testWritableRoot))
+    {
+        ax::FileUtils::destroyInstance();
+        return nullptr;
+    }
+    // 必须改新建的原生实例；旧委托的路径会随 destroyInstance 丢失。
+    native->setWritablePath(testWritableRoot);
+#endif
     const std::string content    = native->getDefaultResourceRootPath();
     const std::string nativeUser = native->getNativeWritableAbsolutePath();
     auto fs                      = std::make_shared<vfs::VirtualFileSystem>();
@@ -395,3 +449,37 @@ bool VfsFileUtils::renameFile(std::string_view path, std::string_view oldname, s
         base += '/';
     return renameFile(base + std::string(oldname), base + std::string(name));
 }
+
+#if _AX_TESTS
+TEST_CASE("VfsFileUtils releases only its own VFS binding" * doctest::test_suite("RuntimeIsolation"))
+{
+    vfs::VirtualFileSystem previous;
+    vfs::VirtualFileSystem replacement;
+    auto* binding = &previous;
+    mugen::io::detail::clearVfsBinding(binding, &previous);
+    CHECK(binding == nullptr);
+
+    binding = &replacement;
+    mugen::io::detail::clearVfsBinding(binding, &previous);
+    CHECK(binding == &replacement);
+}
+
+TEST_CASE("VfsFileUtils test writable root rejects missing and relative paths" * doctest::test_suite("RuntimeIsolation"))
+{
+    CHECK_FALSE(validateTestWritableRoot(nullptr));
+    CHECK_FALSE(validateTestWritableRoot(""));
+    CHECK_FALSE(validateTestWritableRoot("."));
+}
+
+TEST_CASE("VfsFileUtils test writable root is applied before mounting" * doctest::test_suite("RuntimeIsolation"))
+{
+    const char* root = std::getenv("AXMOL_TEST_WRITABLE_ROOT");
+    REQUIRE(root);
+    std::string expected(root);
+    if (expected.empty() || expected.back() != '/')
+        expected += '/';
+    auto* files = ax::FileUtils::getInstance();
+    CHECK(files->getNativeWritableAbsolutePath() == expected);
+    CHECK(files->getWritablePath() == "/user/");
+}
+#endif

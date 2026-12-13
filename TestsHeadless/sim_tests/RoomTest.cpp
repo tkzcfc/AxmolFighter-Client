@@ -212,11 +212,13 @@ TEST_CASE("world admission rejects an unknown selected copy before room entry")
     setup.roomId = room->id;
     REQUIRE(world.init(setup));
     REQUIRE(world.initialized());
-    const auto before = world.hash();
+    const auto defaultHash = World{}.hash();
     WorldSetup rejected = setup;
     rejected.copyId = std::numeric_limits<int32_t>::max();
     CHECK_FALSE(world.init(rejected));
-    CHECK(world.hash() == before);
+    // 初始化失败恢复默认世界，不保留先前已初始化的状态。
+    CHECK(world.hash() == defaultHash);
+    CHECK_FALSE(world.initialized());
     CHECK_FALSE(world.ecs().singleton<Room>().enabled);
 
     World invalidWorld;
@@ -225,6 +227,7 @@ TEST_CASE("world admission rejects an unknown selected copy before room entry")
     invalidSetup.copyId = std::numeric_limits<int32_t>::max();
     CHECK_FALSE(invalidWorld.init(invalidSetup));
     CHECK_FALSE(invalidWorld.initialized());
+    CHECK(invalidWorld.hash() == defaultHash);
 }
 
 TEST_CASE("setup decoding rejects invalid references without replacing state")

@@ -14,6 +14,17 @@ void setVfs(vfs::VirtualFileSystem* fs)
     s_vfs = fs;
 }
 
+void detail::clearVfsBinding(vfs::VirtualFileSystem*& binding, const vfs::VirtualFileSystem* owner)
+{
+    if (binding == owner)
+        binding = nullptr;
+}
+
+void clearVfsIfCurrent(const vfs::VirtualFileSystem* owner)
+{
+    detail::clearVfsBinding(s_vfs, owner);
+}
+
 vfs::VirtualFileSystem* vfs()
 {
     MG_ASSERT(s_vfs != nullptr);

@@ -100,13 +100,16 @@ public:
     PartyStateFixture()
     {
         REQUIRE(ensureStateGraphics());
-        m_previousRoot = GRoot::getInstance();
-        m_previousForcedRoot = GRoot::_forceRefInst;
         m_context->create();
         m_scene = ax::Scene::create();
         AppContext::get().init(m_scene.get());
-        m_root = m_previousRoot ? m_previousRoot : GRoot::getInstance();
+        // Construction publishes this ScreenManager's root even when _inst still
+        // refers to an earlier scene. Never retain or resize that borrowed value.
+        m_root = GRoot::_forceRefInst;
         REQUIRE(m_root);
+        m_scene->onEnter();
+        REQUIRE(GRoot::getInstance() == m_root.get());
+        REQUIRE(m_root->displayObject()->isRunning());
         m_originalSize = m_root->getSize();
         m_root->setSize(1280, 720);
         GRoot::_forceRefInst = m_root.get();
@@ -114,8 +117,6 @@ public:
         m_layer->setSize(m_root->getWidth(), m_root->getHeight());
         m_root->addChild(m_layer);
         manager().init(AppContext::get().screenManager(), m_layer);
-        if (!m_previousRoot)
-            m_scene->onEnter();
         // Keep pooled rows and autoreleased trees valid through widget teardown.
         FGUIPackageManager::getInstance().load({"UI/Screen_Town"});
         AppContext::get().gameSession()->account.playerID = kLocal.value;
@@ -127,8 +128,9 @@ public:
         manager().closeAll();
         m_layer->removeFromParent();
         m_root->setSize(m_originalSize.width, m_originalSize.height);
-        if (!m_previousRoot)
-            m_scene->onExit();
+        m_scene->onExit();
+        CHECK_FALSE(m_root->displayObject()->isRunning());
+        CHECK(GRoot::getInstance() == nullptr);
         auto* renderer = ax::Director::getInstance()->getRenderer();
         renderer->render();
         m_context->clearAutoreleasedObjects();
@@ -137,8 +139,8 @@ public:
         m_root.reset();
         m_context.reset();
         m_scene.reset();
-        GRoot::_forceRefInst = m_previousForcedRoot;
-        CHECK(GRoot::getInstance() == m_previousRoot);
+        CHECK(GRoot::_forceRefInst == nullptr);
+        CHECK(GRoot::getInstance() == nullptr);
     }
 
     UIManager& manager() { return *AppContext::get().uiManager(); }
@@ -162,8 +164,6 @@ public:
     }
 
 private:
-    GRoot* m_previousRoot = nullptr;
-    GRoot* m_previousForcedRoot = nullptr;
     ax::RefPtr<ax::Scene> m_scene;
     ax::RefPtr<GRoot> m_root;
     ax::Size m_originalSize;

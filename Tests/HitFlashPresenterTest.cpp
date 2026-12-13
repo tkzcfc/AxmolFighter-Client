@@ -4,6 +4,8 @@
 
 #if defined(RUNTIME_IN_AXMOL) && MG_SPINE_USE_3_4
 
+#    include "PresenterFixtureReady.h"
+
 #    include "mugen/avatar/AvatarAccessoryRules.h"
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
@@ -83,7 +85,9 @@ public:
     ~HitFlashFixture()
     {
         m_presenter.clear();
+        m_root.removeAllChildren();
         m_root.onExit();
+        presenter_fixture::pumpCancelledCallbacks();
     }
 
     // raw 覆盖直接 Spine 路径，另一条覆盖异步换装 Avatar。
@@ -174,17 +178,9 @@ public:
     // 等待只排空异步资源回调，零 delta 不消耗命中包络。
     void ready(Entity entity)
     {
-        present(0.0f);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (auto* avatar = dynamic_cast<Avatar*>(&node(entity)))
-        {
-            if (avatar->isReady())
-                return;
-            REQUIRE(std::chrono::steady_clock::now() < deadline);
-            ax::Director::getInstance()->getScheduler()->update(0.0f);
-            present(0.0f);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        REQUIRE_MESSAGE(presenter_fixture::waitForAppearances(m_root, [this] { present(0.0f); }),
+                        "Current fixture appearances did not become ready");
+        (void)node(entity);
     }
 
     // 模拟 WorldPresenter 的先 present、后消费事件的正式顺序。
@@ -449,13 +445,40 @@ TEST_SUITE("HitFlashPresenter")
         HitFlashFixture fixture;
         const Entity role = fixture.addRole();
         fixture.ready(role);
+        auto& oldBody = fixture.body(role);
+        ax::RefPtr<MgSkeletonAnimation> keepAlive(&oldBody);
+        auto* original = oldBody.getChildren().front()->getProgramState();
+        REQUIRE(oldBody.getParent());
         fixture.hit(role, true);
+        REQUIRE_GT(shownIntensity(oldBody), 1.0f);
+        REQUIRE(oldBody.getChildren().front()->getProgramState() != original);
         fixture.consume(role, sim::EntityDespawned{});
-        CHECK_EQ(shownIntensity(fixture.body(role)), 1.0f);
+        CHECK(oldBody.getParent() == nullptr);
+        CHECK_EQ(shownIntensity(oldBody), 1.0f);
+        CHECK(oldBody.getChildren().front()->getProgramState() == original);
+        size_t retiredBodies = 0;
+        presenter_fixture::appearancesReady(fixture.presenter().sharedTierLayer(
+            conf::Config::instance().get<conf::battle::RoleDef>(
+                fixture.world().ecs().get<sim::IdentityComponent>(role).configId).tier), retiredBodies);
+        CHECK_EQ(retiredBodies, 0U);
         fixture.hit(role, true);
         fixture.consume(role, sim::EntitySpawned{});
-        CHECK_EQ(shownIntensity(fixture.body(role)), 1.0f);
+        size_t spawnedBodies = 0;
+        presenter_fixture::appearancesReady(fixture.root(), spawnedBodies);
+        CHECK_EQ(spawnedBodies, 0U);
+        fixture.ready(role);
+        auto& liveBody = fixture.body(role);
+        CHECK_EQ(shownIntensity(liveBody), 1.0f);
+        auto* liveMaterial = liveBody.getChildren().front()->getProgramState();
         fixture.hit(role, true);
+        REQUIRE_GT(shownIntensity(liveBody), 1.0f);
+        REQUIRE(liveBody.getChildren().front()->getProgramState() != liveMaterial);
+        fixture.consume(role, sim::EntitySpawned{});
+        REQUIRE(&fixture.body(role) == &liveBody);
+        CHECK_EQ(shownIntensity(liveBody), 1.0f);
+        CHECK(liveBody.getChildren().front()->getProgramState() == liveMaterial);
+        fixture.hit(role, true);
+        REQUIRE_GT(shownIntensity(liveBody), 1.0f);
         auto& motion = fixture.world().ecs().get<sim::MotionStateComponent>(role);
         const auto spine = AvatarPaths::resolveRoleSpine(
             fixture.world().ecs().get<sim::IdentityComponent>(role).configId);

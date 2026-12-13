@@ -126,6 +126,43 @@ std::vector<BuffOp>& operationVector(ConfigArchive& archive, size_t index)
 }
 }  // namespace
 
+TEST_CASE("Packed semantics accepts Area selector 10 and rejects 0 and 11 in every operation vector")
+{
+    for (size_t vector = 0; vector < 9; ++vector)
+    {
+        CAPTURE(vector);
+        auto archive = semanticFixture();
+        BuffOp area;
+        area.kind = BuffOpKind::Apply;
+        area.to = ApplyTo::Area;
+        area.i0 = 10;
+        area.ids = {2};
+        // Ability 的活动 Apply 路由另有更窄边界；空作用仍校验保留载荷。
+        if (vector == 8) area.effect = OpEffect::NoopArtifact;
+        operationVector(archive, vector) = {area};
+        Config config;
+        REQUIRE(config.loadBytes(semanticBytes(archive)));
+        CHECK(semanticBytes(currentArchive(config)) == semanticBytes(archive));
+        for (const int32_t selector : {0, 11})
+        {
+            CAPTURE(selector);
+            operationVector(archive, vector)[0].i0 = selector;
+            rejectedReload(archive);
+        }
+    }
+}
+
+TEST_CASE("Packed semantics keeps active Ability Area routing unsupported")
+{
+    auto archive = semanticFixture();
+    BuffOp area;
+    area.kind = BuffOpKind::Apply;
+    area.to = ApplyTo::Area;
+    area.i0 = 10;
+    archive.battle_ability[0].ops = {area};
+    rejectedReload(archive);
+}
+
 TEST_CASE("Packed semantics checks meaningful payloads in every operation vector")
 {
     for (size_t vector = 0; vector < 9; ++vector)

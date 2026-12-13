@@ -222,7 +222,7 @@ bool operations(const std::vector<BuffOp>& ops, const char* table, int32_t id, c
             if (!range(op.countBy, 1, 3, table, id, field + ".countBy")) return false;
             break;
         case BuffOpKind::Apply:
-            if (op.to == ApplyTo::Area && !range(op.i0, 1, 9, table, id, field + ".i0")) return false;
+            if (op.to == ApplyTo::Area && !range(op.i0, 1, 10, table, id, field + ".i0")) return false;
             break;
         case BuffOpKind::None:
         case BuffOpKind::HpLock:

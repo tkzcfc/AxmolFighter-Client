@@ -1,6 +1,6 @@
 #pragma once
 #include "mugen/core/ecs/Entity.h"
-#include "mugen/sim/skill/SkillEntryKey.h"
+#include "mugen/conf/SkillEntryKey.h"
 
 namespace mugen::sim
 {

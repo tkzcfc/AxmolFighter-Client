@@ -72,6 +72,15 @@ void NetClient::setHost(const std::string& host, int port)
 
 void NetClient::connect(const ConnectCallback& callback)
 {
+#if _AX_TESTS
+    NET_LOGE("NetClient: transport connections are disabled in engine tests");
+    // 回调可能销毁客户端；独立副本保证调用期间的生命周期，返回前不再访问成员。
+    const auto failureCallback = callback;
+    if (failureCallback)
+        failureCallback(false, "transport connections are disabled in engine tests"sv);
+    return;
+#endif
+
     if (m_state != ConnState::Disconnected)
     {
         NET_LOGI("already connected or connecting, ignoring connect() call");

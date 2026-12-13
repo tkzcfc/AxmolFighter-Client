@@ -454,6 +454,7 @@ function Get-BoundarySource {
     $original = $text.Split([char]10)
     $code = ([string]::new($masked)).Split([char]10)
     $includes = [System.Collections.Generic.List[object]]::new()
+    $trustedMacroMutations = [System.Collections.Generic.List[object]]::new()
     for ($line = 0; $line -lt $code.Count; $line++) {
         # A '#' inside any multiline literal is already masked. Header operands
         # are not code. A #define body can still contain a direct named access;
@@ -469,6 +470,9 @@ function Get-BoundarySource {
             $directive = $directive.Substring(0, $directive.Length - 1) + $original[$line]
             if (-not $definition) { $code[$line] = '' }
         }
+        if ($directive -cmatch '^\s*#\s*(define|undef)\s+FT_FREETYPE_H\b') {
+            $trustedMacroMutations.Add([pscustomobject]@{ Line = $first + 1; Directive = $directive.Trim() })
+        }
         if ($directive -match '^\s*#\s*(include|include_next|import)\b(.*)$') {
             $kind = $Matches[1]
             $operand = $Matches[2].Trim()
@@ -476,10 +480,10 @@ function Get-BoundarySource {
             $angle = $false
             if ($kind -eq 'include' -and $operand -match '^"([^"\r\n]+)"\s*$') { $path = $Matches[1] }
             elseif ($kind -eq 'include' -and $operand -match '^<([^>\r\n]+)>\s*$') { $path = $Matches[1]; $angle = $true }
-            $includes.Add([pscustomobject]@{ Line = $first + 1; Path = $path; Angle = $angle; Operand = $operand })
+            $includes.Add([pscustomobject]@{ Line = $first + 1; Kind = $kind; Path = $path; Angle = $angle; Operand = $operand })
         }
     }
-    return [pscustomobject]@{ Code = $code -join "`n"; Includes = $includes }
+    return [pscustomobject]@{ Code = $code -join "`n"; Includes = $includes; TrustedMacroMutations = $trustedMacroMutations }
 }
 
 function Test-PublicSimFacade {
@@ -516,6 +520,57 @@ function Get-BoundaryOperand {
 # third-party trees and resolves only the including directory and these roots.
 $script:BoundaryFixtureSources = $null
 $script:BoundarySourceCache = @{}
+$script:BoundaryDependencyRoots = @()
+$script:BoundaryFreeTypeHeader = ''
+
+function Initialize-BoundaryDependencies {
+    if (-not $env:AX_ROOT) { throw 'AX_ROOT is required for include boundary checks' }
+    $engineRoot = Get-BoundaryKey $env:AX_ROOT
+    # These are compiler include directories, not header-name exemptions.
+    foreach ($relative in @('core', 'extensions', 'extensions/fairygui/src',
+        'extensions/spine/runtime/include', 'extensions/spine/src', 'extensions/ImGui/src/ImGui',
+        'extensions/fairygui/src/fairygui', '3rdparty', '3rdparty/fmt/include',
+        '3rdparty/freetype/include', '3rdparty/yasio')) {
+        $root = Get-BoundaryKey (Join-Path $engineRoot $relative)
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            throw "Trusted include directory does not exist: $root"
+        }
+        $script:BoundaryDependencyRoots += [pscustomobject]@{
+            Path = $root; Engine = $relative -eq 'core' -or $relative.StartsWith('extensions')
+        }
+    }
+    $script:BoundaryFreeTypeHeader = Get-BoundaryKey (Join-Path $engineRoot '3rdparty/freetype/include/freetype/config/ftheader.h')
+    if (-not (Test-Path -LiteralPath $script:BoundaryFreeTypeHeader -PathType Leaf)) {
+        throw "Trusted FreeType macro header does not exist: $script:BoundaryFreeTypeHeader"
+    }
+}
+
+function Test-BoundarySymlink {
+    param([string]$Path, [string]$Root)
+    if ($null -ne $script:BoundaryFixtureSources) { return $false }
+    $cursor = Get-Item -LiteralPath $Path
+    while ($null -ne $cursor) {
+        if ($cursor.LinkType) { return $true }
+        if ((Get-BoundaryKey $cursor.FullName) -ceq $Root) { break }
+        $cursor = if ($cursor -is [System.IO.FileInfo]) { $cursor.Directory } else { $cursor.Parent }
+    }
+    return $false
+}
+
+function Get-BoundaryFreeTypeOperand {
+    # Only this object-like macro is supported, from the configured dependency.
+    # Project #defines never grant trust and unknown include macros still fail.
+    if (-not $script:BoundaryFreeTypeHeader -or -not (Test-BoundaryFile $script:BoundaryFreeTypeHeader)) { return '' }
+    $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $script:BoundaryFreeTypeHeader))
+    if (Test-BoundarySymlink $script:BoundaryFreeTypeHeader (Get-BoundaryKey $root)) { return '' }
+    $lines = if ($null -ne $script:BoundaryFixtureSources) { $script:BoundaryFixtureSources[$script:BoundaryFreeTypeHeader] }
+             else { [System.IO.File]::ReadAllLines($script:BoundaryFreeTypeHeader) }
+    $definitions = @([regex]::Matches(((Get-RuleLexedSource ($lines -join "`n")).CodeLines -join "`n"),
+        '(?m)^\s*#\s*define\s+FT_FREETYPE_H\s+<([^>\r\n]+)>\s*$'))
+    if ($definitions.Count -ne 1) { return '' }
+    return $definitions[0].Groups[1].Value
+}
+
 function Test-BoundaryFile {
     param([string]$Path)
     if ($null -ne $script:BoundaryFixtureSources) { return $script:BoundaryFixtureSources.ContainsKey($Path) }
@@ -533,37 +588,54 @@ function Get-BoundaryFileSource {
 
 function Resolve-BoundaryInclude {
     param([string]$From, $Include)
-    if ($null -eq $Include.Path) { return [pscustomobject]@{ Problem = 'unsupported include operand'; Path = '' } }
-    $operand = $Include.Path.Replace('\', '/')
+    $operand = $Include.Path
+    if ($null -eq $operand -and $Include.Kind -eq 'include' -and $Include.Operand -ceq 'FT_FREETYPE_H') {
+        $operand = Get-BoundaryFreeTypeOperand
+    }
+    if (-not $operand) { return [pscustomobject]@{ Problem = 'unsupported include operand'; Path = '' } }
+    $operand = $operand.Replace('\', '/')
     if ($operand -match '^/|^[A-Za-z]:|[\x00-\x1f]' -or $operand -match '[:*?]') {
         return [pscustomobject]@{ Problem = 'absolute or invalid include escape'; Path = '' }
     }
     $candidates = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    $sourcePrefix = (Get-BoundaryKey $sourceRoot) + '/'
-    foreach ($root in @((Split-Path -Parent $From), $sourceRoot, $mugenRoot, (Join-Path $sourceRoot '3rd'))) {
+    $sourceKey = Get-BoundaryKey $sourceRoot
+    $sourcePrefix = $sourceKey + '/'
+    $searchRoots = @((Split-Path -Parent $From), $sourceRoot, $mugenRoot, (Join-Path $sourceRoot '3rd'),
+        (Join-Path $sourceRoot '3rd/protobuf/src')) + @($script:BoundaryDependencyRoots | ForEach-Object { $_.Path })
+    $owners = @{}
+    foreach ($root in $searchRoots) {
         $candidate = Get-BoundaryKey (Join-Path $root $operand)
-        if (-not $candidate.StartsWith($sourcePrefix, [System.StringComparison]::Ordinal)) { continue }
-        if (Test-BoundaryFile $candidate) { [void]$candidates.Add($candidate) }
+        $owner = $null
+        if ($candidate.StartsWith($sourcePrefix, [System.StringComparison]::Ordinal)) {
+            $owner = [pscustomobject]@{ Path = $sourceKey; Engine = $false; External = $false }
+        }
+        else {
+            foreach ($dependency in $script:BoundaryDependencyRoots) {
+                if ($candidate.StartsWith($dependency.Path + '/', [System.StringComparison]::Ordinal)) {
+                    $owner = [pscustomobject]@{ Path = $dependency.Path; Engine = $dependency.Engine; External = $true }
+                    break
+                }
+            }
+        }
+        if ($null -eq $owner) { continue }
+        if (Test-BoundaryFile $candidate) {
+            [void]$candidates.Add($candidate)
+            $owners[$candidate] = $owner
+        }
     }
     if ($candidates.Count -gt 1) { return [pscustomobject]@{ Problem = 'ambiguous include roots'; Path = '' } }
     if ($candidates.Count -eq 1) {
         $target = @($candidates)[0]
-        # A symlink may not make a project path escape the finite source tree.
-        if ($null -eq $script:BoundaryFixtureSources) {
-            $cursor = Get-Item -LiteralPath $target
-            while ($null -ne $cursor -and $cursor.FullName -ne $sourceRoot) {
-                if ($cursor.LinkType) { return [pscustomobject]@{ Problem = 'symlink include escape requires review'; Path = '' } }
-                $cursor = if ($cursor -is [System.IO.FileInfo]) { $cursor.Directory } else { $cursor.Parent }
-            }
+        if (Test-BoundarySymlink $target $owners[$target].Path) {
+            return [pscustomobject]@{ Problem = 'symlink include escape requires review'; Path = '' }
         }
-        return [pscustomobject]@{ Problem = ''; Path = $target }
+        return [pscustomobject]@{ Problem = ''; Path = $target; External = $owners[$target].External; Engine = $owners[$target].Engine }
     }
-    # A finite standard-header set and explicit vendor families are external
-    # endpoints, not unresolved project paths. Unknown edges diagnose below.
+    # Standard library headers are toolchain endpoints. Every dependency edge
+    # above requires a real file; vendor spellings alone grant no exemption.
     $standard = '^(algorithm|any|array|atomic|bit|bitset|cassert|cctype|cerrno|cfloat|charconv|chrono|climits|cmath|compare|concepts|condition_variable|coroutine|cstddef|cstdint|cstdio|cstdlib|cstring|ctime|deque|exception|filesystem|format|fstream|functional|future|initializer_list|iomanip|ios|iosfwd|iostream|istream|iterator|limits|list|map|memory|mutex|new|numbers|numeric|optional|ostream|queue|random|ranges|ratio|regex|semaphore|set|shared_mutex|source_location|span|sstream|stack|stdexcept|stop_token|string|string_view|system_error|thread|tuple|type_traits|typeindex|typeinfo|unordered_map|unordered_set|utility|variant|vector|version|assert\.h|stddef\.h|stdint\.h|stdio\.h|stdlib\.h|string\.h|math\.h|limits\.h|time\.h)$'
-    $vendor = '^(axmol/|axmol\.h$|spine/|spine-cpp/|spine_3_4/|imgui/|imgui(?:_internal|_impl_[^/]+)?\.h$|fairygui/|FairyGUI\.h$|fmt/|rapidjson/|vfs/|yasio/|google/|sol/)'
     $normalized = Get-BoundaryOperand $operand
-    if (($Include.Angle -and $normalized -match $standard) -or $normalized -match $vendor) {
+    if ($Include.Angle -and $operand -ceq $normalized -and $normalized -match $standard) {
         return [pscustomobject]@{ Problem = ''; Path = '' }
     }
     $problem = if ($operand -match '(^|/)\.\.(/|$)') { 'unresolved include or source-root escape' }
@@ -578,14 +650,29 @@ function Test-BoundaryReachability {
     # graph, not a preprocessor; existing headless branch checks stay separate.
     $root = Get-BoundaryKey $File.FullName
     $pending = [System.Collections.Generic.Stack[object]]::new()
-    $pending.Push([pscustomobject]@{ Path = $root; Source = (Get-BoundarySource $Lines); Chain = @(); RootLine = 0 })
+    $pending.Push([pscustomobject]@{ Path = $root; Source = (Get-BoundarySource $Lines); Chain = @(); RootLine = 0; MutationOnly = $false })
     $visited = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $mutationVisited = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $mutationReported = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $filesVisited = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     while ($pending.Count -gt 0) {
         $node = $pending.Pop()
-        if (-not $visited.Add($node.Path)) { continue }
-        if ($visited.Count -gt 4096) {
+        $firstVisit = if ($node.MutationOnly) { $mutationVisited.Add($node.Path) } else { $visited.Add($node.Path) }
+        if (-not $firstVisit) { continue }
+        [void]$filesVisited.Add($node.Path)
+        if ($filesVisited.Count -gt 4096) {
             Add-Violation $root ([Math]::Max(1, $node.RootLine)) 'include reachability budget exceeded (4096 project files); review required'
             break
+        }
+        # Reject every project mutation, regardless of include order or branch.
+        # Traversal uses a stack rather than preprocessing order, so trust must
+        # never depend on whether a sibling wrapper was visited first.
+        foreach ($mutation in $node.Source.TrustedMacroMutations) {
+            if (-not $mutationReported.Add($node.Path + ':' + $mutation.Line)) { continue }
+            $rootLine = if ($node.RootLine) { $node.RootLine } else { $mutation.Line }
+            $edge = (Get-BoundaryRelative $node.Path) + ':' + $mutation.Line + ' -> ' + $mutation.Directive
+            Add-Violation $root $rootLine ('project mutation of trusted include macro FT_FREETYPE_H; include chain: ' +
+                ((@($node.Chain) + @($edge)) -join ' | '))
         }
         foreach ($inc in $node.Source.Includes) {
             $rootLine = if ($node.RootLine) { $node.RootLine } else { $inc.Line }
@@ -597,16 +684,19 @@ function Test-BoundaryReachability {
             # Exactly this logging bridge edge is authorized, not adjacent
             # headers, suffix matches, wrappers, or the rest of core/.
             $bridge = $node.Path -ceq (Get-BoundaryKey (Join-Path $mugenRoot 'core/StdC.h')) -and $operand -ceq 'axmol.h'
-            if ($Policy -eq 'avatar' -and $engine -and -not $bridge) { $reason = 'avatar reaches engine header' }
+            if (-not $node.MutationOnly -and $Policy -eq 'avatar' -and $engine -and -not $bridge) { $reason = 'avatar reaches engine header' }
             $resolved = Resolve-BoundaryInclude $node.Path $inc
+            if (-not $node.MutationOnly -and -not $reason -and $Policy -eq 'avatar' -and $resolved.Engine -and -not $bridge) {
+                $reason = 'avatar reaches engine header'
+            }
             if (-not $reason -and $resolved.Problem) { $reason = $resolved.Problem }
             $target = $resolved.Path
             $relative = if ($target) { Get-BoundaryRelative $target } else { '' }
-            if (-not $reason -and $Policy -eq 'avatar' -and $relative -match '^(mugen/(render|avatar/render)/|ui/)') {
+            if (-not $node.MutationOnly -and -not $reason -and $Policy -eq 'avatar' -and $relative -match '^(mugen/(render|avatar/render)/|ui/)') {
                 $reason = 'avatar reaches presentation header'
             }
             $simRelative = if ($relative.StartsWith('mugen/sim/')) { $relative.Substring(10) } else { '' }
-            if (-not $reason -and $simRelative) {
+            if (-not $node.MutationOnly -and -not $reason -and $simRelative) {
                 if ($Policy -eq 'presentation' -and -not (Test-PublicSimFacade $simRelative)) {
                     $reason = 'P-7 render/ui include of sim internals'
                 }
@@ -618,11 +708,11 @@ function Test-BoundaryReachability {
                 Add-Violation $root $rootLine ($reason + '; include chain: ' + ($chain -join ' | '))
                 continue
             }
-            if (-not $target -or $bridge -or $relative -match '^3rd/') { continue }
-            # World.h deliberately owns Components/Singletons. Facades end the
-            # caller's traversal; public-header hygiene is checked separately.
-            if ($Policy -eq 'presentation' -and $simRelative -and (Test-PublicSimFacade $simRelative)) { continue }
-            $pending.Push([pscustomobject]@{ Path = $target; Source = (Get-BoundaryFileSource $target); Chain = $chain; RootLine = $rootLine })
+            if (-not $target -or $bridge -or $resolved.External -or $relative -match '^3rd/') { continue }
+            # Facades end P-7 checking, while macro-only traversal continues
+            # through owned dependencies without treating Components as an error.
+            $mutationOnly = $node.MutationOnly -or ($Policy -eq 'presentation' -and $simRelative -and (Test-PublicSimFacade $simRelative))
+            $pending.Push([pscustomobject]@{ Path = $target; Source = (Get-BoundaryFileSource $target); Chain = $chain; RootLine = $rootLine; MutationOnly = $mutationOnly })
         }
     }
 }
@@ -667,6 +757,33 @@ function Test-PublicViewBoundary {
 if ($BoundaryFixture) {
     # In-memory headers keep these fixtures independent of live source contents.
     $script:BoundaryFixtureSources = @{}
+    $fixtureEngine = Get-BoundaryKey (Join-Path $repoRoot 'boundary-fixture-engine')
+    foreach ($relative in @('core', 'extensions', 'extensions/fairygui/src',
+        'extensions/spine/runtime/include', 'extensions/spine/src', 'extensions/ImGui/src/ImGui',
+        'extensions/fairygui/src/fairygui', '3rdparty', '3rdparty/fmt/include',
+        '3rdparty/freetype/include', '3rdparty/yasio')) {
+        $script:BoundaryDependencyRoots += [pscustomobject]@{
+            Path = (Get-BoundaryKey (Join-Path $fixtureEngine $relative))
+            Engine = $relative -eq 'core' -or $relative.StartsWith('extensions')
+        }
+    }
+    $script:BoundaryFreeTypeHeader = Get-BoundaryKey (Join-Path $fixtureEngine '3rdparty/freetype/include/freetype/config/ftheader.h')
+    $script:BoundaryFixtureSources[$script:BoundaryFreeTypeHeader] = @('#define FT_FREETYPE_H <freetype/freetype.h>')
+    foreach ($relative in @('core/axmol.h', 'core/axmol/base/Director.h', 'core/base/Macros.h',
+        'core/2d/DrawNode.h', 'extensions/fairygui/src/fairygui/FairyGUI.h',
+        'extensions/fairygui/src/fairygui/GLoader3D.h', 'extensions/fairygui/src/fairygui/display/FUISprite.h',
+        'extensions/spine/runtime/include/spine/Atlas.h', 'extensions/spine/runtime/include/spine/Skeleton.h',
+        'extensions/spine/src/spine/spine-axmol.h', 'extensions/ImGui/src/ImGui/imgui.h',
+        'extensions/ImGui/src/ImGui/imgui_internal.h',
+        '3rdparty/fmt/include/fmt/format.h', '3rdparty/freetype/include/ft2build.h',
+        '3rdparty/freetype/include/freetype/freetype.h')) {
+        $script:BoundaryFixtureSources[(Get-BoundaryKey (Join-Path $fixtureEngine $relative))] = @('#pragma once')
+    }
+    foreach ($header in @('spine/spine.h', 'spine-cpp/spine/Skeleton.h',
+        'spine_3_4/SkeletonAnimation.h', 'spine_3_4/spine.h',
+        'imgui_impl_axmol.h', 'imgui/imgui.h')) {
+        $script:BoundaryFixtureSources[(Get-BoundaryKey (Join-Path $sourceRoot "3rd/$header"))] = @('#pragma once')
+    }
     foreach ($path in @('mugen/sim/Components.h', 'mugen/sim/view/Fixture.h',
         'mugen/sim/debug/DebugCommands.h', 'mugen/sim/town/TownCommands.h',
         'mugen/sim/present/ResourcePlanQuery.h', 'mugen/sim/skill/SkillEntryKey.h',
@@ -843,9 +960,117 @@ if ($BoundaryFixture) {
     Assert-BoundaryFixture 'UnknownExternal' 'ui/Fixture.cpp' @('#include <unreviewed/Header.h>') 'unresolved external include requires review'
     Assert-BoundaryFixture 'AbsoluteEscape' 'ui/Fixture.cpp' @('#include "/outside/Header.h"') 'absolute or invalid include escape'
     Assert-BoundaryFixture 'ParentEscape' 'ui/Fixture.cpp' @('#include "../../../../outside/Header.h"') 'unresolved include or source-root escape'
+    Assert-BoundaryFixture 'StandardNameEscape' 'ui/Fixture.cpp' @('#include <../vector>') 'unresolved include or source-root escape'
     Set-BoundaryFixtureHeader 'ui/Ambiguous.h' @('#pragma once')
     Set-BoundaryFixtureHeader 'Ambiguous.h' @('#pragma once')
     Assert-BoundaryFixture 'AmbiguousRoots' 'ui/Fixture.cpp' @('#include "Ambiguous.h"') 'ambiguous include roots'
+    Assert-BoundaryFixture 'RealDependencyRoots' 'ui/Fixture.cpp' @('#include "2d/DrawNode.h"',
+        '#include <base/Macros.h>', '#include <fairygui/FairyGUI.h>', '#include "GLoader3D.h"',
+        '#include "display/FUISprite.h"', '#include <ft2build.h>', '#include FT_FREETYPE_H')
+    Assert-BoundaryFixture 'AvatarBareEngineHeader' 'mugen/avatar/Fixture.cpp' @('#include "base/Macros.h"') 'avatar reaches engine header'
+    Assert-BoundaryFixture 'AvatarFairyGuiHeader' 'mugen/avatar/Fixture.cpp' @('#include "GLoader3D.h"') 'avatar reaches engine header'
+    Assert-BoundaryFixture 'MissingVendorFile' 'ui/Fixture.cpp' @('#include <fmt/missing.h>') 'unresolved external include requires review'
+    Assert-BoundaryFixture 'MissingEngineFile' 'ui/Fixture.cpp' @('#include "base/Missing.h"') 'unresolved project include'
+    Assert-BoundaryFixture 'ActualSpineAndImGuiRoots' 'ui/Fixture.cpp' @('#include "spine/Atlas.h"',
+        '#include <spine/Skeleton.h>', '#include "spine/spine-axmol.h"', '#include "imgui.h"', '#include <imgui_internal.h>')
+    Assert-BoundaryFixture 'MissingSpineRuntimeHeader' 'ui/Fixture.cpp' @('#include "spine/Missing.h"') 'unresolved project include'
+    Assert-BoundaryFixture 'MissingSpineAdapterHeader' 'ui/Fixture.cpp' @('#include "spine/missing-axmol.h"') 'unresolved project include'
+    Assert-BoundaryFixture 'MissingImGuiHeader' 'ui/Fixture.cpp' @('#include "imgui_missing.h"') 'unresolved project include'
+    $imguiTarget = Get-BoundaryKey (Join-Path $fixtureEngine 'extensions/ImGui/src/ImGui/imgui.h')
+    $script:BoundaryFixtureSources.Remove($imguiTarget)
+    Assert-BoundaryFixture 'MissingActualImGuiHeader' 'ui/Fixture.cpp' @('#include "imgui.h"') 'unresolved project include'
+    $script:BoundaryFixtureSources[$imguiTarget] = @('#pragma once')
+    Set-BoundaryFixtureHeader 'imgui.h' @('#pragma once')
+    Assert-BoundaryFixture 'ImGuiProjectDependencyAmbiguity' 'ui/Fixture.cpp' @('#include "imgui.h"') 'ambiguous include roots'
+    $script:BoundaryFixtureSources.Remove((Get-BoundaryKey (Join-Path $sourceRoot 'imgui.h')))
+    Assert-BoundaryFixture 'AvatarActualSpineRuntime' 'mugen/avatar/Fixture.cpp' @('#include "spine/Atlas.h"') 'avatar reaches engine header'
+    Assert-BoundaryFixture 'AvatarActualSpineAdapter' 'mugen/avatar/Fixture.cpp' @('#include "spine/spine-axmol.h"') 'avatar reaches engine header'
+    Assert-BoundaryFixture 'AvatarActualImGui' 'mugen/avatar/Fixture.cpp' @('#include "imgui.h"') 'avatar reaches engine header'
+    Assert-BoundaryFixture 'MissingFreeTypeTarget' 'ui/Fixture.cpp' @('#include <freetype/missing.h>') 'unresolved external include requires review'
+    $freeTypeTarget = Get-BoundaryKey (Join-Path $fixtureEngine '3rdparty/freetype/include/freetype/freetype.h')
+    $script:BoundaryFixtureSources.Remove($freeTypeTarget)
+    Assert-BoundaryFixture 'MacroMissingTarget' 'ui/Fixture.cpp' @('#include FT_FREETYPE_H') 'unresolved project include'
+    $script:BoundaryFixtureSources[$freeTypeTarget] = @('#pragma once')
+    $script:BoundaryFixtureSources.Remove($script:BoundaryFreeTypeHeader)
+    Assert-BoundaryFixture 'MacroMissingTrustedDefinition' 'ui/Fixture.cpp' @('#include FT_FREETYPE_H') 'unsupported include operand'
+    $script:BoundaryFixtureSources[$script:BoundaryFreeTypeHeader] = @('#define FT_FREETYPE_H PROJECT_HEADER')
+    Assert-BoundaryFixture 'MacroNonLiteralDefinition' 'ui/Fixture.cpp' @('#include FT_FREETYPE_H') 'unsupported include operand'
+    $script:BoundaryFixtureSources[$script:BoundaryFreeTypeHeader] = @('#define FT_FREETYPE_H </outside/Header.h>')
+    Assert-BoundaryFixture 'MacroAbsoluteEscape' 'ui/Fixture.cpp' @('#include FT_FREETYPE_H') 'absolute or invalid include escape'
+    $script:BoundaryFixtureSources[$script:BoundaryFreeTypeHeader] = @('#define FT_FREETYPE_H <freetype/freetype.h>')
+    Assert-BoundaryFixture 'ProjectMacroCannotGrantTrust' 'ui/Fixture.cpp' @('#define PROJECT_HEADER <axmol.h>', '#include PROJECT_HEADER') 'unsupported include operand' 2
+    $macroMutationRule = 'project mutation of trusted include macro FT_FREETYPE_H'
+    Assert-BoundaryFixture 'TrustedMacroProjectDefine' 'ui/Fixture.cpp' @('#define FT_FREETYPE_H <mugen/sim/Components.h>',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H') $macroMutationRule
+    Assert-BoundaryFixture 'TrustedMacroProjectUndef' 'ui/Fixture.cpp' @('#undef FT_FREETYPE_H',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H') $macroMutationRule
+    Set-BoundaryFixtureHeader 'audit/FreeTypeOverride.h' @('#define FT_FREETYPE_H <mugen/sim/Components.h>')
+    Assert-BoundaryFixture 'TrustedMacroWrapperDefine' 'ui/Fixture.cpp' @('', '#include "audit/FreeTypeOverride.h"',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H') $macroMutationRule 2 @(
+        'ui/Fixture.cpp:2 -> "audit/FreeTypeOverride.h"', 'audit/FreeTypeOverride.h:1 -> #define FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'audit/FreeTypeOverride.h' @('#undef FT_FREETYPE_H', '#define FT_FREETYPE_H <mugen/sim/Components.h>')
+    Assert-BoundaryFixture 'TrustedMacroWrapperUndefRedefine' 'ui/Fixture.cpp' @('#include "audit/FreeTypeOverride.h"',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H') $macroMutationRule -Count 2
+    Assert-BoundaryFixture 'TrustedMacroPublicDefine' 'mugen/sim/view/Fixture.h' @('#define FT_FREETYPE_H <mugen/sim/Components.h>',
+        '#include FT_FREETYPE_H') $macroMutationRule -Public
+    Assert-BoundaryFixture 'TrustedMacroContinuedDefine' 'ui/Fixture.cpp' @('#define \',
+        ' FT_FREETYPE_H <mugen/sim/Components.h>', '#include FT_FREETYPE_H') $macroMutationRule
+    Assert-BoundaryFixture 'TrustedMacroLiteralControls' 'ui/Fixture.cpp' @('// #undef FT_FREETYPE_H',
+        'auto s = R"x(', '#define FT_FREETYPE_H <mugen/sim/Components.h>', ')x";',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H')
+    Assert-BoundaryFixture 'TrustedMacroVendorDefinitionAllowed' 'ui/Fixture.cpp' @(
+        '#include <freetype/config/ftheader.h>', '#include <ft2build.h>', '#include FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'mugen/sim/World.h' @('#include "Components.h"', '#define FT_FREETYPE_H <mugen/sim/Components.h>')
+    Assert-BoundaryFixture 'TrustedMacroWorldFacadeDefine' 'ui/Fixture.cpp' @('#include "mugen/sim/World.h"',
+        '#include FT_FREETYPE_H') $macroMutationRule 1 @('mugen/sim/World.h:2 -> #define FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'mugen/sim/input/Fixture.h' @('#undef FT_FREETYPE_H', '#include "mugen/sim/Components.h"')
+    Assert-BoundaryFixture 'TrustedMacroInputFacadeUndef' 'ui/Fixture.cpp' @('#include "mugen/sim/input/Fixture.h"',
+        '#include FT_FREETYPE_H') $macroMutationRule 1 @('mugen/sim/input/Fixture.h:1 -> #undef FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'audit/FreeTypeFacade.h' @('#include "mugen/sim/World.h"', '#include "mugen/sim/input/Fixture.h"')
+    Assert-BoundaryFixture 'TrustedMacroWrapperFacades' 'ui/Fixture.cpp' @('', '#include "audit/FreeTypeFacade.h"',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H') $macroMutationRule 2 @('ui/Fixture.cpp:2 -> "audit/FreeTypeFacade.h"') -Count 2
+    Assert-BoundaryFixture 'TrustedMacroRepeatedFacadeOnce' 'ui/Fixture.cpp' @('#include "mugen/sim/World.h"',
+        '#include "mugen/sim/World.h"', '#include FT_FREETYPE_H') $macroMutationRule 2 -Count 1
+    Set-BoundaryFixtureHeader 'mugen/sim/World.h' @('#include "Components.h"')
+    Set-BoundaryFixtureHeader 'mugen/sim/input/Fixture.h' @('#include "mugen/sim/Components.h"')
+    Assert-BoundaryFixture 'NormalFacadeMacroControls' 'ui/Fixture.cpp' @('#include "audit/FreeTypeFacade.h"',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'mugen/sim/Components.h' @('#undef FT_FREETYPE_H')
+    Assert-BoundaryFixture 'TrustedMacroFacadeOwnedDependency' 'ui/Fixture.cpp' @('#include "mugen/sim/World.h"',
+        '#include FT_FREETYPE_H') $macroMutationRule 1 @('mugen/sim/World.h:1 -> "Components.h"',
+        'mugen/sim/Components.h:1 -> #undef FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'mugen/sim/Components.h' @('#include "audit/MacroLeaf.h"')
+    Set-BoundaryFixtureHeader 'audit/MacroLeaf.h' @('#define FT_FREETYPE_H <mugen/sim/Components.h>')
+    Assert-BoundaryFixture 'TrustedMacroFacadeTwoLevels' 'ui/Fixture.cpp' @('#include "mugen/sim/World.h"',
+        '#include FT_FREETYPE_H') $macroMutationRule 1 @('mugen/sim/Components.h:1 -> "audit/MacroLeaf.h"',
+        'audit/MacroLeaf.h:1 -> #define FT_FREETYPE_H')
+    Set-BoundaryFixtureHeader 'audit/MacroLeaf.h' @('#include "mugen/sim/World.h"', '#undef FT_FREETYPE_H')
+    Assert-BoundaryFixture 'TrustedMacroFacadeCycle' 'ui/Fixture.cpp' @('#include "mugen/sim/World.h"',
+        '#include FT_FREETYPE_H') $macroMutationRule 1 @('audit/MacroLeaf.h:2 -> #undef FT_FREETYPE_H')
+    Assert-BoundaryFixture 'TrustedMacroFacadeRepeatedOwnedPath' 'ui/Fixture.cpp' @('#include "mugen/sim/World.h"',
+        '#include "mugen/sim/input/Fixture.h"', '#include FT_FREETYPE_H') $macroMutationRule 2 -Count 1
+    Set-BoundaryFixtureHeader 'audit/MacroLeaf.h' @('#include "mugen/sim/World.h"')
+    Assert-BoundaryFixture 'NormalFacadeOwnedCycle' 'ui/Fixture.cpp' @('#include "audit/FreeTypeFacade.h"',
+        '#include <ft2build.h>', '#include FT_FREETYPE_H')
+    # LIFO visits World's macro-only subtree first. The same owned wrapper must
+    # still receive ordinary P-7 checking when later reached outside the facade.
+    Set-BoundaryFixtureHeader 'audit/ModeWrapper.h' @('#include "mugen/sim/Components.h"')
+    Set-BoundaryFixtureHeader 'mugen/sim/World.h' @('#include "audit/ModeWrapper.h"')
+    Set-BoundaryFixtureHeader 'mugen/sim/Components.h' @('#pragma once')
+    Assert-BoundaryFixture 'MacroModeCannotSkipNormalPolicy' 'ui/Fixture.cpp' @('#include "audit/ModeWrapper.h"',
+        '#include "mugen/sim/World.h"') 'P-7 render/ui include of sim internals' 1 @('audit/ModeWrapper.h:1 -> "mugen/sim/Components.h"')
+    Set-BoundaryFixtureHeader 'mugen/sim/World.h' @('#include "Components.h"')
+    Set-BoundaryFixtureHeader 'base/Macros.h' @('#pragma once')
+    Assert-BoundaryFixture 'ProjectDependencyAmbiguity' 'ui/Fixture.cpp' @('#include "base/Macros.h"') 'ambiguous include roots'
+    $script:BoundaryFixtureSources.Remove((Get-BoundaryKey (Join-Path $sourceRoot 'base/Macros.h')))
+    Set-BoundaryFixtureHeader 'audit/DependencyAndInternal.h' @('#include "base/Macros.h"', '#include "mugen/sim/Components.h"')
+    Assert-BoundaryFixture 'DependencyDoesNotStopProjectTraversal' 'ui/Fixture.cpp' @('#include "audit/DependencyAndInternal.h"') 'P-7 render/ui include of sim internals'
+    Assert-BoundaryFixture 'PublicDependencyDoesNotHideInternal' 'mugen/sim/view/Fixture.h' @('#include "audit/DependencyAndInternal.h"') 'M24 public boundary exposes sim implementation' -Public
+    Set-BoundaryFixtureHeader 'mugen/conf/SkillEntryKey.h' @('#pragma once')
+    Assert-BoundaryFixture 'PublicIdentityHeader' 'mugen/sim/debug/DebugCommands.h' @('#include "mugen/conf/SkillEntryKey.h"') -Public
+    Set-BoundaryFixtureHeader 'mugen/sim/input/InputTypes.h' @('#pragma once')
+    Set-BoundaryFixtureHeader 'audit/RuntimeSkillKey.h' @('#include "mugen/conf/SkillEntryKey.h"', '#include "mugen/sim/input/InputTypes.h"')
+    Assert-BoundaryFixture 'PublicRuntimeSkillKeyStillRejected' 'mugen/sim/debug/DebugCommands.h' @('#include "audit/RuntimeSkillKey.h"') 'M24 public boundary exposes sim implementation' -Public
     Assert-BoundaryFixture 'ContinuedDirective' 'ui/Fixture.cpp' @('#include \', ' <mugen/sim/Components.h>') 'P-7 render/ui include of sim internals' 1
 
     foreach ($member in @('ecs', 'buffChain')) {
@@ -882,9 +1107,11 @@ if ($BoundaryFixture) {
     Write-Output 'Literal reachability fixtures passed: facades, wrappers, cycles, engine bridge, unknown edges, named access, and literal controls.'
     Write-Output 'Engine include boundary fixtures passed: header families, owned names, and scope.'
     Write-Output 'M24 boundary fixtures passed: public positives and forbidden negatives.'
+    Write-Output 'Dependency fixtures passed: real roots, trusted FreeType macro, missing files, ambiguity, and preserved project boundaries.'
     exit 0
 }
 
+Initialize-BoundaryDependencies
 $roots = Get-ScopeRoots
 $fileList = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
 foreach ($item in (Get-SourceFiles $roots)) {

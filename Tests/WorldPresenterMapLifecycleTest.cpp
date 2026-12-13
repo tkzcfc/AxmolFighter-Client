@@ -15,6 +15,7 @@
 #    include "mugen/render/LayerRuntimeLoader.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/sim/BattleBootstrap.h"
+#    include "mugen/sim/motion/MapRegion.h"
 #    include "mugen/sim/room/RoomRules.h"
 #    include "mugen/sim/room/RoomSpawnRules.h"
 #    include "mugen/sim/skill/LoadoutRules.h"
@@ -303,7 +304,25 @@ void tick(World& world)
 MapPresentationView transfer(World& world, int32_t roomId)
 {
     const auto before = view::readMapPresentation(world);
-    test::admitTransferRequest(world, roomId, {Fixed::fromInt(1200), {}, Fixed::fromInt(300)}, 1);
+    const auto& target = conf::Config::instance().get<conf::RoomConfig>(roomId);
+    MapRegion targetRegion;
+    targetRegion.mapKey = target.mapKey;
+    REQUIRE_FALSE(target.mapKey.empty());
+    REQUIRE(targetRegion.load(target.mapKey.ends_with(".layer") ? target.mapKey : "/mugen/map/" + target.mapKey + ".layer"));
+    // 候选取自目标地图几何；真实玩家的完整队形仍由公开规则准入。
+    std::vector<room::rules::PlayerRoomSpawn> spawns;
+    std::string spawnError;
+    const auto center = [](const MoveRange& range) {
+        return FixedVec3{range.x + range.width / Fixed::fromInt(2), {},
+                         range.y + range.height / Fixed::fromInt(2)};
+    };
+    const auto arrival = std::find_if(targetRegion.moveRanges.begin(), targetRegion.moveRanges.end(),
+                                     [&](const MoveRange& range) {
+        return room::rules::queryTransferPlayerSpawns(world, targetRegion, center(range), 1, spawns, spawnError);
+    });
+    INFO("Transfer fixture requires a walkable rectangle center that fits the current players: " << spawnError);
+    REQUIRE(arrival != targetRegion.moveRanges.end());
+    test::admitTransferRequest(world, roomId, center(*arrival), 1);
     tick(world);
     const auto entered = view::readMapPresentation(world);
     REQUIRE_EQ(entered.roomId, roomId);
@@ -730,7 +749,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         scene.presenter().setTownRemotePresentation(player, {TownRemoteDetail::Hidden, false});
         pool.clear();
         transfer(world, world.setup().roomId);
-        // P12 会把玩家放在同一入口；公开定位让远端身体查找保持唯一。
+        // P12 按入口建立队形；公开定位让远端身体查找保持唯一。
         town::setTownEntityPosition(world, player, {Fixed::fromInt(1400), {}, Fixed::fromInt(300)});
         scene.empty(world);
         CHECK(playerAvatar(scene.root(), world, player) == nullptr);

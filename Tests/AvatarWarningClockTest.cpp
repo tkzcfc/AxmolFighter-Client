@@ -4,6 +4,8 @@
 
 #if defined(RUNTIME_IN_AXMOL) && MG_SPINE_USE_3_4
 
+#    include "PresenterFixtureReady.h"
+
 #    include "mugen/avatar/AvatarAccessoryRules.h"
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
@@ -119,7 +121,9 @@ public:
     ~ClockFixture()
     {
         m_presenter.clear();
+        m_root.removeAllChildren();
         m_root.onExit();
+        presenter_fixture::pumpCancelledCallbacks();
     }
 
     // raw 只删除公开视图中的动作文件，覆盖生产支持的直接 Spine 路径。
@@ -200,16 +204,10 @@ public:
     // 零 delta 排空异步回调，加载等待本身不能给角色增加一段警告时间。
     void ready(Entity entity)
     {
-        present(0.0f);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (auto* avatar = dynamic_cast<Avatar*>(&body(entity)))
-        {
-            if (avatar->isReady())
-                return;
-            REQUIRE(std::chrono::steady_clock::now() < deadline);
-            render(0.0f);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        REQUIRE_MESSAGE(presenter_fixture::waitForAppearances(m_root, [this] { present(0.0f); }),
+                        "Current fixture appearances did not become ready");
+        // 就绪后仍须按实体最终坐标证明身体存在。
+        (void)body(entity);
     }
 
     // 身体坐标来自公开视图；共享 tier 中的锚点与影子不能被误认作身体。

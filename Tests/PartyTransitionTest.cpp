@@ -155,6 +155,10 @@ public:
         m_context.create();
         m_scene = ax::Scene::create();
         AppContext::get().init(m_scene.get());
+        // GRoot clears its singleton on scene exit, so enter even though these
+        // tests drive ScreenManager directly instead of running the Director.
+        m_scene->onEnter();
+        REQUIRE(fairygui::GRoot::getInstance() == fairygui::GRoot::_forceRefInst);
         auto& config = mugen::conf::Config::instance();
         if (!config.loaded())
             REQUIRE(config.load("/mugen/config/config.bin"));
@@ -171,6 +175,13 @@ public:
         REQUIRE(m_loading);
         manager->flushPendingScreens();
         REQUIRE(manager->isLoading());
+    }
+
+    ~TransitionFixture()
+    {
+        // Exit while ScreenManager still owns the root and its display tree.
+        m_scene->onExit();
+        CHECK(fairygui::GRoot::getInstance() == nullptr);
     }
 
     TransitionPartyClient& client() { return *m_client; }
