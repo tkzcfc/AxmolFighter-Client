@@ -90,7 +90,7 @@ public:
     virtual bool isAutoFightSupported() const { return false; }
     // 开启即（重新）武装本地自动战斗，关闭立即交还控制权。
     virtual void setAutoFightEnabled(bool /*enabled*/) {}
-    // 当前自动战斗是否生效；物理输入会即时解除，HUD 须逐帧查询而非缓存。
+    // 自动开关在临时手动接管期间仍保持开启，HUD 逐帧查询。
     virtual bool isAutoFightEnabled() const { return false; }
 };
 

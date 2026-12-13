@@ -362,7 +362,8 @@ void LocalBattleMode::latchResult(bool win)
     result.maxEvaluate    = room.maxEvaluate;
     m_result = result;
     m_resultPresented = false;
-    // 同一帧不再继续推进，结算界面打开前战斗停住。
+    // 结算暂停后不会再采样玩家输入，须在胜负确定的当帧关闭自动。
+    m_autoFight.stop();
     m_debugPaused = true;
 }
 

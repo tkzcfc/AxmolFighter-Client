@@ -16,11 +16,10 @@ class LocalAutoFightController
 public:
     void reset();
     void stop();
-    // 当前是否处于自动战斗生效状态；物理输入接手或 stop 后立即为假。
+    // 临时手动接管期间仍保持开启，允许玩家随时主动关闭。
     bool isActive() const { return m_active; }
 
-    // 采样本帧玩家输入：自动战斗生效且无物理输入时返回合成输入；
-    // 物理输入出现即停用并回传采样；已停用时空采样也回传（缺帧会保留旧方向）。
+    // 真实操作优先；松手后连续空采样满一秒，下一帧恢复自动输入。
     std::optional<mugen::sim::PlayerInput> sample(const mugen::sim::World& world,
                                                   mugen::Entity player,
                                                   mugen::sim::InputSampler& sampler);
@@ -29,13 +28,19 @@ private:
     // 神器活动槽数量，与 sim 的 kArtifactSlotCount 一致。
     static constexpr size_t kArtifactSlotCount = 2;
 
-    // 自动施放选择：优先未发过键的就绪神器槽，再回退装配栏与普攻；
-    // 会推进各槽“本次连续就绪期间已发键”标记，因此不是纯查询。
-    std::optional<mugen::sim::InputKey> chooseAction(const mugen::sim::World& world, mugen::Entity player);
-    mugen::sim::InputDirection chooseDirection(const mugen::sim::World& world,
-                                               mugen::Entity player) const;
+    // 即使本帧不发键，也要观察各神器槽的连续就绪期是否中断。
+    std::optional<mugen::sim::InputKey> chooseArtifact(const mugen::sim::World& world, mugen::Entity player,
+                                                       bool allowAttack);
 
     bool m_active = false;
+    // 只在可操作的空采样帧递减。
+    int32_t m_manualFramesLeft = 0;
+    // 阻塞帧已向模拟提交空电平，下一次采样须以此为准，即使期间关闭了自动。
+    bool m_submittedNeutralWhileBlocked = false;
+    // 同一房间内优先沿用上次采样的目标；重复进入同一地图也重新选敌。
+    int32_t m_roomId = 0;
+    uint64_t m_enteredFrame = 0;
+    mugen::Entity m_target{};
     // 各神器槽在“占用+可施放+允许自动+存在敌对目标”连续成立期间是否已自动发过键；
     // 条件断开、槽位行缺失、reset 或 stop 后清零。
     std::array<bool, kArtifactSlotCount> m_artifactEmitted{};

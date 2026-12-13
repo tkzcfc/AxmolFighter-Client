@@ -1,12 +1,14 @@
 #include "ui/battle/LocalAutoFightController.h"
 
 #include "mugen/sim/input/InputTypes.h"
+#include "mugen/sim/view/AutoFightSkillView.h"
+#include "mugen/sim/view/AutoFightView.h"
+#include "mugen/sim/view/AutoPortalView.h"
 #include "mugen/sim/view/HudView.h"
 #include "mugen/sim/view/WorldView.h"
 
-#include <limits>
+#include <algorithm>
 #include <optional>
-#include <vector>
 
 namespace gameui
 {
@@ -25,75 +27,181 @@ mugen::sim::InputKey artifactKey(int32_t slot)
     return mugen::sim::InputKey::None;
 }
 
-// 收集观察者视角全部敌对可视角色（含召唤物）；敌对判断与移动选向共用，避免重复筛选循环。
-void collectHostileRoles(const mugen::sim::World& world, mugen::Entity viewer,
-                          std::vector<mugen::sim::VisualEntityView>& out)
+using mugen::Fixed;
+using mugen::sim::InputDirection;
+using mugen::sim::InputKey;
+namespace view = mugen::sim::view;
+
+Fixed magnitude(Fixed value)
 {
-    std::vector<mugen::sim::VisualEntityView> entities;
-    mugen::sim::view::collectVisualEntities(world, entities, viewer);
-    for (const auto& entity : entities)
-        if (entity.kind == mugen::sim::VisualEntityKind::Role && entity.hostileToViewer.value_or(false))
-            out.push_back(entity);
+    return value < Fixed{} ? -value : value;
+}
+
+// 每次修正偏差较大的轴，避免一个轴来回跨过门心而另一个轴始终无法接近。
+InputDirection portalDirection(const mugen::FixedVec3& delta)
+{
+    if (magnitude(delta.x) > magnitude(delta.z))
+        return delta.x > Fixed{} ? InputDirection::Right : InputDirection::Left;
+    if (delta.z != Fixed{})
+        return delta.z > Fixed{} ? InputDirection::Up : InputDirection::Down;
+    return InputDirection::Neutral;
+}
+
+// 两轴都要修正时斜向接近，避免沿单轴追逐移动目标时另一轴一直无法对齐。
+InputDirection approach(const view::AutoFightTarget& target, Fixed maxGap, bool alignSkill)
+{
+    const auto gap   = magnitude(target.delta.x);
+    const auto depth = magnitude(target.delta.z);
+    const bool moveX = gap > maxGap && gap > target.step;
+    const bool moveZ = depth > target.zTolerance || (alignSkill && depth + depth > target.step);
+    const bool right = target.delta.x > Fixed{};
+    if (moveZ && moveX)
+        return target.delta.z > Fixed{} ? (right ? InputDirection::UpRight : InputDirection::UpLeft)
+                                        : (right ? InputDirection::DownRight : InputDirection::DownLeft);
+    if (moveZ)
+        return target.delta.z > Fixed{} ? InputDirection::Up : InputDirection::Down;
+    if (moveX)
+        return right ? InputDirection::Right : InputDirection::Left;
+    return InputDirection::Neutral;
 }
 }  // namespace
 
 void LocalAutoFightController::reset()
 {
-    m_active          = true;
-    m_artifactEmitted = {};
+    stop();
+    m_active = true;
 }
 
 void LocalAutoFightController::stop()
 {
-    m_active          = false;
-    m_artifactEmitted = {};
+    m_active           = false;
+    m_manualFramesLeft = 0;
+    m_target           = {};
+    m_artifactEmitted  = {};
 }
 
 std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
     const mugen::sim::World& world, mugen::Entity player, mugen::sim::InputSampler& sampler)
 {
-    const auto physical = sampler.sample(0);
-    const bool physicalInput = physical.direction != mugen::sim::InputDirection::Neutral ||
-                               physical.held != mugen::sim::InputKey::None ||
-                               physical.pressed != mugen::sim::InputKey::None ||
-                               physical.released != mugen::sim::InputKey::None;
-
-    const auto room   = mugen::sim::view::readBattleRoom(world, player);
-    const auto warning = mugen::sim::view::readBossWarning(world);
-    if (physicalInput || room.failure || room.victory || room.reviving || room.returnToTown || warning.blocking)
+    auto physical = sampler.sample(0);
+    if (m_submittedNeutralWhileBlocked)
     {
-        stop();
-        return physicalInput ? std::optional{physical} : std::nullopt;
+        // 上帧没有提交按住的键。保留新点按，丢弃跨阻塞的单独松开。
+        physical.released &= physical.pressed & ~physical.held;
+        physical.pressed |= physical.held;
+        m_submittedNeutralWhileBlocked = false;
     }
     if (!m_active)
-        // 已交还控制权后空采样也要原样回传：sim 对缺席槽位保留旧方向，
-        // 不发 Neutral 的话松开摇杆后角色会一直走，不会回到站立。
         return physical;
 
-    mugen::sim::PlayerInput input;
-    input.slot      = 0;
-    input.direction = chooseDirection(world, player);
-    if (const auto action = chooseAction(world, player))
+    const auto room = view::readBattleRoom(world, player);
+    if (world.setup().mode == mugen::sim::WorldMode::Town || room.failure || room.reviving || room.returnToTown ||
+        (room.victory && !room.hasNextRoom) || !view::readTargetBar(world, player).valid)
     {
-        input.pressed  = *action;
-        input.released = *action;
+        stop();
+        return physical;
+    }
+
+    const auto map = view::readMapPresentation(world);
+    if (m_roomId != room.roomId || m_enteredFrame != map.enteredFrame)
+    {
+        m_roomId          = room.roomId;
+        m_enteredFrame    = map.enteredFrame;
+        m_target          = {};
+        m_artifactEmitted = {};
+    }
+
+    mugen::sim::PlayerInput input;
+    if (room.paused || view::readBossWarning(world).blocking || room.state == mugen::RoomState::StoryDoing)
+    {
+        // 反推上次已提交的按住电平，仅在进入阻塞时释放一次。
+        input.released = mugen::sim::inputHeldAfter(physical.held, physical.released, physical.pressed);
+        m_submittedNeutralWhileBlocked = true;
+        return input;
+    }
+    const bool manual = physical.direction != InputDirection::Neutral || physical.held != InputKey::None ||
+                        physical.pressed != InputKey::None || physical.released != InputKey::None;
+    if (manual || m_manualFramesLeft > 0)
+    {
+        m_manualFramesLeft = manual ? 30 : m_manualFramesLeft - 1;
+        m_target = {};
+        // 手动期间可能经历完整的冷却周期，不能让旧的已发标记一直占住槽位。
+        if (m_artifactEmitted[0] || m_artifactEmitted[1])
+            chooseArtifact(world, player, false);
+        return physical;
+    }
+    if (room.victory)
+    {
+        m_target          = {};
+        m_artifactEmitted = {};
+        // 已在门内时视图先指向出口，离开后再指回门内。
+        if (const auto portal = view::readAutoPortal(world, player))
+            input.direction = portalDirection(portal->delta);
+        return input;
+    }
+    if (room.enabled && room.state != mugen::RoomState::Process)
+        return input;
+
+    const auto target = view::readAutoFightTarget(world, player, m_target);
+    if (!target)
+    {
+        m_target          = {};
+        m_artifactEmitted = {};
+        return input;
+    }
+    m_target = target->entity;
+    const auto skill = target->canAttack ? view::readAutoFightSkill(world, player, m_target) : view::AutoFightSkill{};
+    // 只有短射程技能就绪时，进退使用同一上限，避免进入射程后又退回职业站位。
+    const auto gap = magnitude(target->delta.x);
+    const auto maxGap = std::min(target->maxGap, skill.approachGap.value_or(target->maxGap));
+    const bool practice = world.setup().pvp;
+    if (!skill.pending && gap < target->minGap && target->canRetreat &&
+        (practice || (!skill.continuing && gap + target->step <= maxGap)))
+    {
+        const bool right = target->delta.x == Fixed{} ? target->towardX > 0 : target->delta.x > Fixed{};
+        input.direction = right ? InputDirection::Left : InputDirection::Right;
+    }
+    // 练习对手先调整横向间距，再对齐纵深，站稳前也不消耗神器键。
+    else if (practice && gap > target->maxGap)
+        input.direction = target->delta.x > Fixed{} ? InputDirection::Right : InputDirection::Left;
+    else if (practice && magnitude(target->delta.z) > target->zTolerance)
+        input.direction = target->delta.z > Fixed{} ? InputDirection::Up : InputDirection::Down;
+
+    const bool moving = input.direction != InputDirection::Neutral;
+    const auto artifact = chooseArtifact(world, player, target->canAttack && !skill.pending && !moving);
+    if (skill.pending || moving)
+        return input;
+    // 施法中普通技能只预约同槽续招，避免连续换招挤掉拉开距离的移动窗口。
+    if (skill.casting && !skill.continuing && !artifact)
+        return input;
+    const auto action = artifact.value_or(skill.key);
+    if (action == InputKey::None)
+    {
+        if (!practice)
+            input.direction = approach(*target, maxGap, skill.approachGap.has_value());
+    }
+    else
+    {
+        // 转向与点按同帧交给技能，避免后退后单独向前走一步又跌出站位带。
+        if (target->delta.x > Fixed{} && target->towardX < 0)
+            input.direction = InputDirection::Right;
+        else if (target->delta.x < Fixed{} && target->towardX > 0)
+            input.direction = InputDirection::Left;
+        input.pressed  = action;
+        input.released = action;
     }
     return input;
 }
 
-std::optional<mugen::sim::InputKey> LocalAutoFightController::chooseAction(
-    const mugen::sim::World& world, mugen::Entity player)
+std::optional<mugen::sim::InputKey> LocalAutoFightController::chooseArtifact(
+    const mugen::sim::World& world, mugen::Entity player, bool allowAttack)
 {
-    // 门 1：只有存在敌对角色时才可能发神器键；敌对集合同时用于清零已发键标记。
-    std::vector<mugen::sim::VisualEntityView> hostiles;
-    collectHostileRoles(world, player, hostiles);
-
-    // 门 2–3：每个采样先推进全部槽位的“本次连续就绪期间已发键”标记，再选键。
+    // 移动和攻击中也要观察就绪中断，单纯离开射程不重置标记。
     // 选键只取首个（槽位 1 先于 2）未发过键的就绪槽；即使已选中也不提前返回，
     // 否则本次采样里条件断开的后续槽会残留旧标记，之后永远发不出键。
     // 槽位行缺失（组件被移除或行数不足）同样视为条件断开，清零该槽标记。
-    const auto rows   = mugen::sim::view::artifactRows(world, player);
-    std::optional<mugen::sim::InputKey> selected;
+    const auto rows = view::artifactRows(world, player);
+    std::optional<InputKey> selected;
     for (size_t index = 0; index < kArtifactSlotCount; ++index)
     {
         if (index >= rows.size())
@@ -101,71 +209,23 @@ std::optional<mugen::sim::InputKey> LocalAutoFightController::chooseAction(
             m_artifactEmitted[index] = false;
             continue;
         }
-        const auto& row  = rows[index];
-        const bool eligible =
-            !hostiles.empty() && row.occupied && row.castReady && row.skillAiAutoPermitted;
+        const auto& row = rows[index];
+        const bool eligible = row.occupied && row.castReady && row.skillAiAutoPermitted;
         if (!eligible)
         {
             m_artifactEmitted[index] = false;
             continue;
         }
-        if (m_artifactEmitted[index])
+        if (!allowAttack || selected || m_artifactEmitted[index])
             continue;
-        if (!selected)
+        const auto key = artifactKey(row.index);
+        if (view::autoFightArtifactInRange(world, player, m_target, key))
         {
             m_artifactEmitted[index] = true;
-            selected                 = artifactKey(row.index);
+            selected                 = key;
         }
     }
-    if (selected)
-        return *selected;
-
-    const auto hotbars = mugen::sim::view::hotbarRows(world, player);
-    for (size_t index = 0; index < hotbars.size(); ++index)
-    {
-        const auto& row = hotbars[index];
-        if (!row.entry)
-            continue;
-        const auto cooldown = mugen::sim::view::readSlotCooldown(world, player, *row.entry);
-        if (!cooldown.cooling)
-            return mugen::sim::hotbarKey(index);
-    }
-    return mugen::sim::InputKey::Attack;
-}
-
-mugen::sim::InputDirection LocalAutoFightController::chooseDirection(
-    const mugen::sim::World& world, mugen::Entity player) const
-{
-    mugen::FixedVec3 playerPosition;
-    if (!mugen::sim::view::readEntityPosition(world, player, playerPosition))
-        return mugen::sim::InputDirection::Neutral;
-
-    std::vector<mugen::sim::VisualEntityView> hostiles;
-    collectHostileRoles(world, player, hostiles);
-    const mugen::sim::VisualEntityView* target = nullptr;
-    mugen::Fixed closest = mugen::Fixed::fromRaw(std::numeric_limits<int64_t>::max());
-    for (const auto& entity : hostiles)
-    {
-        const auto distance = (entity.position - playerPosition).lengthSq();
-        if (!target || distance < closest)
-        {
-            target  = &entity;
-            closest = distance;
-        }
-    }
-    if (!target)
-        return mugen::sim::InputDirection::Neutral;
-
-    const auto delta = target->position - playerPosition;
-    if (delta.x > mugen::Fixed::fromInt(1))
-        return mugen::sim::InputDirection::Right;
-    if (delta.x < mugen::Fixed::fromInt(-1))
-        return mugen::sim::InputDirection::Left;
-    if (delta.z > mugen::Fixed::fromInt(1))
-        return mugen::sim::InputDirection::Up;
-    if (delta.z < mugen::Fixed::fromInt(-1))
-        return mugen::sim::InputDirection::Down;
-    return mugen::sim::InputDirection::Neutral;
+    return selected;
 }
 
 }  // namespace gameui

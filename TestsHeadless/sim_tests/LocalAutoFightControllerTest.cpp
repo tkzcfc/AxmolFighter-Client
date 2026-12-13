@@ -1,15 +1,17 @@
 #include "doctest.h"
+#include "../support/ContentVfs.h"
+#include "../support/ScopedConfigOverride.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/battle/AiDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/conf/tables/ArtifactTables.h"
-#include "mugen/conf/tables/InputTables.h"
-#include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/WorldSetup.h"
 #include "mugen/sim/artifact/ArtifactRules.h"
 #include "mugen/sim/input/InputSampler.h"
+#include "mugen/sim/skill/LoadoutBook.h"
+#include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/view/HudView.h"
 #include "ui/battle/LocalAutoFightController.h"
 
@@ -40,28 +42,6 @@ int32_t nextTestSkillAiId()
 {
     static int32_t n = 99034000;
     return n++;
-}
-
-int32_t nextTestRoleDefId()
-{
-    static int32_t n = 99030001;
-    return n++;
-}
-
-// 未加载配置时补一行 input_rule，使 world.init 不依赖 config.bin；已加载时保持原行不动。
-void ensureInputRuleRow()
-{
-    auto& rows = const_cast<std::vector<conf::InputRuleConfig>&>(conf::Config::instance().table<conf::InputRuleConfig>());
-    const auto found = std::find_if(rows.begin(), rows.end(),
-                                    [](const conf::InputRuleConfig& row) { return row.id == conf::kInputRuleId; });
-    if (found == rows.end())
-    {
-        conf::InputRuleConfig row;
-        row.id                 = conf::kInputRuleId;
-        row.attackRepeatFrames = 6;
-        row.commandStepFrames  = 9;
-        rows.push_back(std::move(row));
-    }
 }
 
 // 通用守卫：把自定义行按查找键插入已排序表，析构时撤掉，避免污染其它用例。
@@ -114,15 +94,6 @@ struct SkillAiGuard : RowGuard<conf::battle::SkillAiDef, int32_t (*)(const conf:
     }
 };
 
-// RoleDef 表按 id 有序；可视实体收集对每个角色按 configId 必查角色配置。
-struct RoleDefGuard : RowGuard<conf::battle::RoleDef, int32_t (*)(const conf::battle::RoleDef&)>
-{
-    RoleDefGuard()
-        : RowGuard([](const conf::battle::RoleDef& row) -> int32_t { return row.id; })
-    {
-    }
-};
-
 // 合成星级行；skillAiAuto/skillCd/delay 为空表示作者未写该字段。
 conf::ArtifactConfig makeStarRow(int32_t armamentId, int32_t occupation, int32_t star, int32_t skillId)
 {
@@ -137,8 +108,6 @@ conf::ArtifactConfig makeStarRow(int32_t armamentId, int32_t occupation, int32_t
 }
 
 // 可控英雄实体：挂上 canCast 门所需的全部组件；神器槽可按用例省略。
-// 与纯 HUD 用例不同：这里设置 hostileMask 并指向已注册的测试角色行，
-// 因为自动战斗会以该实体为观察者做敌对投影。
 Entity spawnPlayer(World& world, int32_t roleId, bool withArtifactSlots = true, uint32_t slot = 0)
 {
     const Entity entity = world.ecs().create();
@@ -175,16 +144,15 @@ Entity spawnPlayer(World& world, int32_t roleId, bool withArtifactSlots = true, 
     world.ecs().add(entity, TauntTableComponent{});
     world.ecs().add(entity, ComboMeterComponent{});
     world.ecs().add(entity, AngerComponent{});
-    // 夹具书必须满足生产不变量：hotbar 长度不小于已加载的 hotbar_slot 表。
-    // 整套顺序里该表为 12 行，空书会让 hotbarRows 越界；隔离运行时表为空，长度 0 与原行为一致。
-    SkillBookComponent book;
-    book.hotbar.assign(Config::instance().table<HotbarSlotConfig>().size(), kNoSkill);
-    world.ecs().add(entity, book);
-    world.ecs().add(entity, SkillCastComponent{});
-    world.ecs().add(entity, ActionTimelineComponent{});
+    // 保留真实普攻，清空装配栏以隔离神器优先级与普攻回退。
+    auto setup = loadout::defaultSetup(roleId);
+    std::fill(setup.hotbarLeafIds.begin(), setup.hotbarLeafIds.end(), conf::SkillLeafId::None);
+    skill::rules::buildSkillBook(world, entity, setup);
     RoleStateComponent roleState;
     world.ecs().add(entity, roleState);
-    world.ecs().add(entity, TransformComponent{});
+    TransformComponent transform;
+    transform.position.x = Fixed::fromInt(400);
+    world.ecs().add(entity, transform);
     world.ecs().add(entity, DisplacementComponent{});
     world.ecs().add(entity, MotionStateComponent{});
 
@@ -209,14 +177,23 @@ Entity spawnHostile(World& world, int32_t roleId)
     identity.camp        = EntityCamp::Enemy;
     identity.hostileMask = kHostileToEnemySide;
     world.ecs().add(entity, identity);
-    world.ecs().add(entity, TransformComponent{});
+    TransformComponent transform;
+    transform.position.x = Fixed::fromInt(600);
+    world.ecs().add(entity, transform);
+    HealthComponent health;
+    health.prevHp = health.hp = health.maxHp = Fixed::fromInt(1000);
+    world.ecs().add(entity, health);
+    world.ecs().add(entity, RoleStateComponent{});
     return entity;
 }
 
-// 空世界：无房间无副本；仅校验形状，不做配置查找。
+// 无房间无副本，使用真实角色和装配配置。
 void initBareWorld(World& world)
 {
-    ensureInputRuleRow();
+    REQUIRE(test::ensureContentVfs());
+    auto& config = conf::Config::instance();
+    if (!config.loaded())
+        REQUIRE(config.load("/mugen/config/config.bin"));
     WorldSetup setup;
     setup.seed      = 31;
     setup.mode      = WorldMode::Battle;
@@ -229,7 +206,6 @@ void initBareWorld(World& world)
 struct AutoFightWorld
 {
     World world;
-    RoleDefGuard roleDefs;
     ArtifactGuard artifacts;
     SkillAiGuard skillAis;
     Entity player{};
@@ -243,19 +219,9 @@ struct AutoFightWorld
                    std::vector<int64_t> skillAiAutoOne = {}, std::vector<int64_t> skillAiAutoTwo = {})
     {
         initBareWorld(world);
-        // 可视收集按 configId 读取角色配置，玩家与靶子各注册一行测试 RoleDef。
-        const int32_t playerRoleId  = nextTestRoleDefId();
-        const int32_t hostileRoleId = nextTestRoleDefId();
-        conf::battle::RoleDef playerDef;
-        playerDef.id = playerRoleId;
-        roleDefs.add(std::move(playerDef));
-        conf::battle::RoleDef hostileDef;
-        hostileDef.id = hostileRoleId;
-        roleDefs.add(std::move(hostileDef));
-
-        player = spawnPlayer(world, playerRoleId, withArtifactSlots);
+        player = spawnPlayer(world, 101, withArtifactSlots);
         if (withHostile)
-            hostile = spawnHostile(world, hostileRoleId);
+            hostile = spawnHostile(world, 21881);
 
         armamentOne = nextTestArmamentId();
         armamentTwo = nextTestArmamentId();
@@ -283,11 +249,14 @@ struct AutoFightWorld
         return world.ecs().get<ArtifactSlotsComponent>(player).slots[static_cast<size_t>(index - 1)];
     }
 
-    // 注册一行 SkillAiDef；视图只验证行存在，不读取字段内容。
+    // 与普攻共用近距离靶子，明确限制神器的横向与纵深射程。
     void addSkillAi(int32_t id)
     {
         conf::battle::SkillAiDef def;
         def.id = id;
+        def.mustAll = {1, 2};
+        def.oppDisX = {0, 300};
+        def.oppDisZ = {-30, 30};
         skillAis.add(std::move(def));
     }
 };
@@ -304,7 +273,7 @@ std::optional<PlayerInput> sampleAuto(AutoFightWorld& h, gameui::LocalAutoFightC
 // 每槽连续就绪期间发一次 Artifact1/2，其余回退装配栏-普攻顺序。
 TEST_CASE("LocalAutoFight")
 {
-    SUBCASE("no hostile target keeps hotbar-then-attack order")
+    SUBCASE("no hostile target stays neutral even with ready artifacts")
     {
         const int32_t skillAiOne = nextTestSkillAiId();
         const int32_t skillAiTwo = nextTestSkillAiId();
@@ -314,13 +283,141 @@ TEST_CASE("LocalAutoFight")
 
         gameui::LocalAutoFightController controller;
         controller.reset();
-        const auto first = sampleAuto(h, controller);
-        REQUIRE(first.has_value());
-        CHECK(first->pressed == InputKey::Attack);
-        CHECK(first->released == InputKey::Attack);
-        const auto second = sampleAuto(h, controller);
-        REQUIRE(second.has_value());
-        CHECK(second->pressed == InputKey::Attack);
+        for (int frame = 0; frame < 2; ++frame)
+        {
+            const auto input = sampleAuto(h, controller);
+            REQUIRE(input.has_value());
+            CHECK(input->direction == InputDirection::Neutral);
+            CHECK(input->held == InputKey::None);
+            CHECK(input->pressed == InputKey::None);
+            CHECK(input->released == InputKey::None);
+            CHECK(controller.isActive());
+        }
+    }
+
+    SUBCASE("only a living target in reach consumes the ready artifact")
+    {
+        const auto ai = nextTestSkillAiId();
+        AutoFightWorld h(true, true, {ai});
+        h.addSkillAi(ai);
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        auto& position = h.world.ecs().get<TransformComponent>(h.hostile).position;
+        const auto melee = position;
+        auto checkMovement = [&](InputDirection direction) {
+            const auto input = sampleAuto(h, controller);
+            REQUIRE(input.has_value());
+            CHECK(input->direction == direction);
+            CHECK(input->held == InputKey::None);
+            CHECK(input->pressed == InputKey::None);
+            CHECK(input->released == InputKey::None);
+        };
+        position.x = Fixed::fromInt(1000);
+        checkMovement(InputDirection::Right);
+        position = melee;
+        position.z = Fixed::fromInt(120);
+        checkMovement(InputDirection::Up);
+        position = melee;
+        position.x = Fixed::fromInt(405);
+        checkMovement(InputDirection::Left);
+        position = melee;
+        const auto inRange = sampleAuto(h, controller);
+        REQUIRE(inRange.has_value());
+        CHECK(inRange->pressed == InputKey::Artifact1);
+        auto& health = h.world.ecs().get<HealthComponent>(h.hostile);
+        health.dead = true;
+        health.hp = Fixed{};
+        checkMovement(InputDirection::Neutral);
+        CHECK(controller.isActive());
+    }
+
+    SUBCASE("terminal victory stops autofight")
+    {
+        AutoFightWorld h;
+        auto& room = h.world.ecs().singleton<mugen::sim::RoomState>();
+        room.enabled = true;
+        room.state = mugen::RoomState::End;
+        room.victory = true;
+        REQUIRE_FALSE(view::readBattleRoom(h.world, h.player).hasNextRoom);
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        const auto input = sampleAuto(h, controller);
+        CHECK_FALSE(controller.isActive());
+        REQUIRE(input.has_value());
+        CHECK(input->direction == InputDirection::Neutral);
+        CHECK(input->pressed == InputKey::None);
+    }
+
+    SUBCASE("a closer enemy takes over only after the locked target dies")
+    {
+        AutoFightWorld h;
+        const Entity other = spawnHostile(h.world, 21881);
+        auto& otherX = h.world.ecs().get<TransformComponent>(other).position.x;
+        otherX = Fixed::fromInt(50);
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        auto checkAttack = [&](InputDirection direction) {
+            const auto input = sampleAuto(h, controller);
+            REQUIRE(input.has_value());
+            CHECK(input->direction == direction);
+            CHECK(input->pressed == InputKey::Attack);
+        };
+        checkAttack(InputDirection::Neutral);
+        otherX = Fixed::fromInt(220);
+        checkAttack(InputDirection::Neutral);
+        auto& health = h.world.ecs().get<HealthComponent>(h.hostile);
+        health.dead = true;
+        health.hp = Fixed{};
+        checkAttack(InputDirection::Left);
+    }
+
+    SUBCASE("negative chase bounds work on both sides at zero depth")
+    {
+        AutoFightWorld h;
+        const auto& config = conf::Config::instance();
+        const auto& role = config.get<conf::battle::RoleDef>(101);
+        REQUIRE_FALSE(role.aiId.empty());
+        test::ScopedConfigOverride ai(config.get<conf::battle::AiDef>(role.aiId.front()));
+        ai.value().chaseScopeX = {-250, -150};
+        ai.value().chaseScopeZ = {0, 0};
+        for (auto& skill : h.world.ecs().get<SkillBookComponent>(h.player).skills)
+        {
+            skill.releaseCount = 0;
+            skill.cd = Fixed::fromInt(1000);
+        }
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        auto check = [&](int x, InputDirection expected) {
+            h.world.ecs().get<TransformComponent>(h.hostile).position.x = Fixed::fromInt(x);
+            const auto input = sampleAuto(h, controller);
+            REQUIRE(input.has_value());
+            CHECK(input->direction == expected);
+            CHECK(input->pressed == InputKey::None);
+        };
+        check(700, InputDirection::Right);
+        check(600, InputDirection::Neutral);
+        check(480, InputDirection::Left);
+        check(320, InputDirection::Right);
+        check(200, InputDirection::Neutral);
+        check(100, InputDirection::Left);
+    }
+
+    SUBCASE("a target crossing behind the player turns the next attack")
+    {
+        AutoFightWorld h;
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        auto& position = h.world.ecs().get<TransformComponent>(h.hostile).position;
+        position = h.world.ecs().get<TransformComponent>(h.player).position;
+        const auto overlap = sampleAuto(h, controller);
+        REQUIRE(overlap.has_value());
+        CHECK(overlap->direction == InputDirection::Left);
+        CHECK(overlap->pressed == InputKey::None);
+        position.x -= Fixed::fromInt(200);
+        const auto behind = sampleAuto(h, controller);
+        REQUIRE(behind.has_value());
+        CHECK(behind->direction == InputDirection::Left);
+        CHECK(behind->pressed == InputKey::Attack);
     }
 
     SUBCASE("hostile with empty skill_ai_auto never emits artifact")
@@ -526,28 +623,123 @@ TEST_CASE("LocalAutoFight")
         CHECK(again->pressed == InputKey::Artifact1);
     }
 
-    SUBCASE("released joystick forwards explicit neutral after takeover")
+    SUBCASE("pause releases a held button once and preserves valid input edges")
+    {
+        AutoFightWorld h;
+        gameui::LocalAutoFightController controller;
+        controller.reset();
+        InputSampler sampler;
+        auto& room = h.world.ecs().singleton<mugen::sim::RoomState>();
+        InputKey previous = InputKey::None;
+        auto check = [&](InputKey held, InputKey pressed, InputKey released) {
+            const auto input = controller.sample(h.world, h.player, sampler);
+            REQUIRE(input.has_value());
+            REQUIRE(isValidPlayerInput(*input, previous));
+            CHECK(input->direction == InputDirection::Neutral);
+            CHECK(input->held == held);
+            CHECK(input->pressed == pressed);
+            CHECK(input->released == released);
+            previous = input->held;
+        };
+        constexpr auto none = InputKey::None;
+        constexpr auto key = InputKey::Jump;
+        sampler.setKey(key, true);
+        check(key, key, none);
+        room.paused = true;
+        check(none, none, key);
+        check(none, none, none);
+        SUBCASE("release during pause does not produce a second release")
+        {
+            sampler.setKey(key, false);
+            check(none, none, none);
+            room.paused = false;
+            check(none, none, none);
+        }
+        SUBCASE("still held on resume produces a fresh press")
+        {
+            room.paused = false;
+            check(key, key, none);
+            check(key, none, none);
+            sampler.setKey(key, false);
+            check(none, none, key);
+        }
+    }
+
+    SUBCASE("manual takeover waits for thirty full idle samples before resuming")
     {
         AutoFightWorld h(true, true, {}, {});
         gameui::LocalAutoFightController controller;
         controller.reset();
 
-        // 摇杆按住右：物理输入接管，自动战斗立即停用并回传采样。
         InputSampler sampler;
+        auto sample = [&] {
+            const auto input = controller.sample(h.world, h.player, sampler);
+            REQUIRE(input.has_value());
+            return *input;
+        };
+        auto idle = [&](int count) {
+            for (int i = 0; i < count; ++i)
+            {
+                const auto input = sample();
+                REQUIRE(input.direction == InputDirection::Neutral);
+                REQUIRE(input.held == InputKey::None);
+                REQUIRE(input.pressed == InputKey::None);
+                REQUIRE(input.released == InputKey::None);
+            }
+        };
         sampler.setDirectionKey(DirectionKey::Right, true, InputSource::Touch);
-        const auto held = controller.sample(h.world, h.player, sampler);
-        REQUIRE(held.has_value());
-        CHECK(held->direction == InputDirection::Right);
-        CHECK_FALSE(controller.isActive());
-
-        // 松开摇杆：空采样必须显式回传 Neutral，sim 才能转回站立。
+        for (int i = 0; i < 45; ++i)
+        {
+            const auto held = sample();
+            REQUIRE(held.direction == InputDirection::Right);
+            REQUIRE(held.pressed == InputKey::None);
+        }
         sampler.setDirectionKey(DirectionKey::Right, false, InputSource::Touch);
-        const auto released = controller.sample(h.world, h.player, sampler);
-        REQUIRE(released.has_value());
-        CHECK(released->direction == InputDirection::Neutral);
-        CHECK(released->held == InputKey::None);
-        CHECK(released->pressed == InputKey::None);
-        CHECK(released->released == InputKey::None);
+        // 方向松开没有按键边沿，第一帧 Neutral 就是首个空闲样本。
+        idle(15);
+        SUBCASE("joystick release clears movement immediately")
+        {
+            idle(15);
+            CHECK(sample().pressed == InputKey::Attack);
+        }
+        SUBCASE("a held button and its release reset the delay")
+        {
+            sampler.setKey(InputKey::Jump, true);
+            CHECK(sample().pressed == InputKey::Jump);
+            for (int i = 0; i < 35; ++i)
+            {
+                const auto input = sample();
+                REQUIRE(input.held == InputKey::Jump);
+                REQUIRE(input.pressed == InputKey::None);
+            }
+            sampler.setKey(InputKey::Jump, false);
+            const auto release = sample();
+            CHECK(release.held == InputKey::None);
+            CHECK(release.released == InputKey::Jump);
+            idle(30);
+            CHECK(sample().pressed == InputKey::Attack);
+        }
+        SUBCASE("pause and story freeze the remaining delay")
+        {
+            auto& room = h.world.ecs().singleton<mugen::sim::RoomState>();
+            room.paused = true;
+            idle(40);
+            room.paused = false;
+            const auto original = room.state;
+            room.state = mugen::RoomState::StoryDoing;
+            idle(40);
+            room.state = original;
+            idle(15);
+            CHECK(sample().pressed == InputKey::Attack);
+        }
+        SUBCASE("explicit stop during takeover persists until reset")
+        {
+            controller.stop();
+            idle(45);
+            CHECK_FALSE(controller.isActive());
+            controller.reset();
+            CHECK(sample().pressed == InputKey::Attack);
+        }
     }
 
     SUBCASE("empty artifact rows keep hotbar-then-attack order")

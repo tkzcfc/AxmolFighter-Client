@@ -80,7 +80,7 @@ public:
         else
             m_autoFight.stop();
     }
-    // 自动战斗当前是否生效；物理输入会即时解除，HUD 逐帧查询。
+    // HUD 逐帧查询自动战斗开关，临时手动接管期间仍显示开启。
     bool isAutoFightEnabled() const override { return m_autoFight.isActive(); }
     // 最近一次受到伤害数字事件的非英雄角色，供 HUD 目标血条使用。
     mugen::Entity lastHurtTarget() const override { return m_hud.lastHurtTarget(); }
