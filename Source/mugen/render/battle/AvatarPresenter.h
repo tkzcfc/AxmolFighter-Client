@@ -179,7 +179,11 @@ private:
         // 角色配置 id（用于重建/重算外观）。
         int32_t roleId = 0;
         // 显式下发的外观（远端玩家换装），优先于会话/默认外观。
-        std::optional<FashionAppearance> overrideAppearance;
+        std::shared_ptr<const FashionAppearance> overrideAppearance;
+        // 仅缓存本次还原使用的不可变外观，原实体换装或回滚后重新核对。
+        std::shared_ptr<const FashionAppearance> inheritedAppearance;
+        // 上次呈现是否属于变身后的新形态，回滚脱离组时需撤销会话继承。
+        bool transformed = false;
         // 仅属于当前角色身份的颜色覆盖，不改写已发出的残影。
         std::optional<ax::Color3B> overrideGhostColor;
         // 隐藏和排队期间只记录最新完整外观，唤醒后再提交资源更新。
@@ -332,6 +336,8 @@ private:
                         float renderDelta);
     // 读取实体当前插值姿态，失败时返回 false。
     bool samplePose(uint32_t entityValue, float alpha, RenderPose* out) const;
+    // 仅原形可借用原始实体的换装或会话意图。
+    void reconcileTransformAppearance(const sim::VisualEntityView& view, AvatarState& state);
     // 按缓存角色信息构造当前应应用的外观。
     static FashionAppearance buildRoleAppearance(const AvatarState& state);
     // 身体只由一个时钟驱动；角色警告不向冻结的逻辑时间纠偏，重建或回退则重新锚定。

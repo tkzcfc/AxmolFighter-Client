@@ -126,6 +126,10 @@ struct VisualEntityView
     Fixed hpRatio;
     // 当前观察者可见且尚未判死的普通怪物或怪物机关允许头顶生命条。
     bool showOverheadHp = false;
+    // 变身组新形态的原始实体；普通角色为空。
+    Entity transformOriginal{};
+    // 仅在当前形态恢复原始角色配置时允许沿用原外观。
+    bool returnedToOriginalForm = false;
 };
 
 // 一个角色 Buff 实例的只读表现事实；不包含仿真或绘制进度。

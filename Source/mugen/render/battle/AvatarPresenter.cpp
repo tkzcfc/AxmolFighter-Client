@@ -104,29 +104,9 @@ std::optional<PortalDeniedAnimation> resolvePortalDeniedAnimation(const conf::Po
     return PortalDeniedAnimation{std::move(name), loop};
 }
 
-// 按外观配置创建 Avatar，动作文件与逻辑侧绑定的同一份。
-// 职业角色按职业默认外观创建：时装图集与皮肤、默认武器挂件（待机时显示，其余动作嫁接到身体插槽）。
-// 本地玩家用会话时装/武器外观（可后续 setAppearance 换装）。
-Avatar* createAvatar(const AvatarLook& look,
-                     const SpineInfo& spine,
-                     const std::string& motionFile,
-                     bool useSessionFashion,
-                     bool decorations = true,
-                     bool deferredBody = false)
+// 非时装身体使用逻辑侧绑定的动作文件与共享骨架。
+Avatar* createSharedAvatar(const AvatarLook& look, const SpineInfo& spine, const std::string& motionFile)
 {
-    if (look.characterClass != CharacterClass::kUnknown)
-    {
-        FashionAppearance appearance;
-        if (useSessionFashion)
-        {
-            appearance = gameui::buildSessionFashionAppearance();
-            if (appearance.roleId == 0)
-                appearance.roleId = look.roleId;
-        }
-        else
-            appearance.roleId = look.roleId;
-        return Avatar::create(appearance, decorations, deferredBody);
-    }
     AvatarDesc desc;
     desc.skeleton       = spine.skeleton;
     desc.atlases        = {spine.atlas};
@@ -294,13 +274,12 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             const bool roleEntity = v.kind == sim::VisualEntityKind::Role;
             state.creationFailed = roleEntity && !spine.valid;
             state.fashionAvatar   = roleEntity && look.characterClass != CharacterClass::kUnknown;
-            // 只有被镜头跟随的本地玩家使用会话时装；对端玩家按各自职业默认外观创建。
-            state.useSessionFashion = roleEntity && v.entity == m_followEntity;
+            // 变身组单独核对原形与跟随意图。
+            state.useSessionFashion = roleEntity && v.transformOriginal.value == 0 && v.entity == m_followEntity;
             state.roleId            = look.roleId;
             // 无显式换装且非职业角色的节点按外观键复用；时装角色实例私有，不入池。
             const bool poolable = !remote && (v.motionFile.empty() ||
-                                  (!state.overrideAppearance.has_value() &&
-                                   look.characterClass == CharacterClass::kUnknown));
+                                  (!state.overrideAppearance && look.characterClass == CharacterClass::kUnknown));
             state.poolKey.clear();
             if (poolable)
                 state.poolKey = v.motionFile.empty() ? fmt::format("s:{}", look.resSpineId)
@@ -314,6 +293,8 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
                 state.groundAuraScale = role.shadow.toFloatForRender();
             }
         }
+        if (v.transformOriginal.value != 0 || state.transformed)
+            reconcileTransformAppearance(v, state);
         state.towardX = v.towardX < 0 ? -1.0f : 1.0f;
         state.towardZ = v.vectorZ < Fixed{} ? -1.0f : 1.0f;
         if (presentation.detail == TownRemoteDetail::Hidden)
@@ -332,7 +313,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         if (!displayNode(state) && state.resSpineId != 0 && !state.creationFailed)
         {
             const bool deferredBody = !v.motionFile.empty() &&
-                                      (state.fashionAvatar || state.overrideAppearance.has_value());
+                                      (state.fashionAvatar || state.overrideAppearance || state.inheritedAppearance);
             if (remote && (remoteRequestStarted || (!deferredBody && remoteBodyCreated)))
                 continue;
             if (remote)
@@ -343,16 +324,10 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             {
                 if (v.motionFile.empty())
                     state.skeleton = MgSkeletonAnimation::createFromCache(look.resSpineId);
-                else if (state.overrideAppearance.has_value())
-                {
-                    FashionAppearance appearance = *state.overrideAppearance;
-                    if (appearance.roleId == 0)
-                        appearance.roleId = look.roleId;
-                    state.avatar = Avatar::create(appearance, presentation.decorations, remote);
-                }
+                else if (deferredBody)
+                    state.avatar = Avatar::create(buildRoleAppearance(state), presentation.decorations, remote);
                 else
-                    state.avatar = createAvatar(look, spine, v.motionFile, state.useSessionFashion,
-                                                presentation.decorations, remote);
+                    state.avatar = createSharedAvatar(look, spine, v.motionFile);
             }
             ax::Node* node = displayNode(state);
             if (!node)
@@ -363,7 +338,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             if (remote && !deferredBody)
                 remoteBodyCreated = true;
             applyComposedOpacity(state);
-            if (state.avatar || !state.overrideAppearance.has_value())
+            if (state.avatar || !state.overrideAppearance)
             {
                 state.appearanceDirty = false;
                 state.appearanceRejected = false;
@@ -865,13 +840,57 @@ void AvatarPresenter::applyCorrection(Entity entity, const VisualPos& shift)
         it->second.track.applyCorrection(shift);
 }
 
+void AvatarPresenter::reconcileTransformAppearance(const sim::VisualEntityView& view, AvatarState& state)
+{
+    const bool wasTransformed = state.transformed;
+    state.transformed = view.transformOriginal.value != 0;
+    bool session = !state.transformed && view.entity == m_followEntity;
+    std::shared_ptr<const FashionAppearance> inherited;
+    if (view.returnedToOriginalForm && !state.overrideAppearance)
+    {
+        session = view.transformOriginal == m_followEntity || view.entity == m_followEntity;
+        const auto it = m_avatars.find(view.transformOriginal.value);
+        if (it != m_avatars.end())
+        {
+            const auto& original = it->second;
+            const auto& outfit = original.overrideAppearance;
+            if (outfit && (!original.resolved || original.identity == state.identity) &&
+                (!original.retainedIdentity || *original.retainedIdentity == state.identity) &&
+                (outfit->roleId == 0 || outfit->roleId == state.roleId))
+                inherited = outfit;
+        }
+    }
+    if (state.inheritedAppearance == inherited && state.useSessionFashion == session &&
+        (!session || wasTransformed == state.transformed))
+        return;
+    state.useSessionFashion = session;
+    state.inheritedAppearance = std::move(inherited);
+    if (state.overrideAppearance || !state.identity.hasMotionFile)
+        return;
+    if (!state.fashionAvatar)
+    {
+        // 显式时装与共享骨架不能在同一节点上互换。
+        releaseDormantNode(state);
+        state.poolKey.clear();
+    }
+    state.creationFailed = state.resSpineId == 0;
+    state.appearanceDirty = true;
+    state.appearanceRejected = false;
+}
+
 FashionAppearance AvatarPresenter::buildRoleAppearance(const AvatarState& state)
 {
     FashionAppearance appearance;
-    if (state.overrideAppearance.has_value())
+    if (state.overrideAppearance)
         appearance = *state.overrideAppearance;
+    else if (state.inheritedAppearance)
+        appearance = *state.inheritedAppearance;
     else if (state.useSessionFashion)
+    {
         appearance = gameui::buildSessionFashionAppearance();
+        if (state.transformed && appearance.roleId != 0 && appearance.roleId != state.roleId)
+            appearance = {};
+    }
     if (appearance.roleId == 0)
         appearance.roleId = state.roleId;
     return appearance;
@@ -1370,7 +1389,7 @@ void AvatarPresenter::prewarmEffects(const std::vector<int32_t>& effectIds)
         const AvatarLook look = lookFromRow(effect);
         while (bucket.size() < requested)
         {
-            Avatar* avatar = createAvatar(look, spine, motion, false);
+            Avatar* avatar = createSharedAvatar(look, spine, motion);
             if (!avatar)
             {
                 MG_LOG_W("AvatarPresenter: prewarm effect {} failed", id);
@@ -1442,7 +1461,7 @@ void AvatarPresenter::releaseMapNodes(bool preserveContinuousIntent)
         state = AvatarState{};
         state.overrideAppearance = std::move(appearance);
         state.overrideGhostColor = ghostColor;
-        state.appearanceDirty = state.overrideAppearance.has_value();
+        state.appearanceDirty = state.overrideAppearance != nullptr;
         state.retainedIdentity = identity;
     }
     for (auto& [_, pet] : m_petFollowers)
@@ -1485,7 +1504,7 @@ bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionApp
 {
     auto& state             = m_avatars[entityValue];
     invalidateEligibility(entityValue, state);
-    state.overrideAppearance = appearance;
+    state.overrideAppearance = std::make_shared<const FashionAppearance>(appearance);
     state.appearanceDirty = true;
     state.appearanceRejected = false;
     // 显式新请求允许重试空工厂结果，普通 present 不反复重建。
@@ -1684,7 +1703,7 @@ void AvatarPresenter::copyGuardedIntentsFrom(const AvatarPresenter& source)
         auto& dst = m_avatars[entityValue];
         dst.overrideAppearance = src.overrideAppearance;
         dst.overrideGhostColor = src.overrideGhostColor;
-        dst.appearanceDirty = src.overrideAppearance.has_value();
+        dst.appearanceDirty = src.overrideAppearance != nullptr;
         dst.retainedIdentity = src.resolved ? std::optional<LookIdentity>(src.identity) : src.retainedIdentity;
         dst.useSessionFashion = src.useSessionFashion;
         dst.roleId = src.roleId;

@@ -5,9 +5,15 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "mugen/avatar/AvatarAccessoryRules.h"
+#    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 #    include "mugen/conf/ReflectedConfig.h"
+#    include "mugen/render/battle/AvatarPresenter.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
+#    include "mugen/sim/Systems.h"
+#    include "mugen/sim/World.h"
+#    include "mugen/sim/life/EntityFactory.h"
+#    include "mugen/sim/skill/LoadoutRules.h"
 #    include "spine_3_4/SkeletonAnimation.h"
 #    include "spine_3_4/Skin.h"
 
@@ -495,6 +501,144 @@ TEST_SUITE("AvatarAppearanceReadiness")
         body.body().setPoseEnabled(false);
         body.body().setVisible(false);
         CHECK(lookReady(body.body()));
+    }
+
+    TEST_CASE("transform restores explicit fashion on a fresh hero handle and reconciles rollback without events")
+    {
+        using namespace mugen::sim;
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        constexpr int32_t heroId = 101;
+        constexpr int32_t targetId = 60170;
+        WorldSetup setup;
+        setup.mode = WorldMode::Battle;
+        setup.roomId = 2010101;
+        setup.players.push_back(loadout::defaultSetup(heroId));
+        setup.players.front().slot = 0;
+        setup.players.front().camp = 2;
+        World world;
+        REQUIRE(world.init(setup));
+        SpawnRequest spawn;
+        spawn.kind = SpawnKind::Role;
+        spawn.configId = heroId;
+        spawn.level = 1;
+        spawn.camp = setup.players.front().camp;
+        spawn.hasPlayerSlot = true;
+        spawn.playerSlot = 0;
+        const Entity hero = life::rules::materialize(world, spawn, SpawnStage::Lifecycle);
+        REQUIRE_NE(hero.value, 0U);
+
+        ax::Node root;
+        AvatarPresenter presenter;
+        presenter.setEntityLayer(root);
+        root.onEnter();
+        // 只给原始句柄下发一次非默认帽子和翅膀，回变时不得由测试重新下发。
+        auto custom = appearance();
+        custom.baseFashion[FashionPosition::kHat] = 101011;
+        auto customPages = kFashionPages;
+        customPages[1] = "/mugen/spine/fashion/shenyue/rw_sy_taozhuang_heizhishi_cap.png";
+        const auto wing = SpineSkeletonCache::getInstance()->getOrCreate(custom.baseFashion.at(FashionPosition::kWing));
+        REQUIRE(wing);
+        REQUIRE(presenter.setEntityAppearance(hero.value, custom));
+        auto transform = [&](Entity from, int32_t roleId) {
+            TransformRequest request;
+            request.entity = from;
+            request.targetRoleId = roleId;
+            request.type = 0;
+            world.ecs().singleton<EventQueue<TransformRequest>>().push(request);
+            runTransform(world);
+            REQUIRE(world.ecs().has<InactiveComponent>(from));
+            const Entity to = world.ecs().singleton<PlayerSlots>().entities.at(0);
+            REQUIRE_NE(to.value, from.value);
+            REQUIRE_EQ(world.ecs().get<IdentityComponent>(to).configId, roleId);
+            return to;
+        };
+
+        // 单角色场景中每次呈现都必须立即撤下旧身体，包括新身体尚在异步加载的帧。
+        auto show = [&](Entity current, int32_t roleId, Entity previous, MgSkeletonAnimation* oldBody) {
+            VisualPos offset;
+            until([&] {
+                presenter.present(world, 1.0f, 0.0f);
+                if (oldBody)
+                {
+                    CHECK_FALSE(presenter.renderOffset(previous.value, 1.0f, &offset));
+                    auto* node = static_cast<ax::Node*>(oldBody);
+                    while (node && node != &root && node->isVisible())
+                        node = node->getParent();
+                    REQUIRE(node != &root);
+                }
+                REQUIRE_FALSE(presenter.hasSettledFailure());
+                return presenter.renderOffset(current.value, 1.0f, &offset);
+            });
+            REQUIRE(presenter.presentationReady());
+            const auto& role = conf::Config::instance().get<conf::battle::RoleDef>(roleId);
+            auto& tier = presenter.sharedTierLayer(role.tier);
+            REQUIRE(tier.isVisible());
+            Avatar* avatar = nullptr;
+            for (auto* child : tier.getChildren())
+                if (auto* candidate = dynamic_cast<Avatar*>(child); candidate && candidate->isVisible())
+                {
+                    REQUIRE_FALSE(avatar);
+                    avatar = candidate;
+                }
+            REQUIRE(avatar);
+            REQUIRE(appearanceReady(*avatar));
+            auto* body = bodyNode(*avatar);
+            REQUIRE(body);
+            REQUIRE(body->isVisible());
+            if (roleId == targetId)
+            {
+                const auto target = SpineSkeletonCache::getInstance()->getOrCreate(role.resSpineId);
+                REQUIRE(target);
+                REQUIRE(body->skeletonData() == target.get());
+                CHECK(donorNode(*avatar, wing) == nullptr);
+            }
+            else
+            {
+                REQUIRE(atlasPages(*body) == customPages);
+                selectedSkin(*body, "tiankong");
+                REQUIRE(donorNode(*avatar, wing));
+                checkGraft(*body, wing, AvatarAccessorySlot::kWing);
+            }
+
+            const auto spine = AvatarPaths::resolveRoleSpine(roleId);
+            REQUIRE(spine.valid);
+            const auto motionFile = AvatarPaths::motionFileFromSpine(spine.skeleton);
+            const auto* map = AvatarAssetCache::getInstance()->getMotionMap(motionFile);
+            REQUIRE(map);
+            const auto* stand = map->findMotion("stand");
+            REQUIRE(stand);
+            REQUIRE_EQ(avatar->getCurrentMotionName(), "stand");
+            CHECK_EQ(avatar->durationMs(), stand->durationMs());
+            int local = 0;
+            const auto* clip = stand->clipAt(0, &local);
+            REQUIRE(clip);
+            auto& inner = native(*body);
+            REQUIRE(inner.isVisible());
+            REQUIRE_GT(inner.getState()->tracksCount, 0);
+            auto* track = inner.getState()->tracks[0];
+            REQUIRE(track);
+            REQUIRE(track->animation);
+            CHECK_EQ(std::string(track->animation->name), clip->source);
+            return ax::RefPtr<MgSkeletonAnimation>(body);
+        };
+
+        const auto source = show(hero, heroId, {}, nullptr);
+        const Entity target = transform(hero, targetId);
+        const auto transformed = show(target, targetId, hero, source.get());
+        REQUIRE(transformed->skeletonData() != source->skeletonData());
+        ByteBuffer snapshot;
+        world.serialize(snapshot);
+        const Entity reverted = transform(target, heroId);
+        REQUIRE_NE(reverted.value, hero.value);
+        const auto returned = show(reverted, heroId, target, transformed.get());
+        CHECK(returned->skeletonData() != transformed->skeletonData());
+        // 回滚到不同形态，直接从世界事实恢复，不向表现层投递切换事件。
+        snapshot.resetPosition();
+        REQUIRE(world.deserialize(snapshot));
+        show(target, targetId, reverted, returned.get());
+        presenter.clear();
+        root.onExit();
     }
 
     TEST_CASE("initial deferred loading stays unready until materialized")

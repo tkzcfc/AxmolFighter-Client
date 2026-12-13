@@ -200,8 +200,18 @@ void collectVisualEntities(const World& world, std::vector<VisualEntityView>& ou
         view.vertexPos = {};
         view.hpRatio = {};
         view.showOverheadHp = false;
+        view.transformOriginal = {};
+        view.returnedToOriginalForm = false;
         if (view.kind == VisualEntityKind::Role)
         {
+            if (const auto* link = ecs.tryGet<TransformLinkComponent>(entity);
+                link && !link->members.empty() && link->members.front() != entity)
+            {
+                view.transformOriginal = link->members.front();
+                const auto* original = ecs.tryGet<IdentityComponent>(view.transformOriginal);
+                view.returnedToOriginalForm = original && original->kind == SpawnKind::Role &&
+                                              original->configId == identity.configId;
+            }
             view.vertexPos = conf::Config::instance().get<conf::battle::RoleDef>(identity.configId).vertexPos;
             if (const auto* state = ecs.tryGet<RoleStateComponent>(entity))
             {
