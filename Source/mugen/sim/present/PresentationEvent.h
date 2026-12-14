@@ -93,10 +93,10 @@ struct Bubble
     MG_REFLECT(Bubble, id)
 };
 
-// 未命中或闪避提示，仅取 MISS 或 DODGE。
+// 漂字提示。渲染支持 MISS、DODGE、BIND、CRITICAL、EXTRA、FLASH、ICE、INTROSPECTION、POISON、CORROSION、STUN。
 struct HurtNumberTips
 {
-    // 待显示的文本内容。
+    // 渲染资源标记。
     std::string text;
     MG_REFLECT(HurtNumberTips, text)
 };

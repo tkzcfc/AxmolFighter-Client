@@ -6,11 +6,15 @@
 
 #    include <algorithm>
 #    include <cstdlib>
+#    include <iterator>
+#    include <string>
+#    include <utility>
 
 NS_MG_BEGIN
 
 namespace
 {
+// 将战斗坐标转换到渲染平面。
 float renderValue(Fixed value)
 {
     return value.toFloatForRender();
@@ -23,22 +27,37 @@ constexpr const char* kHurtFontFiles[] = {
     "/mugen/font/hurt_crit.fnt",
     "/mugen/font/hurt_word.fnt",
 };
-// 文字字体中的字符：M 为未命中、D 为闪避。
-constexpr const char* kMissGlyph  = "M";
-constexpr const char* kDodgeGlyph = "D";
+
+// 每个字形都是整条提示，只接受逻辑侧约定的完整标记。
+constexpr std::string_view wordGlyph(std::string_view text)
+{
+    constexpr std::pair<std::string_view, std::string_view> glyphs[] = {
+        {"MISS", "M"}, {"DODGE", "D"}, {"BIND", "B"}, {"CRITICAL", "C"}, {"EXTRA", "E"}, {"FLASH", "F"},
+        {"ICE", "I"}, {"INTROSPECTION", "N"}, {"POISON", "P"}, {"CORROSION", "R"}, {"STUN", "S"},
+    };
+    for (const auto& [token, glyph] : glyphs)
+        if (text == token)
+            return glyph;
+    return {};
+}
+
 // 无接触点时飘字锚点相对实体纵深位置抬高的像素。
 constexpr float kHurtHeadHeight = 220.0f;
 // 文字相对数字锚点上抬的像素。
 constexpr float kHurtWordRise = 50.0f;
+// 放大阶段仍在两行之间保留可见空隙。
+constexpr float kHurtWordGap = 5.0f;
 // 动画步长（毫秒）与总步数；一步对应一次缩放/上升/淡出更新。
 constexpr float kHurtStepMs = 50.0f;
 constexpr int kHurtStepCount = 20;
-// 第 13 步起开始上升淡出；淡出每步减少的不透明度与上升像素。
-constexpr int kHurtFadeBeginStep = 13;
+// 完成前 13 步后开始上升淡出；淡出每步减少的不透明度与上升像素。
+constexpr int kHurtHoldEndStep = 13;
 constexpr int kHurtFadeAlphaStep = 37;
 constexpr float kHurtFadeRise    = 15.0f;
-// 同时存在的飘字上限，超出时回收最早的。
+// 同时存在的标签上限，超出时整组回收最早的飘字。
 constexpr size_t kHurtMaxActive = 64;
+// 同层中后到的飘字盖在正在淡出的旧飘字上方。
+constexpr int kHurtLayer = 200;
 // 随机偏移的最大像素。
 constexpr int kHurtRandomRange = 30;
 
@@ -59,12 +78,11 @@ std::string hurtAtlasPath(const char* fntPath)
 
 HurtNumber::HurtNumber(ax::Node& root) : m_root(root)
 {
+    static_assert(std::size(kHurtFontFiles) == static_cast<size_t>(Face::kCount));
     for (int i = 0; i < static_cast<int>(Face::kCount); ++i)
     {
-        Item item;
-        item.face  = static_cast<Face>(i);
-        item.label = acquireLabel(item.face);
-        recycle(item);
+        const auto face = static_cast<Face>(i);
+        recycleLabel(face, acquireLabel(face));
     }
 }
 
@@ -72,13 +90,11 @@ void HurtNumber::consume(const sim::PresentationEvent& event, sim::World& world)
 {
     if (const auto* tips = std::get_if<sim::HurtNumberTips>(&event.payload))
     {
-        // 闪避/未命中由逻辑侧以固定文本提示，数字以外的飘字走文字字体。
-        const char* glyph = tips->text == "MISS" ? kMissGlyph : tips->text == "DODGE" ? kDodgeGlyph : nullptr;
+        const auto glyph = wordGlyph(tips->text);
         FixedVec3 pos;
-        if (!glyph || !sim::view::readEntityPosition(world, event.entity, pos))
+        if (glyph.empty() || !sim::view::readEntityPosition(world, event.entity, pos))
             return;
-        spawn(Face::kWord, glyph, renderValue(pos.x),
-              renderValue(pos.y + pos.z) + kHurtHeadHeight);
+        spawn(event, Face::kWord, glyph, renderValue(pos.x), renderValue(pos.y + pos.z) + kHurtHeadHeight);
         return;
     }
     const auto* hurt = std::get_if<sim::HurtNumber>(&event.payload);
@@ -101,7 +117,7 @@ void HurtNumber::consume(const sim::PresentationEvent& event, sim::World& world)
     }
     // 暴击优先；否则敌方打到玩家方用受击字体，其余用普通字体。
     Face face = Face::kNormal;
-    if (hurt->critical)
+    if (hurt->critical && hurt->value > 0)
         face = Face::kCrit;
     else
     {
@@ -113,8 +129,10 @@ void HurtNumber::consume(const sim::PresentationEvent& event, sim::World& world)
                 face = Face::kHero;
         }
     }
-    // 位图字体没有负号，持续回复按数值绝对值显示。
-    spawn(face, std::to_string(hurt->value < 0 ? -hurt->value : hurt->value), x, y);
+    // 位图字体没有负号，直接去掉符号，避免对最小负数取反。
+    const auto text = std::to_string(hurt->value);
+    const auto digits = std::string_view(text).substr(hurt->value < 0 ? 1 : 0);
+    spawn(event, face, digits, x, y);
 }
 
 float HurtNumber::randomOffset()
@@ -131,6 +149,7 @@ ax::Label* HurtNumber::acquireLabel(Face face)
     {
         ax::Label* label = pool.back();
         pool.pop_back();
+        m_root.reorderChild(label, kHurtLayer);
         label->setVisible(true);
         return label;
     }
@@ -145,54 +164,93 @@ ax::Label* HurtNumber::acquireLabel(Face face)
         MG_ASSERT(false && "HurtNumber BMFont load failed");
         std::abort();
     }
-    m_root.addChild(label, 200);
+    m_root.addChild(label, kHurtLayer);
     return label;
 }
 
-void HurtNumber::spawn(Face face, const std::string& text, float x, float y)
+void HurtNumber::spawn(const sim::PresentationEvent& event, Face face, std::string_view text, float x, float y)
 {
-    if (m_active.size() >= kHurtMaxActive)
+    const size_t needed = face == Face::kCrit ? 2 : 1;
+    while (m_activeLabels + needed > kHurtMaxActive)
     {
         recycle(m_active.front());
         m_active.erase(m_active.begin());
     }
-    Item item;
-    item.face  = face;
-    item.x     = x + randomOffset();
-    item.y     = y + randomOffset();
-    item.label = acquireLabel(face);
+    auto& item  = m_active.emplace_back();
+    item.entity = event.entity;
+    item.frame  = event.frame;
+    item.face   = face;
+    item.x      = x + randomOffset();
+    item.y      = y + randomOffset();
+    item.label  = acquireLabel(face);
     item.label->setString(text);
-    item.label->setScale(1.0f);
-    item.label->setOpacity(255);
-    item.label->setPosition(item.x, item.y + (face == Face::kWord ? kHurtWordRise : 0.0f));
-    m_active.push_back(item);
+    if (face == Face::kCrit)
+    {
+        item.word = acquireLabel(Face::kWord);
+        item.word->setString(wordGlyph("CRITICAL"));
+    }
+    applyStep(item);
+    m_activeLabels += needed;
 }
 
-void HurtNumber::applyStep(Item& item)
+void HurtNumber::separate(Item& item) const
 {
-    const bool word = item.face == Face::kWord;
-    // 出现阶段缩放曲线（前 5 步），之后恒为 1；数字比文字起点更大。
-    static constexpr float kNumberScale[] = {3.0f, 2.0f, 1.4f, 0.8f, 0.6f};
-    static constexpr float kWordScale[]   = {2.0f, 1.4f, 1.4f, 0.8f, 0.6f};
-    const int step = item.step;
-    if (step < 5)
+    float above = 0.0f;
+    float below = 0.0f;
+    bool overlaps = false;
+    const auto& bounds = item.bounds;
+    for (const auto& earlier : m_active)
     {
-        item.label->setScale(word ? kWordScale[step] : kNumberScale[step]);
-        // 数字第 0 步半透明闪入，第 1 步起全不透明。
-        if (!word && step == 0)
-            item.label->setOpacity(107);
-        else if (!word && step == 1)
-            item.label->setOpacity(255);
+        if (&earlier == &item)
+            break;
+        if (earlier.entity != item.entity || earlier.frame != item.frame)
+            continue;
+        const auto& occupied = earlier.bounds;
+        if (occupied.getMaxX() < bounds.getMinX() || occupied.getMinX() > bounds.getMaxX())
+            continue;
+        overlaps = overlaps || occupied.intersectsRect(bounds);
+        above = std::max(above, occupied.getMaxY() + kHurtWordGap - bounds.getMinY());
+        below = std::min(below, occupied.getMinY() - kHurtWordGap - bounds.getMaxY());
     }
-    else if (step < kHurtFadeBeginStep)
-        item.label->setScale(1.0f);
-    else
+    if (!overlaps)
+        return;
+    // 状态提示留在数字上方，其他组向距离较近的一侧避让。
+    if (!item.shiftAbove.has_value())
+        item.shiftAbove = item.face == Face::kWord || above <= -below;
+    const float shift = *item.shiftAbove ? above : below;
+    item.bounds.origin.y += shift;
+    item.label->setPositionY(item.label->getPositionY() + shift);
+    if (item.word)
+        item.word->setPositionY(item.word->getPositionY() + shift);
+}
+
+void HurtNumber::applyStep(Item& item) const
+{
+    // 第 0 步为刚取出标签的初始姿态，50 毫秒后数字半透明闪入。
+    static constexpr float kNumberScale[] = {1.0f, 3.0f, 2.0f, 1.4f, 0.8f, 0.6f};
+    static constexpr float kWordScale[]   = {1.0f, 2.0f, 1.4f, 1.4f, 0.8f, 0.6f};
+    const size_t step = static_cast<size_t>(item.step);
+    const float numberScale = step < std::size(kNumberScale) ? kNumberScale[step] : 1.0f;
+    const float wordScale = step < std::size(kWordScale) ? kWordScale[step] : 1.0f;
+    const int fadeSteps = std::max(0, item.step - kHurtHoldEndStep);
+    const auto alpha = static_cast<uint8_t>(std::max(0, 255 - fadeSteps * kHurtFadeAlphaStep));
+    const float y = item.y + fadeSteps * kHurtFadeRise;
+    const bool standaloneWord = item.face == Face::kWord;
+    item.label->setScale(standaloneWord ? wordScale : numberScale);
+    item.label->setOpacity(!standaloneWord && step == 1 ? 107 : alpha);
+    item.label->setPosition(item.x, y + (standaloneWord ? kHurtWordRise : 0.0f));
+    item.bounds = item.label->getBoundingBox();
+    if (item.word)
     {
-        item.alpha = std::max(0, item.alpha - kHurtFadeAlphaStep);
-        item.y += kHurtFadeRise;
-        item.label->setPosition(item.x, item.y + (word ? kHurtWordRise : 0.0f));
-        item.label->setOpacity(static_cast<uint8_t>(item.alpha));
+        // 按两行当前缩放的半高之和避让，收回后恢复原有行距。
+        const float halfHeights = (item.bounds.size.height + item.word->getContentSize().height * wordScale) * 0.5f;
+        item.word->setScale(wordScale);
+        item.word->setOpacity(alpha);
+        item.word->setPosition(item.x, y + std::max(kHurtWordRise, halfHeights + kHurtWordGap));
+        item.bounds.merge(item.word->getBoundingBox());
     }
+
+    separate(item);
 }
 
 void HurtNumber::update(float delta)
@@ -200,12 +258,14 @@ void HurtNumber::update(float delta)
     for (auto& item : m_active)
     {
         item.carryMs += delta * 1000.0f;
+        if (item.carryMs < kHurtStepMs)
+            continue;
         while (item.carryMs >= kHurtStepMs && item.step < kHurtStepCount)
         {
-            applyStep(item);
             item.carryMs -= kHurtStepMs;
             ++item.step;
         }
+        applyStep(item);
     }
     for (auto it = m_active.begin(); it != m_active.end();)
     {
@@ -219,17 +279,24 @@ void HurtNumber::update(float delta)
     }
 }
 
-void HurtNumber::recycle(Item& item)
+void HurtNumber::recycleLabel(Face face, ax::Label* label)
 {
-    item.label->setVisible(false);
-    m_pool[static_cast<size_t>(item.face)].push_back(item.label);
-    item.label = nullptr;
+    label->setVisible(false);
+    m_pool[static_cast<size_t>(face)].push_back(label);
+}
+
+void HurtNumber::recycle(const Item& item)
+{
+    recycleLabel(item.face, item.label);
+    if (item.word)
+        recycleLabel(Face::kWord, item.word);
+    m_activeLabels -= item.word ? 2 : 1;
 }
 
 void HurtNumber::clear()
 {
-    for (auto& item : m_active)
-        item.label->removeFromParent();
+    for (const auto& item : m_active)
+        recycle(item);
     m_active.clear();
     for (auto& pool : m_pool)
     {

@@ -22,6 +22,7 @@ struct Glyph
     int y      = 0;
     int width  = 0;
     int height = 0;
+    int advance = 0;
     int page   = 0;
 };
 
@@ -32,6 +33,7 @@ struct FontFace
     int scaleH      = 0;
     int pages       = 0;
     int lineHeight  = 0;
+    int glyphCount  = -1;
     std::vector<Glyph> glyphs;
 };
 
@@ -106,11 +108,18 @@ FontFace parseFace(const std::string& fntPath, const std::string& text)
         }
         else if (line.starts_with("page id"))
         {
+            REQUIRE(face.atlasPath.empty());
             REQUIRE(fieldInt(line, "id").value_or(-1) == 0);
             const auto pageFile = fieldQuoted(line, "file");
             REQUIRE(pageFile.has_value());
             REQUIRE_FALSE(pageFile->empty());
             face.atlasPath = atlasPath(fntPath, *pageFile);
+        }
+        else if (line.starts_with("chars "))
+        {
+            REQUIRE(face.glyphCount == -1);
+            face.glyphCount = fieldInt(line, "count").value_or(-1);
+            REQUIRE(face.glyphCount > 0);
         }
         else if (line.starts_with("char "))
         {
@@ -120,6 +129,7 @@ FontFace parseFace(const std::string& fntPath, const std::string& text)
             glyph.y      = fieldInt(line, "y").value_or(-1);
             glyph.width  = fieldInt(line, "width").value_or(-1);
             glyph.height = fieldInt(line, "height").value_or(-1);
+            glyph.advance = fieldInt(line, "xadvance").value_or(-1);
             glyph.page   = fieldInt(line, "page").value_or(-1);
             face.glyphs.push_back(glyph);
         }
@@ -150,7 +160,9 @@ TEST_CASE("hurt BMFont faces have atlas pages and required glyphs")
         {"/mugen/font/hurt_normal.fnt", "0123456789"},
         {"/mugen/font/hurt_hero.fnt", "0123456789"},
         {"/mugen/font/hurt_crit.fnt", "0123456789"},
-        {"/mugen/font/hurt_word.fnt", "MD"},
+        {"/mugen/font/hurt_extra.fnt", "0123456789"},
+        {"/mugen/font/hurt_gold.fnt", "0123456789"},
+        {"/mugen/font/hurt_word.fnt", "BCDEFIMNPRS"},
     };
 
     for (const auto& contract : kFaces)
@@ -168,7 +180,9 @@ TEST_CASE("hurt BMFont faces have atlas pages and required glyphs")
         REQUIRE(face.pages == 1);
         REQUIRE(face.scaleW > 0);
         REQUIRE(face.scaleH > 0);
-        REQUIRE_FALSE(face.atlasPath.empty());
+        REQUIRE(face.atlasPath == "/mugen/font/shared.png");
+        REQUIRE(face.glyphCount == static_cast<int>(contract.glyphs.size()));
+        REQUIRE(face.glyphs.size() == contract.glyphs.size());
         REQUIRE(fs->isFile(face.atlasPath));
 
         std::vector<uint8_t> png;
@@ -194,11 +208,12 @@ TEST_CASE("hurt BMFont faces have atlas pages and required glyphs")
             CHECK(glyph.page == 0);
             CHECK(glyph.x >= 0);
             CHECK(glyph.y >= 0);
-            CHECK(glyph.width >= 0);
-            CHECK(glyph.height >= 0);
+            CHECK(glyph.width > 0);
+            CHECK(glyph.height > 0);
+            CHECK(glyph.advance > 0);
             CHECK(glyph.x + glyph.width <= face.scaleW);
             CHECK(glyph.y + glyph.height <= face.scaleH);
-            present.insert(glyph.id);
+            CHECK(present.insert(glyph.id).second);
         }
         for (unsigned char ch : std::string_view(contract.glyphs))
         {

@@ -3,6 +3,7 @@
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/Systems.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/present/PresentationEvent.h"
 #include "mugen/sim/rollback/RollbackSession.h"
@@ -340,6 +341,172 @@ TEST_CASE("presentation retains every hit during hitstop with stable frame order
     h.tickWorld();
     CHECK(queue.events.empty());
     CHECK(queue.nextSeq == nextSeq + 1);
+}
+
+TEST_CASE("presentation buff Added alone emits only spine even with a mapped hurt word")
+{
+    Harness h;
+    auto& buffs = h.world.ecs().singleton<EventQueue<BuffEvent>>();
+    buffs.push(BuffEvent{h.self, 114, 1, BuffPhase::Added});
+    buffs.push(BuffEvent{h.self, 71, 2, BuffPhase::Added});
+    runPresentation(h.world);
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    CHECK_FALSE(hasPayload<HurtNumberTips>(queue));
+    REQUIRE(countPayloads<BuffSpine>(queue.events) == 1);
+    CHECK(findPayload<BuffSpine>(queue)->buffId == 114);
+}
+
+TEST_CASE("presentation packed timer-only durance expires without applying control or emitting a tip")
+{
+    Harness h;
+    constexpr int32_t id = 20000402;
+    const auto* def = conf::Config::instance().find<BuffDef>(id);
+    REQUIRE(def != nullptr);
+    REQUIRE(def->presentation.showTips == 0);
+    REQUIRE(def->lifecycle.executeType == 2);
+    REQUIRE(def->lifecycle.times == 0);
+    REQUIRE(def->activation.beginOn == TriggerPoint::None);
+    h.admit(id);
+    const auto* instance = findBuff(h.world, h.self, id);
+    REQUIRE(instance != nullptr);
+    CHECK_FALSE(instance->latched);
+    h.setTickSeconds(1);
+    h.tickBuff();
+    CHECK_FALSE(hasFlag(h.world, h.self, ExtraState::Durance));
+    h.tickBuff();
+    CHECK(findBuff(h.world, h.self, id) == nullptr);
+    runPresentation(h.world);
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    CHECK(countPayloads<BuffSpine>(queue.events) == 2);
+    CHECK_FALSE(hasPayload<HurtNumberTips>(queue));
+}
+
+TEST_CASE("presentation packed durance emits a tip only on activation")
+{
+    Harness h;
+    constexpr int32_t id = 11230;
+    const auto* def = conf::Config::instance().find<BuffDef>(id);
+    REQUIRE(def != nullptr);
+    REQUIRE(def->admission.resetType == 3);
+    h.admit(id);
+    REQUIRE(hasFlag(h.world, h.self, ExtraState::Durance));
+    h.tickWorld();
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    REQUIRE(countPayloads<HurtNumberTips>(queue.events) == 1);
+    CHECK(findPayload<HurtNumberTips>(queue)->text == "BIND");
+    const auto* added = findPayload<BuffSpine>(queue);
+    REQUIRE(added != nullptr);
+    const auto serial = added->serial;
+
+    h.admit(id);
+    h.tickWorld();
+    CHECK(hasFlag(h.world, h.self, ExtraState::Durance));
+    const auto* refreshed = findPayload<BuffSpine>(queue);
+    REQUIRE(refreshed != nullptr);
+    CHECK(refreshed->serial == serial);
+    CHECK_FALSE(hasPayload<HurtNumberTips>(queue));
+
+    h.remove(id);
+    h.tickWorld();
+    CHECK_FALSE(hasFlag(h.world, h.self, ExtraState::Durance));
+    const auto* removed = findPayload<BuffSpine>(queue);
+    REQUIRE(removed != nullptr);
+    CHECK(removed->serial == serial);
+    CHECK(removed->stage == 0);
+    CHECK_FALSE(hasPayload<HurtNumberTips>(queue));
+}
+
+TEST_CASE("presentation packed poison pairs each actual entry with one damage number and one tip")
+{
+    Harness h;
+    int32_t id = 13;
+    SUBCASE("immediate poison repeats on its second entry") {}
+    SUBCASE("delayed poison waits for its first entry") { id = 11314; }
+    const auto* def = conf::Config::instance().find<BuffDef>(id);
+    REQUIRE(def != nullptr);
+    REQUIRE(def->presentation.showTips == 0);
+    const auto& queue = h.world.ecs().singleton<PresentationEvents>();
+    const auto checkPulse = [&](bool active) {
+        REQUIRE(countPayloads<HurtNumber>(queue.events) == (active ? 1u : 0u));
+        REQUIRE(countPayloads<HurtNumberTips>(queue.events) == (active ? 1u : 0u));
+        if (active)
+        {
+            CHECK(findPayload<HurtNumber>(queue)->value > 0);
+            CHECK(findPayload<HurtNumberTips>(queue)->text == "POISON");
+        }
+    };
+
+    h.admit(id);
+    // 周期先比较再累加，满一秒后的下一次推进才触发 Enter。
+    for (Fixed elapsed{}; elapsed < "1"_fx; elapsed += kLogicDtMs / "1000"_fx)
+    {
+        h.tickWorld();
+        checkPulse(elapsed == Fixed{} && id == 13);
+    }
+    h.tickWorld();
+    checkPulse(true);
+}
+
+TEST_CASE("presentation unmapped packed buff emits no hurt word")
+{
+    Harness h;
+    h.admit(4);
+    const auto& facts = h.world.ecs().singleton<EventQueue<BuffEvent>>().items;
+    REQUIRE_FALSE(facts.empty());
+    CHECK(facts.back().buffId == 4);
+    runPresentation(h.world);
+    CHECK_FALSE(hasPayload<HurtNumberTips>(h.world.ecs().singleton<PresentationEvents>()));
+}
+
+TEST_CASE("presentation packed buff activation tips follow hits and spines in cue order")
+{
+    Harness h;
+    auto& ecs = h.world.ecs();
+    HitEvent hit;
+    hit.attacker = h.other;
+    hit.target = h.self;
+    hit.result = HitResult::Miss;
+    ecs.singleton<EventQueue<HitEvent>>().push(hit);
+    hit.result = HitResult::Evade;
+    ecs.singleton<EventQueue<HitEvent>>().push(hit);
+
+    h.admit(114);
+    h.admitTo(h.other, 70550);
+    h.admitTo(h.other, 71);
+    h.admit(11230);
+    runPresentation(h.world);
+
+    std::vector<const PresentationEvent*> batch;
+    for (const auto& event : ecs.singleton<PresentationEvents>().events)
+        if (std::holds_alternative<HurtNumberTips>(event.payload) || std::holds_alternative<BuffSpine>(event.payload))
+            batch.push_back(&event);
+    REQUIRE(batch.size() == 8);
+    for (size_t i = 1; i < batch.size(); ++i)
+    {
+        CHECK(batch[i]->ordinal > batch[i - 1]->ordinal);
+        CHECK(batch[i]->seq > batch[i - 1]->seq);
+    }
+    const auto checkTip = [&](size_t index, Entity entity, const char* text) {
+        const auto* tip = std::get_if<HurtNumberTips>(&batch[index]->payload);
+        REQUIRE(tip != nullptr);
+        CHECK(batch[index]->entity == entity);
+        CHECK(tip->text == text);
+    };
+    const auto checkSpine = [&](size_t index, int32_t id) {
+        const auto* spine = std::get_if<BuffSpine>(&batch[index]->payload);
+        REQUIRE(spine != nullptr);
+        CHECK(batch[index]->entity == h.self);
+        CHECK(spine->buffId == id);
+        CHECK(spine->stage == 1);
+    };
+    checkTip(0, h.self, "MISS");
+    checkTip(1, h.self, "DODGE");
+    checkSpine(2, 114);
+    checkSpine(3, 11230);
+    checkTip(4, h.self, "STUN");
+    checkTip(5, h.other, "POISON");
+    checkTip(6, h.other, "ICE");
+    checkTip(7, h.self, "BIND");
 }
 
 TEST_CASE("presentation buff spine and visual cues")

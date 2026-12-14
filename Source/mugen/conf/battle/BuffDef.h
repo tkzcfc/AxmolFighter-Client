@@ -818,7 +818,17 @@ struct BuffActivation
                releaseOn)
 };
 
-// 表现层透传。逻辑不读这些字段。
+// Buff 规则对应的状态飘字。
+enum class BuffHurtWord : uint8_t
+{
+    None,
+    Stun,
+    Poison,
+    Cold,
+    Durance,
+};
+
+// Buff 表现配置。模拟层读取飘字类型以发送生效提示。
 struct BuffPresentation
 {
     // Spine 资源。
@@ -839,8 +849,10 @@ struct BuffPresentation
     int32_t nameId = 0;
     // 描述文本 id。
     int32_t descId = 0;
-    // 是否弹提示。
+    // 是否显示 Buff 图标。
     int32_t showTips = 0;
+    // 规则决定头顶飘字类型，与图标开关无关。
+    BuffHurtWord hurtWord = BuffHurtWord::None;
 
     MG_REFLECT(BuffPresentation,
                spineId,
@@ -852,7 +864,8 @@ struct BuffPresentation
                iconDescId,
                nameId,
                descId,
-               showTips)
+               showTips,
+               hurtWord)
 };
 
 // 一行 buff 的运行时定义。由 buff.lua 与 buff_rule.lua 降级。

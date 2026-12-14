@@ -9,6 +9,7 @@
 #include "2d/FontAtlasCache.h"
 #include "2d/FontFNT.h"
 #include "mugen/render/spine/SpineSkeletonCache.h"
+#include "mugen/sim/Systems.h"
 
 #include <memory>
 #include <functional>
@@ -640,6 +641,59 @@ TEST_CASE("existing snapshot reset invalidates a settled candidate at an unchang
     fixture.complete(corrected);
     CHECK(presenter.publishedRevision() == revision + 1);
     expectTip(presenter, 46);
+}
+
+TEST_CASE("live hit results deliver only dodge and miss glyphs to the overlay once")
+{
+    using namespace mugen::sim;
+    DeliveryFixture fixture;
+    fixture.enter("room_a", 1, 0, 1);
+    auto& ecs = fixture.world().ecs();
+    const auto target = ecs.create();
+    TransformComponent transform{};
+    transform.position.x = mugen::Fixed::fromInt(300);
+    transform.position.z = mugen::Fixed::fromInt(100);
+    ecs.add(target, transform);
+    auto& hits = ecs.singleton<mugen::EventQueue<HitEvent>>();
+    for (auto result : {HitResult::Evade, HitResult::Miss, HitResult::NoDamage})
+    {
+        HitEvent hit{};
+        hit.target = target;
+        hit.result = result;
+        hits.push(hit);
+    }
+    runPresentation(fixture.world());
+
+    // 第二次呈现保留原队列与序号，零时间推进不会让重复交付的标签过期。
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        CAPTURE(pass);
+        REQUIRE(fixture.present() == PresentationStatus::Presented);
+        CHECK(fixture.presenter().takeTextBatch().empty());
+        auto* world = fixture.root().getChildByName("world");
+        REQUIRE(world);
+        auto* overlay = world->getChildByName("overlay");
+        REQUIRE(overlay);
+        int visible = 0;
+        int dodge = 0;
+        int miss = 0;
+        for (auto* child : overlay->getChildren())
+        {
+            auto* label = dynamic_cast<ax::Label*>(child);
+            if (!label || !label->isVisible())
+                continue;
+            ++visible;
+            CHECK_GT(label->getOpacity(), 0);
+            REQUIRE(label->getLetter(0));
+            if (label->getString() == "D")
+                ++dodge;
+            if (label->getString() == "M")
+                ++miss;
+        }
+        CHECK_EQ(visible, 2);
+        CHECK_EQ(dodge, 1);
+        CHECK_EQ(miss, 1);
+    }
 }
 
 TEST_CASE("published rewind and existing same-frame snapshot reset gate revision text and live sequence")

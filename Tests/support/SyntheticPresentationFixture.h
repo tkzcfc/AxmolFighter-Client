@@ -8,6 +8,7 @@
 #include "2d/FontAtlas.h"
 #include "2d/FontAtlasCache.h"
 #include "2d/FontFNT.h"
+#include "2d/Label.h"
 #include "mugen/core/io/FileUtils.h"
 #include "mugen/render/LayerRuntimeLoader.h"
 #include "mugen/render/battle/WorldPresenter.h"
@@ -339,6 +340,46 @@ inline void installPresentationBody(IsolatedPresentationVfs& vfs)
         R"({"skeleton":{"hash":"q06-delivery","spine":"3.4.02"},"bones":[{"name":"root"}],"slots":[{"name":"body","bone":"root","attachment":"body"}],"skins":{"default":{"body":{"body":{"width":1,"height":1}}}},"animations":{"idle":{"bones":{"root":{"translate":[{"time":0},{"time":1}]}}},"stand":{},"running":{},"special":{}}})");
 }
 
+inline void installPresentationFonts(IsolatedPresentationVfs& vfs)
+{
+    // 独立纹理键避免复用真实资源缓存。每个字形在共享图集中占一个像素。
+    constexpr std::string_view digits = "0123456789";
+    constexpr std::string_view words = "BCDEFIMNPRS";
+    constexpr auto width = words.size();
+    vfs.putBytes("/mugen/font/q06_delivery.png", presentationPng(width, 6));
+    ax::AutoreleasePool probes("Q06Delivery.fonts");
+    auto install = [&](const std::string& face, std::string_view glyphs, int row) {
+        const auto path = "/mugen/font/" + face + ".fnt";
+        CAPTURE(path);
+        std::string font = "info face=\"" + face +
+            "\" size=1 bold=0 italic=0 charset=\"\" unicode=1 stretchH=100 smooth=0 aa=1 padding=0,0,0,0 spacing=0,0\n"
+            "common lineHeight=1 base=1 scaleW=" + std::to_string(width) + " scaleH=6 pages=1 packed=0\n"
+            "page id=0 file=\"q06_delivery.png\"\nchars count=" + std::to_string(glyphs.size()) + "\n";
+        for (size_t x = 0; x < glyphs.size(); ++x)
+            font += "char id=" + std::to_string(glyphs[x]) + " x=" + std::to_string(x) + " y=" + std::to_string(row) +
+                    " width=1 height=1 xoffset=0 yoffset=0 xadvance=1 page=0 chnl=15\n";
+        vfs.put(path, font);
+
+        auto* label = ax::Label::createWithBMFont(path, glyphs);
+        REQUIRE(label);
+        auto* atlas = label->getFontAtlas();
+        REQUIRE(atlas);
+        for (char ch : glyphs)
+        {
+            CAPTURE(ch);
+            ax::FontLetterDefinition definition{};
+            REQUIRE(atlas->getLetterDefinitionForChar(ch, definition));
+            REQUIRE(definition.validDefinition);
+        }
+    };
+    install("hurt_normal", digits, 0);
+    install("hurt_hero", digits, 1);
+    install("hurt_crit", digits, 2);
+    install("hurt_extra", digits, 3);
+    install("hurt_gold", digits, 4);
+    install("hurt_word", words, 5);
+}
+
 inline void installPresentationResources(IsolatedPresentationVfs& vfs)
 {
     REQUIRE(vfs.ready());
@@ -346,14 +387,7 @@ inline void installPresentationResources(IsolatedPresentationVfs& vfs)
     REQUIRE(fairygui::UIPackage::getByName("Screen_Battle") == nullptr);
     vfs.putBytes("/UI/Screen_Battle/Screen_Battle.fui", presentationPackage());
     vfs.putBytes("/UI/Screen_Battle/Screen_Battle_atlas0.png", presentationPng(448, 384));
-    vfs.putBytes("/mugen/font/q06_delivery.png", presentationPng(1, 1));
-    const std::string font =
-        "info face=\"Q06Delivery\" size=1 bold=0 italic=0 charset=\"\" unicode=1 stretchH=100 smooth=0 aa=1 padding=0,0,0,0 spacing=0,0\n"
-        "common lineHeight=1 base=1 scaleW=1 scaleH=1 pages=1 packed=0\n"
-        "page id=0 file=\"q06_delivery.png\"\nchars count=1\n"
-        "char id=32 x=0 y=0 width=1 height=1 xoffset=0 yoffset=0 xadvance=1 page=0 chnl=15\n";
-    for (const char* face : {"hurt_normal", "hurt_hero", "hurt_crit", "hurt_word"})
-        vfs.put(std::string("/mugen/font/") + face + ".fnt", font);
+    installPresentationFonts(vfs);
     installPresentationBody(vfs);
     vfs.put("/mugen/spine/q06_delivery/body.atlas",
         "body.png\nsize: 1,1\nformat: RGBA8888\nfilter: Nearest,Nearest\nrepeat: none\n"

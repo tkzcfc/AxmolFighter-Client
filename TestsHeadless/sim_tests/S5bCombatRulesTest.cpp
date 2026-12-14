@@ -9,12 +9,15 @@
 #include "mugen/core/serialize/Hash.h"
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/life/EntityFactory.h"
+#include "mugen/sim/present/PresentationEvent.h"
 #include "mugen/sim/room/RoomWarning.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/skill/SkillRules.h"
 
 #include <algorithm>
+#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace mugen;
@@ -223,6 +226,22 @@ std::vector<int32_t> addedInOrder(const World& world, const std::vector<int32_t>
     return added;
 }
 
+// 只检查接触判定产生的两种提示，避免混入状态漂字。
+void checkContactTips(World& world, Entity target, std::string_view expected)
+{
+    int count = 0;
+    for (const auto& event : world.ecs().singleton<PresentationEvents>().events)
+    {
+        const auto* tip = std::get_if<HurtNumberTips>(&event.payload);
+        if (!tip || (tip->text != "MISS" && tip->text != "DODGE"))
+            continue;
+        CHECK(event.entity == target);
+        CHECK(tip->text == expected);
+        ++count;
+    }
+    CHECK(count == (expected.empty() ? 0 : 1));
+}
+
 // Dodge 必须来自真实按键和技能提交；移除技能附带状态后单独控制无敌条件。
 void enterDodge(World& world, Entity hero)
 {
@@ -304,6 +323,8 @@ TEST_CASE("S5b rules: rejected receivers consume quota dedupe and interval befor
     if (miss && !hits.empty())
         CHECK(hits.front().result == HitResult::Miss);
     checkRng(world, expected);
+    runPresentation(world);
+    checkContactTips(world, first, miss ? "MISS" : "");
 }
 
 TEST_CASE("S5b rules: an invincible first contact spends one of two hits before the batch interval starts")
@@ -367,7 +388,10 @@ TEST_CASE("S5b rules: real Hero Dodge requires invincibility control and honors 
     const Entity attacker = f.actor(EntityCamp::Our);
     const Entity target = f.actor(EntityCamp::Enemy, true);
     if (dodge)
+    {
         enterDodge(world, target);
+        checkContactTips(world, target, "");
+    }
     f.hit().hitMust = must ? 1 : 0;
     f.effect().hitExtraControl = {controlled ? 0 : 1, 0};
     buff_test::BuffDefGuard defs;
@@ -409,6 +433,8 @@ TEST_CASE("S5b rules: real Hero Dodge requires invincibility control and honors 
     CHECK(skill::rules::isDodging(world, target) == (dodge && !accepted));
     CHECK(world.ecs().get<HitTrackerComponent>(effect).hitCount == 1);
     checkRng(world, expected);
+    runPresentation(world);
+    checkContactTips(world, target, suppressed && dodge ? "DODGE" : "");
 }
 
 TEST_CASE("S5b rules: dependent receiver and attacker hooks observe installed then cleared hit identity")

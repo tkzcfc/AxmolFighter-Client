@@ -155,6 +155,32 @@ private:
             emit(ev.entity, BuffSpine{ev.serial, spineId, hasDisappear ? 3 : 0, ev.buffId});
     }
 
+    // Added 也会记录刷新和延迟激活，只有实际生效的提示才触发漂字。
+    void emitBuffHurtWord(const CueEvent& ev)
+    {
+        const auto* def = conf::Config::instance().find<conf::battle::BuffDef>(ev.id);
+        if (!def)
+            return;
+        using conf::battle::BuffHurtWord;
+        switch (def->presentation.hurtWord)
+        {
+        case BuffHurtWord::None:
+            break;
+        case BuffHurtWord::Stun:
+            emit(ev.entity, HurtNumberTips{"STUN"});
+            break;
+        case BuffHurtWord::Poison:
+            emit(ev.entity, HurtNumberTips{"POISON"});
+            break;
+        case BuffHurtWord::Cold:
+            emit(ev.entity, HurtNumberTips{"ICE"});
+            break;
+        case BuffHurtWord::Durance:
+            emit(ev.entity, HurtNumberTips{"BIND"});
+            break;
+        }
+    }
+
     // 提示按来源实体发出，音效候选保留原顺序供表现层选择。
     void emitCue(const CueEvent& ev)
     {
@@ -196,6 +222,9 @@ private:
             // 施加时才携带正资源编号，解除时不打断已在播放的墨汁效果。
             if (ev.id > 0)
                 emit(ev.entity, InkScreen{ev.id});
+            break;
+        case CueKind::BuffHurtWord:
+            emitBuffHurtWord(ev);
             break;
         case CueKind::CastRejected:
             emit(ev.entity, CastRejected{static_cast<InputKey>(ev.param)});

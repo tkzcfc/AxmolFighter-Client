@@ -41,6 +41,8 @@ struct Exec
     BuffContext abilityContext;
     // 能力实例身份与 Buff 序号分开，回调后按持有者和序号重查。
     uint32_t abilitySerial = 0;
+    // 仅 Enter 钩子提供 DOT 生效时的飘字类型。
+    conf::battle::BuffHurtWord enterHurtWord = conf::battle::BuffHurtWord::None;
 };
 
 // 只控制本次直接移除的行为脉冲，不传递给 Exit 内嵌套的普通操作。

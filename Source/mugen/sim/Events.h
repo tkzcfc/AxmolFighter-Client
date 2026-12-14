@@ -157,6 +157,8 @@ enum class CueKind : uint8_t
     TransformSwap = 10,
     // 玩家按下已映射但当前不可施放的技能。
     CastRejected = 11,
+    // 状态飘字，entity 为受影响实体，id 为 Buff 标识。
+    BuffHurtWord = 12,
 };
 // 房间事件种类。
 enum class RoomEventKind : uint8_t

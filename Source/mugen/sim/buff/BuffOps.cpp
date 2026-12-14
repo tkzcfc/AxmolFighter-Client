@@ -922,6 +922,16 @@ void revoke(World& world, Entity entity, uint32_t serial, bool removeKids)
     syncMoveScale(world, entity);
 }
 
+// 飘字跟随实际生效的目标，表现层按 Buff 标识读取类型。
+static void emitBuffHurtWord(World& world, Entity self, int32_t buffId)
+{
+    CueEvent event;
+    event.entity = self;
+    event.kind   = CueKind::BuffHurtWord;
+    event.id     = buffId;
+    world.ecs().singleton<EventQueue<CueEvent>>().push(event);
+}
+
 // 操作先检查条件和首次生效限制，再按当前寄存器求值。能力操作没有对应的普通 Buff 实例。
 void execOp(Exec& exec, const BuffOp& op)
 {
@@ -990,6 +1000,8 @@ void execOp(Exec& exec, const BuffOp& op)
         visualCue(world, self, op.visual, 1, op.inkSpineId);
         break;
     case BuffOpKind::Dot:
+        if (exec.enterHurtWord == BuffHurtWord::Poison || exec.enterHurtWord == BuffHurtWord::Cold)
+            emitBuffHurtWord(world, self, inst->id);
         applyPeriodicHp(world, self, inst, value);
         break;
     case BuffOpKind::Resource:
@@ -1196,7 +1208,10 @@ void onHook(World& world, Entity entity, uint32_t serial, int32_t hook)
     const int32_t releaseOn = def->activation.releaseOn;
     std::vector<BuffOp> ops;
     if (hook == static_cast<int32_t>(BuffHook::Enter))
+    {
+        exec.enterHurtWord = def->presentation.hurtWord;
         ops = def->onEnter;
+    }
     else if (hook == static_cast<int32_t>(BuffHook::Tick))
         ops = def->onTick;
     else if (hook == static_cast<int32_t>(BuffHook::Begin))
@@ -1208,6 +1223,9 @@ void onHook(World& world, Entity entity, uint32_t serial, int32_t hook)
     if (latchNow)
     {
         inst->latched = true;
+        const auto word = def->presentation.hurtWord;
+        if (word == BuffHurtWord::Stun || word == BuffHurtWord::Durance)
+            emitBuffHurtWord(world, entity, inst->id);
         if (!applyFirstLatch(exec, ops, persistent))
             return;
     }
