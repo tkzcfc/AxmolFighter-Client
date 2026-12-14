@@ -2,6 +2,9 @@
 #include "NetErr.h"
 #include "NetLog.h"
 #include "gateway_client.pb.h"
+#if _AX_TESTS
+#    include "client_game.pb.h"
+#endif
 #include <chrono>
 #include <algorithm>
 #include <cstring>
@@ -555,6 +558,15 @@ int NetClient::writeFrame(uint8_t cmd, uint16_t msgId, int32_t serial, const cha
     if (length > 0)
         obs.write_bytes(data, static_cast<int>(length));
 
+#if _AX_TESTS
+    if (m_captureSeeds && cmd == CMD_BUSINESS && serial < 0)
+    {
+        if (msgId == static_cast<uint16_t>(PB::Game::ArmamentSyncReq::Id))
+            m_armamentSeeds.emplace_back(data, length);
+        else if (msgId == static_cast<uint16_t>(PB::Game::PetSyncReq::Id))
+            m_petSeeds.emplace_back(data, length);
+    }
+#endif
     return m_transport->send(m_connectionId, obs);
 }
 

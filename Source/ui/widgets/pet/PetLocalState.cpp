@@ -100,6 +100,8 @@ void PetLocalState::addStar(int32_t configId, int32_t delta)
 
 void PetLocalState::loadFromServer(const PB::Types::CharacterInfo& character)
 {
+    // 空表补种和部分表补齐都从当前配置开始，不能沿用上一角色的等级和星级。
+    m_byId.clear();
     ensureUnlocked();
     for (const auto& p : character.pets())
     {

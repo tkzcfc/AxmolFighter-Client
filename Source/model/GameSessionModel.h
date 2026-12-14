@@ -28,7 +28,7 @@ public:
     AccountModel account;            // 当前登录的账号信息
 
     std::vector<CharacterModel> characters;  // 账号下所有角色列表
-    int64_t selectedCharacterID = 0;         // 当前选中的角色ID
+    int64_t selectedCharacterID = 0;         // 服务端已确认的角色，列表预选不写入
 
     CharacterModel selectedCharacter;  // 选中的角色详细信息
     InventoryModel selectedInventory;  // 选中角色的背包（装备+物品）
@@ -36,10 +36,12 @@ public:
 
     void clear();
 
-    void setFromLoginResp(const PB::Game::LoginResp& resp, const std::string& accountName);
-    void setCharacterListFromResp(const PB::Game::FetchCharacterListResp& resp);
-    void appendFromCreateResp(const PB::Game::CreateCharacterResp& resp);
-    void setSelectedFromSelectResp(const PB::Game::SelectCharacterResp& resp);
+    // 登录和选角校验失败时保留整个旧快照，包括队伍会话代次。
+    bool setFromLoginResp(const PB::Game::LoginResp& resp, const std::string& accountName);
+    // 仅接纳完整有效的列表或新角色，成功也不改变已确认的选角。
+    bool setCharacterListFromResp(const PB::Game::FetchCharacterListResp& resp);
+    bool appendFromCreateResp(const PB::Game::CreateCharacterResp& resp);
+    bool setSelectedFromSelectResp(const PB::Game::SelectCharacterResp& resp, int64_t expectedCharacterId);
 
     // 切职成功后写回当前角色与列表中的对应项。
     void applyConfirmedProfession(int32_t professionId, const std::vector<SkillSlotModel>& slots);

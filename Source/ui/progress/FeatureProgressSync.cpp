@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gameui
@@ -95,8 +96,9 @@ FeatureProgressSync* FeatureProgressSync::getInstance()
     return p;
 }
 
-void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& character)
+void FeatureProgressSync::resetSession()
 {
+    ++m_hydrationEpoch;
     ++m_professionChangeEpoch;
     m_professionChangeInFlight = false;
     ++m_skillSlotsEpoch;
@@ -107,10 +109,30 @@ void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& c
     m_artifactSlotsDirty = false;
     m_artifactSlotsRequested.clear();
     // 换代作废在途/待发的神器请求：待发回调按失败结清避免悬挂，待发向量丢弃。
-    auto stalePendingCompletion = std::move(m_artifactSlotsPendingCompletion);
+    // std::function 移动后仍可能可调用。回调可重入重置路径，取出时必须先清空成员。
+    auto stalePendingCompletion = std::exchange(m_artifactSlotsPendingCompletion, nullptr);
     m_artifactSlotsPending.clear();
     if (stalePendingCompletion)
         stalePendingCompletion(false, "selected character changed");
+}
+
+void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& character)
+{
+    const auto* session = AppContext::get().gameSession();
+    const auto identity = session->party.identity();
+    if (character.character_id() <= 0 || character.character_id() != session->selectedCharacterID ||
+        identity.characterId != character.character_id() || !session->party.matches(identity))
+    {
+        AXLOGE("FeatureProgressSync: hydration requires a confirmed selection");
+        return;
+    }
+
+    // 结清旧请求和取消升级都可能同步触发下一次选角。
+    const std::weak_ptr alive = m_syncLifetime;
+    const auto epoch = m_hydrationEpoch + 1;
+    resetSession();
+    if (alive.expired() || epoch != m_hydrationEpoch || !session->party.matches(identity))
+        return;
 
     const int32_t occupation = character.class_id();
 
@@ -119,33 +141,35 @@ void FeatureProgressSync::hydrateFromCharacter(const PB::Types::CharacterInfo& c
 
     auto& skills = SkillLocalState::instance();
     skills.loadFromServer(character);
+    if (alive.expired() || epoch != m_hydrationEpoch || !session->party.matches(identity))
+        return;
 
     auto& pets = PetLocalState::instance();
     pets.loadFromServer(character);
 
     // 神器槽位入库：缺行为空向量，属首次登录的预期状态，不做种子推送。
-    if (character.character_id() <= 0)
-    {
-        AXLOGE("FeatureProgressSync: hydrate artifact slots with invalid character id {}",
+    const auto artifactSlots = compactArtifactSlotsFromProto(character.artifact_slots());
+    if (!artifactSlots)
+        AXLOGE("FeatureProgressSync: rejected invalid artifact slot shape for character {}",
                character.character_id());
-    }
-    else
-    {
-        const auto artifactSlots = compactArtifactSlotsFromProto(character.artifact_slots());
-        if (!artifactSlots)
-            AXLOGE("FeatureProgressSync: rejected invalid artifact slot shape for character {}",
-                   character.character_id());
-        else if (!saveArtifactSlotsForCharacter(character.character_id(), *artifactSlots))
-            AXLOGE("FeatureProgressSync: failed to persist hydrated artifact slots for character {}",
-                   character.character_id());
-    }
+    else if (!saveArtifactSlotsForCharacter(character.character_id(), *artifactSlots))
+        AXLOGE("FeatureProgressSync: failed to persist hydrated artifact slots for character {}",
+               character.character_id());
 
     AXLOGI(
         "FeatureProgressSync: hydrated armaments={} skills={} pets={} appearance={} activePet={} profession={}",
         character.armaments_size(), character.skill_slots_size(), character.pets_size(),
         character.armament_appearance_id(), character.active_pet_id(), skills.professionId());
 
-    // First login / empty DB: push unlock-all seed so progress persists across sessions.
+    // 同账号同角色重新选角也会换代；同代刷新不能重复写回空表种子。
+    if (m_seededGeneration == identity.generation)
+        return;
+    m_seededGeneration = identity.generation;
+    scheduleMissingSeeds(character);
+}
+
+void FeatureProgressSync::scheduleMissingSeeds(const PB::Types::CharacterInfo& character)
+{
     if (character.armaments_size() == 0)
         syncArmaments();
     if (character.skill_slots_size() == 0)
@@ -495,12 +519,22 @@ void FeatureProgressSync::syncArtifactSlots(const std::vector<mugen::sim::Artifa
 
     if (m_artifactSlotsInFlight)
     {
-        // 在途时不双发。先按失败结清上一个排队回调（P2）：被更新的请求取代后，
+        // 在途时不双发。先按失败结清上一个排队回调：被更新的请求取代后，
         // 旧回调若不结清，其面板将永远停留在保存中状态。
-        auto supersededCompletion = std::move(m_artifactSlotsPendingCompletion);
+        const std::weak_ptr alive = m_syncLifetime;
+        const auto epoch = m_hydrationEpoch;
+        auto supersededCompletion = std::exchange(m_artifactSlotsPendingCompletion, nullptr);
         m_artifactSlotsPending.clear();
         if (supersededCompletion)
             supersededCompletion(false, "superseded by a newer artifact slot request");
+        if (alive.expired())
+            return;
+        if (epoch != m_hydrationEpoch)
+        {
+            if (completion)
+                completion(false, "selected character changed");
+            return;
+        }
         m_artifactSlotsDirty                = true;
         m_artifactSlotsPending              = slots;
         m_artifactSlotsPendingCompletion    = std::move(completion);
@@ -556,7 +590,7 @@ void FeatureProgressSync::syncArtifactSlots(const std::vector<mugen::sim::Artifa
     // 在途期间的待发回调按同一失败结清，脏标记一并作废，由调用方决定是否重试。
     const auto failPending = [this](std::string_view error) {
         m_artifactSlotsDirty = false;
-        auto pendingCompletion = std::move(m_artifactSlotsPendingCompletion);
+        auto pendingCompletion = std::exchange(m_artifactSlotsPendingCompletion, nullptr);
         m_artifactSlotsPending.clear();
         if (pendingCompletion)
             pendingCompletion(false, error);
@@ -621,9 +655,20 @@ void FeatureProgressSync::syncArtifactSlots(const std::vector<mugen::sim::Artifa
         if (m_artifactSlotsDirty)
         {
             auto pendingSlots       = std::move(m_artifactSlotsPending);
-            auto pendingCompletion   = std::move(m_artifactSlotsPendingCompletion);
+            auto pendingCompletion   = std::exchange(m_artifactSlotsPendingCompletion, nullptr);
             m_artifactSlotsDirty     = false;
+            const std::weak_ptr alive = m_syncLifetime;
+            const auto hydrationEpoch = m_hydrationEpoch;
             finish(true, {});
+            if (alive.expired())
+                return;
+            // 完成回调可能同步重登，已取出的旧请求不能补发给新会话。
+            if (hydrationEpoch != m_hydrationEpoch)
+            {
+                if (pendingCompletion)
+                    pendingCompletion(false, "selected character changed");
+                return;
+            }
             syncArtifactSlots(pendingSlots, std::move(pendingCompletion));
             return;
         }

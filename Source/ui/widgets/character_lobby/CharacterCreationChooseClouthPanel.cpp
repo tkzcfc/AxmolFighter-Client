@@ -47,7 +47,7 @@ bool CharacterCreationChooseClouthPanel::canSelectFashion() const
 void CharacterCreationChooseClouthPanel::onCreate()
 {
     auto backButton = this->getChild<GButton>("backButton");
-    this->addClickListener(backButton, AX_CALLBACK_1(CharacterCreationChooseClouthPanel::onClickBackButton, this));
+    addClickListener(backButton, [this](EventContext*) { onBack(); });
 
     auto container = this->getChild<GLoader>("container")->getComponent();
 
@@ -68,17 +68,17 @@ void CharacterCreationChooseClouthPanel::onCreate()
     else
     {
         m_choiceHairList->addEventListener(UIEventType::Scroll,
-                                           [this](EventContext*) { this->m_choiceHairListScrollEnd = false; });
+                                           [this](EventContext*) { m_choiceHairListScrollEnd = false; }, EventTag(this));
         m_choiceClothingList->addEventListener(UIEventType::Scroll,
-                                               [this](EventContext*) { this->m_choiceClothingListScrollEnd = false; });
+                                               [this](EventContext*) { m_choiceClothingListScrollEnd = false; }, EventTag(this));
         m_choiceHairList->addEventListener(UIEventType::ScrollEnd, [this](EventContext*) {
             this->m_choiceHairListScrollEnd = true;
             this->updateUI();
-        });
+        }, EventTag(this));
         m_choiceClothingList->addEventListener(UIEventType::ScrollEnd, [this](EventContext*) {
             this->m_choiceClothingListScrollEnd = true;
             this->updateUI();
-        });
+        }, EventTag(this));
 
         const int32_t controllerIndex = classControllerIndex(m_curClass);
         if (controllerIndex >= 0)
@@ -87,8 +87,9 @@ void CharacterCreationChooseClouthPanel::onCreate()
 
     m_inputTextName = container->getChild("inputTextName")->as<GTextInput>();
 
-    auto createButton = container->getChild("createButton")->as<GButton>();
-    this->addClickListener(createButton, AX_CALLBACK_1(CharacterCreationChooseClouthPanel::onClickCreateButton, this));
+    m_createButton = container->getChild("createButton")->as<GButton>();
+    m_createTitle = m_createButton->getTitle();
+    addClickListener(m_createButton, AX_CALLBACK_1(CharacterCreationChooseClouthPanel::onClickCreateButton, this));
 }
 
 void CharacterCreationChooseClouthPanel::onShow()
@@ -107,8 +108,8 @@ void CharacterCreationChooseClouthPanel::onShow()
         return;
     }
 
-    m_choiceHairList->itemRenderer = [this](int index, GObject* obj) {
-        const auto* lookRow = findCreateRole(m_curClass);
+    m_choiceHairList->itemRenderer = [cls = m_curClass](int index, GObject* obj) {
+        const auto* lookRow = findCreateRole(cls);
         if (!lookRow || index < 0 || static_cast<size_t>(index) >= lookRow->hairLooks.size())
             return;
         obj->setIcon(lookRow->hairLooks[static_cast<size_t>(index)].icon);
@@ -116,10 +117,11 @@ void CharacterCreationChooseClouthPanel::onShow()
     m_choiceHairList->setVirtualAndLoop();
     m_choiceHairList->setNumItems(static_cast<int>(row->hairLooks.size()));
     m_choiceHairList->addEventListener(UIEventType::Scroll,
-                                       AX_CALLBACK_1(CharacterCreationChooseClouthPanel::doSpecialEffect, this));
+                                       AX_CALLBACK_1(CharacterCreationChooseClouthPanel::doSpecialEffect, this),
+                                       EventTag(m_choiceHairList));
 
-    m_choiceClothingList->itemRenderer = [this](int index, GObject* obj) {
-        const auto* lookRow = findCreateRole(m_curClass);
+    m_choiceClothingList->itemRenderer = [cls = m_curClass](int index, GObject* obj) {
+        const auto* lookRow = findCreateRole(cls);
         if (!lookRow || index < 0 || static_cast<size_t>(index) >= lookRow->clothLooks.size())
             return;
         obj->setIcon(lookRow->clothLooks[static_cast<size_t>(index)].icon);
@@ -127,12 +129,22 @@ void CharacterCreationChooseClouthPanel::onShow()
     m_choiceClothingList->setVirtualAndLoop();
     m_choiceClothingList->setNumItems(static_cast<int>(row->clothLooks.size()));
     m_choiceClothingList->addEventListener(UIEventType::Scroll,
-                                           AX_CALLBACK_1(CharacterCreationChooseClouthPanel::doSpecialEffect, this));
+                                           AX_CALLBACK_1(CharacterCreationChooseClouthPanel::doSpecialEffect, this),
+                                           EventTag(m_choiceClothingList));
 
     doSpecialEffect(nullptr);
 }
 
-void CharacterCreationChooseClouthPanel::onDestroy() {}
+void CharacterCreationChooseClouthPanel::onDestroy()
+{
+    m_createPending.reset();
+    for (auto* list : {m_choiceHairList, m_choiceClothingList})
+    {
+        list->removeEventListener(UIEventType::Scroll, EventTag(this));
+        list->removeEventListener(UIEventType::Scroll, EventTag(list));
+        list->removeEventListener(UIEventType::ScrollEnd, EventTag(this));
+    }
+}
 
 void CharacterCreationChooseClouthPanel::updateUI()
 {
@@ -229,8 +241,30 @@ void CharacterCreationChooseClouthPanel::adjustListItem(GList* list, int32_t cur
     }
 }
 
-void CharacterCreationChooseClouthPanel::onClickCreateButton(EventContext* context)
+bool CharacterCreationChooseClouthPanel::canSubmit() const
 {
+    const auto* lobby = dynamic_cast<CharacterLobbyScreen*>(m_ownerScreen);
+    return !m_createPending && getState() == UIState::Visible && lobby && lobby->isCurrentSession() &&
+           getUIManager()->getTopRenderedWidget() == this && !getUIManager()->backBlocked();
+}
+
+void CharacterCreationChooseClouthPanel::setCreating(bool creating)
+{
+    m_createButton->setTitle(creating ? "正在创建…" : m_createTitle);
+    getContent()->setTouchable(!creating);
+}
+
+void CharacterCreationChooseClouthPanel::showUnknownResult()
+{
+    close();
+    MessageDialog::show("暂时无法确认角色是否创建成功，关闭提示后将刷新角色列表。");
+}
+
+void CharacterCreationChooseClouthPanel::onClickCreateButton(EventContext*)
+{
+    if (!canSubmit())
+        return;
+
     const auto* row            = findCreateRole(m_curClass);
     const bool selectFashion   = canSelectFashion();
     if (selectFashion && (m_curHairIndex < 0 || m_curClothingIndex < 0 || !row ||
@@ -255,34 +289,52 @@ void CharacterCreationChooseClouthPanel::onClickCreateButton(EventContext* conte
     req.set_hair_id(selectFashion ? row->hairLooks[static_cast<size_t>(m_curHairIndex)].id : 0);
     req.set_clothes_id(selectFashion ? row->clothLooks[static_cast<size_t>(m_curClothingIndex)].id : 0);
 
-    this->call(req, [this](const PB::Game::CreateCharacterResp* resp, std::string_view error) {
-        if (!resp)
+    if (!static_cast<CharacterLobbyScreen*>(m_ownerScreen)->beginCreation())
+        return;
+    const auto attempt = std::make_shared<const PartySessionIdentity>(AppContext::get().gameSession()->party.identity());
+    m_createPending = attempt;
+    setCreating(true);
+    const auto request = call(req, [weak = weak_from_this(), attempt](const PB::Game::CreateCharacterResp* resp,
+                                                                    std::string_view) {
+        const auto panel = std::static_pointer_cast<CharacterCreationChooseClouthPanel>(weak.lock());
+        if (!panel || panel->m_createPending != attempt || panel->getState() != UIState::Visible || !panel->m_ownerScreen)
+            return;
+        panel->m_createPending.reset();
+        // 提示框只能拦点击。即使面板被遮住，仍需接收本次请求的结果。
+        auto* lobby = static_cast<CharacterLobbyScreen*>(panel->m_ownerScreen);
+        auto& current = *AppContext::get().gameSession();
+        if (!lobby->isCurrentSession() || current.party.identity() != *attempt)
         {
-            MessageDialog::showNetErr(error);
+            panel->close();
             return;
         }
-        if (resp->code() != 0)
+        if (resp && resp->code() != 0)
         {
+            lobby->finishCreation(false);
+            panel->setCreating(false);
             MessageDialog::show(resp->message().empty() ? "创建角色失败" : resp->message());
             return;
         }
-
-        if (auto* session = AppContext::get().gameSession())
-            session->appendFromCreateResp(*resp);
-
-        if (auto* lobby = dynamic_cast<CharacterLobbyScreen*>(getUIManager()->getScreenManager()->getCurrentScreen()))
+        if (!resp || !current.appendFromCreateResp(*resp))
         {
-            lobby->refreshCharacterList();
+            panel->showUnknownResult();
+            return;
         }
-
-        this->close();
+        lobby->finishCreation(true);
+        panel->close();
     });
+    // 序列化失败可能已同步交付回调，不能再处理一次。
+    if (!request && m_createPending == attempt)
+    {
+        m_createPending.reset();
+        showUnknownResult();
+    }
 }
 
-void CharacterCreationChooseClouthPanel::onClickBackButton(EventContext* context)
+void CharacterCreationChooseClouthPanel::onBack()
 {
-    this->getUIManager()->open<CharacterCreationPanel>();
-    this->close();
+    if (canSubmit() && !getUIManager()->open<CharacterCreationPanel>().expired())
+        close();
 }
 
 }  // namespace gameui

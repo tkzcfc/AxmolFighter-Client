@@ -2,6 +2,8 @@
 
 #include "ui/widgets/common/Dialog.h"
 
+#include <optional>
+
 namespace gameui
 {
 
@@ -25,10 +27,17 @@ protected:
     virtual GComponent* onCreateContent() override { return createCenteredComponent("Screen_Login", "RegisterDialog"); }
 
     virtual void onCreate() override;
+    void onBack() override;
+    void onUpdate(float dt) override;
 
     void onClickBackButton(EventContext* context);
 
     void onClickRegisterButton(EventContext* context);
+
+private:
+    bool canSubmit() const;
+    std::weak_ptr<const void> m_registerPending;
+    std::optional<uint64_t> m_waitingForGateway;
 };
 
 }  // namespace gameui

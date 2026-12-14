@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ui/core/Screen.h"
-#include "ui/core/Navigation.h"
 
 namespace gameui
 {
@@ -18,12 +17,18 @@ public:
 
     void onEnter() override;
     void onExit() override;
+    void onBack() override;
+    void onUpdate(float dt) override;
 
-    void requestCharacterList();
-    void refreshCharacterList();
+    bool isCurrentSession() const;
+    bool beginCreation();
+    void finishCreation(bool characterAdded);
 
 private:
+    void requestCharacterList();
     void updateCharacterList();
+    bool canChoose() const;
+    void cancelSelection();
 
     void onClickStartGameButton(EventContext* context);
 
@@ -31,8 +36,10 @@ private:
 
     struct CallbackSource;
     std::shared_ptr<CallbackSource> m_source;
-    NavigationTicket m_entry;
-    bool m_selecting = false;
+    std::weak_ptr<const void> m_listPending;
+    std::weak_ptr<const void> m_selecting;
+    bool m_listReady = false;
+    bool m_entering = false;
 
     GButton* m_startGameBtn = nullptr;
 };

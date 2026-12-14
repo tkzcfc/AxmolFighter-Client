@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <string>
@@ -28,7 +29,8 @@ public:
 
     using ProfessionChangeCompletion = std::function<void(bool success, std::string_view error)>;
 
-    // Apply CharacterInfo progress fields into LocalStates (after select character).
+    void resetSession();
+    // 每次刷新本地状态，只有选角确认后的首次装载允许补种。
     void hydrateFromCharacter(const PB::Types::CharacterInfo& character);
 
     // 切职单一入口。成功：原子更新 session.selectedCharacter.professionId+skillSlots 并刷新 SkillLocalState。
@@ -57,6 +59,9 @@ public:
     std::optional<std::vector<mugen::sim::ArtifactSlotSetup>> pendingArtifactSlots() const;
 
 private:
+    void scheduleMissingSeeds(const PB::Types::CharacterInfo& character);
+    uint64_t m_hydrationEpoch = 0;
+    uint64_t m_seededGeneration = 0;
     bool m_professionChangeInFlight = false;
     uint32_t m_professionChangeEpoch = 0;
     bool m_skillSlotsInFlight = false;
@@ -71,6 +76,8 @@ private:
     std::vector<mugen::sim::ArtifactSlotSetup> m_artifactSlotsPending;
     ArtifactSlotSyncCompletion m_artifactSlotsPendingCompletion;
     std::vector<mugen::sim::ArtifactSlotSetup> m_artifactSlotsRequested;
+    // 同步回调可能销毁整个上下文，检查代次前先确认同步器仍然存活。
+    std::shared_ptr<const int> m_syncLifetime = std::make_shared<const int>(0);
 };
 
 }  // namespace gameui

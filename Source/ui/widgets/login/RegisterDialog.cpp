@@ -1,5 +1,7 @@
 #include "RegisterDialog.h"
 #include "LoginDialog.h"
+#include "AppContext.h"
+#include "ui/screens/LoginScreen.h"
 #include "ui/widgets/common/MessageDialog.h"
 #include <net/client_game.pb.h>
 
@@ -15,14 +17,43 @@ void RegisterDialog::onCreate()
     this->addClickListener(registerButton, AX_CALLBACK_1(RegisterDialog::onClickRegisterButton, this));
 }
 
-void RegisterDialog::onClickBackButton(EventContext* context)
+bool RegisterDialog::canSubmit() const
 {
-    getUIManager()->open<LoginDialog>();
-    this->close();
+    if (getState() != UIState::Visible || !m_stackVisible || !m_ownerScreen)
+        return false;
+    auto* ui = getUIManager();
+    return ui->getTopRenderedWidget() == this && !ui->backBlocked() &&
+           !ui->getScreenManager()->isLeaving(*m_ownerScreen) && dynamic_cast<LoginScreen*>(m_ownerScreen);
 }
 
-void RegisterDialog::onClickRegisterButton(EventContext* context)
+void RegisterDialog::onBack()
 {
+    if (canSubmit() && !getUIManager()->open<LoginDialog>().expired())
+        close();
+}
+
+void RegisterDialog::onClickBackButton(EventContext*)
+{
+    onBack();
+}
+
+void RegisterDialog::onUpdate(float)
+{
+    if (m_waitingForGateway && !getUIManager()->backBlocked())
+    {
+        const auto generation = *m_waitingForGateway;
+        m_waitingForGateway.reset();
+        const auto& app = AppContext::get();
+        if (app.gatewayAuthenticated() && app.gameSession()->party.identity().generation == generation && canSubmit())
+            onClickRegisterButton(nullptr);
+    }
+}
+
+void RegisterDialog::onClickRegisterButton(EventContext*)
+{
+    if (m_waitingForGateway || !m_registerPending.expired() || !canSubmit())
+        return;
+
     auto usernameInput        = this->getChild<GComponent>("usernameInput")->getChild("input")->as<GTextInput>();
     auto passwordInput        = this->getChild<GComponent>("passwordInput")->getChild("input")->as<GTextInput>();
     auto confirmPasswordInput = this->getChild<GComponent>("confirmPasswordInput")->getChild("input")->as<GTextInput>();
@@ -43,14 +74,27 @@ void RegisterDialog::onClickRegisterButton(EventContext* context)
         return;
     }
 
-    AXLOGI("Register with username: {}", username);
+    if (!AppContext::get().gatewayAuthenticated())
+    {
+        m_waitingForGateway = AppContext::get().gameSession()->party.identity().generation;
+        AppContext::get().retryConnection();
+        return;
+    }
 
     PB::Game::RegisterReq req;
     req.set_account(username);
     req.set_password(password);
     req.set_nickname(username);
 
-    this->call(req, [this](const PB::Game::RegisterResp* resp, std::string_view error) {
+    const auto attempt = std::make_shared<int>(0);
+    m_registerPending = attempt;
+    call(req, [weak = weak_from_this(), attempt, identity = AppContext::get().gameSession()->party.identity()](
+                  const PB::Game::RegisterResp* resp, std::string_view error) {
+        const auto dialog = std::static_pointer_cast<RegisterDialog>(weak.lock());
+        if (!dialog || dialog->m_registerPending.lock() != attempt || !dialog->canSubmit() ||
+            !AppContext::get().gatewayAuthenticated() || AppContext::get().gameSession()->party.identity() != identity)
+            return;
+        dialog->m_registerPending.reset();
         if (!resp)
         {
             MessageDialog::showNetErr(error);
@@ -59,14 +103,12 @@ void RegisterDialog::onClickRegisterButton(EventContext* context)
 
         if (resp->code() == 0)
         {
-            AXLOGI("Register success, player_id={}", resp->player_id());
+            dialog->onBack();
             MessageDialog::show("注册成功，请登录");
-            getUIManager()->open<LoginDialog>();
-            this->close();
         }
         else
         {
-            AXLOGW("Register failed, code={}, message={}", resp->code(), resp->message());
+            AXLOGW("Register failed, code={}", resp->code());
             MessageDialog::show(resp->message().empty() ? "注册失败" : resp->message());
         }
     });

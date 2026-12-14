@@ -76,8 +76,8 @@ void SkillLocalState::ensureUnlockedForProfession(int32_t professionId)
     m_inv = std::move(next);
     m_confirmedSlots = skill_local::snapshotSlots(m_inv);
     m_slotSaveState = {};
-    cancelUpgrade("当前角色或职业已切换");
     AXLOGI("SkillLocalState: learned {} leaves for profession {}", m_inv.leaves.size(), professionId);
+    cancelUpgrade("当前角色或职业已切换");
 }
 
 std::vector<SkillLeafState> SkillLocalState::listLeaves() const
@@ -227,9 +227,9 @@ void SkillLocalState::loadFromServer(const PB::Types::CharacterInfo& character)
     }
     m_confirmedSlots = skill_local::snapshotSlots(m_inv);
     m_slotSaveState = {};
-    cancelUpgrade("当前角色或职业已切换");
     AXLOGI("SkillLocalState: loaded character {} profession {} with {} learned leaves",
            m_inv.characterId, m_inv.professionId, m_inv.leaves.size());
+    cancelUpgrade("当前角色或职业已切换");
 }
 
 void SkillLocalState::persistToServer()

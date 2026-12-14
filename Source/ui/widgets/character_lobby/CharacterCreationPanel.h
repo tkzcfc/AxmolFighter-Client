@@ -29,16 +29,16 @@ protected:
     virtual void onCreate() override;
 
     virtual void onDestroy() override;
+    void onBack() override;
 
     void updateUI();
 
     void onClickCreateButton(EventContext* context);
 
-    void onClickBackButton(EventContext* context);
-
     void onClickRoleTypeButton(EventContext* context, int32_t index);
 
 private:
+    bool canInteract() const;
     GComponent* m_roleTypeSelector = nullptr;
     std::vector<GButton*> m_roleTypeButtons;
     std::vector<mugen::CharacterClass> m_selectableClasses;

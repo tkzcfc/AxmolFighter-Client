@@ -1,19 +1,14 @@
 #include "CharacterLobbyScreen.h"
 
 #include "AppContext.h"
-#include "GameScreen.h"
-#include "TownScreen.h"
 #include "mugen/avatar/render/Avatar.h"
 #include "mugen/conf/CharacterClassRules.h"
-#include "ui/battle/LocalRoleUtils.h"
 #include "ui/progress/SessionFashionAppearance.h"
 #include "ui/widgets/character_lobby/CharacterCreationPanel.h"
 #include "ui/widgets/common/MessageDialog.h"
 #include "core/audio/AudioManager.h"
 #include "fairygui/GLoader3D.h"
 #include <net/client_game.pb.h>
-
-#include <optional>
 
 namespace gameui
 {
@@ -29,12 +24,25 @@ struct CharacterLobbyScreen::CallbackSource
     int64_t playerId;
     PartySessionIdentity identity;
 
-    bool current() const
+    bool currentAccount() const
     {
-        const auto& session = *AppContext::get().gameSession();
+        const auto& app = AppContext::get();
         auto* screens = lobby.getScreenManager();
         return screens->getCurrentScreen() == &lobby && !screens->isLeaving(lobby) &&
-               session.account.playerID == playerId && session.party.identity() == identity;
+               app.gatewayAuthenticated() && playerId > 0 && app.gameSession()->account.playerID == playerId;
+    }
+
+    bool current() const
+    {
+        return currentAccount() && AppContext::get().gameSession()->party.identity() == identity;
+    }
+
+    bool confirmed(PartySessionIdentity selected, int64_t characterId) const
+    {
+        const auto& model = *AppContext::get().gameSession();
+        return currentAccount() && model.party.matches(selected) && selected.playerId.value == playerId &&
+               selected.characterId == characterId && model.selectedCharacterID == characterId &&
+               model.selectedCharacter.characterID == characterId;
     }
 };
 
@@ -63,41 +71,67 @@ void CharacterLobbyScreen::onEnter()
 void CharacterLobbyScreen::onExit()
 {
     m_source.reset();
+    cancelSelection();
     m_startGameBtn->getTransition("t_click")->stop(false, false);
-    if (m_entry)
+    if (m_entering)
         game::AudioManager::getInstance()->stopBGM();
+}
+
+void CharacterLobbyScreen::cancelSelection()
+{
+    if (!m_selecting.expired())
+    {
+        m_selecting.reset();
+        AppContext::get().cancelSessionRequest();
+    }
+}
+
+void CharacterLobbyScreen::onBack()
+{
+    cancelSelection();
+}
+
+void CharacterLobbyScreen::onUpdate(float)
+{
+    // 入场票由会话处理。仍能更新说明本页没有离场，不能因提交被拒而永久锁住列表。
+    m_entering = false;
+    if (m_selecting.expired() && !m_startGameBtn->getTransition("t_click")->isPlaying())
+        getContent()->setTouchable(m_listReady);
+    // 创角结果未知或面板被强制关闭时，等提示退场后再查询，避免重复提交或叠加弹窗。
+    if (!m_listReady && m_listPending.expired() && m_source->current() &&
+        !getScreenManager()->getUIManager()->hasRenderedWidget())
+        requestCharacterList();
 }
 
 void CharacterLobbyScreen::requestCharacterList()
 {
-    if (!m_source->current())
+    if (!m_source->current() || !m_listPending.expired() || !m_selecting.expired())
         return;
+    m_listReady = false;
     const std::weak_ptr<CallbackSource> weak = m_source;
+    const auto attempt = std::make_shared<int>(0);
+    m_listPending = attempt;
     PB::Game::FetchCharacterListReq req;
-    call(req, [weak, identity = m_source->identity](const PB::Game::FetchCharacterListResp* resp, std::string_view error) {
+    call(req, [weak, attempt, identity = m_source->identity](const PB::Game::FetchCharacterListResp* resp, std::string_view) {
         const auto source = weak.lock();
-        if (!source || source->identity != identity || !source->current())
+        if (!source || source->lobby.m_listPending.lock() != attempt)
             return;
-        if (!resp)
+        source->lobby.m_listPending.reset();
+        if (source->identity != identity || !source->current())
+            return;
+        if (!resp || !AppContext::get().gameSession()->setCharacterListFromResp(*resp))
         {
-            MessageDialog::showNetErr(error, [weak, identity]() {
+            MessageDialog::show("获取角色列表失败，是否重试？取消将返回登录。", [weak, identity]() {
                 if (const auto retry = weak.lock(); retry && retry->identity == identity && retry->current())
                     retry->lobby.requestCharacterList();
-            });
-            return;
-        }
-
-        if (resp->code() != 0)
-        {
-            const std::string msg = resp->message().empty() ? "获取角色列表失败" : resp->message();
-            MessageDialog::show(msg, [weak, identity]() {
+            }, [weak, identity]() {
                 if (const auto failed = weak.lock(); failed && failed->identity == identity && failed->current())
-                    ax::Director::getInstance()->end();
+                    AppContext::get().returnToLogin();
             });
             return;
         }
 
-        AppContext::get().gameSession()->setCharacterListFromResp(*resp);
+        source->lobby.m_listReady = true;
         source->lobby.updateCharacterList();
     });
 }
@@ -190,18 +224,41 @@ void CharacterLobbyScreen::updateCharacterList()
     }
 }
 
-void CharacterLobbyScreen::refreshCharacterList()
+bool CharacterLobbyScreen::isCurrentSession() const
 {
-    if (m_source->current())
+    return m_source && m_source->current();
+}
+
+bool CharacterLobbyScreen::beginCreation()
+{
+    if (!isCurrentSession() || !m_listReady || !m_selecting.expired() || m_entering ||
+        m_startGameBtn->getTransition("t_click")->isPlaying())
+        return false;
+    // 发出请求后服务端可能已经落库。只有明确拒绝或模型接纳新角色才能复用本地列表。
+    m_listReady = false;
+    return true;
+}
+
+void CharacterLobbyScreen::finishCreation(bool characterAdded)
+{
+    if (!isCurrentSession() || !m_listPending.expired())
+        return;
+    m_listReady = true;
+    if (characterAdded)
         updateCharacterList();
 }
 
-void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
+bool CharacterLobbyScreen::canChoose() const
 {
-    if (!m_source->current() || m_selecting || m_startGameBtn->getTransition("t_click")->isPlaying())
-    {
+    auto* ui = getScreenManager()->getUIManager();
+    return m_listReady && m_source->current() && m_selecting.expired() && !m_entering &&
+           !m_startGameBtn->getTransition("t_click")->isPlaying() && !ui->backBlocked() && !ui->hasRenderedWidget();
+}
+
+void CharacterLobbyScreen::onClickStartGameButton(EventContext*)
+{
+    if (!canChoose())
         return;
-    }
 
     auto* session       = AppContext::get().gameSession();
     auto charactorList  = this->getChild<GLoader>("charactorList")->getComponent()->getChild("list")->as<GList>();
@@ -214,91 +271,60 @@ void CharacterLobbyScreen::onClickStartGameButton(EventContext* context)
     }
 
     const auto characterId = session->characters[static_cast<size_t>(selectedIndex)].characterID;
-    session->selectedCharacterID = characterId;
-
-    PB::Game::SelectCharacterReq req;
-    req.set_character_id(characterId);
-
-    m_selecting = true;
     const std::weak_ptr<CallbackSource> weak = m_source;
-    const auto requestId = call(req, [weak, characterId, identity = m_source->identity](
-                                         const PB::Game::SelectCharacterResp* resp, std::string_view error) {
+    const auto attempt = std::make_shared<int>(0);
+    m_selecting = attempt;
+    // 等待确认和播放按钮动画时冻结列表，避免高亮移到另一个角色。
+    getContent()->setTouchable(false);
+    const bool started = AppContext::get().selectCharacter(characterId, [weak, attempt, characterId,
+                                                                        identity = m_source->identity](std::string error) {
         const auto source = weak.lock();
-        if (!source || source->identity != identity)
+        if (!source || source->identity != identity || source->lobby.m_selecting.lock() != attempt)
             return;
         auto& lobby = source->lobby;
-        lobby.m_selecting = false;
-        auto& current = *AppContext::get().gameSession();
-        if (!source->current() || current.selectedCharacterID != characterId)
+        lobby.m_selecting.reset();
+        if (!source->currentAccount())
             return;
-        if (!resp)
+        if (!error.empty())
         {
-            MessageDialog::showNetErr(error);
-            return;
-        }
-
-        if (resp->code() != 0)
-        {
-            MessageDialog::show(resp->message().empty() ? "进入游戏失败" : resp->message());
-            return;
-        }
-
-        if (!resp->has_character() || characterId <= 0 || resp->character().character_id() != characterId)
-        {
-            AXLOGE("CharacterLobbyScreen: selected character mismatch, expected {}", characterId);
-            MessageDialog::show("进入游戏失败");
+            if (source->current())
+                MessageDialog::show(error);
             return;
         }
 
         // 选角确认会推进会话代次，动画只能使用确认后的身份。
-        current.setSelectedFromSelectResp(*resp);
-        source->identity = current.party.identity();
-        std::optional<NetBattleParams> rejoin;
-        if (resp->has_rejoin())
+        const auto selected = AppContext::get().gameSession()->party.identity();
+        if (selected.generation <= identity.generation || !source->confirmed(selected, characterId))
         {
-            NetBattleParams params;
-            params.battleId = resp->rejoin().battle_id();
-            params.roomId   = resp->rejoin().room_id();
-            bool validClasses = true;
-            // 职业仅用于预热，实际装配取自战斗开始推送。
-            for (const int32_t classId : resp->rejoin().class_ids())
-            {
-                auto setup = resolveClassPlayerSetup(classId);
-                if (!setup)
-                {
-                    AXLOGE("CharacterLobbyScreen: refusing rejoin with invalid class {}", classId);
-                    validClasses = false;
-                    break;
-                }
-                params.players.push_back(std::move(*setup));
-            }
-            if (validClasses)
-                rejoin = params;
+            AXLOGE("CharacterLobbyScreen: selected character mismatch, expected {}", characterId);
+            MessageDialog::show("角色信息已变更，请重新登录", [weak, selected] {
+                if (const auto failed = weak.lock(); failed && failed->currentAccount() &&
+                    AppContext::get().gameSession()->party.identity() == selected)
+                    AppContext::get().returnToLogin();
+            });
+            return;
         }
-
+        source->identity = selected;
         auto* transition = lobby.m_startGameBtn->getTransition("t_click");
-        transition->play([weak, selected = source->identity, rejoin = std::move(rejoin)]() {
+        transition->play([weak, selected, characterId]() {
             const auto confirmed = weak.lock();
-            if (!confirmed || confirmed->identity != selected || !confirmed->current())
+            if (!confirmed || confirmed->identity != selected || !confirmed->confirmed(selected, characterId))
                 return;
-            const auto& model = *AppContext::get().gameSession();
-            if (!model.party.matches(selected) || model.selectedCharacterID != selected.characterId ||
-                model.selectedCharacter.characterID != selected.characterId)
-                return;
-            auto& page = confirmed->lobby;
-            if (rejoin)
-                page.m_entry = page.getScreenManager()->switchFrom<GameScreen>(page, *rejoin);
-            else
-                page.m_entry = page.getScreenManager()->switchFrom<TownScreen>(page);
+            confirmed->lobby.m_entering = true;
+            AppContext::get().enterSelectedCharacter();
         });
     });
-    if (!requestId)
-        m_selecting = false;
+    if (!started && m_selecting.lock() == attempt)
+    {
+        m_selecting.reset();
+        if (m_source->current())
+            MessageDialog::show("暂时无法进入游戏，请稍后重试");
+    }
 }
 
 void CharacterLobbyScreen::onClickCreatePlayerButton(EventContext* context)
 {
-    if (!m_source->current() || m_selecting || m_startGameBtn->getTransition("t_click")->isPlaying())
+    if (!canChoose())
     {
         return;
     }

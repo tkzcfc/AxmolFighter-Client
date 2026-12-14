@@ -98,6 +98,9 @@ public:
 private:
 #if _AX_TESTS
     friend class NetRecoveryTransportTest;
+    bool m_captureSeeds = false;
+    std::vector<std::string> m_armamentSeeds;
+    std::vector<std::string> m_petSeeds;
 #endif
     void beginAttempt(int id, const ConnectCallback& callback);
     void endConnection(bool lost);

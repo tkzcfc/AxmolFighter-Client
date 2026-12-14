@@ -6,6 +6,8 @@
 namespace gameui
 {
 
+struct PartySessionIdentity;
+
 class CharacterCreationChooseClouthPanel : public Panel
 {
 public:
@@ -26,6 +28,7 @@ protected:
     virtual void onShow() override;
 
     virtual void onDestroy() override;
+    void onBack() override;
 
     void updateUI();
 
@@ -35,11 +38,16 @@ protected:
 
     void onClickCreateButton(EventContext* context);
 
-    void onClickBackButton(EventContext* context);
-
     bool canSelectFashion() const;
 
 private:
+    bool canSubmit() const;
+    void setCreating(bool creating);
+    void showUnknownResult();
+    std::shared_ptr<const PartySessionIdentity> m_createPending;
+    GButton* m_createButton = nullptr;
+    std::string m_createTitle;
+
     GList* m_choiceHairList          = nullptr;
     GList* m_choiceClothingList      = nullptr;
     GTextInput* m_inputTextName      = nullptr;

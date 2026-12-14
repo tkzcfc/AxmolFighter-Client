@@ -1,10 +1,14 @@
 #include "model/GameSessionModel.h"
 
+#include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/ProfessionTables.h"
 #include "net/client_game.pb.h"
 #include "ui/party/PartyWire.h"
-#include "ui/progress/FeatureProgressSync.h"
 
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace game::model
@@ -12,6 +16,62 @@ namespace game::model
 
 namespace
 {
+
+bool sameFields(const PB::Types::EquipmentInfo& a, const PB::Types::EquipmentInfo& b)
+{
+    if (a.config_id() != b.config_id() || a.enhance_level() != b.enhance_level() ||
+        a.refine_level() != b.refine_level() || a.slot() != b.slot())
+        return false;
+    return std::is_permutation(a.enchant_props().begin(), a.enchant_props().end(), b.enchant_props().begin(),
+                               b.enchant_props().end(), [](const auto& left, const auto& right) {
+                                   return left.attr_id() == right.attr_id() && left.value() == right.value();
+                               });
+}
+
+bool sameFields(const PB::Types::FashionInfo& a, const PB::Types::FashionInfo& b)
+{
+    return a.config_id() == b.config_id() && a.position() == b.position() && a.worn() == b.worn();
+}
+
+// 选角时背包是角色持有物的副本。按实例逐一核销，防止重复项掩盖缺项。
+template <typename Row>
+bool validInstances(const google::protobuf::RepeatedPtrField<Row>& rows,
+                    const google::protobuf::RepeatedPtrField<Row>* inventory, int64_t minConfigId)
+{
+    if (inventory && rows.size() != inventory->size())
+        return false;
+    std::unordered_map<int64_t, const Row*> byId;
+    for (const auto& row : rows)
+    {
+        if (row.id() <= 0 || row.config_id() < minConfigId || !byId.emplace(row.id(), &row).second)
+            return false;
+    }
+    if (!inventory)
+        return true;
+    for (const auto& copy : *inventory)
+    {
+        const auto it = byId.find(copy.id());
+        if (it == byId.end() || !sameFields(*it->second, copy))
+            return false;
+        byId.erase(it);
+    }
+    return byId.empty();
+}
+
+bool validCharacter(const PB::Types::CharacterInfo& character, const PB::Types::InventoryInfo* inventory = nullptr)
+{
+    const auto& config = mugen::conf::Config::instance();
+    if (character.character_id() <= 0 || character.class_id() <= 0 || character.profession_id() <= 0 || !config.loaded())
+        return false;
+    const auto characterClass = mugen::character_class::fromId(character.class_id());
+    const auto* profession = config.find<mugen::conf::ProfessionConfig>(character.profession_id());
+    if (!characterClass || !profession || profession->baseClassId != *characterClass)
+        return false;
+
+    // 服务端创角时用配置 ID 0 表示空装备槽，仍需保留槽位和实例 ID。
+    return validInstances(character.equipments(), inventory ? &inventory->equipments() : nullptr, 0) &&
+           validInstances(character.fashions(), inventory ? &inventory->fashions() : nullptr, 1);
+}
 
 EquipmentModel equipmentFromProto(const PB::Types::EquipmentInfo& eq)
 {
@@ -98,105 +158,101 @@ void GameSessionModel::clear()
     selectedInventory.clear();
 }
 
-void GameSessionModel::setFromLoginResp(const PB::Game::LoginResp& resp, const std::string& accountName)
+bool GameSessionModel::setFromLoginResp(const PB::Game::LoginResp& resp, const std::string& accountName)
 {
-    party.clear();
-    account.playerID = resp.player_id();
-    account.account  = accountName;
-    account.nickname = resp.nickname();
+    if (resp.code() != 0 || resp.player_id() <= 0 || accountName.empty())
+        return false;
+    if (resp.has_account_info() && (resp.account_info().player_id() != resp.player_id() ||
+                                    resp.account_info().account() != accountName))
+        return false;
 
+    AccountModel nextAccount{resp.player_id(), accountName,
+                             resp.has_account_info() ? resp.account_info().nickname() : resp.nickname()};
+    ServerConfigModel nextConfig;
     if (resp.has_server_config())
     {
-        serverConfig.maxCharacterCount = resp.server_config().max_character_count();
+        nextConfig.maxCharacterCount = resp.server_config().max_character_count();
+        if (nextConfig.maxCharacterCount <= 0)
+            return false;
     }
 
-    if (resp.has_account_info())
-    {
-        account.playerID = resp.account_info().player_id();
-        account.account  = resp.account_info().account();
-        account.nickname = resp.account_info().nickname();
-    }
+    clear();
+    account = std::move(nextAccount);
+    serverConfig = nextConfig;
+    return true;
 }
 
-void GameSessionModel::setCharacterListFromResp(const PB::Game::FetchCharacterListResp& resp)
+bool GameSessionModel::setCharacterListFromResp(const PB::Game::FetchCharacterListResp& resp)
 {
-    characters.clear();
-    characters.reserve(static_cast<size_t>(resp.characters_size()));
-
-    for (int i = 0; i < resp.characters_size(); ++i)
-        characters.push_back(characterFromProto(resp.characters(i)));
-
-    if (selectedCharacterID == 0 && !characters.empty())
+    if (resp.code() != 0 || !account.isLoggedIn())
+        return false;
+    std::vector<CharacterModel> nextCharacters;
+    nextCharacters.reserve(static_cast<size_t>(resp.characters_size()));
+    std::unordered_set<int64_t> ids;
+    for (const auto& character : resp.characters())
     {
-        selectedCharacterID = characters.front().characterID;
+        if (!validCharacter(character) || !ids.insert(character.character_id()).second)
+            return false;
+        nextCharacters.push_back(characterFromProto(character));
     }
+    characters = std::move(nextCharacters);
+    return true;
 }
 
-void GameSessionModel::appendFromCreateResp(const PB::Game::CreateCharacterResp& resp)
+bool GameSessionModel::appendFromCreateResp(const PB::Game::CreateCharacterResp& resp)
 {
-    if (!resp.has_character())
-    {
-        return;
-    }
-
-    CharacterModel cm = characterFromProto(resp.character());
-    characters.push_back(cm);
-    selectedCharacterID = cm.characterID;
+    if (resp.code() != 0 || !account.isLoggedIn() || !resp.has_character() || !validCharacter(resp.character()) ||
+        findCharacter(resp.character().character_id()))
+        return false;
+    characters.push_back(characterFromProto(resp.character()));
+    return true;
 }
 
-void GameSessionModel::setSelectedFromSelectResp(const PB::Game::SelectCharacterResp& resp)
+bool GameSessionModel::setSelectedFromSelectResp(const PB::Game::SelectCharacterResp& resp, int64_t expectedCharacterId)
 {
-    if (resp.has_character())
-    {
-        selectedCharacter   = characterFromProto(resp.character());
-        selectedCharacterID = selectedCharacter.characterID;
-        const auto identity = party.begin(gameui::PartyPlayerId{account.playerID}, selectedCharacterID);
-        if (resp.has_party())
-        {
-            if (auto state = gameui::partyStateFromInfo(resp.party()))
-            {
-                const bool belongsToIdentity = !gameui::partyActive(*state) ||
-                    std::any_of(state->members.begin(), state->members.end(), [identity](const auto& member) {
-                        return member.playerId == identity.playerId;
-                    });
-                if (belongsToIdentity)
-                {
-                    gameui::PartyStateError error;
-                    party.receiveState(identity, std::move(*state), error);
-                }
-            }
-        }
-        if (CharacterModel* listed = findCharacter(selectedCharacter.characterID))
-            *listed = selectedCharacter;
-        gameui::FeatureProgressSync::instance().hydrateFromCharacter(resp.character());
-    }
+    // 空背包也有背包消息；无队伍时服务端才省略队伍消息。
+    if (resp.code() != 0 || !account.isLoggedIn() || expectedCharacterId <= 0 || !resp.has_character() ||
+        resp.character().character_id() != expectedCharacterId || !resp.has_inventory() ||
+        !validCharacter(resp.character(), &resp.inventory()))
+        return false;
 
-    selectedInventory.clear();
-    if (!resp.has_inventory())
+    // 从当前代次开始，确保同账号同角色重选后旧回调仍然失效。
+    auto nextParty = party;
+    const auto identity = nextParty.begin(gameui::PartyPlayerId{account.playerID}, expectedCharacterId);
+    if (resp.has_party())
     {
-        return;
+        auto state = gameui::partyStateFromInfo(resp.party());
+        if (!state || std::none_of(state->members.begin(), state->members.end(), [identity](const auto& member) {
+                return member.playerId == identity.playerId && member.online;
+            }))
+            return false;
+        gameui::PartyStateError error;
+        if (!nextParty.receiveState(identity, std::move(*state), error))
+            return false;
     }
 
     const auto& inv = resp.inventory();
-    selectedInventory.items.reserve(static_cast<size_t>(inv.items_size()));
-    selectedInventory.equipments.reserve(static_cast<size_t>(inv.equipments_size()));
-    selectedInventory.fashions.reserve(static_cast<size_t>(inv.fashions_size()));
-
-    for (int i = 0; i < inv.items_size(); ++i)
+    InventoryModel nextInventory;
+    nextInventory.items.reserve(static_cast<size_t>(inv.items_size()));
+    std::unordered_set<int64_t> ids;
+    for (const auto& item : inv.items())
     {
-        const auto& it = inv.items(i);
-        ItemModel item;
-        item.id       = it.id();
-        item.configID = it.config_id();
-        item.count    = it.count();
-        selectedInventory.items.push_back(item);
+        if (item.id() <= 0 || item.config_id() <= 0 || item.count() <= 0 || !ids.insert(item.id()).second)
+            return false;
+        nextInventory.items.push_back({item.id(), item.config_id(), item.count()});
     }
 
-    for (int i = 0; i < inv.equipments_size(); ++i)
-        selectedInventory.equipments.push_back(equipmentFromProto(inv.equipments(i)));
-
-    for (int i = 0; i < inv.fashions_size(); ++i)
-        selectedInventory.fashions.push_back(fashionFromProto(inv.fashions(i)));
+    auto nextCharacter = characterFromProto(resp.character());
+    nextInventory.equipments = nextCharacter.equipments;
+    nextInventory.fashions = nextCharacter.fashions;
+    // 重连可以跳过列表请求，只刷新已有的列表项。
+    if (auto* listed = findCharacter(expectedCharacterId))
+        *listed = nextCharacter;
+    selectedCharacter = std::move(nextCharacter);
+    selectedInventory = std::move(nextInventory);
+    party = std::move(nextParty);
+    selectedCharacterID = expectedCharacterId;
+    return true;
 }
 
 CharacterModel* GameSessionModel::findCharacter(int64_t characterID)

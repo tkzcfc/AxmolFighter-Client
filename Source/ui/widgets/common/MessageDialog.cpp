@@ -29,6 +29,19 @@ MessageDialog::MessageDialog()
 
 MessageDialog::~MessageDialog() {}
 
+void MessageDialog::dismiss()
+{
+    m_onConfirm = nullptr;
+    m_onCancel  = nullptr;
+    if (!isVisible() && getState() != UIState::Hiding)
+        return;
+
+    // close() 只处理 Visible。撤销时先停掉开合动画，再走管理器的正常移除流程。
+    onStopAnimations();
+    m_playAnimation = false;
+    _doHide();
+}
+
 void MessageDialog::setMessage(std::string_view message,
                                std::function<void()> onConfirm,
                                std::function<void()> onCancel,
@@ -45,15 +58,12 @@ void MessageDialog::setMessage(std::string_view message,
     std::string textStr(message.data(), message.size());
     textContent->setText(textStr);
 
-    // 如果文字渲染高度小于 textContent 高度,则将 title 位置设置到中间
+    // 保留导出的水平锚点，否则短提示的开头会被滚动区域裁掉。
     auto textRender        = textContent->getChild("title")->as<GTextField>();
     auto textHeight        = textRender->getHeight();
     auto textContentHeight = textContent->getHeight();
 
-    if (textHeight < textContentHeight)
-    {
-        textRender->setX((textContentHeight - textHeight) * 0.5f);
-    }
+    textRender->setY(textHeight < textContentHeight ? (textContentHeight - textHeight) * 0.5f : 0.0f);
 }
 
 void MessageDialog::onCreate()
@@ -69,12 +79,15 @@ void MessageDialog::onCreate()
 
 void MessageDialog::onClickCancelButton(EventContext*)
 {
-    choose(false);
+    if (m_onCancel)
+        choose(false);
 }
 
-void MessageDialog::onClickConfirmButton(EventContext*)
+void MessageDialog::onClickConfirmButton(EventContext* context)
 {
-    choose(true);
+    // 只接受当前控制器页上的按钮，隐藏的另一枚确认键不能代选。
+    if (context->getSender() == getChild<GButton>(m_onCancel ? "confirmButton" : "confirmButtonCenter"))
+        choose(true);
 }
 
 void MessageDialog::choose(bool confirm)
@@ -92,7 +105,7 @@ void MessageDialog::choose(bool confirm)
 
 void MessageDialog::onBack()
 {
-    // 连接询问的取消会退出游戏，只允许明确声明安全的操作响应返回。
+    // 只有明确允许取消的询问才把返回视为玩家的选择。
     if (m_onCancel && m_backPolicy == BackPolicy::Cancel)
         choose(false);
     else if (!m_onConfirm && !m_onCancel)
@@ -103,7 +116,7 @@ std::weak_ptr<MessageDialog> MessageDialog::showGlobal(std::string_view message,
                                                        std::function<void()> onConfirm,
                                                        std::function<void()> onCancel)
 {
-    if (!AppContext::exists())
+    if (!AppContext::exists() || !GRoot::getInstance())
         return {};
     auto uiManager = AppContext::get().uiManager();
     if (uiManager)
@@ -112,6 +125,8 @@ std::weak_ptr<MessageDialog> MessageDialog::showGlobal(std::string_view message,
             UIOpenOptions{.layer = UI_OPTIONS_LAYER_MAXVALUE, .lifecycle = UIWidgetLifecycle::Independent});
         if (auto popup = popupWeakPtr.lock())
         {
+            // 全局提示不随当前页被新页面覆盖；启动时也可以没有栈顶页。
+            popup->m_ownerScreen = nullptr;
             popup->setMessage(message, onConfirm, onCancel);
         }
         return popupWeakPtr;

@@ -19,6 +19,9 @@ public:
                     std::function<void()> onCancel  = nullptr,
                     BackPolicy backPolicy = BackPolicy::ExplicitChoice);
 
+    // 外部撤销或替换询问时立即移除，不代替玩家选择。
+    void dismiss();
+
 public:
     static std::weak_ptr<MessageDialog> showGlobal(std::string_view message,
                                                    std::function<void()> onConfirm = nullptr,
@@ -34,7 +37,8 @@ public:
 protected:
     virtual std::vector<std::string> getPackages() const override { return {"UI/Common_Base"}; }
 
-    virtual GComponent* onCreateContent() override { return createCenteredComponent("Common_Base", "MessageDialog"); }
+    const ComponentExport* requiredComponent() const override { return &kComponent; }
+    GComponent* onCreateContent() override { return createCenteredComponent(kComponent.packageName, kComponent.itemName); }
 
     virtual void onCreate() override;
     void onBack() override;
@@ -44,6 +48,7 @@ protected:
     void onClickConfirmButton(EventContext* context);
 
 private:
+    static constexpr ComponentExport kComponent{"Common_Base", "MessageDialog"};
     void choose(bool confirm);
     BackPolicy m_backPolicy = BackPolicy::ExplicitChoice;
     std::function<void()> m_onConfirm = nullptr;

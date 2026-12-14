@@ -1,7 +1,9 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include "net/NetClient.h"
 #include "model/GameSessionModel.h"
 #include "resource/ResourceLoader.h"
@@ -18,6 +20,8 @@ class EventDispatcher;
 namespace gameui
 {
 class FeatureProgressSync;
+class ConnectionFeedback;
+struct NetBattleParams;
 class PartyClient;
 class WeaponLocalState;
 class SkillLocalState;
@@ -65,18 +69,53 @@ public:
     /// 连接到默认服务器
     void connectToDefaultServer();
 
+    using SessionCompletion = std::function<void(std::string error)>;
+    bool login(std::string account, std::string password, SessionCompletion done);
+    bool selectCharacter(int64_t characterId, SessionCompletion done);
+    void cancelSessionRequest();
+    void returnToLogin();
+    void retryConnection();
+    bool gatewayAuthenticated() const;
+    void enterSelectedCharacter();
+
 private:
+#if _AX_TESTS
+    friend class SessionRecoveryTestAccess;
+#endif
     AppContext();
     ~AppContext();
 
     AppContext(const AppContext&)            = delete;
     AppContext& operator=(const AppContext&) = delete;
 
+    enum class ConnectionPhase
+    {
+        Paused,
+        WaitingRetry,
+        Connecting,
+        Authenticating,
+        Recovering,
+        Ready,
+        Resetting,
+        RetryPrompt,
+        Notice,
+        ReturningToLogin,
+    };
+    bool retryBudgetActive() const;
     void startConnect();
     void onConnected();
     void onDisconnected();
-    void showConnectMask(const std::string& text, bool showRetryButton = false);
-    void hideConnectMask();
+    void handleRecoveryFailure(std::string_view error);
+    [[nodiscard]] bool resetConnection(ConnectionPhase next);
+    void updateRetryCountdown();
+    void showRetry();
+    void stopWithNotice(const std::string& message);
+    [[nodiscard]] bool clearSession();
+    void requestLogin(std::string account, std::string password);
+    void requestSelection(int64_t characterId);
+    void completeRequest(std::string error);
+    void routeToLobby();
+    void checkNavigation();
 
     std::unique_ptr<net::NetClient> m_netClient;
     std::unique_ptr<game::model::GameSessionModel> m_gameSession;
@@ -90,8 +129,25 @@ private:
     std::unique_ptr<gameui::ScreenManager> m_screenManager;
     std::unique_ptr<ResidentResources> m_resources;
 
-    // 连接遮罩
-    fairygui::GComponent* m_connectMask = nullptr;
+    std::unique_ptr<gameui::ConnectionFeedback> m_feedback;
+    struct ConfirmedLogin
+    {
+        std::string account;
+        std::string password;
+        int64_t playerId = 0;
+        int64_t characterId = 0;
+    };
+    ConfirmedLogin m_confirmed;
+    SessionCompletion m_completion;
+    // 已从网络队列取出的回调可能晚于整个上下文析构。
+    std::shared_ptr<const int> m_lifetime = std::make_shared<const int>(0);
+    uint64_t m_requestEpoch = 0;
+    uint64_t m_gatewayGeneration = 0;
+    uint64_t m_connectionEpoch = 0;
+    ConnectionPhase m_phase = ConnectionPhase::Paused;
+    bool m_entryReady = false;
+    std::unique_ptr<gameui::NetBattleParams> m_rejoin;
+    gameui::NavigationTicket m_navigation;
 
     // 重连状态
     std::string m_serverHost;
@@ -100,9 +156,5 @@ private:
     float m_reconnectInterval = 3.0f;   // 每次重试间隔（秒）
     float m_reconnectElapsed  = 0.0f;   // 累计重连时间
     float m_reconnectTimeout  = 15.0f;  // 超过此时间提示用户
-    int m_reconnectAttempts   = 0;
-    bool m_connecting         = false;
-    bool m_shouldReconnect    = false;
-    // 是否认证成功
-    bool m_authenticated = false;
+    int m_displayedRetrySeconds = 0;
 };

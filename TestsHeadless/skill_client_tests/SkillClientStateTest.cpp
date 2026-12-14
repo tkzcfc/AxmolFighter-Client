@@ -22,11 +22,13 @@ PB::Types::CharacterInfo makeCharacter(int64_t id, int32_t profession = 11)
         REQUIRE(mugen::test::loadSkillClientConfig());
     PB::Types::CharacterInfo character;
     character.set_character_id(id);
+    character.set_name(id == 2001 ? "returning member" : "second member");
+    character.set_gender(1);
     character.set_class_id(1);
     character.set_profession_id(profession);
     character.set_level(100);
-    character.add_armaments();
-    character.add_pets();
+    character.add_armaments()->set_config_id(1);
+    character.add_pets()->set_config_id(1);
     gameui::skill_local::Inventory inv;
     std::string error;
     REQUIRE(gameui::skill_local::seedProfession(inv, profession, error));
@@ -49,7 +51,7 @@ public:
         net::NetAgent::synchronousFailure = false;
         AppContext::bind(&context);
         context.set(&session, &sync, &skills);
-        session.characters.emplace_back().characterID = 2001;
+        login();
         select(makeCharacter(2001));
         REQUIRE(net::NetAgent::pending.empty());
     }
@@ -59,11 +61,30 @@ public:
         net::NetAgent::unavailable = false;
         net::NetAgent::synchronousFailure = false;
     }
+    void login()
+    {
+        PB::Game::LoginResp login;
+        login.set_player_id(1001);
+        login.mutable_account_info()->set_player_id(1001);
+        login.mutable_account_info()->set_account("skill-test");
+        login.mutable_server_config()->set_max_character_count(3);
+        REQUIRE(session.setFromLoginResp(login, "skill-test"));
+        PB::Game::FetchCharacterListResp list;
+        *list.add_characters() = makeCharacter(2001);
+        *list.add_characters() = makeCharacter(2002);
+        REQUIRE(session.setCharacterListFromResp(list));
+    }
+    void select(const PB::Game::SelectCharacterResp& response, int64_t expectedId)
+    {
+        REQUIRE(session.setSelectedFromSelectResp(response, expectedId));
+        sync.hydrateFromCharacter(response.character());
+    }
     void select(const PB::Types::CharacterInfo& character)
     {
         PB::Game::SelectCharacterResp response;
         *response.mutable_character() = character;
-        session.setSelectedFromSelectResp(response);
+        response.mutable_inventory();
+        select(response, character.character_id());
     }
     int32_t upgradeable() const
     {
@@ -112,6 +133,107 @@ void checkSlotsEqual(const std::vector<game::model::SkillSlotModel>& actual,
 }
 }
 
+TEST_CASE("Feature hydration refreshes skill state and schedules missing seeds once per selection")
+{
+    Fixture f;
+    const auto leafId = f.upgradeable();
+    auto character = makeCharacter(2001);
+    character.clear_armaments();
+    character.clear_skill_slots();
+    character.clear_pets();
+    PB::Game::SelectCharacterResp response;
+    *response.mutable_character() = character;
+    response.mutable_inventory();
+    REQUIRE(f.session.setSelectedFromSelectResp(response, 2001));
+    REQUIRE(net::NetAgent::pending.empty());
+    f.sync.hydrateFromCharacter(character);
+    REQUIRE(net::NetAgent::pending.size() == 3);
+    CHECK(net::NetAgent::take().messageId == PB::Game::ArmamentSyncReq::Id);
+    const auto seed = net::NetAgent::take();
+    CHECK_FALSE(slotsFromRequest(seed).empty());
+    CHECK(net::NetAgent::take().messageId == PB::Game::PetSyncReq::Id);
+
+    auto* level = character.add_skill_levels();
+    level->set_leaf_id(leafId);
+    level->set_level(5);
+    f.sync.hydrateFromCharacter(character);
+    REQUIRE(f.skills.findLeaf(leafId));
+    CHECK(f.skills.findLeaf(leafId)->level == 5);
+    net::NetAgent::respond(seed, PB::Game::SkillSlotsSyncResp{});
+    CHECK(f.session.selectedCharacter.skillSlots.empty());
+    CHECK(net::NetAgent::pending.empty());
+
+    character = makeCharacter(2001);
+    character.clear_pets();
+    f.select(character);
+    f.sync.hydrateFromCharacter(character);
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    CHECK(net::NetAgent::take().messageId == PB::Game::PetSyncReq::Id);
+}
+
+TEST_CASE("Feature reset discards queued work and stale confirmations after identical login and selection")
+{
+    int cancelled = 0;
+    Fixture f;
+    auto character = makeCharacter(2001);
+    character.clear_skill_slots();
+    f.select(character);
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    const auto oldSeed = net::NetAgent::take();
+    f.sync.syncSkillSlots();
+    f.sync.syncArtifactSlots({}, {});
+    f.sync.syncArtifactSlots({}, [&cancelled](bool ok, std::string_view) { CHECK_FALSE(ok); ++cancelled; });
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    const auto oldArtifact = net::NetAgent::take();
+    REQUIRE(f.sync.pendingArtifactSlots().has_value());
+    f.sync.resetSession();
+    CHECK(cancelled == 1);
+    CHECK_FALSE(f.sync.pendingArtifactSlots().has_value());
+    f.login();
+    f.select(character);
+    CHECK(cancelled == 1);
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    const auto currentSeed = net::NetAgent::take();
+    const auto expected = slotsFromRequest(currentSeed);
+    REQUIRE_FALSE(expected.empty());
+    PB::Game::ArtifactSlotSyncResp artifact;
+    artifact.set_character_id(2001);
+    net::NetAgent::respond(oldArtifact, artifact);
+    net::NetAgent::respond(oldSeed, PB::Game::SkillSlotsSyncResp{});
+    CHECK(cancelled == 1);
+    CHECK(f.skills.slotSaveState().pending);
+    CHECK(f.session.selectedCharacter.skillSlots.empty());
+    CHECK(net::NetAgent::pending.empty());
+    net::NetAgent::respond(currentSeed, PB::Game::SkillSlotsSyncResp{});
+    CHECK(f.skills.slotSaveState().saved);
+    checkSlotsEqual(f.session.selectedCharacter.skillSlots, expected);
+    CHECK(net::NetAgent::pending.empty());
+}
+
+TEST_CASE("Feature reset inside an artifact completion cancels the extracted follow-up")
+{
+    int cancelled = 0;
+    Fixture f;
+    f.sync.syncArtifactSlots({}, [&f, &cancelled](bool ok, std::string_view) {
+        REQUIRE(ok);
+        f.sync.resetSession();
+        CHECK(cancelled == 0);
+        f.login();
+        f.select(makeCharacter(2001));
+        CHECK(cancelled == 0);
+    });
+    f.sync.syncArtifactSlots({}, [&cancelled](bool ok, std::string_view) { CHECK_FALSE(ok); ++cancelled; });
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    PB::Game::ArtifactSlotSyncResp artifact;
+    artifact.set_character_id(2001);
+    net::NetAgent::respond(net::NetAgent::take(), artifact);
+    CHECK(cancelled == 1);
+    CHECK_FALSE(f.sync.pendingArtifactSlots().has_value());
+    CHECK(net::NetAgent::pending.empty());
+    f.sync.resetSession();
+    CHECK(cancelled == 1);
+}
+
 TEST_CASE("Skill client maps protobuf levels and preserves them on confirmed profession change")
 {
     Fixture f;
@@ -143,6 +265,7 @@ PB::Game::SelectCharacterResp selectWithRetainedParty()
 {
     PB::Game::SelectCharacterResp response;
     *response.mutable_character() = makeCharacter(2001);
+    response.mutable_inventory();
     auto* party = response.mutable_party();
     party->set_party_id(42);
     party->set_revision(8);
@@ -154,7 +277,7 @@ PB::Game::SelectCharacterResp selectWithRetainedParty()
         member->set_player_id(1001 + slot);
         member->set_name(slot == 0 ? "returning member" : "online leader");
         member->set_class_id(1);
-        member->set_level(60);
+        member->set_level(slot == 0 ? response.character().level() : 60);
         member->set_slot(slot);
         member->set_online(true);
     }
@@ -165,7 +288,6 @@ PB::Game::SelectCharacterResp selectWithRetainedParty()
 TEST_CASE("SelectCharacter party restores retained offline member online under the new identity")
 {
     Fixture f;
-    f.session.account.playerID = 1001;
     const auto oldIdentity = f.session.party.begin(gameui::PartyPlayerId{1001}, 1999);
     auto response = selectWithRetainedParty();
     auto offline = response.party();
@@ -179,7 +301,7 @@ TEST_CASE("SelectCharacter party restores retained offline member online under t
     // Serialize through the generated accessor path; no early state push is delivered.
     PB::Game::SelectCharacterResp decoded;
     REQUIRE(decoded.ParseFromString(response.SerializeAsString()));
-    f.session.setSelectedFromSelectResp(decoded);
+    f.select(decoded, 2001);
     const auto identity = f.session.party.identity();
     CHECK(identity.generation != oldIdentity.generation);
     CHECK(identity.playerId == gameui::PartyPlayerId{1001});
@@ -202,24 +324,25 @@ TEST_CASE("SelectCharacter party restores retained offline member online under t
     CHECK(f.session.party.state().revision == 8);
 }
 
-TEST_CASE("SelectCharacter party ignores wrong local membership and malformed snapshots")
+TEST_CASE("SelectCharacter rejects wrong membership and malformed snapshots without replacing the party")
 {
     Fixture f;
-    f.session.account.playerID = 1001;
+    f.select(selectWithRetainedParty(), 2001);
+    const auto oldIdentity = f.session.party.identity();
     auto response = selectWithRetainedParty();
+    response.mutable_party()->set_revision(9);
     SUBCASE("wrong local member") { response.mutable_party()->mutable_members(0)->set_player_id(9999); }
     SUBCASE("missing revision") { response.mutable_party()->set_revision(0); }
     SUBCASE("duplicate slots") { response.mutable_party()->mutable_members(1)->set_slot(0); }
     SUBCASE("missing leader") { response.mutable_party()->set_leader_player_id(9999); }
     SUBCASE("empty name") { response.mutable_party()->clear_name(); }
-    const auto oldIdentity = f.session.party.begin(gameui::PartyPlayerId{1001}, 1999);
-    f.session.setSelectedFromSelectResp(response);
-    CHECK(f.session.party.identity().generation != oldIdentity.generation);
+    CHECK_FALSE(f.session.setSelectedFromSelectResp(response, 2001));
+    CHECK(f.session.party.matches(oldIdentity));
     CHECK(f.session.party.identity().playerId == gameui::PartyPlayerId{1001});
     CHECK(f.session.party.identity().characterId == 2001);
-    CHECK_FALSE(gameui::partyActive(f.session.party.state()));
-    CHECK(f.session.party.state().partyId == gameui::PartyId{});
-    CHECK(f.session.party.state().revision == 0);
+    CHECK(gameui::partyActive(f.session.party.state()));
+    CHECK(f.session.party.state().partyId == gameui::PartyId{42});
+    CHECK(f.session.party.state().revision == 8);
     CHECK(f.session.selectedCharacterID == 2001);
     CHECK(net::NetAgent::pending.empty());
 }
@@ -227,14 +350,14 @@ TEST_CASE("SelectCharacter party ignores wrong local membership and malformed sn
 TEST_CASE("SelectCharacter without party still begins a fresh solo identity")
 {
     Fixture f;
-    f.session.account.playerID = 1001;
-    f.session.setSelectedFromSelectResp(selectWithRetainedParty());
+    f.select(selectWithRetainedParty(), 2001);
     REQUIRE(gameui::partyActive(f.session.party.state()));
     const auto oldIdentity = f.session.party.identity();
     PB::Game::SelectCharacterResp response;
     *response.mutable_character() = makeCharacter(2002);
+    response.mutable_inventory();
     REQUIRE_FALSE(response.has_party());
-    f.session.setSelectedFromSelectResp(response);
+    f.select(response, 2002);
     CHECK_FALSE(f.session.party.matches(oldIdentity));
     CHECK(f.session.party.identity().playerId == gameui::PartyPlayerId{1001});
     CHECK(f.session.party.identity().characterId == 2002);

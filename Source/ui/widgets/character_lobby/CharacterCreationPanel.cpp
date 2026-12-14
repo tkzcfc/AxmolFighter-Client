@@ -1,5 +1,5 @@
 #include "CharacterCreationPanel.h"
-#include "ui/widgets/common/MessageDialog.h"
+#include "ui/screens/CharacterLobbyScreen.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
@@ -43,7 +43,7 @@ void CharacterCreationPanel::onCreate()
     game::AudioManager::getInstance()->pauseBGM();
 
     auto backButton = this->getChild<GButton>("backButton");
-    this->addClickListener(backButton, AX_CALLBACK_1(CharacterCreationPanel::onClickBackButton, this));
+    addClickListener(backButton, [this](EventContext*) { onBack(); });
 
     auto container = this->getChild<GLoader>("container")->getComponent();
 
@@ -136,18 +136,18 @@ void CharacterCreationPanel::updateUI()
     auto weakThis = this->weak_from_this();
     mugen::MgSkeletonAnimation::createFromCacheAsync(
         row->previewSpineId,
-        [weakThis, this, loaderAvatar, roleTypeIndex = m_curRoleTypeIndex](mugen::MgSkeletonAnimation* skeletonAnimation) {
+        [weakThis, loaderAvatar, roleTypeIndex = m_curRoleTypeIndex](mugen::MgSkeletonAnimation* skeletonAnimation) {
         if (!skeletonAnimation)
         {
             AXLOGW("CharacterCreationPanel: async profession spine failed");
             return;
         }
-        if (weakThis.expired())
-            return;
-        if (roleTypeIndex != m_curRoleTypeIndex)
+        // 控件退出后可能仍被外部持有，此时预览节点已经释放。
+        const auto panel = std::static_pointer_cast<CharacterCreationPanel>(weakThis.lock());
+        if (!panel || !panel->getContent() || roleTypeIndex != panel->m_curRoleTypeIndex)
             return;
 
-        const auto* loadedRow = findCreateRole(m_selectableClasses[static_cast<size_t>(m_curRoleTypeIndex)]);
+        const auto* loadedRow = findCreateRole(panel->m_selectableClasses[static_cast<size_t>(roleTypeIndex)]);
         if (!loadedRow)
             return;
 
@@ -178,25 +178,38 @@ void CharacterCreationPanel::updateUI()
     });
 }
 
+bool CharacterCreationPanel::canInteract() const
+{
+    const auto* lobby = dynamic_cast<CharacterLobbyScreen*>(m_ownerScreen);
+    return getState() == UIState::Visible && lobby && lobby->isCurrentSession() &&
+           getUIManager()->getTopRenderedWidget() == this && !getUIManager()->backBlocked();
+}
+
 void CharacterCreationPanel::onClickCreateButton(EventContext* context)
 {
+    if (!canInteract())
+        return;
     if (m_curRoleTypeIndex < 0 || m_curRoleTypeIndex >= static_cast<int32_t>(m_selectableClasses.size()))
     {
         AXLOGE("CharacterCreationPanel: refusing creation for invalid class selection");
         return;
     }
 
-    getUIManager()->open<CharacterCreationChooseClouthPanel>(m_selectableClasses[static_cast<size_t>(m_curRoleTypeIndex)]);
-    this->close();
+    const auto cls = m_selectableClasses[static_cast<size_t>(m_curRoleTypeIndex)];
+    if (!getUIManager()->open<CharacterCreationChooseClouthPanel>(cls).expired())
+        close();
 }
 
-void CharacterCreationPanel::onClickBackButton(EventContext* context)
+void CharacterCreationPanel::onBack()
 {
-    this->close();
+    if (canInteract())
+        close();
 }
 
 void CharacterCreationPanel::onClickRoleTypeButton(EventContext* context, int32_t index)
 {
+    if (!canInteract())
+        return;
     if (index < 0 || index >= static_cast<int32_t>(m_selectableClasses.size()))
     {
         AXLOGE("CharacterCreationPanel: refusing invalid class selection");

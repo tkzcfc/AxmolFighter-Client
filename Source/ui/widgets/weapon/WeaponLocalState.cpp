@@ -151,6 +151,8 @@ void WeaponLocalState::setSkin(int32_t configId, int32_t skinId)
 
 void WeaponLocalState::loadFromServer(int32_t occupation, const PB::Types::CharacterInfo& character)
 {
+    // 同职业也可能是另一角色，缺行只能保留配置默认值。
+    m_byId.clear();
     ensureUnlockedForOccupation(occupation);
     for (const auto& a : character.armaments())
     {
@@ -163,8 +165,7 @@ void WeaponLocalState::loadFromServer(int32_t occupation, const PB::Types::Chara
         st->skinId  = std::max(0, a.skin_id());
         st->skillId = std::max(0, a.skill_id());
     }
-    if (character.armament_appearance_id() > 0)
-        m_appearanceId = character.armament_appearance_id();
+    m_appearanceId = std::max(0, character.armament_appearance_id());
 }
 
 std::vector<WeaponInstanceState> WeaponLocalState::snapshotAll() const
