@@ -52,7 +52,37 @@ GameScreen::~GameScreen() = default;
 bool GameScreen::isPartyBattle(std::uint32_t battleId) const
 {
     // 加载期间模式还没创建，场次由已挂接的入场参数确定。
-    return m_net && m_net->kind == NetBattleKind::PartyDungeon && m_net->battleId == battleId;
+    return m_callbacks && m_net && m_net->kind == NetBattleKind::PartyDungeon && m_net->battleId == battleId;
+}
+
+void GameScreen::invalidateBattleSession()
+{
+    if (!m_net || !m_callbacks)
+        return;
+
+    // 先撤销已取出的确认回调。此时旧页仍可能是栈顶，不能只依赖 isLeaving。
+    m_callbacks.reset();
+    m_navigation.cancel();
+    m_battleInitialized = false;
+    removeKeyboardListener();
+    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
+    {
+        net->invalidateSession();
+        if (InputFocus::sampler() == &net->sampler())
+            InputFocus::setSampler(nullptr);
+    }
+    else if (m_battleMode)
+    {
+        m_battleMode->touchInput().cancel();
+        if (InputFocus::sampler() == &m_battleMode->sampler())
+        {
+            InputFocus::releaseHeld();
+            InputFocus::setSampler(nullptr);
+        }
+    }
+    detach();
+    // 隐藏旧页弹窗，避免从当前确认回调内同步销毁控件；切页提交时由管理器正常销毁。
+    getScreenManager()->getUIManager()->setVisibleByOwner(this, false);
 }
 
 void GameScreen::onPrepareLoad()
@@ -121,20 +151,24 @@ void GameScreen::onPrepareLoad()
 
 void GameScreen::onEnter()
 {
-    Super::onEnter();
-    if (!initInput())
-    {
-        MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
+    if (!m_callbacks)
         return;
-    }
-    m_battleMode = createBattleMode();
+    Super::onEnter();
+    if (initInput())
+        m_battleMode = createBattleMode();
     if (!m_battleMode || !m_battleMode->init(*getContent()->displayObject()))
     {
         AXLOGE("GameScreen: battle mode init failed");
         m_battleMode = nullptr;
-        MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
+        removeKeyboardListener();
+        if (m_net)
+            presentRecoveryFailure();
+        else
+            MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
         return;
     }
+    if (!m_callbacks)
+        return;
     m_battleInitialized = true;
     // 联网战斗由 game 服在创建时已让参战者离开城镇，这里不要再发 LeaveSceneReq。
     if (!m_net)
@@ -144,7 +178,9 @@ void GameScreen::onEnter()
         m_story = std::make_unique<StoryController>();
     InputFocus::setSampler(&m_battleMode->sampler());
     m_keyBindings.load();
-    if (m_net)
+    if (m_net && m_net->rejoinIdentity)
+        setLoadingMessage("正在恢复战斗进度…");
+    else if (m_net)
         setLoadingMessage(m_net->kind == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
     else
         setLoadingMessage("正在准备战斗场景…");
@@ -160,7 +196,11 @@ void GameScreen::onExit()
     if (m_battleMode)
     {
         m_battleMode->touchInput().cancel();
-        InputFocus::releaseHeld();
+        if (InputFocus::sampler() == &m_battleMode->sampler())
+        {
+            InputFocus::releaseHeld();
+            InputFocus::setSampler(nullptr);
+        }
     }
     // 强制退出不写已看集合；网络确认由控制器析构取消。
     if (m_story)
@@ -168,12 +208,7 @@ void GameScreen::onExit()
         m_story->cancel();
         m_story.reset();
     }
-    InputFocus::setSampler(nullptr);
-    if (m_keyboardListener)
-    {
-        ax::Director::getInstance()->getEventDispatcher()->removeEventListener(m_keyboardListener);
-        m_keyboardListener = nullptr;
-    }
+    removeKeyboardListener();
 
     if (m_battleMode)
     {
@@ -186,7 +221,7 @@ void GameScreen::onExit()
 
 void GameScreen::onUpdate(float delta)
 {
-    if (getScreenManager()->isLeaving(*this) || m_navigation)
+    if (!m_callbacks || getScreenManager()->isLeaving(*this) || m_navigation)
         return;
     if (m_navigation.status() != NavigationStatus::Empty)
     {
@@ -196,8 +231,15 @@ void GameScreen::onUpdate(float delta)
     if (m_dialogDelay > 0)
         m_dialogDelay -= delta;
 
+    if (m_net && !m_battleMode)
+    {
+        presentRecoveryFailure();
+        return;
+    }
     if (m_battleMode)
         m_battleMode->onUpdate(delta);
+    if (!m_callbacks)
+        return;
 
     // 复活选择由面板暂存到下一次更新。转场冻结时连同旧面板一起丢弃，避免解冻后补交。
     const bool recoveryFrozen = m_battleMode && m_battleMode->gameplayControlsFrozen();
@@ -206,16 +248,30 @@ void GameScreen::onUpdate(float delta)
 
     if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
     {
+        if (net->hasEnded())
+        {
+            // 终局可能在恢复提示开合期间到达。只撤销这次询问，不代替玩家确认。
+            if (auto dialog = m_recoveryFailureDialog.lock())
+                dialog->dismiss();
+            m_recoveryFailureDialog.reset();
+        }
+        else if (net->recoveryFailed())
+        {
+            presentRecoveryFailure();
+            return;
+        }
         if (net->ending().aborted())
             setLoadingMessage("战斗未能开始");
+        else if (net->ending().stage() == BattleEndingFlow::Stage::Immediate)
+            setLoadingMessage("战斗已结束");
         else if (!net->hasPublishedPresentation() && net->ending().stage() == BattleEndingFlow::Stage::Failed)
             setLoadingMessage("场景准备失败");
         else if (!net->hasPublishedPresentation() && net->lastPresentationAck() != PresentationAck::Failed)
         {
-            if (!net->hasReceivedStart())
-                setLoadingMessage(net->kind() == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
-            else if (net->isAwaitingSnapshot())
+            if (net->isAwaitingSnapshot() || (!net->hasReceivedStart() && net->params().rejoinIdentity))
                 setLoadingMessage("正在恢复战斗进度…");
+            else if (!net->hasReceivedStart())
+                setLoadingMessage(net->kind() == NetBattleKind::PartyDungeon ? "等待队员准备就绪…" : "等待双方准备就绪…");
             else
                 setLoadingMessage("正在准备战斗场景…");
         }
@@ -295,8 +351,12 @@ void GameScreen::onUpdate(float delta)
 
 void GameScreen::returnToTown()
 {
-    if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get());
-        net && (net->kind() == NetBattleKind::PartyDungeon || !net->hasEnded()))
+    if (!m_callbacks)
+        return;
+    auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get());
+    if (net && (!net->currentParticipation() || (!net->hasEnded() && net->recoveryFailed())))
+        return;
+    if (net && (net->kind() == NetBattleKind::PartyDungeon || !net->hasEnded()))
     {
         // 确认时重验终局。组队返城始终由 PartyClient 投递，决斗投降等本人结束推送。
         m_failure = net->kind() == NetBattleKind::PartyDungeon ? Failure::AwaitingPartyReturn : Failure::AwaitingDuelEnd;
@@ -335,6 +395,43 @@ void GameScreen::recoverNavigation()
 bool GameScreen::dialogAvailable() const
 {
     return m_dialogDelay <= 0 && !dynamic_cast<MessageDialog*>(getScreenManager()->getUIManager()->getTopRenderedWidget());
+}
+
+void GameScreen::presentRecoveryFailure()
+{
+    if (!m_callbacks)
+        return;
+    const bool recovering = m_battleMode || m_net->rejoinIdentity;
+    setLoadingMessage(recovering ? "战斗恢复失败" : "战斗初始化失败");
+    if (auto current = m_recoveryFailureDialog.lock(); current && current->getState() != UIState::None)
+        return;
+    if (!dialogAvailable())
+        return;
+
+    // 保留加载遮盖，确认框在独立的上层。重新登录后由选角响应决定去向。
+    const char* message = recovering ? "战斗恢复失败，请重新登录。" : "战斗初始化失败，请重新登录。";
+    auto dialog = MessageDialog::show(message, recoveryConfirmation()).lock();
+    if (!dialog)
+    {
+        m_dialogDelay = 1.0f;
+        return;
+    }
+    m_recoveryFailureDialog = dialog;
+    dialog->getRoot()->setOpaque(true);
+    dialog->getChild<GButton>("confirmButtonCenter")->setTitle("返回登录");
+}
+
+std::function<void()> GameScreen::recoveryConfirmation()
+{
+    return [this, life = std::weak_ptr(m_callbacks)] {
+        if (life.expired() || getScreenManager()->isLeaving(*this))
+            return;
+        // 推送可能先于下一次页面更新，已取出的确认回调也要重验终局。
+        if (auto* net = dynamic_cast<NetBattleMode*>(m_battleMode.get());
+            net && (net->hasEnded() || !net->recoveryFailed() || !net->currentParticipation()))
+            return;
+        AppContext::get().returnToLogin();
+    };
 }
 
 void GameScreen::presentFailure()
@@ -431,14 +528,18 @@ void GameScreen::presentEntryFailure()
 
 void GameScreen::onLoadingRevealed()
 {
-    InputFocus::releaseHeld();
+    if (!m_callbacks)
+        return;
+    // 联网模式在揭盖时统一清除键盘、触屏和旧采样边沿。
+    if (!m_net)
+        InputFocus::releaseHeld();
     if (m_battleMode)
         m_battleMode->onLoadingRevealed();
 }
 
 void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
-    if (isLoadingCovered() || (m_battleMode && m_battleMode->gameplayControlsFrozen()) ||
+    if (!m_callbacks || isLoadingCovered() || (m_battleMode && m_battleMode->gameplayControlsFrozen()) ||
         getScreenManager()->isLeaving(*this))
         return;
 
@@ -453,7 +554,7 @@ void GameScreen::onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* /*even
 
 void GameScreen::onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* /*event*/)
 {
-    if (isLoadingCovered() || getScreenManager()->isLeaving(*this))
+    if (!m_callbacks || isLoadingCovered() || getScreenManager()->isLeaving(*this))
         return;
     setInputFromKey(code, false);
 }
@@ -484,12 +585,27 @@ bool GameScreen::initInput()
         return false;
     }
 
-    m_keyboardListener                = ax::EventListenerKeyboard::create();
-    m_keyboardListener->onKeyPressed  = AX_CALLBACK_2(GameScreen::onKeyPressed, this);
-    m_keyboardListener->onKeyReleased = AX_CALLBACK_2(GameScreen::onKeyReleased, this);
+    m_keyboardListener = ax::EventListenerKeyboard::create();
+    const std::weak_ptr life = m_callbacks;
+    m_keyboardListener->onKeyPressed = [this, life](ax::EventKeyboard::KeyCode code, ax::Event* event) {
+        if (!life.expired())
+            onKeyPressed(code, event);
+    };
+    m_keyboardListener->onKeyReleased = [this, life](ax::EventKeyboard::KeyCode code, ax::Event* event) {
+        if (!life.expired())
+            onKeyReleased(code, event);
+    };
     ax::Director::getInstance()->getEventDispatcher()->addEventListenerWithSceneGraphPriority(m_keyboardListener,
                                                                                               currentScene);
     return true;
+}
+
+void GameScreen::removeKeyboardListener()
+{
+    if (!m_keyboardListener)
+        return;
+    ax::Director::getInstance()->getEventDispatcher()->removeEventListener(m_keyboardListener);
+    m_keyboardListener = nullptr;
 }
 
 std::unique_ptr<IBattleMode> GameScreen::createBattleMode()
@@ -622,9 +738,11 @@ void GameScreen::leaveTownScene()
 
 void GameScreen::onImGUIRender()
 {
+    if (!m_callbacks)
+        return;
     if (auto* localBattle = dynamic_cast<LocalBattleMode*>(m_battleMode.get()))
         localBattle->renderDebugPanel();
-    if (auto* netBattle = dynamic_cast<NetBattleMode*>(m_battleMode.get()))
+    if (auto* netBattle = dynamic_cast<NetBattleMode*>(m_battleMode.get()); netBattle && !netBattle->recoveryFailed())
         netBattle->renderDebugPanel();
     if (!m_local || m_local->roomId <= 0)
         return;

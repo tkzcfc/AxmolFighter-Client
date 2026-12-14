@@ -136,7 +136,7 @@ public:
         return m_ending.stage() == BattleEndingFlow::Stage::Failed ? PresentationAck::Failed : m_hud.lastAck();
     }
     bool hasPublishedPresentation() const override { return m_hud.published(); }
-    bool gameplayControlsFrozen() const override { return hasEnded() || m_hud.frozen(); }
+    bool gameplayControlsFrozen() const override { return !canSubmitInput(); }
     const mugen::sim::World& hudWorld() const override;
     mugen::Entity hudLocalPlayer() const override;
     void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
@@ -149,7 +149,7 @@ public:
     std::uint64_t textEpoch() const noexcept override;
     std::vector<mugen::sim::PresentationEvent> takeTextBatch() override;
     bool textPresentationRevealed() const noexcept override { return m_textRevealed; }
-    void onLoadingRevealed() override { m_textRevealed = true; }
+    void onLoadingRevealed() override;
     void renderDebugPanel();
 
     const mugen::sim::World& world() const override;
@@ -159,7 +159,7 @@ public:
     bool netInfo(BattleNetInfo& out) const override;
 
     // 世界已引导且已就位（重连时需等快照复位完成），供 GameScreen 延迟打开 HUD。
-    bool isStarted() const { return m_started && !m_awaitSnapshot; }
+    bool isStarted() const { return m_started && !m_awaitSnapshot && !m_invalidated && !m_recoveryFailed; }
     // 已收到 BattleStartPush；重连快照完成前仍不可进入战斗。
     bool hasReceivedStart() const { return m_started; }
     // 重连开始后等待权威快照恢复的状态。
@@ -168,6 +168,10 @@ public:
     bool hasEnded() const { return m_ending.ended(); }
     const BattleEndingFlow& ending() const { return m_ending; }
     bool currentParticipation() const;
+    void invalidateSession();
+    // 权威终局接管页面后仍保留失败锁，禁止迟到的恢复数据重新引导。
+    bool recoveryFailed() const { return m_recoveryFailed && !hasEnded(); }
+    bool canSubmitInput() const;
     // 投降：发送 BattleLeaveReq。仅由玩家显式操作触发，关闭客户端 / 断线 / 切屏都不会调用。
     void requestLeave();
     bool partyLeaveRejected() const;
@@ -184,6 +188,16 @@ public:
     const NetBattleParams& params() const noexcept { return m_params; }
 
 private:
+#ifdef _AX_TESTS
+    friend class NetBattleRecoveryTestAccess;
+    uint32_t m_sentInputPushes = 0;
+#endif
+    void failRecovery(const char* reason);
+    bool acceptsPush(uint32_t battleId) const;
+    bool canSendInput() const;
+    void notifyInput(const PB::Battle::BattleInputPush& push);
+    bool validStart(const PB::Battle::BattleStartPush& push, const mugen::sim::WorldSetup& setup) const;
+    bool restoreSnapshot(const PB::Battle::BattleSnapshotPush& push);
     virtual void sendPartyLeave(std::function<void(const PartyOpResult&)> callback);
     virtual void sendDuelLeave(const PB::Battle::BattleLeaveReq& request);
     void registerPushes();
@@ -202,6 +216,7 @@ private:
     void refreshLocalAppearance();
     int32_t resolveFollowPetId() const;
     void applyPresentationAck(PresentationAck ack);
+    void freezeChangedOccurrence();
     // 收到下行推送：模拟时延关闭且队列为空时直接处理，否则按模拟时延排队。
     void deliverFrames(const PB::Battle::BattleFramesPush& push);
     void deliverSnapshot(const PB::Battle::BattleSnapshotPush& push);
@@ -230,6 +245,12 @@ private:
 
     NetBattleParams m_params;
     PartySessionIdentity m_partyIdentity;
+    std::shared_ptr<void> m_pushLifetime;
+    bool m_invalidated = false;
+    bool m_recoveryFailed = false;
+    double m_rejoinElapsed = 0;
+    // 首次揭盖前推进的帧不能在首次输入排程补齐间隙时补发。
+    uint64_t m_inputAfterFrame = 0;
     net::NetAgent& m_agent;
     // 本地按键采样器。
     mugen::sim::InputSampler m_sampler;
@@ -243,6 +264,7 @@ private:
     bool m_textRevealed  = false;
     BattleHudPublication m_hud;
     BattleInputBoundary m_inputBoundary;
+    bool m_occurrenceFrozen = false;
     bool m_started       = false;
     // 已收到 resume 开始参数但快照尚未到达：此期间不推进、不对账。
     bool m_awaitSnapshot = false;
@@ -286,6 +308,8 @@ private:
     SimulatedLatency m_sim;
     // 参战者公开名单（按 BattleStartPush 下发顺序），队友 HUD 投影用。
     std::vector<NetBattleRosterPlayer> m_startRoster;
+    // 原形的完整代际句柄按槽保存，变身后仍能区分同职业参战者。
+    std::vector<mugen::Entity> m_originalActors;
     std::vector<NetBattleRosterPlayer> m_roster;
     struct DelayedInbound
     {

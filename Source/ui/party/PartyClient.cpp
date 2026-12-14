@@ -27,6 +27,7 @@ namespace gameui
 struct PartyTownDelivery
 {
     std::uint32_t battleId;
+    std::uint64_t runId;
     bool preStartRestore;
     TownBootParams boot;
     // 1424 与城镇构造之间收到的增量也属于本次入场，不能引用网络回调的临时缓冲。
@@ -91,6 +92,35 @@ PartyClient::~PartyClient()
     m_ticket.cancel();
 }
 
+void PartyClient::invalidateBattleSession()
+{
+    auto& party = session();
+    const auto identity = party.identity();
+    // 连续清会话不能抹掉上一次断线。仅保留近期未完成交付的场次，不跨代保存场景和玩家载荷。
+    const auto remember = [&](std::uint32_t battleId, std::uint64_t runId) {
+        constexpr std::size_t kMaxDisconnectedRuns = 64;
+        const DisconnectedRun run{identity.playerId, identity.characterId, battleId, runId};
+        std::erase(m_disconnectedRuns, run);
+        if (m_disconnectedRuns.size() == kMaxDisconnectedRuns)
+            m_disconnectedRuns.pop_front();
+        m_disconnectedRuns.push_back(run);
+    };
+    for (const auto& delivery : party.m_returns)
+        remember(delivery->battleId, delivery->runId);
+    if (const auto& active = party.dungeonParticipation())
+        remember(active->battleId, active->runId);
+    if (const auto& accepted = party.m_acknowledgedDungeon)
+        remember(accepted->battleId, accepted->runId);
+
+    m_ticket.cancel();
+    m_ticket = {};
+    m_entering.reset();
+    m_returning.reset();
+    // 保留弹窗弱引用，下一次 updateReturnFailure 在动画允许时关闭它。
+    m_returnFailureTicket = 0;
+    party.clearDungeon();
+}
+
 const PartySession& PartyClient::session() const
 {
     auto* model = AppContext::get().gameSession();
@@ -108,6 +138,13 @@ PartySession& PartyClient::session()
 bool PartyClient::sessionActive() const
 {
     return session().matches(session().identity());
+}
+
+bool PartyClient::disconnectedRun(std::uint32_t battleId, std::uint64_t runId) const
+{
+    const auto identity = session().identity();
+    const DisconnectedRun run{identity.playerId, identity.characterId, battleId, runId};
+    return std::find(m_disconnectedRuns.begin(), m_disconnectedRuns.end(), run) != m_disconnectedRuns.end();
 }
 
 void PartyClient::confirmNavigation()
@@ -324,6 +361,9 @@ void PartyClient::onDungeonStartPush(const PB::Game::PartyDungeonStartPush& push
         AXLOGW("PartyClient: malformed PartyDungeonStartPush dropped (battle={})", push.battle_id());
         return;
     }
+    // 旧启动也不能重新占用参战资格，否则该场的返城已被隔离，无法正常离场。
+    if (disconnectedRun(launch->battleId, launch->partyDungeonId))
+        return;
     // 先完整校验（含职业解析），全部通过才登记簿记；非法推送不占用启动名额。
     auto params = buildPartyDungeonParams(*launch);
     if (!params)
@@ -386,8 +426,15 @@ void PartyClient::onDungeonReturnPush(const PB::Game::PartyDungeonReturnPush& pu
         return;
     }
     auto& party = session();
+    const auto identity = party.identity();
+    if (disconnectedRun(push.battle_id(), push.party_dungeon_id()))
+    {
+        AXLOGW("PartyClient: disconnected dungeon return ignored (battle={})", push.battle_id());
+        return;
+    }
     auto delivery = std::make_shared<PartyTownDelivery>();
     delivery->battleId = push.battle_id();
+    delivery->runId = push.party_dungeon_id();
     delivery->preStartRestore = !party.dungeonLedger().started(push.battle_id());
     delivery->boot.townId = static_cast<std::int32_t>(push.scene().map_id());
     delivery->boot.serverReturn = TownServerReturn{push.enter_id(), push.scene(),
@@ -401,7 +448,6 @@ void PartyClient::onDungeonReturnPush(const PB::Game::PartyDungeonReturnPush& pu
         AXLOGW("PartyClient: return rejected for current screen or enter id (battle={})", push.battle_id());
         return;
     }
-    const auto identity = party.identity();
     const bool accepted = delivery->preStartRestore
         ? party.restoreBeforeStart(identity, push.battle_id(), push.party_dungeon_id(), push.copy_id(), delivery)
         : party.acceptDungeonReturn(identity, push.battle_id(), push.party_dungeon_id(), push.copy_id(), delivery);
@@ -815,8 +861,14 @@ void PartyClient::onDungeonStartResponse(PartySessionIdentity identity, const Op
     }
     // 1343 只确认请求受理，早到的 1423 可能已完成入场。
     if (response->code() == 0)
+    {
+        if (response->battle_id() && response->party_dungeon_id() && response->copy_id() > 0 &&
+            !session().dungeonLedger().started(response->battle_id()))
+            session().m_acknowledgedDungeon = PartyDungeonParticipation{
+                response->battle_id(), response->party_dungeon_id(), response->copy_id()};
         AXLOGI("PartyClient: party dungeon accepted (copy={}, battle={}, partyRun={})", response->copy_id(),
                response->battle_id(), response->party_dungeon_id());
+    }
     callback(serverPartyResult(response->code(), response->message()));
 }
 

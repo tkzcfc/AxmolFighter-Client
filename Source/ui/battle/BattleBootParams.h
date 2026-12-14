@@ -2,6 +2,7 @@
 
 #include "mugen/core/math/Fixed.h"
 #include "mugen/sim/WorldSetup.h"
+#include "ui/party/PartyState.h"
 
 #include <cstdint>
 #include <optional>
@@ -82,6 +83,8 @@ struct NetBattleParams
     std::int32_t copyId = 0;
     // 队长玩家 id；战斗内队友 HUD 的队长标记用，决斗保持 0。
     std::int64_t captainPlayerId = 0;
+    // 仅选角确认的决斗重入携带，防止同角色再次登录后沿用旧场次。
+    std::optional<PartySessionIdentity> rejoinIdentity;
 };
 
 }  // namespace gameui

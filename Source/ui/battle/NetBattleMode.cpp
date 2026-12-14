@@ -1,6 +1,7 @@
 #include "ui/battle/NetBattleMode.h"
 
 #include "axmol.h"
+#include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/render/battle/WorldPresenter.h"
 #include "mugen/sim/BattleBootstrap.h"
@@ -13,7 +14,6 @@
 #include "core/event/GameEvents.h"
 #include "net/NetAgent.h"
 #include "ui/progress/SessionFashionAppearance.h"
-#include "ui/widgets/common/MessageDialog.h"
 #include "ui/widgets/pet/PetLocalState.h"
 #include "ui/party/PartyClient.h"
 #include "ui/party/PartyWire.h"
@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <set>
 #include <utility>
 
 namespace battle_sim = mugen::sim;
@@ -46,6 +47,7 @@ PresentationAck mapPresentationAck(mugen::PresentationStatus status)
 
 // 逻辑帧步长由服务器 frame_ms 决定，渲染插值 alpha 用墙钟帧内进度近似。
 constexpr uint32_t kMaxCatchUpFrames = 4;
+constexpr double kRejoinTimeoutSeconds = 15.0;
 // 一秒窗口内最长渲染帧间隔超过该毫秒数时记录一条卡顿日志。
 constexpr double kHitchLogThresholdMs = 60.0;
 
@@ -89,9 +91,9 @@ NetBattleMode::~NetBattleMode() = default;
 bool NetBattleMode::init(ax::Node& screenRoot)
 {
     m_partyIdentity = AppContext::get().gameSession()->party.identity();
-    if (!currentParticipation())
+    if (!m_params.battleId || !currentParticipation())
     {
-        AXLOGW("NetBattleMode: party dungeon has no current admission (battle={})", m_params.battleId);
+        AXLOGW("NetBattleMode: no current admission (battle={})", m_params.battleId);
         return false;
     }
     m_screenRoot = &screenRoot;
@@ -108,23 +110,25 @@ bool NetBattleMode::init(ax::Node& screenRoot)
 
 void NetBattleMode::registerPushes()
 {
-    m_agent.listenPush([this](const PB::Battle::BattleStartPush& push) {
-        if (push.battle_id() != m_params.battleId)
+    m_pushLifetime = std::make_shared<int>(0);
+    const std::weak_ptr<void> lifetime = m_pushLifetime;
+    m_agent.listenPush([this, lifetime](const PB::Battle::BattleStartPush& push) {
+        if (lifetime.expired())
             return;
         onBattleStart(push);
     });
-    m_agent.listenPush([this](const PB::Battle::BattleFramesPush& push) {
-        if (push.battle_id() != m_params.battleId)
+    m_agent.listenPush([this, lifetime](const PB::Battle::BattleFramesPush& push) {
+        if (lifetime.expired())
             return;
         deliverFrames(push);
     });
-    m_agent.listenPush([this](const PB::Battle::BattleSnapshotPush& push) {
-        if (push.battle_id() != m_params.battleId)
+    m_agent.listenPush([this, lifetime](const PB::Battle::BattleSnapshotPush& push) {
+        if (lifetime.expired())
             return;
         deliverSnapshot(push);
     });
-    m_agent.listenPush([this](const PB::Battle::BattleEndPush& push) {
-        if (push.battle_id() != m_params.battleId)
+    m_agent.listenPush([this, lifetime](const PB::Battle::BattleEndPush& push) {
+        if (lifetime.expired())
             return;
         onEnd(push);
     });
@@ -132,43 +136,92 @@ void NetBattleMode::registerPushes()
 
 void NetBattleMode::sendReady()
 {
+    m_rejoinElapsed = 0;
     PB::Battle::BattleReadyReq req;
     req.set_battle_id(m_params.battleId);
     m_agent.notify(req);
 }
 
+bool NetBattleMode::validStart(const PB::Battle::BattleStartPush& push, const battle_sim::WorldSetup& setup) const
+{
+    const bool duel = kind() == NetBattleKind::Duel;
+    const auto count = push.slot_count();
+    if (!push.start_server_time_ms() || !push.frame_ms() || !count || push.local_slot() >= count ||
+        count != m_params.players.size() || count != setup.players.size() ||
+        count != static_cast<uint32_t>(push.players_size()) ||
+        (duel && count != 2) || (!duel && push.resume()) || (m_params.rejoinIdentity && !push.resume()) ||
+        setup.mode != battle_sim::WorldMode::Battle || setup.pvp != duel || setup.roomId != m_params.roomId ||
+        setup.roomId <= 0 || setup.copyId != m_params.copyId)
+        return false;
+
+    std::string error;
+    if (!battle_sim::validateWorldSetup(setup, error))
+        return false;
+    std::set<int64_t> ids;
+    std::set<uint32_t> slots;
+    for (const auto& player : push.players())
+    {
+        const auto slot = player.slot();
+        if (slot >= count || !slots.insert(slot).second || player.player_id() <= 0 || !ids.insert(player.player_id()).second)
+            return false;
+        const auto cls = mugen::character_class::fromId(player.class_id());
+        const auto* spec = battle_sim::findPlayerSetup(setup, slot);
+        if (!cls || !spec || mugen::character_class::defaultRoleId(*cls) != spec->roleId ||
+            spec->roleId != m_params.players[slot].roleId)
+            return false;
+        if (slot == push.local_slot())
+        {
+            if (player.player_id() != m_partyIdentity.playerId.value ||
+                player.class_id() != AppContext::get().gameSession()->selectedCharacter.classID)
+                return false;
+        }
+        else if (duel && m_params.opponentPlayerId && player.player_id() != m_params.opponentPlayerId)
+            return false;
+    }
+    return true;
+}
+
 void NetBattleMode::onBattleStart(const PB::Battle::BattleStartPush& push)
 {
-    if (m_started || hasEnded() || (m_params.kind == NetBattleKind::PartyDungeon && push.resume()))
+    if (!acceptsPush(push.battle_id()) || m_started || hasEnded())
         return;
 
     battle_sim::WorldSetup setup;
-    if (!battle_sim::net::decodeWorldSetup(push.setup(), setup))
+    if (!battle_sim::net::decodeWorldSetup(push.setup(), setup) || !validStart(push, setup))
     {
-        AXLOGE("NetBattleMode: failed to decode WorldSetup (battle={})", m_params.battleId);
-        MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
+        failRecovery("invalid battle start");
         return;
     }
     const auto* room = mugen::conf::Config::instance().find<mugen::conf::RoomConfig>(setup.roomId);
-    if (!room)
+    if (!room || room->mapKey.empty())
     {
-        AXLOGE("NetBattleMode: room config not found (battle={}, room={})", m_params.battleId, setup.roomId);
-        MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
+        failRecovery("invalid battle room");
         return;
     }
 
     m_localSlot = push.local_slot();
-    m_frameMs   = push.frame_ms() > 0 ? push.frame_ms() : 33;
+    m_frameMs   = push.frame_ms();
 
     battle_sim::World world;
     const auto heroes = battle_sim::bootstrapBattle(world, setup);
-    if (heroes.empty())
+    if (heroes.size() != setup.players.size() || !battle_sim::view::playerEntity(world, m_localSlot).value)
     {
-        AXLOGE("NetBattleMode: bootstrap battle failed (battle={})", m_params.battleId);
-        MessageDialog::showGlobal("初始化失败", []() { ax::Director::getInstance()->end(); });
+        failRecovery("battle bootstrap failed");
         return;
     }
 
+    m_originalActors.resize(push.slot_count());
+    for (const auto& player : push.players())
+    {
+        const auto actor = battle_sim::view::playerEntity(world, player.slot());
+        const auto owner = battle_sim::view::readAppearanceOwner(world, actor);
+        if (!owner || owner->roleId != m_params.players[player.slot()].roleId)
+        {
+            failRecovery("invalid initial player binding");
+            return;
+        }
+        m_originalActors[player.slot()] = owner->entity;
+    }
     m_localPlayer = mugen::sim::view::playerEntity(world, m_localSlot);
 
     battle_sim::net::NetBattleSyncConfig config;
@@ -232,10 +285,7 @@ void NetBattleMode::applyRemoteAppearances(const PB::Battle::BattleStartPush& pu
 
 void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
 {
-    if (m_params.kind == NetBattleKind::PartyDungeon &&
-        !AppContext::get().gameSession()->party.matches(m_partyIdentity))
-        return;
-    if (!m_started || m_awaitSnapshot)
+    if (!acceptsPush(push.battle_id()) || !isStarted())
         return;
 
     const double netBegin        = preciseNowMs();
@@ -290,6 +340,7 @@ void NetBattleMode::onFrames(const PB::Battle::BattleFramesPush& push)
     }
     if (!hasEnded())
     {
+        freezeChangedOccurrence();
         refreshActiveRoster(m_sync->session().world());
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         if (m_sync->session().stats().rollbacks != rollbacksBefore)
@@ -353,7 +404,7 @@ int64_t NetBattleMode::simulatedDelayMs(int32_t baseMs)
 
 void NetBattleMode::deliverFrames(const PB::Battle::BattleFramesPush& push)
 {
-    if (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Draining)
+    if (!acceptsPush(push.battle_id()) || !m_started)
         return;
     if (m_sim.downMs <= 0 && m_sim.jitterMs <= 0 && m_inbound.empty())
     {
@@ -366,7 +417,7 @@ void NetBattleMode::deliverFrames(const PB::Battle::BattleFramesPush& push)
 
 void NetBattleMode::deliverSnapshot(const PB::Battle::BattleSnapshotPush& push)
 {
-    if (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Draining)
+    if (!acceptsPush(push.battle_id()) || !m_started)
         return;
     if (m_sim.downMs <= 0 && m_sim.jitterMs <= 0 && m_inbound.empty())
     {
@@ -379,13 +430,25 @@ void NetBattleMode::deliverSnapshot(const PB::Battle::BattleSnapshotPush& push)
 
 void NetBattleMode::dispatchInputPush(PB::Battle::BattleInputPush push)
 {
+    if (!canSendInput())
+        return;
     if (m_sim.upMs <= 0 && m_sim.jitterMs <= 0 && m_outbound.empty())
     {
-        m_agent.notify(push);
+        notifyInput(push);
         return;
     }
     m_lastOutboundDueMs = std::max(m_lastOutboundDueMs, monotonicNowMs() + simulatedDelayMs(m_sim.upMs));
     m_outbound.push_back({m_lastOutboundDueMs, std::move(push)});
+}
+
+void NetBattleMode::notifyInput(const PB::Battle::BattleInputPush& push)
+{
+    if (!canSendInput() || push.battle_id() != m_params.battleId)
+        return;
+#ifdef _AX_TESTS
+    ++m_sentInputPushes;
+#endif
+    m_agent.notify(push);
 }
 
 void NetBattleMode::flushSimulatedMessages(int64_t nowMs)
@@ -399,10 +462,11 @@ void NetBattleMode::flushSimulatedMessages(int64_t nowMs)
         else
             onSnapshot(std::get<PB::Battle::BattleSnapshotPush>(delayed.push));
     }
-    while (!hasEnded() && !m_outbound.empty() && m_outbound.front().dueMs <= nowMs)
+    while (!m_outbound.empty() && m_outbound.front().dueMs <= nowMs)
     {
-        m_agent.notify(m_outbound.front().push);
+        auto delayed = std::move(m_outbound.front());
         m_outbound.pop_front();
+        notifyInput(delayed.push);
     }
 }
 
@@ -451,27 +515,56 @@ void NetBattleMode::snapshotProbe(void* context, bool begin)
     }
 }
 
-void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
+bool NetBattleMode::restoreSnapshot(const PB::Battle::BattleSnapshotPush& push)
 {
-    if (m_params.kind == NetBattleKind::PartyDungeon &&
-        !AppContext::get().gameSession()->party.matches(m_partyIdentity))
-        return;
-    if (!m_started || (hasEnded() && push.frame() > m_ending.endFrame()))
-        return;
-
     mugen::ByteBuffer buffer;
     for (const char byte : push.world())
         buffer.writeByte(static_cast<uint8_t>(byte));
     buffer.writeFinish();
-    if (!m_sync->resync(push.frame(), buffer, m_sampler))
+    // resync 会立即替换世界并按本人槽读取输入状态，先在独立世界核对帧号、装配与在场槽。
+    battle_sim::World candidate;
+    if (!candidate.deserialize(buffer) || !candidate.initialized() || candidate.frame() != push.frame() ||
+        battle_sim::net::encodeWorldSetup(candidate.setup()) != battle_sim::net::encodeWorldSetup(world().setup()))
+        return false;
+    if (kind() == NetBattleKind::Duel && battle_sim::view::readMapPresentation(candidate).roomId != m_params.roomId)
+        return false;
+    for (const auto& player : m_startRoster)
+    {
+        const auto entity = battle_sim::view::playerEntity(candidate, player.slot);
+        // 组队副本允许其他成员已经由权威帧移除。
+        if (!entity.value && kind() == NetBattleKind::PartyDungeon && player.slot != m_localSlot)
+            continue;
+        if (!entity.value || !battle_sim::view::readEntityRoleInfo(candidate, entity).valid)
+            return false;
+        const auto owner = battle_sim::view::readAppearanceOwner(candidate, entity);
+        if (!owner || owner->entity != m_originalActors[player.slot] ||
+            owner->roleId != m_params.players[player.slot].roleId)
+            return false;
+    }
+    buffer.resetPosition();
+    return m_sync->resync(push.frame(), buffer, m_sampler);
+}
+
+void NetBattleMode::onSnapshot(const PB::Battle::BattleSnapshotPush& push)
+{
+    if (!acceptsPush(push.battle_id()) || !m_started || (hasEnded() && push.frame() > m_ending.endFrame()))
+        return;
+    if (!restoreSnapshot(push))
     {
         AXLOGW("NetBattleMode: resync to frame {} failed", push.frame());
+        if (m_awaitSnapshot && !hasEnded())
+            failRecovery("invalid resume snapshot");
         return;
     }
+    m_outbound.clear();
+    m_lastOutboundDueMs = 0;
+    // resync 已从快照帧重建排程。回退时，旧揭盖帧会误删新排程里的首次按下。
+    m_inputAfterFrame = push.frame();
     m_resyncPending = false;
     if (!hasEnded())
     {
-        m_inputBoundary.resynced(m_sampler, gameplayControlsFrozen());
+        m_inputBoundary.resynced(m_sampler, m_hud.frozen() || m_occurrenceFrozen);
+        freezeChangedOccurrence();
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         refreshActiveRoster(m_sync->session().world());
     }
@@ -612,17 +705,77 @@ void BattleEndingFlow::acknowledge(PresentationAck ack, uint64_t revision, Battl
 
 bool NetBattleMode::currentParticipation() const
 {
-    if (kind() != NetBattleKind::PartyDungeon)
-        return true;
-    const auto& party = AppContext::get().gameSession()->party;
+    if (m_invalidated || !m_partyIdentity.playerId.value)
+        return false;
+    const auto& session = *AppContext::get().gameSession();
+    const auto& party = session.party;
+    if (!party.matches(m_partyIdentity) || session.account.playerID != m_partyIdentity.playerId.value ||
+        session.selectedCharacterID != m_partyIdentity.characterId ||
+        session.selectedCharacter.characterID != m_partyIdentity.characterId ||
+        (m_params.rejoinIdentity && *m_params.rejoinIdentity != m_partyIdentity))
+        return false;
     const auto& active = party.dungeonParticipation();
-    return party.matches(m_partyIdentity) && active && active->battleId == m_params.battleId &&
+    if (kind() == NetBattleKind::Duel)
+        return !active;
+    return !m_params.rejoinIdentity && active && active->battleId == m_params.battleId &&
            active->runId == m_params.partyDungeonId && active->copyId == m_params.copyId;
+}
+
+bool NetBattleMode::acceptsPush(uint32_t battleId) const
+{
+    return battleId == m_params.battleId && !m_recoveryFailed && currentParticipation() &&
+           (!hasEnded() || m_ending.stage() == BattleEndingFlow::Stage::Draining);
+}
+
+void NetBattleMode::invalidateSession()
+{
+    if (m_invalidated)
+        return;
+    m_invalidated = true;
+    m_pushLifetime.reset();
+    m_partyLeave.reset();
+    m_inbound.clear();
+    m_outbound.clear();
+    m_textRevealed = false;
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+    m_inputBoundary = {};
+}
+
+void NetBattleMode::failRecovery(const char* reason)
+{
+    if (hasEnded() || m_recoveryFailed)
+        return;
+    AXLOGE("NetBattleMode: recovery failed (battle={}, reason={})", m_params.battleId, reason);
+    m_recoveryFailed = true;
+    m_inbound.clear();
+    m_outbound.clear();
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+}
+
+void NetBattleMode::onLoadingRevealed()
+{
+    if (m_textRevealed || !isStarted() || !m_hud.published() || !presentationReady() || !currentParticipation())
+        return;
+    m_inputAfterFrame = m_sync->session().currentFrame();
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+    m_textRevealed = currentParticipation();
+}
+
+bool NetBattleMode::canSendInput() const
+{
+    // 已揭盖后换房仍需送出一次 Neutral，包括冻结前已提交的按键松开。
+    return m_textRevealed && m_hud.published() && isStarted() && !hasEnded() && currentParticipation() &&
+           localPlayer().value != 0;
+}
+
+bool NetBattleMode::canSubmitInput() const
+{
+    return canSendInput() && presentationReady();
 }
 
 void NetBattleMode::onEnd(const PB::Battle::BattleEndPush& push)
 {
-    if (!currentParticipation() || hasEnded())
+    if (push.battle_id() != m_params.battleId || hasEnded() || !currentParticipation())
         return;
     const auto slot = m_started ? std::optional<uint32_t>{m_localSlot} : std::nullopt;
     if (!m_ending.accept(push, kind(), slot, m_partyIdentity.playerId.value))
@@ -665,11 +818,16 @@ void NetBattleMode::updateEnding(float delta)
     if (m_ending.stage() == Stage::Failed)
         AXLOGE("NetBattleMode: final presentation failed (battle={}, frame={})", m_params.battleId, m_ending.endFrame());
     if (m_ending.stage() == Stage::Presented)
+    {
+        m_occurrenceFrozen = false;
         refreshActiveRoster(m_ending.world());
+    }
 }
 
 void NetBattleMode::sendInputPush()
 {
+    if (!canSendInput())
+        return;
     PB::Battle::BattleInputPush push;
     push.set_battle_id(m_params.battleId);
     push.set_ack_frame(static_cast<uint32_t>(m_sync->session().confirmedFrame()));
@@ -679,6 +837,8 @@ void NetBattleMode::sendInputPush()
     m_sync->collectPendingInputs(inputs);
     for (auto& [frame, input] : inputs)
     {
+        if (frame <= m_inputAfterFrame)
+            continue;
         auto* entry = push.add_inputs();
         entry->set_frame(static_cast<uint32_t>(frame));
         entry->set_input(battle_sim::net::encodePlayerInput(input));
@@ -724,11 +884,11 @@ void NetBattleMode::sendDuelLeave(const PB::Battle::BattleLeaveReq& request)
 
 void NetBattleMode::requestLeave()
 {
-    if (m_leaveSent || hasEnded())
+    if (m_leaveSent || hasEnded() || recoveryFailed() || !currentParticipation())
         return;
     if (m_params.kind == NetBattleKind::PartyDungeon)
     {
-        if (!currentParticipation() || AppContext::get().gameSession()->party.dungeonParticipation()->leavePending ||
+        if (AppContext::get().gameSession()->party.dungeonParticipation()->leavePending ||
             (m_partyLeave && (*m_partyLeave == PartyLeave::Pending || *m_partyLeave == PartyLeave::Accepted)))
             return;
         m_partyLeave = std::make_shared<PartyLeave>(PartyLeave::Pending);
@@ -756,11 +916,10 @@ void NetBattleMode::requestLeave()
 
 void NetBattleMode::requestRevive()
 {
-    if (m_params.kind != NetBattleKind::PartyDungeon || !m_started || hasEnded() || m_awaitSnapshot)
+    if (m_params.kind != NetBattleKind::PartyDungeon || !canSubmitInput())
         return;
     const auto& party = AppContext::get().gameSession()->party;
-    if (!party.matches(m_partyIdentity) || !party.dungeonParticipation() ||
-        party.dungeonParticipation()->leavePending || localPlayer().value == 0)
+    if (party.dungeonParticipation()->leavePending)
         return;
     PB::Battle::BattleReviveReq req;
     req.set_battle_id(m_params.battleId);
@@ -770,9 +929,11 @@ void NetBattleMode::requestRevive()
 
 void NetBattleMode::onUpdate(float delta)
 {
+    if (!m_screenRoot || recoveryFailed())
+        return;
     if (!currentParticipation())
     {
-        m_touchInput.cancel();
+        invalidateSession();
         return;
     }
     flushSimulatedMessages(monotonicNowMs());
@@ -782,9 +943,15 @@ void NetBattleMode::onUpdate(float delta)
         return;
     }
     if (!isStarted())
+    {
+        if (m_params.rejoinIdentity && !recoveryFailed())
+        {
+            m_rejoinElapsed += std::max(0.0f, delta);
+            if (m_rejoinElapsed >= kRejoinTimeoutSeconds)
+                failRecovery("resume timed out");
+        }
         return;
-
-    const bool frozen = gameplayControlsFrozen();
+    }
 
     const double simBegin = preciseNowMs();
     const auto nowMs      = static_cast<uint64_t>(monotonicNowMs());
@@ -801,24 +968,27 @@ void NetBattleMode::onUpdate(float delta)
         // 开局校准与领先量增大后的追帧期间，这些帧的输入送到服务器时早已过期；此时不采样控制，
         // 按键状态保留，追上之后的第一帧照常发出，避免角色起步即被服务器改写、回滚拉回。
         // D 刚减小时本帧的生效帧已被占用，同样跳过一次采样（按键状态保留到下一帧）。
-        std::optional<battle_sim::PlayerInput> input;
-        if ((m_params.kind != NetBattleKind::PartyDungeon || localPlayer().value != 0) &&
-            m_sync->inputReady(nowMs, frame))
+        if (canSendInput())
         {
-            input = m_inputBoundary.pendingNeutral(m_localSlot);
-            if (!input && !frozen)
-                input = m_sampler.sample(m_localSlot);
-            if (input)
-                m_inputBoundary.submitted(*input);
+            std::optional<battle_sim::PlayerInput> input;
+            if (m_sync->inputReady(nowMs, frame))
+            {
+                input = m_inputBoundary.pendingNeutral(m_localSlot);
+                if (!input && canSubmitInput())
+                    input = m_sampler.sample(m_localSlot);
+                if (input)
+                    m_inputBoundary.submitted(*input);
+            }
+            m_sync->submitLocalInput(frame, std::move(input));
         }
-        m_sync->submitLocalInput(frame, std::move(input));
         if (!m_sync->session().tick())
             break;  // 仅在待回滚无法执行时发生，预测窗口耗尽已由 admitAdvance 提前挡住。
+        freezeChangedOccurrence();
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_sync->session().world()));
         advanced = true;
         ++catchUp;
     }
-    if (advanced && (m_params.kind != NetBattleKind::PartyDungeon || localPlayer().value != 0))
+    if (advanced)
         sendInputPush();
     refreshActiveRoster(m_sync->session().world());
     {
@@ -895,7 +1065,7 @@ void NetBattleMode::finishRenderFrame(float delta)
 
 void NetBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source, uint32_t physicalId)
 {
-    if (gameplayControlsFrozen() && down)
+    if (!isStarted() || !currentParticipation() || (down && !canSubmitInput()))
         return;
     if (source == mugen::sim::InputSource::Touch)
     {
@@ -909,7 +1079,7 @@ void NetBattleMode::setKey(mugen::sim::InputKey key, bool down, mugen::sim::Inpu
 void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mugen::sim::InputSource source,
                                     uint32_t physicalId)
 {
-    if (gameplayControlsFrozen() && down)
+    if (!isStarted() || !currentParticipation() || (down && !canSubmitInput()))
         return;
     if (source == mugen::sim::InputSource::Touch)
     {
@@ -922,6 +1092,7 @@ void NetBattleMode::setDirectionKey(mugen::sim::DirectionKey key, bool down, mug
 
 void NetBattleMode::onExit()
 {
+    invalidateSession();
     // 离开界面不发投降；副本失联成员由权威帧移除，不在该次运行中重连补位。
     // 只有玩家显式点击投降才发送 BattleLeaveReq（requestLeave）。
     if (auto* ed = AppContext::get().eventDispatcher())
@@ -978,7 +1149,8 @@ std::vector<mugen::sim::PresentationEvent> NetBattleMode::takeTextBatch()
 
 bool NetBattleMode::presentationReady() const
 {
-    if (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Presented)
+    if (!currentParticipation() || m_hud.frozen() || m_occurrenceFrozen ||
+        (hasEnded() && m_ending.stage() != BattleEndingFlow::Stage::Presented))
         return false;
     return isStarted() && m_presenter && m_presenter->presenter->presentationReady();
 }
@@ -995,7 +1167,7 @@ void NetBattleMode::subscribeAppearanceEvents()
 
 void NetBattleMode::refreshLocalAppearance()
 {
-    if (!m_started || hasEnded())
+    if (!m_started || hasEnded() || recoveryFailed() || !currentParticipation())
         return;
     m_presenter->presenter->refreshLocalPlayerAppearance(m_sync->session().world());
 }
@@ -1013,12 +1185,26 @@ const battle_sim::World& NetBattleMode::world() const
     return m_sync->session().world();
 }
 
+void NetBattleMode::freezeChangedOccurrence()
+{
+    // 快照、回滚和追帧均可能在下一次表现确认前切换入口。冻结只在首次跨越入口时触发。
+    if (!m_hud.published() || m_hud.frozen() || m_occurrenceFrozen)
+        return;
+    const auto live = battle_sim::view::readMapPresentation(m_sync->session().world());
+    if (live == battle_sim::view::readMapPresentation(m_hud.world()))
+        return;
+    m_occurrenceFrozen = true;
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+}
+
 void NetBattleMode::applyPresentationAck(PresentationAck ack)
 {
     auto& session = m_sync->session();
     const auto revision = m_presenter->presenter->publishedRevision();
-    if (m_hud.apply(ack, revision, session.world(), localPlayer(), session.eventsToPresent()))
+    if (m_hud.apply(ack, revision, session.world(), localPlayer(), session.eventsToPresent()) && !m_occurrenceFrozen)
         m_inputBoundary.freeze(m_sampler, m_touchInput);
+    // 已确认发布，或 HUD 自身已进入冻结状态并接管重试。
+    m_occurrenceFrozen = false;
     if (ack == PresentationAck::Presented)
         session.clearEventsToPresent();
 }

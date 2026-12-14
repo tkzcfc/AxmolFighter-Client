@@ -11,6 +11,7 @@
 #include "net/client_game.pb.h"
 #include "net/NetErr.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/conf/ReflectedConfig.h"
 #include "mugen/render/spine/SpineSkeletonCache.h"
 #include "core/event/EventDispatcher.h"
 #include "ui/progress/FeatureProgressSync.h"
@@ -42,9 +43,16 @@ void sendSessionRequest(net::NetClient& client, void* owner, const Request& requ
     }, owner);
 }
 
-std::unique_ptr<gameui::NetBattleParams> resolveRejoin(const PB::Game::BattleRejoinInfo& info)
+std::unique_ptr<gameui::NetBattleParams> resolveRejoin(const PB::Game::BattleRejoinInfo& info,
+                                                     gameui::PartySessionIdentity selected)
 {
     if (!info.battle_id() || info.room_id() <= 0 || info.class_ids_size() != 2)
+        return {};
+    const auto* room = mugen::conf::Config::instance().find<mugen::conf::RoomConfig>(info.room_id());
+    if (!room || room->mapKey.empty())
+        return {};
+    const auto layer = room->mapKey.ends_with(".layer") ? room->mapKey : "/mugen/map/" + room->mapKey + ".layer";
+    if (!ax::FileUtils::getInstance()->isFileExist(layer))
         return {};
     auto params = std::make_unique<gameui::NetBattleParams>();
     params->battleId = info.battle_id();
@@ -57,6 +65,7 @@ std::unique_ptr<gameui::NetBattleParams> resolveRejoin(const PB::Game::BattleRej
             return {};
         params->players.push_back(std::move(*setup));
     }
+    params->rejoinIdentity = selected;
     return params;
 }
 
@@ -236,13 +245,22 @@ bool AppContext::clearSession()
 {
     const std::weak_ptr alive = m_lifetime;
     const auto epoch = ++m_requestEpoch;
-    m_completion = {};
+    m_entryReady = false;
+    m_rejoin.reset();
+    // 先撤下旧回调，待页面和组队都失效后再释放其捕获对象，析构也可能重入。
+    {
+        [[maybe_unused]] auto cancelled = std::exchange(m_completion, {});
+        auto* current = m_screenManager ? m_screenManager->getCurrentScreen() : nullptr;
+        if (auto* game = dynamic_cast<gameui::GameScreen*>(current))
+            game->invalidateBattleSession();
+        if (alive.expired() || epoch != m_requestEpoch)
+            return false;
+        m_partyClient->invalidateBattleSession();
+    }
     if (alive.expired() || epoch != m_requestEpoch)
         return false;
     m_navigation.cancel();
     m_navigation = {};
-    m_entryReady = false;
-    m_rejoin.reset();
     m_netClient->invalidateSession();
     if (alive.expired() || epoch != m_requestEpoch)
         return false;
@@ -497,7 +515,7 @@ void AppContext::requestSelection(int64_t characterId)
         m_featureProgressSync->hydrateFromCharacter(response->character());
         if (alive.expired() || commit != m_requestEpoch || !gatewayAuthenticated() || !m_gameSession->party.matches(selected))
             return;
-        m_rejoin = response->has_rejoin() ? resolveRejoin(response->rejoin()) : nullptr;
+        m_rejoin = response->has_rejoin() ? resolveRejoin(response->rejoin(), selected) : nullptr;
         m_entryReady = true;
         completeRequest({});
     });

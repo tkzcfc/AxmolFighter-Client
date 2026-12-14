@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -37,6 +38,7 @@ public:
     ~PartyClient() override;
     // 页面调度前确认上次挂接，再投递本轮的权威通知。
     void update();
+    void invalidateBattleSession();
 
     // —— 请求：均由 game 服裁可；回执只在会话身份未变化时投递 ——
     void createParty(std::string name, OpCallback callback);
@@ -76,6 +78,7 @@ private:
     // 注册 1420..1425 推送解码入口。
     void registerPartyPushes();
     bool sessionActive() const;
+    bool disconnectedRun(std::uint32_t battleId, std::uint64_t runId) const;
     void confirmNavigation();
     void updateReturnFailure();
     void onPush(std::uint16_t msgId, const std::string_view& payload) override;
@@ -88,6 +91,16 @@ private:
 
     // 1423 受理后的入战参数装配：roster/class_ids 槽位对齐；职业不可解析返回空。
     std::optional<NetBattleParams> buildPartyDungeonParams(const PartyDungeonLaunch& launch);
+
+    struct DisconnectedRun
+    {
+        PartyPlayerId playerId;
+        std::int64_t characterId;
+        std::uint32_t battleId;
+        std::uint64_t runId;
+        bool operator==(const DisconnectedRun&) const = default;
+    };
+    std::deque<DisconnectedRun> m_disconnectedRuns;
 
     // 结果只对应投递时的那一份载荷，晚到的确认不能清掉下一场。
     NavigationTicket m_ticket;

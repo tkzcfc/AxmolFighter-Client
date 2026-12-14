@@ -87,6 +87,7 @@ public:
 
 private:
     friend class PartyClient;
+    void clearDungeon() noexcept;
     // 快照落地后按权威状态收敛审批队列：换队长、进副本或换队立即作废。
     void reconcileJoinQueue();
 
@@ -122,6 +123,8 @@ private:
     std::uint64_t m_elapsedMs = 0;
     std::set<std::pair<PartyActionKind, std::uint64_t>> m_consumedActions;
     PartyDungeonLedger m_dungeonLedger;
+    // 队长可能只收到受理回执就断线。该回执不授予参战资格。
+    std::optional<PartyDungeonParticipation> m_acknowledgedDungeon;
     std::optional<PartyDungeonParticipation> m_dungeonParticipation;
     // 界面参数只由投递方解读。旧场返城尚未挂接时，下一场可能也已结束。
     std::shared_ptr<const NetBattleParams> m_launch;

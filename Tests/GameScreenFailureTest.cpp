@@ -1,12 +1,23 @@
+#include "GhostRenderScene.h"
 #include "WidgetTestContext.h"
+#include "audio/AudioEngine.h"
+#include "mugen/avatar/data/AvatarAssetCache.h"
+#include "mugen/avatar/render/SpineBody.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/sim/net/NetCodec.h"
 #include "net/client_game.pb.h"
 #include "ui/battle/BattleResultPanel.h"
 #include "ui/battle/LocalBattleMode.h"
+#include "ui/battle/LocalRoleUtils.h"
 #include "ui/battle/NetBattleMode.h"
 #include "ui/party/PartyClient.h"
 #include "ui/screens/GameScreen.h"
+#include "ui/screens/LoginScreen.h"
 #include "ui/widgets/common/MessageDialog.h"
+
+#include <chrono>
+#include <optional>
+#include <thread>
 
 namespace gameui
 {
@@ -33,6 +44,9 @@ class GameScreenFailureFixture final : public GameScreen
     };
 
 public:
+    GameScreenFailureFixture() = default;
+    explicit GameScreenFailureFixture(NetBattleParams params) : GameScreen(std::move(params)) {}
+
     class Online final : public NetBattleMode
     {
     public:
@@ -89,21 +103,81 @@ public:
         REQUIRE(m_battleMode->init(*getContent()->displayObject()));
         return static_cast<Online&>(*m_battleMode);
     }
-    void endDuel(uint32_t battleId, int64_t playerId)
+    template <typename Push>
+    void receive(const Push& push)
+    {
+        std::string bytes;
+        REQUIRE(push.SerializeToString(&bytes));
+        dispatchPush(static_cast<uint16_t>(Push::Id), bytes);
+    }
+    void endDuel(uint32_t battleId, int64_t playerId, int reason = 2, int slot = 0)
     {
         PB::Battle::BattleEndPush push;
         push.set_battle_id(battleId);
-        push.set_reason(2);
-        push.add_players()->set_player_id(playerId);
-        std::string bytes;
-        REQUIRE(push.SerializeToString(&bytes));
-        dispatchPush(static_cast<uint16_t>(PB::Battle::BattleEndPush::Id), bytes);
+        push.set_reason(reason);
+        auto* result = push.add_players();
+        result->set_player_id(playerId);
+        result->set_slot(slot);
+        receive(push);
+    }
+    void failRecovery()
+    {
+        PB::Battle::BattleStartPush push;
+        push.set_battle_id(m_net->battleId);
+        push.set_setup("invalid");
+        receive(push);
+    }
+    void resumeDuel(uint64_t startMs)
+    {
+        mugen::sim::WorldSetup setup;
+        setup.roomId = m_net->roomId;
+        setup.pvp = true;
+        setup.aiEnabled = false;
+        PB::Battle::BattleStartPush push;
+        push.set_battle_id(m_net->battleId);
+        push.set_local_slot(1);
+        push.set_slot_count(2);
+        push.set_frame_ms(33);
+        push.set_input_delay_frames(2);
+        push.set_start_server_time_ms(startMs);
+        push.set_resume(true);
+        for (uint32_t slot : {0u, 1u})
+        {
+            auto spec = m_net->players.at(slot);
+            spec.slot = slot;
+            spec.camp = slot == 0 ? 2 : 8;
+            setup.players.push_back(spec);
+            auto* player = push.add_players();
+            player->set_slot(slot);
+            player->set_class_id(slot == 1 ? 1 : 2);
+            player->set_player_id(slot == 1 ? 1001 : 1002);
+            player->set_name(slot == 1 ? "Self" : "Opponent");
+        }
+        push.set_setup(mugen::sim::net::encodeWorldSetup(setup));
+        receive(push);
     }
     void onEnter() override
     {
+        if (m_net)
+        {
+            GameScreen::onEnter();
+            return;
+        }
         m_battleMode = std::make_unique<Mode>();
         m_battleInitialized = true;
     }
+    void onPrepareLoad() override
+    {
+        // 空加载队列保留真实加载遮盖和进入时序，避免预载 IO 影响推送顺序。
+        if (m_net)
+            (void)getResourceLoader();
+        else
+            GameScreen::onPrepareLoad();
+    }
+    bool initialized() const { return m_battleInitialized; }
+    bool hasMode() const { return static_cast<bool>(m_battleMode); }
+    NetBattleMode* netMode() const { return dynamic_cast<NetBattleMode*>(m_battleMode.get()); }
+    std::function<void()> recoveryConfirmationForTest() { return recoveryConfirmation(); }
     void showResult() { openDungeonResult(static_cast<Mode&>(*m_battleMode), DungeonBattleResult{}); }
     void failEntry()
     {
@@ -154,10 +228,52 @@ private:
     std::string m_path;
 };
 
+class BattlePageCameraAccess final : public ax::Camera
+{
+public:
+    static ax::Camera* current() { return _visitingCamera; }
+    static void setCurrent(ax::Camera* camera) { _visitingCamera = camera; }
+};
+
+class BattlePageCameraScope
+{
+public:
+    explicit BattlePageCameraScope(ax::Camera& camera) : m_previous(BattlePageCameraAccess::current())
+    {
+        auto* director = ax::Director::getInstance();
+        director->pushMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION);
+        director->pushMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
+        director->loadMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION, camera.getViewProjectionMatrix());
+        director->loadIdentityMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
+        BattlePageCameraAccess::setCurrent(&camera);
+    }
+    ~BattlePageCameraScope()
+    {
+        BattlePageCameraAccess::setCurrent(m_previous);
+        auto* director = ax::Director::getInstance();
+        director->popMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
+        director->popMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION);
+    }
+
+private:
+    ax::Camera* m_previous;
+};
+
+// 对话框音效会异步回调调度器，测试退出时调度器可能已销毁。
+class BattlePageAudioScope
+{
+public:
+    BattlePageAudioScope() { ax::AudioEngine::setEnabled(false); }
+    ~BattlePageAudioScope() { ax::AudioEngine::setEnabled(m_wasEnabled); }
+
+private:
+    bool m_wasEnabled = ax::AudioEngine::isEnabled();
+};
+
 class BattlePageContext
 {
 public:
-    BattlePageContext()
+    explicit BattlePageContext(bool rejoin = false)
     {
         auto* director = ax::Director::getInstance();
         if (!director->getRenderView())
@@ -167,15 +283,57 @@ public:
             director->setRenderView(view);
             view->setDesignResolutionSize(1136, 640, ResolutionPolicy::SHOW_ALL);
         }
+        if (rejoin)
+            m_running.emplace();
         m_context.create();
         m_scene = ax::Scene::create();
         AppContext::get().init(m_scene.get());
         m_scene->onEnter();
-        auto entry = screens().switchScreen<GameScreenFailureFixture>();
+        NavigationTicket entry;
+        if (rejoin)
+        {
+            auto& config = mugen::conf::Config::instance();
+            REQUIRE((config.loaded() || config.load("/mugen/config/config.bin")));
+            auto* assets = mugen::AvatarAssetCache::getInstance();
+            REQUIRE((assets->isLoaded() || assets->load("/mugen/config/avatar.bin")));
+            auto& model = *AppContext::get().gameSession();
+            model.account.playerID = 1001;
+            model.selectedCharacterID = 99;
+            model.selectedCharacter.characterID = 99;
+            model.selectedCharacter.classID = 1;
+            model.selectedCharacter.level = 1;
+            NetBattleParams params;
+            params.kind = NetBattleKind::Duel;
+            params.battleId = 71;
+            params.roomId = 30002;
+            params.opponentPlayerId = 1002;
+            for (int classId : {2, 1})
+            {
+                auto player = resolveClassPlayerSetup(classId);
+                REQUIRE(player.has_value());
+                params.players.push_back(*player);
+            }
+            params.rejoinIdentity = model.party.begin(PartyPlayerId{1001}, 99);
+            entry = screens().switchScreen<GameScreenFailureFixture>(std::move(params));
+        }
+        else
+            entry = screens().switchScreen<GameScreenFailureFixture>();
         screens().update(0);
         REQUIRE(entry.committed());
     }
-    ~BattlePageContext() { m_scene->onExit(); }
+    ~BattlePageContext()
+    {
+        m_scene->onExit();
+        if (!m_running)
+            return;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (mugen::SpineBody::pendingResourceRequests() && std::chrono::steady_clock::now() < deadline)
+        {
+            ax::Director::getInstance()->getScheduler()->update(1.0f / 60);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(mugen::SpineBody::pendingResourceRequests() == 0);
+    }
     ScreenManager& screens() const { return *AppContext::get().screenManager(); }
     UIManager& ui() const { return *screens().getUIManager(); }
     GameScreenFailureFixture& page() const
@@ -196,6 +354,17 @@ public:
     {
         for (int i = 0; i < 40; ++i)
             TweenManager::update(1.0f / 60);
+    }
+    GObject* hitTest(GObject& object)
+    {
+        auto* root = object.getRoot();
+        auto* scene = root->displayObject()->getScene();
+        REQUIRE(scene);
+        auto* camera = scene->getDefaultCamera();
+        REQUIRE(camera);
+        BattlePageCameraScope scope(*camera);
+        const auto local = ax::Vec2(object.getWidth() / 2, object.getHeight() / 2);
+        return root->hitTest(root->rootToWorld(object.localToGlobal(local)), camera);
     }
     void clickConfirm(std::string_view expected = {})
     {
@@ -227,13 +396,144 @@ public:
     }
 
 private:
+    BattlePageAudioScope m_audio;
+    std::optional<ghost_render_test::SceneScope> m_running;
     ax::RefPtr<ax::Scene> m_scene;
     test::WidgetTestContext m_context;
 };
+
 }  // namespace
 
 TEST_SUITE("GameScreenFailure")
 {
+    TEST_CASE("rejoin failure remains actionable above the loading cover and invalidates the old page")
+    {
+        BattlePageContext context(true);
+        auto& page = context.page();
+        REQUIRE(page.isLoading());
+        REQUIRE(page.isLoadingCovered());
+        context.frames(45);
+        REQUIRE(page.initialized());
+        REQUIRE(page.hasMode());
+        auto* net = page.netMode();
+        REQUIRE(net);
+        CHECK_FALSE(page.isReadyToReveal());
+        REQUIRE(page.isLoadingCovered());
+        SUBCASE("malformed Start") { page.failRecovery(); }
+        SUBCASE("otherwise valid resume Start with a missing clock") { page.resumeDuel(0); }
+        CHECK_FALSE(net->hasReceivedStart());
+        REQUIRE(net->recoveryFailed());
+        context.frames(1);
+        const auto oldLifetime = page.lifetime();
+
+        context.finishDialogAnimation();
+        CHECK_FALSE(net->canSubmitInput());
+        CHECK_FALSE(page.isReadyToReveal());
+        REQUIRE(page.isLoadingCovered());
+        auto* dialog = dynamic_cast<MessageDialog*>(context.ui().getTopRenderedWidget());
+        REQUIRE(dialog);
+        auto* confirm = dialog->getChild<GButton>("confirmButtonCenter");
+        REQUIRE(confirm);
+        CHECK(confirm->getTitle() == "返回登录");
+        auto* content = dialog->getChild<GLabel>("textContent");
+        REQUIRE(content);
+        CHECK(std::string_view(content->getText()).find("恢复失败") != std::string_view::npos);
+        auto* hit = context.hitTest(*confirm);
+        REQUIRE(hit);
+        const bool confirmReceivedHit = hit == confirm || confirm->isAncestorOf(hit);
+        CHECK(confirmReceivedHit);
+
+        context.clickConfirm("恢复失败");
+        CHECK(oldLifetime.expired());
+        CHECK_FALSE(page.isPartyBattle(71));
+        CHECK_FALSE(context.ui().hasRenderedWidget());
+        CHECK(context.screens().isLeaving(page));
+        context.frames(1);
+        REQUIRE(dynamic_cast<LoginScreen*>(context.screens().getCurrentScreen()));
+    }
+
+    TEST_CASE("current duel End supersedes a visible recovery failure without logging out")
+    {
+        BattlePageContext context(true);
+        auto& page = context.page();
+        context.frames(45);
+        auto* net = page.netMode();
+        REQUIRE(net);
+        page.resumeDuel(100000);
+        REQUIRE(net->hasReceivedStart());
+        REQUIRE(net->isAwaitingSnapshot());
+        PB::Battle::BattleSnapshotPush snapshot;
+        snapshot.set_battle_id(71);
+        snapshot.set_frame(5);
+        snapshot.set_server_time_ms(100165);
+        snapshot.set_world("invalid");
+        page.receive(snapshot);
+        REQUIRE(net->recoveryFailed());
+        context.frames(45);
+        REQUIRE(page.isLoadingCovered());
+        REQUIRE_FALSE(page.isReadyToReveal());
+        auto* dialog = dynamic_cast<MessageDialog*>(context.ui().getTopRenderedWidget());
+        REQUIRE(dialog);
+        REQUIRE(dialog->getState() == UIState::Visible);
+        REQUIRE(dialog->getChild<GButton>("confirmButtonCenter")->getTitle() == "返回登录");
+        auto recovery = dialog->weak_from_this();
+        auto stale = page.recoveryConfirmationForTest();
+        auto life = page.lifetime();
+
+        int reason = 0;
+        SUBCASE("Disconnect") { reason = 3; }
+        SUBCASE("Surrender") { reason = 2; }
+        page.endDuel(72, 1001, reason, 1);
+        page.endDuel(71, 1002, reason, 1);
+        page.endDuel(71, 1001, reason, 0);
+        context.frames(1);
+        REQUIRE_FALSE(net->hasEnded());
+        REQUIRE(context.ui().getTopRenderedWidget() == dialog);
+        page.endDuel(71, 1001, reason, 1);
+        REQUIRE(net->hasEnded());
+        REQUIRE(net->ending().stage() == BattleEndingFlow::Stage::Immediate);
+        stale();
+        REQUIRE_FALSE(life.expired());
+        REQUIRE_FALSE(context.screens().isLeaving(page));
+        REQUIRE(net->currentParticipation());
+        context.frames(90);
+        REQUIRE(&context.page() == &page);
+        CHECK(recovery.expired());
+        CHECK_FALSE(net->canSubmitInput());
+        stale();
+        REQUIRE_FALSE(life.expired());
+        REQUIRE(net->currentParticipation());
+        REQUIRE_FALSE(context.screens().isLeaving(page));
+        context.clickConfirm(reason == 3 ? "连接中断" : "投降");
+        auto town = page.ticket();
+        REQUIRE(town.pending());
+        CHECK(town.cancel());
+    }
+
+    TEST_CASE("disconnect while loading cannot enter the invalidated online page")
+    {
+        BattlePageContext context(true);
+        auto& page = context.page();
+        REQUIRE(page.isLoading());
+        REQUIRE(page.isLoadingCovered());
+        REQUIRE_FALSE(page.initialized());
+        REQUIRE_FALSE(page.hasMode());
+        const auto oldLifetime = page.lifetime();
+        auto staleConfirmation = page.recoveryConfirmationForTest();
+
+        page.invalidateBattleSession();
+        CHECK(oldLifetime.expired());
+        CHECK_FALSE(page.isPartyBattle(71));
+        staleConfirmation();
+        CHECK_FALSE(context.screens().isLeaving(page));
+
+        context.frames(45);
+        CHECK_FALSE(page.initialized());
+        CHECK_FALSE(page.hasMode());
+        CHECK(page.isLoadingCovered());
+        CHECK_FALSE(page.isReadyToReveal());
+    }
+
     TEST_CASE("party HUD failure retries only an explicit rejection and waits for 1424 after acceptance")
     {
         BattlePageContext context;

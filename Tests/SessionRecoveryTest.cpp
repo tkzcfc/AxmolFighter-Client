@@ -10,8 +10,10 @@
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "net/client_game.pb.h"
 #    include "net/gateway_client.pb.h"
+#    include "ui/battle/LocalRoleUtils.h"
 #    include "ui/input/ArtifactLoadoutData.h"
 #    include "ui/progress/FeatureProgressSync.h"
+#    include "ui/screens/GameScreen.h"
 #    include "ui/screens/LoginScreen.h"
 #    include "ui/screens/TownScreen.h"
 #    include "ui/widgets/common/MessageDialog.h"
@@ -53,6 +55,17 @@ PB::Game::SelectCharacterResp selection(int count = 3)
     item->set_id(17);
     item->set_config_id(31);
     item->set_count(count);
+    return reply;
+}
+
+PB::Game::SelectCharacterResp duelSelection()
+{
+    auto reply = selection(8);
+    auto* duel = reply.mutable_rejoin();
+    duel->set_battle_id(701);
+    duel->set_room_id(2010101);
+    duel->add_class_ids(2);
+    duel->add_class_ids(1);
     return reply;
 }
 
@@ -244,6 +257,30 @@ public:
         REQUIRE(m_results.size() == 2);
         REQUIRE(m_results.back().empty());
         checkSelection(3);
+    }
+
+    gameui::NavigationTicket reconnectWith(const PB::Game::SelectCharacterResp& response)
+    {
+        const auto previous = model().party.identity();
+        disconnect();
+        checkCleared();
+        CHECK_FALSE(model().party.matches(previous));
+        REQUIRE(Access::confirmed(app()) == kCharacter);
+        const auto epoch = Access::connectionEpoch(app());
+        app().update(3.0f);
+        REQUIRE(Access::connectionEpoch(app()) == epoch + 1);
+        authenticate();
+        REQUIRE(serial() == 2);
+        reply(loginReply());
+        REQUIRE(serial() == 3);
+        REQUIRE_FALSE(Access::ticket(app()).pending());
+        reply(response);
+        checkSelection(8);
+        CHECK(model().party.identity().generation > previous.generation);
+        CHECK_FALSE(model().party.matches(previous));
+        const auto ticket = Access::ticket(app());
+        REQUIRE(ticket.pending());
+        return ticket;
     }
 
     void checkSelection(int count)
@@ -619,6 +656,93 @@ TEST_SUITE("SessionRecovery")
         CHECK(recovery.committed());
         CHECK(competing.status() == gameui::NavigationStatus::Expired);
         CHECK(dynamic_cast<gameui::TownScreen*>(app().screenManager()->getCurrentScreen()));
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "duel selection binds the confirmed generation and preserves remote-first slot order")
+    {
+        loggedIn();
+        REQUIRE(select());
+        const auto response = duelSelection();
+        reply(response);
+        checkSelection(8);
+        const auto* duel = Access::rejoin(app());
+        REQUIRE(duel);
+        CHECK(duel->kind == gameui::NetBattleKind::Duel);
+        CHECK(duel->battleId == response.rejoin().battle_id());
+        CHECK(duel->roomId == response.rejoin().room_id());
+        REQUIRE(duel->rejoinIdentity.has_value());
+        CHECK(*duel->rejoinIdentity == model().party.identity());
+        REQUIRE(duel->players.size() == 2);
+        const auto remote = gameui::resolveClassPlayerSetup(2);
+        const auto local = gameui::resolveClassPlayerSetup(1);
+        REQUIRE(remote.has_value());
+        REQUIRE(local.has_value());
+        REQUIRE(remote->roleId != local->roleId);
+        CHECK(duel->players[0].roleId == remote->roleId);
+        CHECK(duel->players[1].roleId == local->roleId);
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "recovered duel is discarded when the same character changes generation before commit")
+    {
+        selected();
+        const auto entry = reconnectWith(duelSelection());
+        const auto confirmed = model().party.identity();
+        const auto replacement = model().party.begin(confirmed.playerId, confirmed.characterId);
+        REQUIRE(replacement.generation > confirmed.generation);
+        app().update(0);
+        CHECK(entry.status() == gameui::NavigationStatus::Expired);
+        CHECK_FALSE(dynamic_cast<gameui::GameScreen*>(app().screenManager()->getCurrentScreen()));
+        checkCleared();
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "reconnect enters a duel and a second disconnect retires its loading page")
+    {
+        selected();
+        const auto entry = reconnectWith(duelSelection());
+        app().update(0);
+        REQUIRE(entry.committed());
+        auto* duel = dynamic_cast<gameui::GameScreen*>(app().screenManager()->getCurrentScreen());
+        REQUIRE(duel);
+        REQUIRE(duel->isLoading());
+        REQUIRE(duel->isLoadingCovered());
+        ax::RefPtr<fairygui::GComponent> cover(duel->getDisplayContent());
+        REQUIRE(cover->getParent());
+
+        // 新选角没有重入信息，旧页仍在栈顶时也必须按新回包进城。
+        const auto town = reconnectWith(selection(8));
+        REQUIRE(app().screenManager()->getCurrentScreen() == duel);
+        CHECK_FALSE(duel->isReadyToReveal());
+        app().update(0);
+        REQUIRE(town.committed());
+        CHECK_FALSE(cover->getParent());
+        CHECK(dynamic_cast<gameui::TownScreen*>(app().screenManager()->getCurrentScreen()));
+        CHECK(app().gatewayAuthenticated());
+        CHECK_FALSE(topDialog());
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "invalid duel metadata on reconnect preserves the selection and enters ordinary town")
+    {
+        selected();
+        auto response = duelSelection();
+        auto* duel = response.mutable_rejoin();
+        SUBCASE("missing battle") { duel->set_battle_id(0); }
+        SUBCASE("missing room") { duel->set_room_id(0); }
+        SUBCASE("unknown positive room") { duel->set_room_id(99999999); }
+        SUBCASE("one slot")
+        {
+            duel->clear_class_ids();
+            duel->add_class_ids(1);
+        }
+        SUBCASE("extra slot") { duel->add_class_ids(2); }
+        SUBCASE("unresolved first class") { duel->set_class_ids(0, 99999999); }
+        SUBCASE("unresolved second class") { duel->set_class_ids(1, 99999999); }
+        const auto entry = reconnectWith(response);
+        app().update(0);
+        REQUIRE(entry.committed());
+        CHECK(dynamic_cast<gameui::TownScreen*>(app().screenManager()->getCurrentScreen()));
+        CHECK(app().gatewayAuthenticated());
+        CHECK_FALSE(topDialog());
+        checkSelection(8);
     }
 
     TEST_CASE_FIXTURE(RecoveryFixture, "kick and maintenance invalidate confirmed credentials and pending entry")

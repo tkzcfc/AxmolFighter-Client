@@ -10,7 +10,11 @@
 
 #ifdef RUNTIME_IN_AXMOL
 #    include "GhostRenderScene.h"
+#    include "NetRecoveryTransportTest.h"
+#    include "SessionRecoveryTestAccess.h"
 #    include "WidgetTestContext.h"
+#    include "net/gateway_client.pb.h"
+#    include "ui/input/ArtifactLoadoutData.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 #    include "net/client_town.pb.h"
 #    include "ui/screens/GameScreen.h"
@@ -22,6 +26,7 @@
 #    include "ui/town/TownSync.h"
 #    include "ui/widgets/common/MessageDialog.h"
 #    include "fairygui/tween/TweenManager.h"
+#    include <algorithm>
 #    include <chrono>
 #    include <optional>
 #    include <thread>
@@ -303,6 +308,292 @@ private:
     gameui::Screen* m_loading = nullptr;
 };
 }
+
+#if _AX_TESTS
+namespace
+{
+class PartyConnection final
+{
+public:
+    explicit PartyConnection(bool captain) : m_captain(captain)
+    {
+        std::string error;
+        m_key = gameui::artifactSlotsStorageKey(kCharacter, error).value();
+        constexpr std::string_view absent = "missing";
+        const auto raw = ax::UserDefault::getInstance()->getStringForKey(m_key.c_str(), absent);
+        if (raw.data() != absent.data())
+            m_original = std::string(raw);
+
+        const auto player = captain ? 1001 : 1002;
+        m_login.set_player_id(player);
+        m_login.set_nickname("PartyTest");
+        m_login.mutable_account_info()->set_player_id(player);
+        m_login.mutable_account_info()->set_account("party-test");
+        m_login.mutable_account_info()->set_nickname("PartyTest");
+        m_login.mutable_server_config()->set_max_character_count(4);
+        m_selection.mutable_inventory();
+        auto* character = m_selection.mutable_character();
+        character->set_character_id(kCharacter);
+        character->set_name("PartyTest");
+        character->set_class_id(captain ? 1 : 2);
+        character->set_profession_id(captain ? 11 : 21);
+        character->set_level(60);
+    }
+
+    ~PartyConnection()
+    {
+        auto* storage = ax::UserDefault::getInstance();
+        if (m_original)
+            storage->setStringForKey(m_key.c_str(), *m_original);
+        else
+            storage->deleteValueForKey(m_key.c_str());
+        storage->flush();
+    }
+
+    void selectParty()
+    {
+        auto& app = AppContext::get();
+        app.connectToServer("localhost", 17000);
+        authenticate();
+        auto success = [](std::string error) { REQUIRE(error.empty()); };
+        REQUIRE(app.login("party-test", "fixture-pass", success));
+        reply(m_login);
+        REQUIRE(app.selectCharacter(kCharacter, success));
+        reply(m_selection);
+        auto& party = app.gameSession()->party;
+        gameui::PartyStateError error;
+        REQUIRE(party.receiveState(party.identity(), activeParty(), error));
+        REQUIRE(gameui::partyOnlineCaptain(party.state(), party.identity().playerId) == m_captain);
+    }
+
+    void recover(TransitionFixture& fixture)
+    {
+        auto& app = AppContext::get();
+        auto& party = fixture.client().session();
+        const auto old = party.identity();
+        const auto ticket = fixture.client().ticketForTest();
+        const bool wasPending = ticket.pending();
+        Wire::event(*app.netClient(), m_connection, net::YasioClient::Event::Disconnect);
+        REQUIRE_FALSE(app.gatewayAuthenticated());
+        CHECK(party.identity().characterId == 0);
+        CHECK_FALSE(gameui::partyActive(party.state()));
+        CHECK_FALSE(party.dungeonParticipation());
+        CHECK_FALSE(party.launchPending());
+        CHECK(party.pendingReturnCount() == 0);
+        CHECK(fixture.client().ticketForTest().status() == gameui::NavigationStatus::Empty);
+        if (wasPending)
+            CHECK(ticket.status() == gameui::NavigationStatus::Cancelled);
+
+        authenticate();
+        reply(m_login);
+        reply(m_selection);
+        REQUIRE_FALSE(party.matches(old));
+        REQUIRE(party.identity().playerId == old.playerId);
+        REQUIRE(party.identity().characterId == old.characterId);
+        const auto town = SessionRecoveryTestAccess::ticket(app);
+        REQUIRE(town.pending());
+        fixture.tick();
+        REQUIRE(town.committed());
+        fixture.requireTown(0);
+        fixture.finishLoading();
+        PB::Game::EnterSceneResp entered;
+        entered.set_enter_id(fixture.townSync().currentEnterId());
+        REQUIRE(entered.enter_id() > 0);
+        REQUIRE_FALSE(fixture.townSync().isReady());
+        reply(entered);
+        REQUIRE(fixture.townSync().isReady());
+        CHECK_FALSE(party.dungeonParticipation());
+        CHECK_FALSE(party.launchPending());
+        CHECK(party.pendingReturnCount() == 0);
+        CHECK(fixture.client().returnCandidateAttemptsForTest() == 0);
+    }
+
+private:
+    using Wire = net::NetRecoveryTransportTest;
+    static constexpr int64_t kCharacter = 91000004001LL;
+
+    void authenticate()
+    {
+        auto& app = AppContext::get();
+        auto& client = *app.netClient();
+        Wire::begin(client, ++m_connection, [](bool success, auto) {
+            REQUIRE(success);
+            SessionRecoveryTestAccess::connected(AppContext::get());
+        });
+        Wire::event(client, m_connection, net::YasioClient::Event::ConnectSuccess);
+        PB::GatewayClient::ServerStatusPush status;
+        auto* service = status.add_services();
+        service->set_service_id(0);
+        service->set_instance_id(1);
+        service->set_online(true);
+        reply(status, net::CMD_GATEWAY_MESSAGE);
+        REQUIRE(app.gatewayAuthenticated());
+    }
+
+    template<class Message>
+    void reply(const Message& message, uint8_t command = net::CMD_BUSINESS)
+    {
+        auto& client = *AppContext::get().netClient();
+        const auto serial = Wire::lastSerial(client);
+        REQUIRE(Wire::pending(client, serial));
+        Wire::sent(client, serial);
+        Wire::receive(client, m_connection, serial, message.SerializeAsString(), command,
+                      static_cast<uint16_t>(Message::Id));
+    }
+
+    bool m_captain;
+    int m_connection = 0;
+    PB::Game::LoginResp m_login;
+    PB::Game::SelectCharacterResp m_selection;
+    std::string m_key;
+    std::optional<std::string> m_original;
+};
+
+void checkDisconnectedRun(TransitionFixture& fixture)
+{
+    auto& party = fixture.client().session();
+    auto* town = fixture.screens().getCurrentScreen();
+    const auto enterId = fixture.townSync().currentEnterId();
+    auto returned = validReturn();
+    returned.set_enter_id(std::max<std::uint64_t>(enterId, returned.enter_id()) + 1);
+    REQUIRE(gameui::validDungeonReturn(returned, party.identity().playerId));
+    fixture.requireTown(enterId);
+    TransitionDispatch::receive(returned);
+    CHECK(party.pendingReturnCount() == 0);
+    fixture.tick();
+    REQUIRE(fixture.screens().getCurrentScreen() == town);
+    CHECK_FALSE(fixture.screens().isLeaving(*town));
+    CHECK(fixture.client().returnCandidateAttemptsForTest() == 0);
+    fixture.requireTown(enterId);
+
+    // 同一入场号和副本，只有独立新场次可以在开战前恢复。
+    returned.set_battle_id(72);
+    returned.set_party_dungeon_id(9002);
+    TransitionDispatch::receive(returned);
+    REQUIRE(party.pendingReturnCount() == 1);
+    fixture.tick();
+    fixture.requireTown(returned.enter_id());
+    fixture.client().update();
+    CHECK(party.pendingReturnCount() == 0);
+    CHECK(fixture.client().returnCandidateAttemptsForTest() == 1);
+}
+}  // namespace
+
+TEST_SUITE("PartyDisconnect")
+{
+    TEST_CASE("captain and member recover from an attached party battle through ordinary town entry")
+    {
+        bool captain = false;
+        SUBCASE("captain") { captain = true; }
+        SUBCASE("member") { captain = false; }
+        TransitionFixture fixture;
+        fixture.finishLoading();
+        PartyConnection connection(captain);
+        connection.selectParty();
+        TransitionDispatch::receive(configuredStart());
+        fixture.tick();
+        fixture.requireBattle(71);
+        fixture.client().update();
+        REQUIRE(fixture.client().session().dungeonParticipation());
+        REQUIRE_FALSE(fixture.client().session().launchPending());
+        connection.recover(fixture);
+        checkDisconnectedRun(fixture);
+    }
+
+    TEST_CASE("restored roster rejects the disconnected start but admits a new run with the same classes")
+    {
+        TransitionFixture fixture;
+        fixture.finishLoading();
+        PartyConnection connection(false);
+        connection.selectParty();
+        auto& party = fixture.client().session();
+        const auto start = configuredStart();
+        TransitionDispatch::receive(start);
+        fixture.tick();
+        fixture.requireBattle(start.battle_id());
+        fixture.client().update();
+        REQUIRE(party.dungeonParticipation());
+        REQUIRE(party.dungeonParticipation()->runId == start.party_dungeon_id());
+        connection.recover(fixture);
+
+        gameui::PartyStateError error;
+        REQUIRE(party.receiveState(party.identity(), activeParty(), error));
+        const auto launch = gameui::dungeonLaunchFromPush(start);
+        REQUIRE(launch);
+        REQUIRE(gameui::dungeonLaunchMatchesSession(*launch, party.identity().playerId, party.state()));
+        auto* town = fixture.screens().getCurrentScreen();
+        const auto enterId = fixture.townSync().currentEnterId();
+        TransitionDispatch::receive(start);
+        CHECK_FALSE(party.dungeonParticipation());
+        CHECK_FALSE(party.launchPending());
+        fixture.client().update();
+        CHECK(fixture.client().ticketForTest().status() == gameui::NavigationStatus::Empty);
+        CHECK_FALSE(fixture.screens().isLeaving(*town));
+        fixture.tick();
+        REQUIRE(fixture.screens().getCurrentScreen() == town);
+        fixture.requireTown(enterId);
+        CHECK_FALSE(party.dungeonParticipation());
+        CHECK_FALSE(party.launchPending());
+
+        auto next = start;
+        next.set_battle_id(72);
+        next.set_party_dungeon_id(9002);
+        TransitionDispatch::receive(next);
+        REQUIRE(party.dungeonParticipation());
+        CHECK(party.dungeonParticipation()->battleId == next.battle_id());
+        CHECK(party.dungeonParticipation()->runId == next.party_dungeon_id());
+        REQUIRE(party.launchPending());
+        fixture.client().update();
+        const auto ticket = fixture.client().ticketForTest();
+        REQUIRE(ticket.pending());
+        fixture.tick();
+        REQUIRE(ticket.committed());
+        fixture.requireBattle(next.battle_id());
+    }
+
+    TEST_CASE("disconnect cancels queued party tickets and rejects a newer enter id for the old run")
+    {
+        TransitionFixture fixture;
+        fixture.finishLoading();
+        PartyConnection connection(true);
+        connection.selectParty();
+        TransitionDispatch::receive(configuredStart());
+        auto& party = fixture.client().session();
+        SUBCASE("queued battle") { REQUIRE(party.launchPending()); }
+        SUBCASE("accepted return awaiting delivery")
+        {
+            TransitionDispatch::receive(validReturn());
+            REQUIRE_FALSE(party.dungeonParticipation());
+            REQUIRE(party.pendingReturnCount() == 1);
+        }
+        fixture.client().update();
+        REQUIRE(fixture.client().ticketForTest().pending());
+        REQUIRE(fixture.screens().isLeaving(*fixture.loading()));
+        connection.recover(fixture);
+        checkDisconnectedRun(fixture);
+    }
+
+    TEST_CASE("captain disconnects after dungeon acceptance but before the start push")
+    {
+        TransitionFixture fixture;
+        fixture.finishLoading();
+        PartyConnection connection(true);
+        connection.selectParty();
+        const auto start = configuredStart();
+        PB::Game::PartyEnterDungeonResp accepted;
+        accepted.set_battle_id(start.battle_id());
+        accepted.set_party_dungeon_id(start.party_dungeon_id());
+        accepted.set_copy_id(start.copy_id());
+        bool acknowledged = false;
+        TransitionDispatch::acknowledge(fixture.client().session().identity(), accepted,
+                                        [&](const auto& result) { acknowledged = result.accepted(); });
+        REQUIRE(acknowledged);
+        REQUIRE_FALSE(fixture.client().session().dungeonParticipation());
+        connection.recover(fixture);
+        checkDisconnectedRun(fixture);
+    }
+}
+#endif
 
 TEST_CASE("Party transition runtime: typed start is retained and duplicates do not dispatch during loading")
 {

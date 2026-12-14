@@ -39,11 +39,17 @@ void PartySession::clear() noexcept
     m_requestDeadlines.clear();
     m_elapsedMs = 0;
     m_consumedActions.clear();
+    clearDungeon();
+    ++m_changeSequence;
+}
+
+void PartySession::clearDungeon() noexcept
+{
     m_dungeonLedger = PartyDungeonLedger{};
+    m_acknowledgedDungeon.reset();
     m_dungeonParticipation.reset();
     m_launch.reset();
     m_returns.clear();
-    ++m_changeSequence;
 }
 
 bool PartySession::matches(PartySessionIdentity identity) const noexcept
@@ -380,6 +386,8 @@ bool PartySession::startDungeon(PartySessionIdentity identity, std::uint32_t bat
         !m_dungeonLedger.tryStart(battleId, runId, copyId))
         return false;
     m_dungeonParticipation = PartyDungeonParticipation{battleId, runId, copyId};
+    if (m_acknowledgedDungeon && m_acknowledgedDungeon->battleId == battleId)
+        m_acknowledgedDungeon.reset();
     m_launch = std::move(launch);
     ++m_changeSequence;
     return true;
@@ -392,6 +400,8 @@ bool PartySession::acceptDungeonReturn(PartySessionIdentity identity, std::uint3
         (m_dungeonParticipation->battleId != battleId || m_dungeonParticipation->runId != runId ||
          m_dungeonParticipation->copyId != copyId)) || !m_dungeonLedger.acceptReturn(battleId, runId, copyId))
         return false;
+    if (m_acknowledgedDungeon && m_acknowledgedDungeon->battleId == battleId)
+        m_acknowledgedDungeon.reset();
     m_dungeonParticipation.reset();
     m_launch.reset();
     if (delivery)

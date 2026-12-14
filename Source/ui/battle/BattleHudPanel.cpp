@@ -161,6 +161,23 @@ void BattleHudPanel::onDestroy()
     m_textPresentation.reset();
     m_touchInput.cancel();
     m_touchInput.setCancelCallback({});
+
+    // 捕获中的节点在摘下后仍可能收到 Move / End，不能让它们再访问已销毁的 HUD。
+    const auto unbindTouch = [](GObject* node) {
+        node->removeEventListener(UIEventType::TouchBegin);
+        node->removeEventListener(UIEventType::TouchMove);
+        node->removeEventListener(UIEventType::TouchEnd);
+    };
+    for (auto& binding : m_fixedButtons)
+        unbindTouch(binding.button);
+    for (auto& binding : m_skillButtons)
+        unbindTouch(binding.button);
+    for (auto& binding : m_artifactButtons)
+        if (binding.button)
+            unbindTouch(binding.button);
+    if (auto* joystick = dynamic_cast<GComponent*>(getContent()->getChild("joystick")))
+        if (auto* area = joystick->getChild("touchArea"))
+            unbindTouch(area);
 }
 
 void BattleHudPanel::syncWarningTouch()
@@ -481,7 +498,10 @@ void BattleHudPanel::onClickPause(EventContext* /*context*/)
     if (m_battle.gameplayControlsFrozen())
         return;
     m_battle.setPaused(true);
-    MessageDialog::show("游戏已暂停", [this]() { m_battle.setPaused(false); });
+    MessageDialog::show("游戏已暂停", [this, weak = weak_from_this()] {
+        if (auto panel = weak.lock(); panel && panel->getUIManager())
+            m_battle.setPaused(false);
+    });
 }
 
 // 绑定自动战斗开关：发布包尚未包含节点时警告一次并整体跳过，不阻塞其余 HUD。

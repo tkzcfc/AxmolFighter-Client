@@ -7,6 +7,7 @@
 #include "ui/input/KeyBindings.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -17,6 +18,7 @@ class LocalBattleMode;
 class NetBattleMode;
 class BattleRecoveryPanel;
 class BattleResultPanel;
+class MessageDialog;
 class StoryController;
 
 class GameScreen : public Screen
@@ -36,6 +38,8 @@ public:
     virtual void onImGUIRender() override;
     bool isReadyToReveal() const override;
     bool isPartyBattle(std::uint32_t battleId) const;
+    // 断线时页面可能还在预加载，不能等到创建模式或切屏才停用旧入口。
+    void invalidateBattleSession();
 
     void onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
@@ -45,11 +49,14 @@ private:
     enum class Failure { None, Widget, Return, AwaitingConfirmation, AwaitingPartyReturn, AwaitingDuelEnd };
     void returnToTown();
     void presentFailure();
+    void presentRecoveryFailure();
+    std::function<void()> recoveryConfirmation();
     bool dialogAvailable() const;
     void recoverNavigation();
     void onLoadingRevealed() override;
     void onPrepareLoad() override;
     bool initInput();
+    void removeKeyboardListener();
     std::unique_ptr<IBattleMode> createBattleMode();
     void setInputFromKey(ax::EventKeyboard::KeyCode code, bool pressed);
     // 进入战斗（本地副本）时通知 game 服离开城镇场景。
@@ -67,6 +74,7 @@ private:
 
 private:
     struct CallbackLifetime {};
+    // 页面只进入一次。失效后不再签发回调，也不能由迟到的加载完成重新激活。
     std::shared_ptr<CallbackLifetime> m_callbacks = std::make_shared<CallbackLifetime>();
     std::optional<LocalBattleParams> m_local;
     std::optional<NetBattleParams> m_net;
@@ -85,6 +93,7 @@ private:
     NavigationTicket m_navigation;
     Failure m_failure = Failure::None;
     float m_dialogDelay = 0;
+    std::weak_ptr<MessageDialog> m_recoveryFailureDialog;
     std::weak_ptr<BattleResultPanel> m_resultPanel;
     std::optional<DungeonBattleResult> m_retryResult;
     std::weak_ptr<BattleRecoveryPanel> m_recoveryPanel;
