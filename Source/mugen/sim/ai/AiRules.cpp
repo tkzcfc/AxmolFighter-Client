@@ -2,6 +2,7 @@
 #include "mugen/sim/ai/AiComponents.h"
 #include "mugen/sim/ai/BehaviorTree.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/debug/AiTrace.h"
 #include "mugen/sim/base/Rng.h"
 #include "mugen/sim/role/RoleState.h"
 #include "mugen/sim/skill/SkillRules.h"
@@ -20,6 +21,25 @@
 
 namespace mugen::sim::ai
 {
+// 一次决策只捕获帧号与实体句柄，动作可能使组件引用失效。
+class DecisionTrace final : public BehaviorObserver
+{
+public:
+    // 接收器由外部调试作用域持有。
+    DecisionTrace(debug::AiTraceSink& sink, uint64_t frame, Entity self) : m_sink(sink), m_frame(frame), m_self(self) {}
+
+    // 透传实际返回值，不再求值。
+    void visit(int32_t treeId, int32_t nodeId, int branch, std::optional<BehaviorStatus> status) override
+    {
+        m_sink.record({m_frame, m_self, treeId, nodeId, branch, status});
+    }
+
+private:
+    debug::AiTraceSink& m_sink; // 当前世界的接收器。
+    uint64_t m_frame;           // 决策帧。
+    Entity m_self;              // 决策者。
+};
+
 // 只有概率条件推进随机流，包括概率为零和百分之百的情况。
 bool evaluateCondition(World& world, const AiFacts& facts, const conf::battle::AiNodeDef& node)
 {
@@ -596,7 +616,9 @@ class AgentDecision final : public BehaviorContext
 public:
     // 本次使用入口选定的配置和帧时长。
     AgentDecision(World& world, Entity self, const conf::battle::AiDef& row)
-        : m_world(world), m_self(self), m_row(row), m_dtMs(world.ecs().singleton<WorldClock>().dtMs)
+        : m_world(world), m_self(self), m_row(row),
+          m_tree(conf::Config::instance().getById<conf::battle::AiTreeDef>(row.treeId)),
+          m_dtMs(world.ecs().singleton<WorldClock>().dtMs)
     {}
 
     // 先确定本帧意图目标，末尾的嘲讽和仇恨更新只影响后续决策。
@@ -626,7 +648,7 @@ private:
         auto& agent = brain();
         for (Fixed& interval : agent.skillIntervalMs)
             interval = std::max(Fixed{}, interval - m_dtMs);
-        rules::tickRuleCooldowns(agent.ruleCooldownMs, m_dtMs);
+        rules::tickRuleCooldowns(std::span(agent.ruleCooldownMs).first(m_tree.nodes.front().children.size()), m_dtMs);
         auto& intent = m_world.ecs().get<IntentComponent>(m_self);
         intent.buttons.clear();
         intent.castSource = CastSource::PlayerKey;
@@ -641,8 +663,12 @@ private:
     // 每次决策借用当前配置，跨帧进度由大脑持有。
     bool tickTree()
     {
-        const auto& tree = conf::Config::instance().getById<conf::battle::AiTreeDef>(m_row.treeId);
-        return BehaviorTree(tree).tick(*this) != BehaviorStatus::Failure;
+        if (auto* sink = m_world.aiTraceSink())
+        {
+            DecisionTrace trace(*sink, m_world.frame(), m_self);
+            return BehaviorTree(m_tree).tick(*this, &trace) != BehaviorStatus::Failure;
+        }
+        return BehaviorTree(m_tree).tick(*this) != BehaviorStatus::Failure;
     }
 
     // 冷却和移动优先级都在条件采样前检查，跳过的分支不消耗随机数。
@@ -808,6 +834,7 @@ private:
     World& m_world;                    // 本次决策所属的战斗。
     Entity m_self;                     // 当前角色句柄。
     const conf::battle::AiDef& m_row;  // 按角色难度选定的配置。
+    const conf::battle::AiTreeDef& m_tree; // 冷却和决策使用同一份分支顺序。
     Fixed m_dtMs;                      // 冷却和换目标共用的帧时长。
     AiFacts m_facts;                   // 同次决策共享的条件快照。
     bool m_alertBranch = false;        // 当前分支是否执行过警戒节点。

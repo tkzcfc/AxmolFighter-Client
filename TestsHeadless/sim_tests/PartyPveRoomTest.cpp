@@ -821,7 +821,7 @@ TEST_CASE("party participant removal: PvP ignores the PvE map removal command")
     CHECK(view::playerEntity(world, 1).value != 0);
 }
 
-TEST_CASE("party participant removal: replay v24 rejects v23 and frame validation preserves idempotent removals")
+TEST_CASE("party participant removal: replay v25 rejects v24 and frame validation preserves idempotent removals")
 {
     FrameInput input{1, {}, {RemoveParticipantCommand{2}, RemoveParticipantCommand{2},
                             RemoveParticipantCommand{std::numeric_limits<uint32_t>::max()}}, {}};
@@ -835,7 +835,7 @@ TEST_CASE("party participant removal: replay v24 rejects v23 and frame validatio
     CHECK(SystemCommand{ReviveCommand{}}.index() == 0);
     CHECK(SystemCommand{StoryResumeCommand{}}.index() == 5);
     CHECK(SystemCommand{RemoveParticipantCommand{}}.index() == 6);
-    CHECK(kReplayVersion == 24);
+    CHECK(kReplayVersion == 25);
     Replay replay;
     replay.frames.push_back(input);
     ByteBuffer bytes;
@@ -846,7 +846,7 @@ TEST_CASE("party participant removal: replay v24 rejects v23 and frame validatio
     REQUIRE(decoded.deserialize(bytes, replay.configSchemaHash, error));
     REQUIRE(decoded.frames.front().systemCommands.size() == 3);
     bytes.resetPosition(4);
-    bytes.writeUint32(23);
+    bytes.writeUint32(24);
     bytes.resetPosition();
     CHECK_FALSE(decoded.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

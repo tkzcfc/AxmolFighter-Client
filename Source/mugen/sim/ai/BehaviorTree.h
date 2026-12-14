@@ -2,6 +2,7 @@
 
 #include "mugen/conf/battle/AiTreeDef.h"
 #include <cstdint>
+#include <optional>
 
 namespace mugen::sim::ai
 {
@@ -11,6 +12,16 @@ enum class BehaviorStatus
     Failure, // 选择器可尝试下一项。
     Success, // 序列可执行下一项。
     Running, // 本次决策到此结束。
+};
+
+// 单次遍历的只读观察接口，空状态表示优先级检查跳过该分支。
+class BehaviorObserver
+{
+public:
+    // 观察器由调用方持有，须覆盖整次遍历。
+    virtual ~BehaviorObserver() = default;
+    // 根节点使用 -1，其余节点沿用所在分支的优先级。
+    virtual void visit(int32_t treeId, int32_t nodeId, int branch, std::optional<BehaviorStatus> status) = 0;
 };
 
 // 单次决策的外部状态与操作，由调用方提供。
@@ -35,8 +46,8 @@ class BehaviorTree
 public:
     // 借用整棵树，多个决策可共享同一份配置。
     explicit BehaviorTree(const conf::battle::AiTreeDef& tree);
-    // 每次从最高优先级开始决策。
-    BehaviorStatus tick(BehaviorContext& context) const;
+    // 每次从最高优先级开始决策，仅在本次调用中同步通知可选观察器。
+    BehaviorStatus tick(BehaviorContext& context, BehaviorObserver* observer = nullptr) const;
 
 private:
     const conf::battle::AiTreeDef& m_tree; // 只读节点图。

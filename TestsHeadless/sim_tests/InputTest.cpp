@@ -129,13 +129,13 @@ TEST_CASE("Reserved commands fail codec and replay validation without replacing 
         CHECK(std::vector<uint8_t>(after.data(), after.data() + after.len()) ==
               std::vector<uint8_t>(before.data(), before.data() + before.len()));
     }
-    CHECK(kWorldSnapshotVersion == 29);
-    CHECK(kReplayVersion == 24);
+    CHECK(kWorldSnapshotVersion == 30);
+    CHECK(kReplayVersion == 25);
     CHECK(net::kWorldSetupCodecVersion == 3);
     replay.frames = {supported};
     ByteBuffer oldVersion;
     replay.serialize(oldVersion);
-    oldVersion.data()[7] = 23;
+    oldVersion.data()[7] = 24;
     const auto oldSentinel = loaded.finalWorldHash;
     CHECK_FALSE(loaded.deserialize(oldVersion, 123, error));
     CHECK(loaded.finalWorldHash == oldSentinel);
@@ -886,9 +886,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 24")
+TEST_CASE("Replay version is 25")
 {
-    CHECK(kReplayVersion == 24);
+    CHECK(kReplayVersion == 25);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")

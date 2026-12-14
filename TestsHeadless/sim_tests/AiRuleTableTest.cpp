@@ -143,6 +143,68 @@ TEST_CASE("ai agents in one world follow their own profile tree ids")
     CHECK(ecs.get<IntentComponent>(monster).move.mode == MoveMode::Walk);
 }
 
+TEST_CASE("ai branch 31 starts chase and retains its cooldown and movement across restore")
+{
+    using namespace conf::battle;
+    using Kind = AiNodeKind;
+    auto world = makeAiWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const Entity monster = findMonster(world);
+    REQUIRE(hero.value != 0);
+    REQUIRE(monster.value != 0);
+    ai::rules::ensureBrain(world, monster, 1);
+    auto& ecs = world.ecs();
+    auto& brain = ecs.get<AiBrainComponent>(monster);
+    auto& config = conf::Config::instance();
+    test::ScopedConfigOverride profile(config.getById<AiDef>(brain.aiId));
+    profile.value().chaseScopeX = {10, 20};
+    profile.value().chaseScopeZ = {0, 0};
+    test::ScopedConfigOverride tree(config.getById<AiTreeDef>(profile.value().treeId));
+    auto& nodes = tree.value().nodes;
+    nodes = {{1, Kind::Selector, {}}};
+    for (int i = 0; i < 32; ++i)
+    {
+        const auto index = static_cast<uint16_t>(nodes.size());
+        nodes.front().children.push_back(index);
+        nodes.push_back({100 + i, Kind::Sequence, {static_cast<uint16_t>(index + 1)}});
+        nodes.push_back({200 + i, i == 31 ? Kind::Chase : Kind::Idle, {}, false, 0, 500});
+    }
+    std::string error;
+    REQUIRE_MESSAGE(validateAiTree(tree.value(), error), error);
+    REQUIRE(brain.ruleCooldownMs.size() == 32);
+    brain.ruleCooldownMs.fill(Fixed::fromInt(1000));
+    brain.ruleCooldownMs[31] = {};
+    brain.alerted = true;
+    brain.target = hero;
+    ecs.singleton<WorldClock>().dtMs = Fixed::fromInt(20);
+    ecs.get<TransformComponent>(hero).position = ecs.get<TransformComponent>(monster).position;
+    ecs.get<TransformComponent>(hero).position.x += Fixed::fromInt(300);
+    ai::rules::updateAgent(world, monster);
+    CHECK(brain.movingRule == 31);
+    CHECK(brain.lastAction == ai::AiAction::Chase);
+    CHECK(ecs.get<IntentComponent>(monster).move.mode == MoveMode::Walk);
+    CHECK(brain.ruleCooldownMs[30] == Fixed::fromInt(980));
+    CHECK(brain.ruleCooldownMs[31] == Fixed::fromInt(500));
+
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    auto& saved = restored.ecs().get<AiBrainComponent>(monster);
+    CHECK(saved.movingRule == 31);
+    CHECK(saved.ruleCooldownMs[31] == Fixed::fromInt(500));
+    CHECK(restored.hash() == world.hash());
+    saved.ruleCooldownMs[31] = {};
+    CHECK(restored.hash() != world.hash());
+    saved.ruleCooldownMs[31] = Fixed::fromInt(500);
+    ai::rules::updateAgent(world, monster);
+    ai::rules::updateAgent(restored, monster);
+    CHECK(saved.ruleCooldownMs[31] == Fixed::fromInt(480));
+    CHECK(saved.movingRule == 31);
+    CHECK(restored.hash() == world.hash());
+}
+
 TEST_CASE("ai prepares ordered candidates before same-frame movement fallback")
 {
     auto world = makeAiWorld();

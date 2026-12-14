@@ -194,10 +194,10 @@ const conf::PortalConfig* portalWithContentText()
 }
 }  // namespace
 
-TEST_CASE("Portal denial foundation versions are snapshot29 replay24 with setup envelope 3")
+TEST_CASE("Portal denial foundation versions are snapshot30 replay25 with setup envelope 3")
 {
-    CHECK(kWorldSnapshotVersion == 29);
-    CHECK(kReplayVersion == 24);
+    CHECK(kWorldSnapshotVersion == 30);
+    CHECK(kReplayVersion == 25);
     CHECK(net::kWorldSetupCodecVersion == 3);
 }
 
@@ -333,7 +333,7 @@ TEST_CASE("F2a nondefault foundation state clone serialize deserialize and conti
     BinaryReader header(buffer);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 29);
+    CHECK(version == 30);
     buffer.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(buffer));

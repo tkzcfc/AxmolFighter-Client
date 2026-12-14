@@ -14,6 +14,7 @@ struct Branch
     const AiTreeDef& tree;    // 子节点索引所属的配置。
     BehaviorContext& context; // 当前决策共享的上下文。
     uint8_t priority;         // 根节点下的零基位置。
+    BehaviorObserver* observer; // 仅在本次遍历期间借用。
 
     // 按稠密索引执行分支内的节点。
     BehaviorStatus tick(uint16_t index) const;
@@ -110,7 +111,12 @@ BehaviorStatus Branch::tick(uint16_t index) const
     static const Action action;
 
     const auto& node = tree.nodes[index];
-    const auto run = [&](const BehaviorNode& implementation) { return implementation.tick(*this, node); };
+    const auto run = [&](const BehaviorNode& implementation) {
+        const auto result = implementation.tick(*this, node);
+        if (observer)
+            observer->visit(tree.id, node.id, priority, result);
+        return result;
+    };
     switch (node.kind)
     {
     case AiNodeKind::Selector:
@@ -147,18 +153,25 @@ BehaviorStatus Branch::tick(uint16_t index) const
 BehaviorTree::BehaviorTree(const AiTreeDef& tree) : m_tree(tree) {}
 
 // 失败动作可能改变抢占限制，必须在抵达每个分支时重新询问。
-BehaviorStatus BehaviorTree::tick(BehaviorContext& context) const
+BehaviorStatus BehaviorTree::tick(BehaviorContext& context, BehaviorObserver* observer) const
 {
     const auto& branches = m_tree.nodes.front().children;
+    auto status = BehaviorStatus::Failure;
     for (uint8_t priority = 0; priority < branches.size(); ++priority)
     {
         if (!context.canTry(priority))
+        {
+            if (observer)
+                observer->visit(m_tree.id, m_tree.nodes[branches[priority]].id, priority, std::nullopt);
             continue;
-        const Branch branch{m_tree, context, priority};
-        const auto status = branch.tick(branches[priority]);
+        }
+        const Branch branch{m_tree, context, priority, observer};
+        status = branch.tick(branches[priority]);
         if (status != BehaviorStatus::Failure)
-            return status;
+            break;
     }
-    return BehaviorStatus::Failure;
+    if (observer)
+        observer->visit(m_tree.id, m_tree.nodes.front().id, -1, status);
+    return status;
 }
 } // namespace mugen::sim::ai

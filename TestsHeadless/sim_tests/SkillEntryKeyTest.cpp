@@ -45,9 +45,9 @@ TEST_CASE("SkillEntryKey names distinguish sources and monster special meanings"
     CHECK(SkillEntryKey{SkillEntryKind::Command, 1} != SkillEntryKey{SkillEntryKind::Hotbar, 1});
 }
 
-TEST_CASE("SkillEntryKey snapshot v29 preserves every entry category and cast identity")
+TEST_CASE("SkillEntryKey snapshot v30 preserves every entry category and cast identity")
 {
-    CHECK(kWorldSnapshotVersion == 29);
+    CHECK(kWorldSnapshotVersion == 30);
     World world;
     const Entity entity = world.ecs().create();
     SkillBookComponent book;
@@ -77,9 +77,9 @@ TEST_CASE("SkillEntryKey snapshot v29 preserves every entry category and cast id
     CHECK(restored.hash() != world.hash());
 }
 
-TEST_CASE("SkillEntryKey replay v24 roundtrips the world hash")
+TEST_CASE("SkillEntryKey replay v25 roundtrips the world hash")
 {
-    CHECK(kReplayVersion == 24);
+    CHECK(kReplayVersion == 25);
     Replay replay;
     replay.configSchemaHash = 37;
     replay.finalWorldHash = 1234;

@@ -3,6 +3,7 @@
 #include "../support/ContentVfs.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/World.h"
+#include "mugen/sim/debug/AiTrace.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
@@ -56,7 +57,7 @@ void usage()
                  "  mugen_sim_cli run-summary --scenario <name> --crit min|max [--manifest path] [--output path]\n"
                  "  mugen_sim_cli compare-scenario --scenario <name> --crit min|max [--manifest path]\n"
                  "  mugen_sim_cli compare-scenario --all [--manifest path]\n"
-                 "  mugen_sim_cli run-ai-room <roomId> --frames N [--class 1-7] [--seed N] [--level N] [--stall N]\n"
+                 "  mugen_sim_cli run-ai-room <roomId> --frames N [--class 1-7] [--seed N] [--level N] [--stall N] [--ai-trace <path>]\n"
                  "  mugen_sim_cli compare-summary <golden> <actual> [--deviations file]\n"
                   "script rows: frame slot dir <Neutral|Up|UpRight|Right|DownRight|Down|DownLeft|Left|UpLeft>\n"
                   "script rows: frame slot <press|release|tap> <Key>\n"
@@ -163,11 +164,53 @@ size_t countEnemies(World& world)
     return count;
 }
 
+// 直接写入 CLI 的缓冲流，不在世界中累积节点日志。
+class AiTraceFile final : public sim::debug::AiTraceSink
+{
+public:
+    explicit AiTraceFile(const std::string& path) : m_output(path, std::ios::binary)
+    {
+        if (!m_output)
+            throw std::runtime_error("Cannot open AI trace: " + path);
+        m_output.exceptions(std::ios::failbit | std::ios::badbit);
+        m_output << "frame\tentity\ttreeId\tnodeId\tbranch\tstatus\n";
+    }
+
+    void record(const sim::debug::AiTraceEvent& event) override
+    {
+        m_output << event.frame << '\t' << event.entity.value << '\t' << event.treeId << '\t' << event.nodeId << '\t'
+                 << event.branch << '\t';
+        if (!event.status)
+        {
+            m_output << "skipped\n";
+            return;
+        }
+        switch (*event.status)
+        {
+        case ai::BehaviorStatus::Failure:
+            m_output << "failure\n";
+            break;
+        case ai::BehaviorStatus::Success:
+            m_output << "success\n";
+            break;
+        case ai::BehaviorStatus::Running:
+            m_output << "running\n";
+            break;
+        }
+    }
+
+    void close() { m_output.close(); }
+
+private:
+    std::ofstream m_output;
+};
+
 // run-ai-room：开启 AI 跑完整关卡，输出胜负、是否卡死；进程断言/崩溃即失败。
 int runAiRoom(int argc, char** argv)
 {
     const char* usageText =
-        "Expected run-ai-room <roomId> --frames N [--class 1-7] [--seed N] [--level N] [--stall N]";
+        "Expected run-ai-room <roomId> --frames N [--class 1-7] [--seed N] [--level N] [--stall N] [--ai-trace <path>]";
+    std::string tracePath;
     int32_t roomId = 2010101;
     uint64_t frames = 3000;
     int32_t occupation = 1;
@@ -188,6 +231,13 @@ int runAiRoom(int argc, char** argv)
         if (index + 1 >= argc)
             throw std::invalid_argument(usageText);
         const std::string value = argv[++index];
+        if (arg == "--ai-trace")
+        {
+            if (value.empty() || !tracePath.empty() || value.starts_with("--"))
+                throw std::invalid_argument(usageText);
+            tracePath = value;
+            continue;
+        }
         uint64_t number         = 0;
         if (!parseNumber(value, number))
             throw std::invalid_argument(usageText);
@@ -206,6 +256,15 @@ int runAiRoom(int argc, char** argv)
     }
 
     World world = combatWorldAi(roomId, seed, occupation, level);
+    std::optional<AiTraceFile> trace;
+    std::optional<sim::debug::ScopedAiTrace> scope;
+    if (!tracePath.empty())
+        scope.emplace(world, trace.emplace(tracePath));
+    const auto finish = [&](int result) {
+        if (trace)
+            trace->close();
+        return result;
+    };
 
     int32_t lastState        = -1;
     size_t lastEnemies       = 0;
@@ -240,7 +299,7 @@ int runAiRoom(int argc, char** argv)
                         static_cast<long long>(hero.value != 0 && world.ecs().has<HealthComponent>(hero)
                                                    ? world.ecs().get<HealthComponent>(hero).hp.toInt()
                                                    : 0));
-            return 0;
+            return finish(0);
         }
         const size_t enemies = countEnemies(world);
         const int64_t heroHp = hero.value == 0 || !world.ecs().alive(hero) || !world.ecs().has<HealthComponent>(hero)
@@ -260,13 +319,13 @@ int runAiRoom(int argc, char** argv)
                         roomId, static_cast<unsigned long long>(frame),
                         static_cast<unsigned long long>(stallFrames), state, enemies,
                         static_cast<long long>(heroHp));
-            return 1;
+            return finish(1);
         }
     }
     std::printf("run-ai-room room=%d reached frame cap=%llu without outcome (state=%d enemies=%zu heroHp=%lld)\n", roomId,
                 static_cast<unsigned long long>(frames), lastState, lastEnemies,
                 static_cast<long long>(lastHeroHp));
-    return 1;
+    return finish(1);
 }
 
 // 脚本按键名 → InputKey。

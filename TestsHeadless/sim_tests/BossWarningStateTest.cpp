@@ -509,7 +509,7 @@ TEST_CASE("boss warning state: entry and preexpiry clone snapshot restores repla
     CHECK(view::readBossWarning(world) == savedView);
 }
 
-TEST_CASE("boss warning state: snapshot v29 rejects older versions without replacing the warning")
+TEST_CASE("boss warning state: snapshot v30 rejects older versions without replacing the warning")
 {
     WarningFixture fixture(false, true, 4);
     World world = fixture.makeWorld();
@@ -520,8 +520,8 @@ TEST_CASE("boss warning state: snapshot v29 rejects older versions without repla
     BinaryReader header(snapshot);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kWorldSnapshotVersion == 29);
-    CHECK(version == 29);
+    CHECK(kWorldSnapshotVersion == 30);
+    CHECK(version == 30);
 
     tick(world, facts);
     const auto before = view::readBossWarning(world);
@@ -572,7 +572,7 @@ TEST_CASE("boss warning state: public queries preserve hash and snapshot bytes i
     checkSameBytes(after, before);
 }
 
-TEST_CASE("boss warning state: replay v24 needs no completion command and rejects v23")
+TEST_CASE("boss warning state: replay v25 needs no completion command and rejects v24")
 {
     WarningFixture fixture(true, true, 4);
     World world = fixture.makeWorld();
@@ -604,8 +604,8 @@ TEST_CASE("boss warning state: replay v24 needs no completion command and reject
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(kReplayVersion == 24);
-    CHECK(version == 24);
+    CHECK(kReplayVersion == 25);
+    CHECK(version == 25);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -625,7 +625,7 @@ TEST_CASE("boss warning state: replay v24 needs no completion command and reject
     ByteBuffer accepted;
     restored.serialize(accepted);
     bytes.resetPosition(4);
-    bytes.writeUint32(23);
+    bytes.writeUint32(24);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

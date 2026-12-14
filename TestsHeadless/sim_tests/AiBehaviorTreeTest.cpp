@@ -252,12 +252,16 @@ TEST_CASE("ai shared validator rejects malformed behavior graphs before executio
     }
     SUBCASE("too many branches")
     {
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < conf::battle::kMaxAiBranches; ++i)
         {
             nodes[0].children.push_back(static_cast<uint16_t>(nodes.size()));
             nodes.push_back({100 + i, Kind::Sequence, {static_cast<uint16_t>(nodes.size() + 1)}});
             nodes.push_back({200 + i, Kind::Idle, {}});
         }
+        REQUIRE(nodes[0].children.size() == 33);
+        CHECK_FALSE(validateAiTree(graph, error));
+        CHECK(error.find("1 to 32 branches") != std::string::npos);
+        return;
     }
     SUBCASE("excessive depth")
     {

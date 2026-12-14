@@ -72,7 +72,7 @@ struct AiNodeDescriptor
 
 inline constexpr uint16_t kMaxAiTreeNodes = 256; // 含根的节点上限。
 inline constexpr uint16_t kMaxAiTreeDepth = 16;  // 根为第一层。
-inline constexpr uint16_t kMaxAiBranches = 8;     // 对应大脑中的分支冷却槽。
+inline constexpr uint16_t kMaxAiBranches = 32;    // 对应大脑中的分支冷却槽。
 
 // 按节点序号索引，叶节点没有子项。
 inline constexpr std::array<AiNodeDescriptor, 20> kAiNodeDescriptors = {{

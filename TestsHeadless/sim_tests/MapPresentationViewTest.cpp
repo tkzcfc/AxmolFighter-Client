@@ -246,9 +246,9 @@ TEST_CASE("MapPresentationView query preserves snapshot bytes and hash")
     CHECK(differentEntry.hash() != hashBefore);
 }
 
-TEST_CASE("MapPresentationView snapshot v29 roundtrips and rejects other versions and trailing bytes")
+TEST_CASE("MapPresentationView snapshot v30 roundtrips and rejects other versions and trailing bytes")
 {
-    CHECK(kWorldSnapshotVersion == 29);
+    CHECK(kWorldSnapshotVersion == 30);
     World world = makeBattleWorld();
     ByteBuffer earlier;
     world.serialize(earlier);
@@ -258,7 +258,7 @@ TEST_CASE("MapPresentationView snapshot v29 roundtrips and rejects other version
     BinaryReader header(snapshot);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 29);
+    CHECK(version == 30);
     snapshot.resetPosition();
     World restored;
     REQUIRE(restored.deserialize(snapshot));
@@ -292,9 +292,9 @@ TEST_CASE("MapPresentationView snapshot v29 roundtrips and rejects other version
     checkRejected(wrongKeySnapshot);
 }
 
-TEST_CASE("MapPresentationView replay v24 roundtrips and rejects v23 headers")
+TEST_CASE("MapPresentationView replay v25 roundtrips and rejects v24 headers")
 {
-    CHECK(kReplayVersion == 24);
+    CHECK(kReplayVersion == 25);
     World world = makeBattleWorld();
     Replay replay;
     replay.configSchemaHash = conf::configSchemaHash();
@@ -315,7 +315,7 @@ TEST_CASE("MapPresentationView replay v24 roundtrips and rejects v23 headers")
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 24);
+    CHECK(version == 25);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -331,7 +331,7 @@ TEST_CASE("MapPresentationView replay v24 roundtrips and rejects v23 headers")
     CHECK(view::readMapPresentation(replayed) == view::readMapPresentation(world));
 
     bytes.resetPosition(4);
-    bytes.writeUint32(23);
+    bytes.writeUint32(24);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

@@ -12,6 +12,13 @@
 
 namespace mugen::sim
 {
+namespace debug
+{
+// 外部持有的 AI 追踪接收器。
+class AiTraceSink;
+// 负责成对挂载和恢复接收器。
+class ScopedAiTrace;
+}
 // 同步触发链的重入状态。不进快照、哈希与克隆。
 struct BuffDispatch
 {
@@ -23,7 +30,7 @@ struct BuffDispatch
 // 世界使用的组件与单例 ECS 存储类型。
 using WorldECS = ECSManager<Components, Singletons>;
 // 世界快照格式版本，反序列化要求完全一致。
-inline constexpr uint32_t kWorldSnapshotVersion = 29;
+inline constexpr uint32_t kWorldSnapshotVersion = 30;
 // 持有单场战斗全部可变状态，并按 kSchedule 固定顺序推进一帧。
 class World
 {
@@ -52,6 +59,8 @@ public:
     void setDrawPolicy(const DrawPolicy* policy) { m_drawPolicy = policy; }
     // 返回当前抽样策略，未设置时为空。
     const DrawPolicy* drawPolicy() const { return m_drawPolicy; }
+    // 仅供当前决策同步借用，未开启追踪时为空。
+    debug::AiTraceSink* aiTraceSink() const { return m_aiTraceSink; }
     // P11 重新生成本帧追踪，P12 换房还可补记出生事实。摘要在 tick 结束后读取。
     const std::vector<std::string>& traceLines() const { return m_traceLines; }
     // 追加一条本帧追踪记录。
@@ -81,6 +90,10 @@ private:
     const FrameInput* m_input = nullptr;
     // 抽样策略，非拥有、不参与快照/哈希/克隆。
     const DrawPolicy* m_drawPolicy = nullptr;
+    // 仅调试作用域可更换接收器。
+    friend class debug::ScopedAiTrace;
+    // 借用期间禁止移动或替换世界，指针不参与快照、哈希与克隆。
+    debug::AiTraceSink* m_aiTraceSink = nullptr;
     // DebugSinkSystem 追踪行。不参与快照、哈希与克隆。
     std::vector<std::string> m_traceLines;
     // 玩家施法拒绝诊断行。不参与快照、哈希与克隆。

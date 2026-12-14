@@ -6,8 +6,8 @@
 
 namespace mugen::sim
 {
-// 回放要求版本完全匹配。系统命令按标签解码，包含成员退场命令（标签 6）。
-inline constexpr uint32_t kReplayVersion = 24;
+// 回放要求版本完全匹配。终局哈希包含扩容后的 AI 分支冷却槽。
+inline constexpr uint32_t kReplayVersion = 25;
 
 // 回放二进制顺序：MGRP、版本、配置模式哈希、世界配置、帧输入、终局哈希。
 struct Replay
