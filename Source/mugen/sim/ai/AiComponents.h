@@ -25,15 +25,15 @@ struct AiBrainComponent
     bool alerted = false;
     // 上次启动的规则动作。
     ai::AiAction lastAction = ai::AiAction::Idle;
-    // 每行规则剩余冷却，与 kMonsterRules 对齐。
-    std::array<Fixed, 8> ruleCooldownMs{};
+    // 按行为树根节点的子分支顺序保存剩余冷却。
+    std::array<Fixed, conf::battle::kMaxAiBranches> ruleCooldownMs{};
     // 各自动施放槽位的剩余间隔，单位为毫秒。
     std::vector<Fixed> skillIntervalMs;
     // 换目标累计毫秒，有效嘲讽期间暂停。
     Fixed changeTargetMs;
     // 稳定顺序的仇恨记录。
     std::vector<AiThreat> threat;
-    // 正在执行的移动规则下标；-1 表示没有移动在跑。
+    // 正在执行移动的根分支下标；-1 表示没有移动在跑。
     int8_t movingRule = -1;
     // 当前移动目标点（追击/巡逻/游走），延续移动时据此续写意图。
     FixedVec3 moveGoal;

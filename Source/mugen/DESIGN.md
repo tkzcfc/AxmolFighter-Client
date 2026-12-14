@@ -35,7 +35,7 @@
 |---|---|---|
 | G1 | 真 ECS：数据（组件、单例）与逻辑（系统函数）分离；一个文件（`sim/Schedule.cpp`）给出整帧调度 | 读 `Schedule.cpp` 即可知道一帧里谁在何时读写什么 |
 | G2 | 系统之间只经组件与确定性事件队列通信；共享逻辑放在无状态规则库 | 系统 `.cpp` 之间无 include；规则库依赖方向单向（§2.4） |
-| G3 | 可扩展：新 Buff = 配置里组合 op；新技能 = 时间轴数据；新怪物行为 = 规则表加一行 | 143 条在用规则全部由约 25 种 op 表达（§5.8） |
+| G3 | 可扩展：新 Buff = 配置里组合 op；新技能 = 时间轴数据；新怪物行为 = 调整怪物树分支 | 143 条在用规则全部由约 25 种 op 表达（§5.8） |
 | G4 | 保持既有确定性约束：无浮点、序列化或决定遍历顺序的状态里无 unordered 容器、无 `std::function`、唯一 RNG、多实例 | `check_rules.ps1` 覆盖 `sim/`；快照往返与哈希测试 |
 | G5 | 与旧实现松等价（D0-3） | 附录 A 的效果摘要比对全部通过 |
 | G6 | 学习友好：每个 ECS 概念（阶段、查询、事件、命令缓冲、标签组件、单例）在代码里有一个清楚的落点 | 本文 §3、§4 与代码一一对应 |
@@ -46,7 +46,7 @@
 - 不做多线程/并行调度，不做 archetype 存储；沿用现有 sparse-set `ComponentPool`。
 - 不追求与旧实现比特级一致（不比哈希），不比较 AI 决策。
 - 不移植参照工程中未加载的系统；第 6 阶段已实现 `skill_leaf.castMode=HoldRelease`，尽管当前源数据没有此类条目，使用测试构造配置覆盖。
-- 新 sim 不再用行为树：特效动作改由时间轴驱动；`core/bt` 已在 S8 删除。
+- 特效动作由时间轴驱动。S8 已删除 `core/bt`。怪物决策使用 `sim/ai` 内的专用行为树（§7）。
 - S0–S8 重写时保留输入格式；第 6 阶段替换玩家输入，第 7 阶段加入有序迟到步骤，第 8 阶段清理技能条目与 Buff 目标；暂停预输入改为单槽、WorldSetup 移除 mapKey/stageId 后的历史回放为 v13。当前快照/回放版本及后续状态字段沿革见 §8.1；protobuf 消息结构不变（P-8、§8.5）。
 
 ### 1.3 已定决策（用户确认，视为约束）
@@ -106,7 +106,7 @@ Source/mugen/
     ├── base/                  帧/毫秒换算、SpawnStage、强类型配置 id、eachActive 查询小工具
     ├── input/                 FrameInput/PlayerInput、InputTypes、ControlQuadrant；InputHistory（历史环与按下沿写入）；InputSampler（客户端采样状态/边沿，不进 World）
     ├── intent/                PlayerControlComponent、PlayerInputStateComponent、IntentComponent；PlayerIntentSystem
-    ├── ai/                    AiBrain、kMonsterRules、AiFacts；AiSystem
+    ├── ai/                    AiBrain、BehaviorTree、AiFacts；AiSystem
     ├── skill/                 SkillEntryKey、SkillBookComponent、SkillCastComponent、ActionTimelineComponent；SkillRequest / Cooldown / Timeline 系统；
     │                          LoadoutBook（装配枚举/技能簿构建）；skill::rules（beginCast / endCast / forceInterrupt / 消耗 / 取消判定）
     │   └── timeline/          ClipPlaybackQuery（角色/特效片段的配置副本与播放计算）；时间轴执行仍在 TimelineRules
@@ -333,7 +333,7 @@ S4 状态：表中 AiSystem（3.1）、ObstacleSystem（8.2）、InteractSystem�
 | 5a | `PlayerControlComponent` | `slot`、`requests[]{direction, key, edge, historySerial}`（仅本帧，保序）、单槽 `pending`（key=None 为空）、`pendingReleases`、`pendingDirection` | Input / PlayerIntent | — |
 | 5b | `PlayerInputStateComponent` | `direction`、`held`、`attackHeldFrames`、32 条 `history[]{frame, direction, key, facing}`、`historyHead/historyCount/nextHistorySerial`，全部入快照/hash | InputSystem | PlayerIntent、指令匹配、RollbackSession |
 | 6 | `IntentComponent` | `move{mode: None/Stop/Walk/Run/MoveTo, quadrant, angle, targetPos}`、`buttons[]{key, edge, historySerial}`、`castSource`、`target`、`presetSkillIndex`、`aiCastCandidates[32]`（首项为准备成功的下标）、`aiCastCandidateCount`（0 或 1）；AI 准备在选择阶段，不模拟按键 | PlayerIntent / Ai（每帧重写），SkillRequest 消费直发/候选 | SkillRequest、RoleFsm、Locomotion |
-| 7 | `AiBrainComponent`（S4 已实现） | 警戒、上次动作、规则冷却[8]、技能间隔[]、仇恨计时、目标、正在执行的移动规则 | AiSystem | AiSystem |
+| 7 | `AiBrainComponent`（S4 已实现） | 警戒、上次动作、分支冷却[8]、技能间隔[]、仇恨计时、目标、当前移动分支的优先级 | AiSystem | AiSystem |
 | 8 | `TransformComponent` | `position`、`towardX`、`vectorX`、`vectorZ`、`scale` | DisplacementSystem、FollowSystem；FSM/时间轴（瞬移、转向）；Combat（受击转向） | 全部 |
 | 9 | `DisplacementComponent` | 曲线 id、各轴已用时/速度/加速度、重力、反弹、策略{wall, floor, endOnBrake}、事件位{brake, air, floor, lie, wall}、追踪目标、控制速度、`noFloorBounce`(浮空耗尽落地不反弹) | DisplacementSystem（积分）；FSM/时间轴/Locomotion（启动、设置控制速度） | 状态体、FSM |
 | 10 | `FollowComponent` | `target`、`mode`(0/1/2)、`offset` | EntityFactory | FollowSystem |
@@ -1098,22 +1098,26 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 
 ---
 
-## 7. AI（规则表 → IntentComponent）
+## 7. AI（怪物行为树 → IntentComponent）
 
-保留规则表决策，动作写 `IntentComponent`。AI 不模拟玩家按键；在 AI 阶段纯查询筛选后按序调用 `prepareCast`，完成准备 Buff、概率抽样、检查冷却及次数消耗。全部失败时同帧落到追击/游走；首个已准备请求由 `SkillRequestSystem` 通过唯一 `commitCast` 入口提交。移动仍走 `RoleFsmSystem` / `LocomotionSystem`。
+所有怪物共享 `battle_ai_tree` 的一个 `AiTreeDef`。`BehaviorTree` 借用只读图，每次从 `nodes[0]` 开始，无跨帧游标、逐帧堆分配或 `World` 依赖。`AgentDecision` 实现 `BehaviorContext`，负责分支准入、条件判断、进入警戒和执行动作。动作写 `IntentComponent`，不模拟玩家按键。施法由 `SkillRequestSystem` 通过唯一 `commitCast` 入口提交，移动仍走 `RoleFsmSystem` / `LocomotionSystem`。
+
+根 `Selector` 依次尝试 1 到 8 个 `Sequence` 分支。每支依次执行条件、可选的 `EnterAlert` 和一个末尾动作。嵌套的 `Selector` / `Sequence` 仅对纯条件做短路或、与运算，沿用根分支号。`ChancePercent` 只能是分支直接子节点中的最后一个条件。引擎在 `evaluateCondition` 返回后应用一次 `negate`。`Failure` 允许同帧尝试下一支，`Success` 或 `Running` 结束本次遍历。
+
+分支优先级取根的子节点位置。`movingRule` 和冷却槽沿用这一位置，追击更新依据 `lastAction == Chase`。计时和移动状态仍由组件保存并参与快照和哈希。每次尝试分支前重新调用 `canTry`，因为警觉技能失败仍保留警戒、刷新目标事实并解除旧移动限制。动作可能触发同步副作用，返回后须重新获取可能失效的组件引用。
 
 | 部分 | 设计 |
 |---|---|
-| 组件 | `AiBrain`：警戒、上次动作、规则冷却[8]、各槽施放间隔（初值 `skill_priority_level_cd`）、仇恨计时、目标、正在执行的移动规则。伤害记录（按首次命中排序）放在 Combat 拥有的 `HitStateComponent`，AI 只读 |
+| 组件 | `AiBrain`：警戒、上次动作、分支冷却[8]、各槽施放间隔（初值 `skill_priority_level_cd`）、仇恨计时、目标、当前移动分支的优先级。伤害记录（按首次命中排序）放在 Combat 拥有的 `HitStateComponent`，AI 只读 |
 | 选目标 | 嘲讽优先（`TauntTableComponent` 最高权重，同权取最早）；未警戒取索敌范围内目标；警戒后目标失效从候选中随机重选（RNG） |
-| 事实 | `gather()` 生成只读 `AiFacts`（警戒、被激怒、有目标、目标在视野、目标在追击范围外、技能就绪、上次动作、生命百分比、移动中规则、是否攻击中） |
-| 规则 | `kMonsterRules`（8 行）不变；`pickRule` 返回第一条命中且不在冷却的行；攻击中不新选规则或目标，同条目续接仍允许；移动中只允许更高优先级抢占；`ChancePercent` 必须是一行的最后一项 |
-| 动作 → IntentComponent | `CastWakeSkill` / `CastIdleSkill` 按 `EnumMonsterSpecialSkill::Wake` / `Idle` 各写一个候选；`CastBestSkill` 将间隔已到的 Monster 条目按 `skill_priority_level` 降序、原配置索引升序排列，经 `resolveCastSkill` / 纯 `queryCastAvailability` 筛选后依次 `prepareCast`，首个成功下标写 `aiCastCandidates[0]` / count 1，全部失败 count 0 并继续后续移动规则，`castSource=AiDirect`。`Chase` / `Patrol` / `Wander` 写移动意图（巡逻/游走先抽同一对 X、Z 再抽延迟，该对同时用于半径判定与目标；追击只抽延迟）；`Idle` → `Stop` |
+| 事实 | `gather()` 生成只读 `AiFacts`（警戒、被激怒、有目标、目标在视野、目标在追击范围外、技能就绪、上次动作、生命百分比、移动分支、是否攻击中） |
+| 分支准入 | 攻击中跳过树，仍允许同条目续接。移动中仅更高优先级分支可抢占。冷却中的分支跳过，尝试末尾动作即开始该分支冷却，失败也计时 |
+| 动作 → IntentComponent | `CastWakeSkill` / `CastIdleSkill` 按 `EnumMonsterSpecialSkill::Wake` / `Idle` 各写一个候选；`CastBestSkill` 将间隔已到的 Monster 条目按 `skill_priority_level` 降序、原配置索引升序排列，经 `resolveCastSkill` / 纯 `queryCastAvailability` 筛选后依次 `prepareCast`，首个成功下标写 `aiCastCandidates[0]` / count 1，全部失败 count 0 并尝试后续分支，`castSource=AiDirect`。`Chase` / `Patrol` / `Wander` 写移动意图（巡逻/游走先抽同一对 X、Z 再抽延迟，该对同时用于半径判定与目标；追击只抽延迟）；`Idle` → `Stop` |
 | 施法尝试 | AI 选择阶段按候选顺序调用 `prepareCast`，失败继续下一项，首个成功者经 `completeCastSelection` 重置同优先级条目间隔。`SkillRequestSystem` 仅 `commitCast`，不得二次准备。待处理受击阻止提交时仍保留该帧已消耗的 RNG、检查冷却与次数；请求同帧消费，不能延到下一帧。Wake/Idle 无 SkillAi 配置时闸门直接通过。已有技能时按同条目续接连段：走既有 query/prepare，不调用 `completeCastSelection` |
 | 开关 | `WorldSetup.aiEnabled = false` 时跳过 AiSystem |
 | 验收 | 不比较决策；要求开 AI 跑完关卡无断言、无“卡住超过 N 秒”、各槽技能都有施放、怪物会追击与巡逻 |
 
-PVP 机器人、自动战斗、走向传送门不在范围内。
+当前不支持按角色切树、任意动作序列或脚本节点。PVP 机器人、自动战斗、走向传送门不在范围内。编辑格式与未来 ImGui 编辑器约定见[怪物 AI 配置指南](../../../AxmolFighter-Config/AI.md)。
 
 实现偏差（S4，以代码为准）：
 
@@ -1225,6 +1229,7 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 | `HitDef` | `skill_hit.lua` | 字段原样，单位统一 |
 | `RoleDef` | `role.lua`（+ `attribute.lua` 引用、`ghost_color.lua` 显式绑定） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；`roleTags` 由 `roleTypeSign`（1..13，`{-1}` 为无标记，越界报错）降为 `RoleTag` 位集；`crazyEpDecayPerMs` 为狂暴每毫秒 EP 衰减（转换器拒绝负值）；可选 `ghostColor` 持类型化 `GhostColor{RGB8}`；怪物按等级的属性插值仍在运行时做（等级来自房间） |
 | `AiDef` | `ai.lua` + `skill_ai.lua` | 技能组/槽、优先级、施放间隔、索敌/追击/巡逻范围、SkillAi 闸门 |
+| `AiTreeDef`（`battle_ai_tree`） | `ai_tree.lua` | 单例 id=1。保留节点 ID，按声明顺序将子节点引用转为零基下标。转换器和归档语义校验共用 `validateAiTree`，存在 `battle_ai` 数据时必须恰有一棵树 |
 | `DisplacementDef`、`CameraShakeDef` | `displacement.lua`、`camera.lua` | 原样 |
 | 房间、关卡、地图、外观、物品、音效等 | 不变 | 共享表，不降级 |
 
@@ -1252,7 +1257,7 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 
 ### 9.4 终态
 
-参照形状的战斗表结构位于 `AxmolFighter-Tools/config_converter/source/`：`MG_SOURCE_TABLES` 当前为 12 张战斗源表 + `skill_slot_code` / `skill_judge_slot_code` 两张编码表 + `boss_warning` / `ghost_color` / `crazy_attack`，共 17 张，只用于读取与降级/资源编译，不进 `config.bin`。源表 `crazy_attack` 只提供降级输入，不进入序列化 schema。运行时登记为 38 张共享表（含 `input_rule`）+ 12 张 `conf::battle` 派生表（含 `BossWarningDef`）。策划维护 Lua，转换器负责降级/编译。`skill_leaf` 的 command/commandPriority/pvpForbidden/baseSkill/castWhileHit 等手写字段及两张编码表不由 Import 生成；skill / skill_leaf 的 skillType 已删除。
+参照形状的战斗表结构位于 `AxmolFighter-Tools/config_converter/source/`：`MG_SOURCE_TABLES` 当前为 12 张战斗源表 + `skill_slot_code` / `skill_judge_slot_code` 两张编码表 + `boss_warning` / `ghost_color` / `crazy_attack`，共 17 张，只用于读取与降级/资源编译，不进 `config.bin`。源表 `crazy_attack` 只提供降级输入，不进入序列化 schema。运行时登记为 39 张共享表（含 `input_rule`）+ 13 张 `conf::battle` 派生表（含 `AiTreeDef` 和 `BossWarningDef`）。策划维护 Lua，转换器负责降级/编译。`skill_leaf` 的 command/commandPriority/pvpForbidden/baseSkill/castWhileHit 等手写字段及两张编码表不由 Import 生成；skill / skill_leaf 的 skillType 已删除。
 
 `ghost_color.lua` 明确声明 `rgb`、`classIds`、`roleIds`，职业经 `create_role.roleId` 绑定，其他角色逐项列出，包括白色；当前 3 个启用职业 + 199 个非职业角色，共 202 项，Swordman 为 RGB(0,47,127)。禁止按编号后缀、取模或主人继承颜色。`GhostColorLower` 沿实际 AI/职业技能后继链检查片段及 clip buffs，再沿 active 类型化 Kids/Apply（含有效 Choice 分支）确定 Crazy 接收者，当前为 3 个；不支持的非 self 接收路由报错，覆盖范围不包含所有 Buff 准入根。显式 RGB 降为可选 `RoleDef.ghostColor`。Ghost 配色打包当时 schemaHash 为 `13061230570816910464`；P2 历史打包为 `897940254764509627`（当时 schema 变化仅新增 `GoodsConfig.portalKey`）。当前规范打包仍沿用 S4d 的 `4170948001678182558`（21466237 字节，SHA256 `b22ee96f9825a1b190c20061dbef5206a5a25a0d64006b8be4f2de9456e75842`），S4e pack/verify 后整个归档与 S4e 前逐字节一致，沿用 `RoleDef.vertexPos`、`SkillDef.crazyVariantSkillId`、`BuffOp.summonRoleId` 三个既有打包字段，无新配置字段或载荷——2026-12-10 起 live 包为 schemaHash `7073513250190217224`（22133946 字节，SHA256 `2a9926dc63a2dff14043b40f3264ecb69d51de301055e26c13fb24beb53dfa62`），新增第四个打包字段 `BuffOp.inkSpineId`（BuffSuperBlind 全屏墨渍资源，作者字段 `buff_rule.inkSpineId`），旧记录保留为历史。既有 AddBaseRatio 枚举成员与类型化谓词载荷在 S4d 只改内容，源表 `crazy_attack` 只提供降级输入。这套配色自身不新增世界布局；v23/v16 由 `HitImpact` 升级，v24/v17 来自 CopyRun/放置/传送门，v25/v18 来自 F2a 基础布局；此前26/19 包含既有 BuffList 的两个 S4c 回调归属槽及限定的绑定/bye/rattle 实现，此前27/20 的 S4e Ability 布局最初惰性引入，现承载限定运行规则；当前28/21 在此基础上追加反射的 `RoomEvent.portalEntity` 与 `PortalDenied.portalEntity`。
 

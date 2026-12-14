@@ -12,7 +12,6 @@
 #include "mugen/avatar/data/AvatarAssetCache.h"
 
 #include <cstring>
-#include <span>
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -82,79 +81,6 @@ Entity findMonster(World& world)
 }
 }  // namespace
 
-// 规则命中：按优先级返回第一条命中规则。
-TEST_CASE("ai pickRule returns first matching rule by priority")
-{
-    World world;  // 规则表不含 ChancePercent，无需初始化世界。
-
-    ai::AiFacts facts;
-    facts.alerted   = false;
-    facts.provoked  = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 0);
-
-    facts = {};
-    facts.targetInSight = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 1);
-
-    facts = {};
-    facts.lastAction = ai::AiAction::Patrol;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 2);
-
-    facts = {};
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 3);
-
-    facts = {};
-    facts.alerted    = true;
-    facts.hasTarget  = true;
-    facts.skillReady = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 4);
-
-    facts = {};
-    facts.alerted            = true;
-    facts.hasTarget          = true;
-    facts.targetOutsideChase = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 5);
-
-    facts = {};
-    facts.alerted   = true;
-    facts.hasTarget = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 6);
-
-    facts = {};
-    facts.alerted = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 7);
-}
-
-// 攻击中不决策。
-TEST_CASE("ai pickRule returns no rule while attacking")
-{
-    World world;
-    ai::AiFacts facts;
-    facts.inAttack = true;
-    facts.alerted  = true;
-    facts.hasTarget = true;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == -1);
-}
-
-// 移动中只允许更高优先级抢占。
-TEST_CASE("ai pickRule allows only higher-priority preemption while moving")
-{
-    World world;
-    ai::AiFacts facts;
-    // 追击（下标 5）在跑：同下标及更低优先级都被拦截，返回 -1。
-    facts.alerted            = true;
-    facts.hasTarget          = true;
-    facts.targetOutsideChase = true;
-    facts.movingRule         = 5;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == -1);
-
-    // 巡逻（下标 3）在跑：更高优先级的受击醒技能仍可抢占。
-    facts = {};
-    facts.provoked   = true;
-    facts.movingRule = 3;
-    CHECK(ai::rules::pickRule(world, facts, ai::kMonsterRules, std::span<const Fixed>{}) == 0);
-}
-
 // ensureBrain：为怪物挂上 AiBrain 组件与怪物技能簿。
 TEST_CASE("ai ensureBrain attaches brain and monster skill book")
 {
@@ -192,6 +118,57 @@ TEST_CASE("ai monster locks the player within sight range")
     const auto& brain = world.ecs().get<AiBrainComponent>(monster);
     CHECK(brain.target == hero);
     CHECK(brain.alerted);  // 未警戒且索敌发现目标 → 醒技能并进入警戒
+}
+
+TEST_CASE("ai attack and running move gate the packed tree before wake and chase")
+{
+    World world = makeAiWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const Entity monster = findMonster(world);
+    REQUIRE(hero.value != 0);
+    REQUIRE(monster.value != 0);
+    ai::rules::ensureBrain(world, monster, 1);
+    auto& brain = world.ecs().get<AiBrainComponent>(monster);
+    brain.target = hero;
+    brain.threat.push_back({hero, Fixed::fromInt(1)});
+    brain.skillIntervalMs = {Fixed::fromInt(60000)};
+    world.ecs().get<TransformComponent>(hero).position = world.ecs().get<TransformComponent>(monster).position;
+    world.ecs().get<TransformComponent>(hero).position.x += Fixed::fromInt(100000);
+    for (auto& skill : world.ecs().get<SkillBookComponent>(monster).skills)
+        skill.aiLoadCd = Fixed::fromInt(60000);
+
+    SUBCASE("attack suppresses even the highest priority branch")
+    {
+        world.ecs().get<RoleStateComponent>(monster).state = RoleStateId::Attack;
+        ai::rules::updateAgent(world, monster);
+        CHECK_FALSE(brain.alerted);
+        CHECK(brain.movingRule == -1);
+        CHECK(world.ecs().get<IntentComponent>(monster).aiCastCandidateCount == 0);
+    }
+    SUBCASE("failed wake interrupts patrol and releases the branch limit for chase in the same tick")
+    {
+        brain.movingRule = 3;
+        brain.lastAction = ai::AiAction::Patrol;
+        ai::rules::updateAgent(world, monster);
+        const auto& updated = world.ecs().get<AiBrainComponent>(monster);
+        CHECK(updated.alerted);
+        CHECK(updated.movingRule == 5);
+        CHECK(updated.lastAction == ai::AiAction::Chase);
+        CHECK(world.ecs().get<IntentComponent>(monster).aiCastCandidateCount == 0);
+    }
+    SUBCASE("running chase resumes without restarting or falling through to wander")
+    {
+        brain.alerted = true;
+        brain.movingRule = 5;
+        brain.lastAction = ai::AiAction::Chase;
+        brain.moveComplete = true;
+        brain.moveDelayMs = Fixed::fromInt(60000);
+        brain.moveWaitMs = Fixed::fromInt(500);
+        ai::rules::updateAgent(world, monster);
+        CHECK(brain.movingRule == 5);
+        CHECK(brain.lastAction == ai::AiAction::Chase);
+        CHECK(brain.moveWaitMs > Fixed::fromInt(500));
+    }
 }
 
 // 施法意图：已警戒、有目标且技能就绪时写入按键。

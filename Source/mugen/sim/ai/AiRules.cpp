@@ -1,5 +1,6 @@
 #include "mugen/sim/ai/AiRules.h"
 #include "mugen/sim/ai/AiComponents.h"
+#include "mugen/sim/ai/BehaviorTree.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/base/Rng.h"
 #include "mugen/sim/role/RoleState.h"
@@ -19,6 +20,48 @@
 
 namespace mugen::sim::ai
 {
+// 只有概率条件推进随机流，包括概率为零和百分之百的情况。
+bool evaluateCondition(World& world, const AiFacts& facts, const conf::battle::AiNodeDef& node)
+{
+    using Kind = conf::battle::AiNodeKind;
+    switch (node.kind)
+    {
+    case Kind::Always:
+        return true;
+    case Kind::Alerted:
+        return facts.alerted;
+    case Kind::Provoked:
+        return facts.provoked;
+    case Kind::HasTarget:
+        return facts.hasTarget;
+    case Kind::TargetInSight:
+        return facts.targetInSight;
+    case Kind::TargetOutsideChase:
+        return facts.targetOutsideChase;
+    case Kind::SkillReady:
+        return facts.skillReady;
+    case Kind::LastActionIs:
+        return static_cast<int32_t>(facts.lastAction) == node.value;
+    case Kind::HpBelowPercent:
+        return facts.hpPercent < node.value;
+    case Kind::ChancePercent:
+        return rng::draw(world, rng::DrawKind::AiChance) <= Fixed::fromInt(node.value);
+    case Kind::Selector:
+    case Kind::Sequence:
+    case Kind::EnterAlert:
+    case Kind::Idle:
+    case Kind::CastWakeSkill:
+    case Kind::CastIdleSkill:
+    case Kind::CastBestSkill:
+    case Kind::Chase:
+    case Kind::Patrol:
+    case Kind::Wander:
+        break;
+    }
+    MG_ASSERT(false && "Expected an AI condition node");
+    return false;
+}
+
 namespace
 {
 // 定点绝对值不经过宿主浮点重载。
@@ -449,9 +492,7 @@ public:
     {
         if (!canAct(m_world, m_self))
             return false;
-        constexpr int8_t kChaseRule = 5;
-        static_assert(kMonsterRules[kChaseRule].action == AiAction::Chase);
-        if (m_brain.movingRule == kChaseRule && !m_brain.moveComplete)
+        if (m_brain.lastAction == AiAction::Chase && !m_brain.moveComplete)
             setGoal(AiAction::Chase, bound(m_row.chaseScopeX, 1), bound(m_row.chaseScopeZ, 1));
         return advance();
     }
@@ -549,64 +590,8 @@ void changeTarget(World& world, AiBrainComponent& brain)
         }
     brain.threat.clear();
 }
-// ChancePercent 只能出现在本行最后，避免前面的判断失败前就消耗随机数。
-void assertChanceLast(const AiRule& rule)
-{
-    MG_ASSERT(rule.testCount <= rule.tests.size() && "AI rule has too many tests");
-    for (uint8_t index = 0; index < rule.testCount; ++index)
-        if (rule.tests[index].kind == AiCondition::ChancePercent)
-            MG_ASSERT(index + 1 == rule.testCount && "ChancePercent must be the last test");
-}
-// 计算单项判断；只有 ChancePercent 会推进本场随机数。
-bool passes(const AiTest& test, const AiFacts& facts, World& world)
-{
-    bool pass = false;
-    switch (test.kind)
-    {
-    case AiCondition::Always:
-        pass = true;
-        break;
-    case AiCondition::Alerted:
-        pass = facts.alerted;
-        break;
-    case AiCondition::Provoked:
-        pass = facts.provoked;
-        break;
-    case AiCondition::HasTarget:
-        pass = facts.hasTarget;
-        break;
-    case AiCondition::TargetInSight:
-        pass = facts.targetInSight;
-        break;
-    case AiCondition::TargetOutsideChase:
-        pass = facts.targetOutsideChase;
-        break;
-    case AiCondition::SkillReady:
-        pass = facts.skillReady;
-        break;
-    case AiCondition::LastActionIs:
-        pass = static_cast<int32_t>(facts.lastAction) == test.value;
-        break;
-    case AiCondition::HpBelowPercent:
-        pass = facts.hpPercent < test.value;
-        break;
-    case AiCondition::ChancePercent:
-        pass = rng::draw(world, rng::DrawKind::AiChance) <= Fixed::fromInt(test.value);
-        break;
-    }
-    return test.negate ? !pass : pass;
-}
-// 本行全部有效判断都成立才命中。
-bool matches(const AiRule& rule, const AiFacts& facts, World& world)
-{
-    assertChanceLast(rule);
-    for (uint8_t index = 0; index < rule.testCount; ++index)
-        if (!passes(rule.tests[index], facts, world))
-            return false;
-    return true;
-}
 // 单角色一次决策。施法准备会同步触发 Buff，后续步骤通过句柄重新取组件。
-class AgentDecision
+class AgentDecision final : public BehaviorContext
 {
 public:
     // 本次使用入口选定的配置和帧时长。
@@ -622,8 +607,8 @@ public:
         m_world.ecs().get<IntentComponent>(m_self).target = brain().target;
         if (canAct(m_world, m_self))
         {
-            AiFacts facts = gather(m_world, m_self, brain(), m_row);
-            const bool handled = facts.inAttack ? continueCast(m_world, m_self, brain()) : tryRules(facts);
+            m_facts = gather(m_world, m_self, brain(), m_row);
+            const bool handled = m_facts.inAttack ? continueCast(m_world, m_self, brain()) : tickTree();
             if (!handled)
                 resumeMoveOrIdle();
         }
@@ -653,54 +638,105 @@ private:
         intent.move.angle = 0;
     }
 
-    // 首次警戒只刷新目标相关判断，其余判断继续用尝试动作前的采样。
-    void enterAlert(AiFacts& facts)
+    // 每次决策借用当前配置，跨帧进度由大脑持有。
+    bool tickTree()
     {
+        const auto& tree = conf::Config::instance().table<conf::battle::AiTreeDef>().front();
+        return BehaviorTree(tree).tick(*this) != BehaviorStatus::Failure;
+    }
+
+    // 冷却和移动优先级都在条件采样前检查，跳过的分支不消耗随机数。
+    bool canTry(uint8_t branch) const override
+    {
+        return (m_facts.movingRule < 0 || branch < m_facts.movingRule) &&
+               m_world.ecs().get<AiBrainComponent>(m_self).ruleCooldownMs[branch] <= Fixed{};
+    }
+
+    // 同帧后续分支共享动作尝试前的采样。
+    bool test(const conf::battle::AiNodeDef& node) override
+    {
+        return evaluateCondition(m_world, m_facts, node);
+    }
+
+    // 首次警戒只刷新目标相关判断，其余判断继续用尝试动作前的采样。
+    void enterAlert() override
+    {
+        m_alertBranch = true;
         auto& agent = brain();
+        if (agent.alerted)
+            return;
         agent.alerted = true;
-        facts.alerted = true;
+        m_facts.alerted = true;
         if (agent.target == m_self)
             selectTarget(m_world, m_self, agent, m_row);
-        facts.hasTarget = agent.target != m_self && m_world.ecs().tryGet<TransformComponent>(agent.target) != nullptr;
-        facts.targetOutsideChase = facts.hasTarget && outsideChase(m_world, m_self, agent.target, m_row);
+        m_facts.hasTarget = agent.target != m_self && m_world.ecs().tryGet<TransformComponent>(agent.target) != nullptr;
+        m_facts.targetOutsideChase = m_facts.hasTarget && outsideChase(m_world, m_self, agent.target, m_row);
         m_world.ecs().get<IntentComponent>(m_self).target = agent.target;
     }
 
-    // 只有更高优先级的规则能抢占移动。警戒动作失败则解除限制，从下一行继续尝试。
-    bool tryRules(AiFacts& facts)
+    // 冷却从尝试开始计。警戒分支失败才解除移动限制，让后续分支当帧接管。
+    BehaviorStatus act(const conf::battle::AiNodeDef& node, uint8_t branch) override
     {
-        size_t limit = facts.movingRule >= 0 ? static_cast<size_t>(facts.movingRule) : kMonsterRules.size();
-        for (size_t index = 0; index < limit; ++index)
+        if (node.cooldownMs > 0)
+            brain().ruleCooldownMs[branch] = Fixed::fromInt(node.cooldownMs);
+        using Kind = conf::battle::AiNodeKind;
+        switch (node.kind)
         {
-            auto& agent = brain();
-            if (index < agent.ruleCooldownMs.size() && agent.ruleCooldownMs[index] > Fixed{})
-                continue;
-            const auto& rule = kMonsterRules[index];
-            if (!matches(rule, facts, m_world))
-                continue;
-            if (rule.setsAlert && !agent.alerted)
-                enterAlert(facts);
-            // 冷却从尝试开始计，动作失败也保留。
-            if (rule.cooldownMs > 0)
-                agent.ruleCooldownMs[index] = Fixed::fromInt(rule.cooldownMs);
-            if (tryAction(rule.action))
-            {
-                auto& updated = brain();
-                updated.lastAction = rule.action;
-                if (isMoveAction(rule.action))
-                    updated.movingRule = static_cast<int8_t>(index);
-                else
-                    stopMove();
-                return true;
-            }
-            if (rule.setsAlert)
+        case Kind::Idle:
+            return attempt(AiAction::Idle, branch);
+        case Kind::CastWakeSkill:
+            return attempt(AiAction::CastWakeSkill, branch);
+        case Kind::CastIdleSkill:
+            return attempt(AiAction::CastIdleSkill, branch);
+        case Kind::CastBestSkill:
+            return attempt(AiAction::CastBestSkill, branch);
+        case Kind::Chase:
+            return attempt(AiAction::Chase, branch);
+        case Kind::Patrol:
+            return attempt(AiAction::Patrol, branch);
+        case Kind::Wander:
+            return attempt(AiAction::Wander, branch);
+        case Kind::Selector:
+        case Kind::Sequence:
+        case Kind::Always:
+        case Kind::Alerted:
+        case Kind::Provoked:
+        case Kind::HasTarget:
+        case Kind::TargetInSight:
+        case Kind::TargetOutsideChase:
+        case Kind::SkillReady:
+        case Kind::LastActionIs:
+        case Kind::HpBelowPercent:
+        case Kind::ChancePercent:
+        case Kind::EnterAlert:
+            break;
+        }
+        MG_ASSERT(false && "Expected an AI action node");
+        return BehaviorStatus::Failure;
+    }
+
+    // 施法准备可能使组件引用失效，动作返回后重新取得大脑。
+    BehaviorStatus attempt(AiAction action, uint8_t branch)
+    {
+        if (!tryAction(action))
+        {
+            if (m_alertBranch)
             {
                 stopMove();
-                facts.movingRule = -1;
-                limit = kMonsterRules.size();
+                m_facts.movingRule = -1;
+                m_alertBranch = false;
             }
+            return BehaviorStatus::Failure;
         }
-        return false;
+        auto& updated = brain();
+        updated.lastAction = action;
+        if (isMoveAction(action))
+        {
+            updated.movingRule = static_cast<int8_t>(branch);
+            return BehaviorStatus::Running;
+        }
+        stopMove();
+        return BehaviorStatus::Success;
     }
 
     // 命中规则仍可能启动失败，调用方据此继续尝试后续规则。
@@ -773,6 +809,8 @@ private:
     Entity m_self;                     // 当前角色句柄。
     const conf::battle::AiDef& m_row;  // 按角色难度选定的配置。
     Fixed m_dtMs;                      // 冷却和换目标共用的帧时长。
+    AiFacts m_facts;                   // 同次决策共享的条件快照。
+    bool m_alertBranch = false;        // 当前分支是否执行过警戒节点。
 };
 
 // 按配置展开怪物技能簿：普通技能按配置下标标识，特殊技能按警觉/备用/待机标识。
@@ -850,24 +888,6 @@ int32_t resolveAiId(const conf::battle::RoleDef& role, int32_t aiDifficulty)
                                   ? static_cast<size_t>(aiDifficulty - 1)
                                   : role.aiId.size() - 1;
     return role.aiId[difficulty];
-}
-
-// 只选首条命中的规则，不执行动作。概率判断仍使用本场随机流。
-int8_t pickRule(World& world, const AiFacts& facts, std::span<const AiRule> rules,
-                std::span<const Fixed> ruleCooldownMs)
-{
-    if (facts.inAttack)
-        return -1;
-    for (size_t index = 0; index < rules.size(); ++index)
-    {
-        if (facts.movingRule >= 0 && static_cast<int8_t>(index) >= facts.movingRule)
-            return -1;
-        if (index < ruleCooldownMs.size() && ruleCooldownMs[index] > Fixed{})
-            continue;
-        if (matches(rules[index], facts, world))
-            return static_cast<int8_t>(index);
-    }
-    return -1;
 }
 
 // 冷却恰好归零的规则本帧即可尝试。

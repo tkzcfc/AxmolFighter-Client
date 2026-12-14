@@ -299,6 +299,9 @@ function Test-ForbiddenTokens {
         if ($full -match '/mugen/conf/' -and $line -match '^\s*#\s*include\s*[<"](?:[^>"]*/)?sim/') {
             Add-Violation $File.FullName $lineNo 'conf include sim'
         }
+        if ($full -match '/mugen/sim/ai/BehaviorTree\.(h|cpp)$' -and $line -cmatch '\bWorld\b') {
+            Add-Violation $File.FullName $lineNo 'BehaviorTree must access simulation state through BehaviorContext'
+        }
         if ($checkDeterminismTokens) {
             if ($line -match '^\s*#\s*include\s*[<"]([^>"]+)[>"]') {
                 $includePath = $Matches[1].Replace('\', '/')

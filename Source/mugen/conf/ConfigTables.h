@@ -10,6 +10,7 @@
 #include "battle/HitDef.h"
 #include "battle/AbilityDef.h"
 #include "battle/AiDef.h"
+#include "battle/AiTreeDef.h"
 #include "battle/BuffDef.h"
 #include "battle/RoleDef.h"
 #include "battle/SkillDef.h"
@@ -112,6 +113,7 @@ struct RoleDef;
 struct BuffDef;
 struct AbilityDef;
 struct AiDef;
+struct AiTreeDef;
 struct CommandDef;
 struct BossWarningDef;
 }  // namespace battle
@@ -208,6 +210,7 @@ struct KeyByOrdinal
     X(battle_buff, battle::BuffDef, KeyById)                 \
     X(battle_ability, battle::AbilityDef, KeyById)           \
     X(battle_ai, battle::AiDef, KeyById)                     \
+    X(battle_ai_tree, battle::AiTreeDef, KeyById)            \
     X(battle_skill_ai, battle::SkillAiDef, KeyById)          \
     X(battle_command, battle::CommandDef, KeyById)           \
     X(battle_boss_warning, battle::BossWarningDef, KeyById)
@@ -226,6 +229,7 @@ struct KeyByOrdinal
     X(battle_buff, battle::BuffDef, KeyById)              \
     X(battle_ability, battle::AbilityDef, KeyById)        \
     X(battle_ai, battle::AiDef, KeyById)                  \
+    X(battle_ai_tree, battle::AiTreeDef, KeyById)         \
     X(battle_skill_ai, battle::SkillAiDef, KeyById)          \
     X(battle_command, battle::CommandDef, KeyById)           \
     X(battle_boss_warning, battle::BossWarningDef, KeyById)
