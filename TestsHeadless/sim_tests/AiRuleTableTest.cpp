@@ -11,6 +11,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/battle/AiDef.h"
+#include "mugen/conf/battle/AiTreeDef.h"
 #include "mugen/conf/battle/RoleDef.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include <algorithm>
@@ -85,6 +86,62 @@ void clearSkillAiLoad(World& world, Entity monster)
     }
 }
 }  // namespace
+
+TEST_CASE("ai agents in one world follow their own profile tree ids")
+{
+    using conf::battle::AiDef;
+    using conf::battle::AiTreeDef;
+    using Kind = conf::battle::AiNodeKind;
+    auto world = makeAiWorld();
+    const Entity hero = roleByConfig(world, 101);
+    const Entity monster = findMonster(world);
+    REQUIRE(hero.value != 0);
+    REQUIRE(monster.value != 0);
+    ai::rules::ensureBrain(world, monster, 1);
+    auto& ecs = world.ecs();
+    auto& config = conf::Config::instance();
+    const int32_t monsterId = ecs.get<AiBrainComponent>(monster).aiId;
+    const auto& profiles = config.table<AiDef>();
+    REQUIRE(profiles.size() >= 2);
+    const int32_t heroId = profiles.front().id == monsterId ? profiles.back().id : profiles.front().id;
+    test::ScopedConfigOverride chase(config.getById<AiDef>(monsterId));
+    test::ScopedConfigOverride idle(config.getById<AiDef>(heroId));
+    chase.value().treeId = 42;
+    chase.value().chaseScopeX = {10, 20};
+    chase.value().chaseScopeZ = {0, 0};
+    idle.value() = chase.value();
+    idle.value().id = heroId;
+    idle.value().treeId = 1;
+
+    // 两棵树复用节点编号。空闲也收取冷却，区分真实决策和未执行更新。
+    test::ScopedConfigOverride trees(config.table<AiTreeDef>());
+    trees.value() = {{1, {{10, Kind::Selector, {1}}, {20, Kind::Sequence, {2}}, {30, Kind::Idle, {}, false, 0, 71}}},
+                     {42, {{10, Kind::Selector, {1}}, {20, Kind::Sequence, {2}}, {30, Kind::Chase, {}, false, 0, 93}}}};
+    std::string error;
+    for (const auto& tree : trees.value())
+        REQUIRE_MESSAGE(validateAiTree(tree, error), error);
+
+    if (!ecs.has<AiBrainComponent>(hero))
+        ecs.add(hero, AiBrainComponent{});
+    auto& heroBrain = ecs.get<AiBrainComponent>(hero);
+    heroBrain.aiId = heroId;
+    heroBrain.alerted = true;
+    heroBrain.target = monster;
+    auto& monsterBrain = ecs.get<AiBrainComponent>(monster);
+    monsterBrain.alerted = true;
+    monsterBrain.target = hero;
+    ecs.get<TransformComponent>(hero).position = ecs.get<TransformComponent>(monster).position;
+    ecs.get<TransformComponent>(hero).position.x += Fixed::fromInt(300);
+
+    ai::rules::updateAgent(world, hero);
+    ai::rules::updateAgent(world, monster);
+    CHECK(heroBrain.ruleCooldownMs[0] == Fixed::fromInt(71));
+    CHECK(heroBrain.lastAction == ai::AiAction::Idle);
+    CHECK(ecs.get<IntentComponent>(hero).move.mode == MoveMode::Stop);
+    CHECK(monsterBrain.ruleCooldownMs[0] == Fixed::fromInt(93));
+    CHECK(monsterBrain.lastAction == ai::AiAction::Chase);
+    CHECK(ecs.get<IntentComponent>(monster).move.mode == MoveMode::Walk);
+}
 
 TEST_CASE("ai prepares ordered candidates before same-frame movement fallback")
 {

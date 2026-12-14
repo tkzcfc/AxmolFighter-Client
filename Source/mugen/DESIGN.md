@@ -1100,7 +1100,9 @@ CombatSystem 对每个 `ContactEvent`（Began/Continue，特效 → 角色）依
 
 ## 7. AI（怪物行为树 → IntentComponent）
 
-所有怪物共享 `battle_ai_tree` 的一个 `AiTreeDef`。`BehaviorTree` 借用只读图，每次从 `nodes[0]` 开始，无跨帧游标、逐帧堆分配或 `World` 依赖。`AgentDecision` 实现 `BehaviorContext`，负责分支准入、条件判断、进入警戒和执行动作。动作写 `IntentComponent`，不模拟玩家按键。施法由 `SkillRequestSystem` 通过唯一 `commitCast` 入口提交，移动仍走 `RoleFsmSystem` / `LocomotionSystem`。
+先按出生难度从 `role.aiId` 选出 `AiDef`，再用 `AiDef.treeId` 通过 `Config::getById<AiTreeDef>` 查找 `battle_ai_tree` 中的树。多个 AI 可引用同一棵树。每个引用都必须有效，不回退到树 1。当前所有 AI 显式选择树 1，行为不变。
+
+所有树共用遍历、条件和动作逻辑。`BehaviorTree` 借用所选只读图，每次从 `nodes[0]` 开始，无跨帧游标、逐帧堆分配或 `World` 依赖。`AgentDecision` 实现 `BehaviorContext`，负责分支准入、条件判断、进入警戒和执行动作。动作写 `IntentComponent`，不模拟玩家按键。施法由 `SkillRequestSystem` 通过唯一 `commitCast` 入口提交，移动仍走 `RoleFsmSystem` / `LocomotionSystem`。
 
 根 `Selector` 依次尝试 1 到 8 个 `Sequence` 分支。每支依次执行条件、可选的 `EnterAlert` 和一个末尾动作。嵌套的 `Selector` / `Sequence` 仅对纯条件做短路或、与运算，沿用根分支号。`ChancePercent` 只能是分支直接子节点中的最后一个条件。引擎在 `evaluateCondition` 返回后应用一次 `negate`。`Failure` 允许同帧尝试下一支，`Success` 或 `Running` 结束本次遍历。
 
@@ -1228,8 +1230,8 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 | `EffectDef` | `effect.lua` | §6.8；3D 体积字段 `depth`（`2 * radius`） |
 | `HitDef` | `skill_hit.lua` | 字段原样，单位统一 |
 | `RoleDef` | `role.lua`（+ `attribute.lua` 引用、`ghost_color.lua` 显式绑定） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；`roleTags` 由 `roleTypeSign`（1..13，`{-1}` 为无标记，越界报错）降为 `RoleTag` 位集；`crazyEpDecayPerMs` 为狂暴每毫秒 EP 衰减（转换器拒绝负值）；可选 `ghostColor` 持类型化 `GhostColor{RGB8}`；怪物按等级的属性插值仍在运行时做（等级来自房间） |
-| `AiDef` | `ai.lua` + `skill_ai.lua` | 技能组/槽、优先级、施放间隔、索敌/追击/巡逻范围、SkillAi 闸门 |
-| `AiTreeDef`（`battle_ai_tree`） | `ai_tree.lua` | 单例 id=1。保留节点 ID，按声明顺序将子节点引用转为零基下标。转换器和归档语义校验共用 `validateAiTree`，存在 `battle_ai` 数据时必须恰有一棵树 |
+| `AiDef` | `ai.lua` + `skill_ai.lua` | 必填的 `treeId`、技能组/槽、优先级、施放间隔、索敌/追击/巡逻范围、SkillAi 闸门 |
+| `AiTreeDef`（`battle_ai_tree`） | `ai_tree.lua` | 每树一行，树 ID 为全表唯一的正 `int32`。节点 ID 在树内唯一，子节点引用按声明顺序转为树内零基下标。转换器和归档语义校验逐树调用 `validateAiTree`，每树最多 256 个节点、深度上限 16、根分支 1 到 8 个 |
 | `DisplacementDef`、`CameraShakeDef` | `displacement.lua`、`camera.lua` | 原样 |
 | 房间、关卡、地图、外观、物品、音效等 | 不变 | 共享表，不降级 |
 

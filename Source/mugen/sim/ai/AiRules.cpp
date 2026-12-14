@@ -641,7 +641,7 @@ private:
     // 每次决策借用当前配置，跨帧进度由大脑持有。
     bool tickTree()
     {
-        const auto& tree = conf::Config::instance().table<conf::battle::AiTreeDef>().front();
+        const auto& tree = conf::Config::instance().getById<conf::battle::AiTreeDef>(m_row.treeId);
         return BehaviorTree(tree).tick(*this) != BehaviorStatus::Failure;
     }
 

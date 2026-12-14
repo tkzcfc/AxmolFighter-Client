@@ -6,7 +6,7 @@
 namespace mugen::conf::battle
 {
 // 怪物决策配置，由 ai.lua 降级（见 DESIGN.md §9.1）。
-// 字段与源表 AiConfig 一一对应；monster AI 只读这张新表。
+// 行为树由配置行显式指定。
 struct AiDef
 {
     // 警戒进入延迟范围。
@@ -21,6 +21,8 @@ struct AiDef
     std::vector<std::vector<int32_t>> crazySkillIds;
     // 配置行 id（源表 id）。
     int32_t id = 0;
+    // 必填的行为树配置 id。
+    int32_t treeId = 0;
     // 摇杆指令技能组。
     std::vector<std::vector<int32_t>> joystickSkillIds;
     // 特殊技能组（醒技能 / 待机技能）。
@@ -52,6 +54,7 @@ struct AiDef
                crazySkillAiIds,
                crazySkillIds,
                id,
+               treeId,
                joystickSkillIds,
                otherSkillIds,
                patrolDelayTime,

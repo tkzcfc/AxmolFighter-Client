@@ -67,6 +67,7 @@ public:
         }
         AiDef ai;
         ai.id = m_aiId;
+        ai.treeId = 1;
         ai.skillIds = {{skillId}, {skillId}, {skillId}};
         ai.skillPriorityLevel = {{5}, {10}, {5}};
         ai.skillPriorityLevelCd = {{111}, {222}, {333}};

@@ -110,10 +110,10 @@ struct AiNodeDef
     MG_REFLECT(AiNodeDef, id, kind, children, negate, value, cooldownMs);
 };
 
-// 全体怪物共用一棵只读行为树。
+// 多行怪物决策配置可以引用同一棵只读行为树。
 struct AiTreeDef
 {
-    int32_t id = 0;               // 单例表键。
+    int32_t id = 0;               // 表内唯一的正整数。
     std::vector<AiNodeDef> nodes; // 首项为根。
     MG_REFLECT(AiTreeDef, id, nodes);
 };

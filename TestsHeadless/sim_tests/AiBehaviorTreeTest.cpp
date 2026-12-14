@@ -17,19 +17,36 @@ using conf::battle::AiTreeDef;
 using Kind = conf::battle::AiNodeKind;
 using Status = ai::BehaviorStatus;
 
-// 复制已发布的树，调整优先级时不改共享配置。
-AiTreeDef packedTree()
+const conf::Config& packedConfig()
 {
     REQUIRE(test::ensureContentVfs());
     auto& config = conf::Config::instance();
     if (!config.loaded())
         REQUIRE(config.load("/mugen/config/config.bin"));
-    const auto& rows = config.table<AiTreeDef>();
-    REQUIRE(rows.size() == 1);
+    return config;
+}
+
+// 复制已发布的树，调整优先级时不改共享配置。
+AiTreeDef packedTree()
+{
+    const auto& tree = packedConfig().getById<AiTreeDef>(1);
     std::string error;
-    REQUIRE_MESSAGE(validateAiTree(rows.front(), error), error);
-    REQUIRE(rows.front().nodes.front().children.size() == 8);
-    return rows.front();
+    REQUIRE_MESSAGE(validateAiTree(tree, error), error);
+    REQUIRE(tree.nodes.front().children.size() == 8);
+    return tree;
+}
+
+TEST_CASE("ai packed profiles resolve their configured behavior trees")
+{
+    const auto& config = packedConfig();
+    const auto& profiles = config.table<conf::battle::AiDef>();
+    REQUIRE_FALSE(profiles.empty());
+    for (const auto& profile : profiles)
+    {
+        CAPTURE(profile.id);
+        CHECK(profile.treeId > 0);
+        CHECK(config.find<AiTreeDef>(profile.treeId) != nullptr);
+    }
 }
 
 // 真实条件求值，记录引擎回调顺序并控制动作返回值。

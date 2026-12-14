@@ -115,6 +115,51 @@ void rejectedReload(const ConfigArchive& invalid)
     CHECK_FALSE(unloaded.loaded());
 }
 
+TEST_CASE("ai archive resolves sparse tree ids and validates every graph before publication")
+{
+    auto archive = semanticFixture();
+    using Kind = AiNodeKind;
+    for (int32_t id : {7, 42})
+    {
+        AiTreeDef tree;
+        tree.id = id;
+        tree.nodes = {{10, Kind::Selector, {1}}, {20, Kind::Sequence, {2}}, {30, Kind::Idle, {}}};
+        archive.battle_ai_tree.push_back(tree);
+        AiDef profile;
+        profile.id = 100 + id;
+        profile.treeId = id;
+        archive.battle_ai.push_back(profile);
+    }
+    auto& trees = archive.battle_ai_tree;
+    auto& profiles = archive.battle_ai;
+    Config config;
+    REQUIRE(config.loadBytes(semanticBytes(archive)));
+    CHECK(config.getById<AiDef>(142).treeId == 42);
+    CHECK(config.getById<AiTreeDef>(42).nodes.back().id == 30);
+
+    SUBCASE("shared tree and valid unused tree")
+    {
+        profiles.back().treeId = 7;
+        CHECK(config.loadBytes(semanticBytes(archive)));
+        return;
+    }
+    SUBCASE("zero reference") { profiles.back().treeId = 0; }
+    SUBCASE("negative reference") { profiles.back().treeId = -1; }
+    SUBCASE("dangling reference") { profiles.back().treeId = 41; }
+    SUBCASE("absent tree table") { trees.clear(); }
+    SUBCASE("zero tree id") { profiles.clear(); trees.front().id = 0; }
+    SUBCASE("negative tree id") { profiles.clear(); trees.front().id = -1; }
+    SUBCASE("duplicate tree id") { profiles.clear(); trees.back().id = trees.front().id; }
+    SUBCASE("unsorted tree ids") { std::swap(trees.front(), trees.back()); }
+    SUBCASE("malformed second tree") { trees.back().nodes.back().id = 10; }
+    SUBCASE("malformed unused second tree")
+    {
+        profiles.pop_back();
+        trees.back().nodes.clear();
+    }
+    rejectedReload(archive);
+}
+
 // 第九个容器属于 Ability，其余依次覆盖 Buff 的八个操作向量。
 std::vector<BuffOp>& operationVector(ConfigArchive& archive, size_t index)
 {

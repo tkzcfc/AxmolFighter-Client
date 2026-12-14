@@ -69,9 +69,9 @@ bool validateCondition(const AiTreeDef& tree, const AiNodeDef& node, uint16_t de
 bool validateAiTree(const AiTreeDef& tree, std::string& error)
 {
     error.clear();
-    if (tree.id != 1)
+    if (tree.id <= 0)
     {
-        error = "singleton tree id must be 1";
+        error = "tree id must be positive";
         return false;
     }
     if (tree.nodes.empty() || tree.nodes.size() > kMaxAiTreeNodes)
@@ -395,16 +395,30 @@ bool childRoutes(const ConfigArchive& archive, const std::vector<BuffOp>& ops, i
 
 bool validateConfigSemantics(const ConfigArchive& archive)
 {
-    if (!archive.battle_ai.empty() || !archive.battle_ai_tree.empty())
+    // 加载时直接发布归档，树键必须严格递增才能按 id 二分查找。
+    int32_t previousTreeId = 0;
+    for (const auto& tree : archive.battle_ai_tree)
     {
-        if (!requireValue(archive.battle_ai_tree.size() == 1, "battle_ai_tree", 1, "size", archive.battle_ai_tree.size()))
-            return false;
         std::string error;
-        if (!battle::validateAiTree(archive.battle_ai_tree.front(), error))
+        if (!battle::validateAiTree(tree, error))
         {
-            MG_LOG_E("Config semantic error: table=battle_ai_tree row={} {}", archive.battle_ai_tree.front().id, error);
+            MG_LOG_E("Config semantic error: table=battle_ai_tree row={} {}", tree.id, error);
             return false;
         }
+        if (tree.id <= previousTreeId)
+        {
+            MG_LOG_E("Config semantic error: table=battle_ai_tree row={} ids must be strictly increasing", tree.id);
+            return false;
+        }
+        previousTreeId = tree.id;
+    }
+    for (const auto& row : archive.battle_ai)
+    {
+        const auto& trees = archive.battle_ai_tree;
+        const auto it = std::lower_bound(trees.begin(), trees.end(), row.treeId,
+            [](const battle::AiTreeDef& tree, int32_t id) { return tree.id < id; });
+        if (!requireValue(row.treeId > 0 && it != trees.end() && it->id == row.treeId,
+                          "battle_ai", row.id, "treeId", row.treeId)) return false;
     }
     for (const auto& row : archive.battle_clip) if (!clip(row, "battle_clip")) return false;
     for (const auto& row : archive.battle_effect_clip) if (!clip(row, "battle_effect_clip")) return false;

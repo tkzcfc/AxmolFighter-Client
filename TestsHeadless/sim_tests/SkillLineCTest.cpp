@@ -1407,10 +1407,12 @@ TEST_CASE("joystick skill lookup is pure and follows selected AI difficulty")
     const int32_t joystickSkillC = skillRows.back().id;
     conf::battle::AiDef first;
     first.id = 99033001;
+    first.treeId = 1;
     first.joystickSkillIds = {{joystickSkillA, joystickSkillB}, {joystickSkillB}};
     aiDefs.add(first);
     conf::battle::AiDef last;
     last.id = 99033002;
+    last.treeId = 1;
     last.joystickSkillIds = {{joystickSkillC}};
     aiDefs.add(last);
     roleOverride.value().aiId = {first.id, last.id};
