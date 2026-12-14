@@ -13,6 +13,8 @@
 namespace net
 {
 
+class NetClient;
+
 namespace detail
 {
 
@@ -47,6 +49,11 @@ class NetAgent
 {
 public:
     NetAgent();
+
+#if _AX_TESTS
+    // Test-only transport injection; production agents retain AppContext ownership.
+    explicit NetAgent(NetClient* client);
+#endif
 
     virtual ~NetAgent();
 
@@ -155,6 +162,9 @@ protected:
     void dispatchPush(uint16_t msgId, const std::string_view& payload);
 
 private:
+    NetClient* client() const;
+    void initialize();
+
     // 独立生命周期标记：push 回调里可能销毁 this（如 switchScreen），
     // 用 shared_ptr 探测销毁，避免再访问 this。
     struct LifetimeToken
@@ -163,6 +173,9 @@ private:
     };
 
     std::shared_ptr<LifetimeToken> m_lifetime;
+#if _AX_TESTS
+    NetClient* m_testClient = nullptr;
+#endif
     std::map<uint16_t, std::function<void(const std::string_view&)>> m_pushListeners;
 };
 

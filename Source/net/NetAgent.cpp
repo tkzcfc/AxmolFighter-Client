@@ -18,7 +18,28 @@ std::string formatNetCallbackKey(void* target)
 
 NetAgent::NetAgent() : m_lifetime(std::make_shared<LifetimeToken>())
 {
-    if (auto* netClient = AppContext::get().netClient())
+    initialize();
+}
+
+#if _AX_TESTS
+NetAgent::NetAgent(NetClient* client) : m_lifetime(std::make_shared<LifetimeToken>()), m_testClient(client)
+{
+    initialize();
+}
+#endif
+
+NetClient* NetAgent::client() const
+{
+#if _AX_TESTS
+    if (m_testClient)
+        return m_testClient;
+#endif
+    return AppContext::get().netClient();
+}
+
+void NetAgent::initialize()
+{
+    if (auto* netClient = client())
     {
         netClient->listenRecv([this](uint8_t cmd, uint16_t msgId, int32_t serial, const std::string_view& payload) {
             if (cmd == CMD_BUSINESS && serial == 0)
@@ -42,7 +63,7 @@ int32_t NetAgent::request(uint16_t msgId,
                           const std::function<void(bool, uint16_t, const std::string_view&)>& callback,
                           float timeout)
 {
-    if (auto* client = AppContext::get().netClient())
+    if (auto* client = this->client())
     {
         return client->request(msgId, data, length, callback, this, timeout);
     }
@@ -54,7 +75,7 @@ void NetAgent::detach()
     if (m_lifetime)
         m_lifetime->alive = false;
 
-    if (auto* client = AppContext::get().netClient())
+    if (auto* client = this->client())
     {
         client->cancelByTarget(this);
         client->unlistenRecv(formatNetCallbackKey(this));
@@ -64,7 +85,7 @@ void NetAgent::detach()
 
 void NetAgent::push(uint16_t msgId, const char* data, size_t length)
 {
-    if (auto* client = AppContext::get().netClient())
+    if (auto* client = this->client())
     {
         client->push(msgId, data, length);
     }

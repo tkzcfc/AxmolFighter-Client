@@ -5,6 +5,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 #include "yasio/ibstream.hpp"
 
 namespace net
@@ -42,7 +43,6 @@ NetClient::NetClient(int maxChannelCount)
     , m_state(ConnState::Disconnected)
     , m_destroying(false)
     , m_nextSerial(0)
-    , m_recvListenersDirty(false)
     , m_connectCallback(nullptr)
     , m_disconnectCallback(nullptr)
     , m_statusChangeCallback(nullptr)
@@ -92,43 +92,80 @@ void NetClient::connect(const ConnectCallback& callback)
         return;
     }
 
+    NET_LOGI("connecting to {}:{}...", m_host, m_port);
+    beginAttempt(m_transport->connect(m_host, m_port, yasio::YCK_TCP_CLIENT), callback);
+}
+
+void NetClient::beginAttempt(int id, const ConnectCallback& callback)
+{
+    invalidateSession();
+    m_connectionId    = id;
     m_connectCallback = callback;
     m_state           = ConnState::Connecting;
     m_nextSerial      = 0;
+}
 
-    NET_LOGI("connecting to {}:{}...", m_host, m_port);
-    m_transport->connect(m_host, m_port, yasio::YCK_TCP_CLIENT);
+void NetClient::invalidateSession()
+{
+    advanceSession();
+    // 释放回调可能析构最后一个代理并重入 cancelByTarget，先让两张表都脱离客户端。
+    [[maybe_unused]] auto retiredPending = std::exchange(m_pendingRequests, {});
+    [[maybe_unused]] auto retiredFailures = std::exchange(m_readyFailures, {});
+}
+
+void NetClient::advanceSession()
+{
+    m_session = std::make_shared<const uint64_t>(sessionGeneration() + 1);
 }
 
 void NetClient::disconnect()
 {
     NET_LOGI("disconnecting...");
-    if (m_connectionId != -1)
-    {
-        m_transport->disconnect(m_connectionId);
-        m_connectionId = -1;
-    }
-    m_state = ConnState::Disconnected;
-    m_serviceStatuses.clear();
-
-    // 通知所有未完成的请求
-    failPending(NET_ERR_DISCONNECTED);
+    endConnection(false);
 }
 
-void NetClient::failPending(const std::string_view& error)
+void NetClient::endConnection(bool lost)
 {
-    if (m_pendingRequests.empty())
+    const int id = std::exchange(m_connectionId, -1);
+    m_state = ConnState::Disconnected;
+    m_connectCallback = nullptr;
+    m_serviceStatuses.clear();
+    advanceSession();
+    const std::weak_ptr session = m_session;
+    // 释放旧超时回调可能触发代理解绑，断线批次必须已可按目标取消。
+    auto retiredFailures = std::exchange(m_readyFailures, std::exchange(m_pendingRequests, {}));
+
+    std::vector<int32_t> ids;
+    ids.reserve(m_readyFailures.size());
+    for (const auto& entry : m_readyFailures)
+        ids.push_back(entry.first);
+    std::sort(ids.begin(), ids.end());
+    if (!lost && id != -1)
+        m_transport->disconnect(id);
+
+    retiredFailures.clear();
+    if (session.expired() || m_state != ConnState::Disconnected)
         return;
+    dispatchFailures(ids, lost ? NET_ERR_CONNECTION_LOST : NET_ERR_DISCONNECTED);
+    if (lost && !session.expired() && m_state == ConnState::Disconnected && !m_destroying && m_disconnectCallback)
+    {
+        auto callback = m_disconnectCallback;
+        callback();
+    }
+}
 
-    m_tempCallbacks.clear();
-    m_tempCallbacks.reserve(m_pendingRequests.size());
-    for (auto& kv : m_pendingRequests)
-        m_tempCallbacks.emplace_back(std::move(kv.second.callback));
-    m_pendingRequests.clear();
-
-    for (auto& cb : m_tempCallbacks)
-        cb(false, 0, error);
-    m_tempCallbacks.clear();
+void NetClient::dispatchFailures(const std::vector<int32_t>& ids, const std::string_view& error)
+{
+    // 批次顺序属于本次调用；尚未执行的项仍允许 cancel、detach 或换代撤销。
+    const std::weak_ptr session = m_session;
+    for (int32_t id : ids)
+    {
+        if (session.expired())
+            return;
+        auto request = m_readyFailures.extract(id);
+        if (request)
+            request.mapped().callback(false, 0, error);
+    }
 }
 
 int32_t NetClient::request(uint16_t msgId,
@@ -146,6 +183,8 @@ int32_t NetClient::request(uint16_t msgId,
     req.callback = callback ? callback : defaultCallback;
     req.timeout  = timeout;
     req.target   = target;
+    req.cmd      = CMD_BUSINESS;
+    req.sent     = true;
     m_pendingRequests.emplace(requestId, std::move(req));
 
     if (writeFrame(CMD_BUSINESS, msgId, serial, data, length) < 0)
@@ -153,6 +192,7 @@ int32_t NetClient::request(uint16_t msgId,
         NET_LOGE("failed to send request, msgId: {}, serial: {}", msgId, serial);
         // 发送失败，将超时设为0，下个检测周期触发失败回调
         m_pendingRequests[requestId].timeout = 0;
+        m_pendingRequests[requestId].sent = false;
     }
 
     return requestId;
@@ -172,6 +212,8 @@ int32_t NetClient::requestServerStatus(const RequestCallback& callback, void* ta
     pending.callback = callback ? callback : defaultCallback;
     pending.timeout  = timeout;
     pending.target   = target;
+    pending.cmd      = CMD_GATEWAY_MESSAGE;
+    pending.sent     = true;
     m_pendingRequests.emplace(requestId, std::move(pending));
 
     if (writeFrame(CMD_GATEWAY_MESSAGE, static_cast<uint16_t>(PB::GatewayClient::ServerStatusReq::Id), serial,
@@ -179,6 +221,7 @@ int32_t NetClient::requestServerStatus(const RequestCallback& callback, void* ta
     {
         NET_LOGE("failed to send server status request, serial: {}", serial);
         m_pendingRequests[requestId].timeout = 0;
+        m_pendingRequests[requestId].sent = false;
     }
 
     return requestId;
@@ -187,21 +230,14 @@ int32_t NetClient::requestServerStatus(const RequestCallback& callback, void* ta
 void NetClient::cancel(int32_t requestId)
 {
     m_pendingRequests.erase(requestId);
+    m_readyFailures.erase(requestId);
 }
 
 void NetClient::cancelByTarget(void* target)
 {
-    for (auto it = m_pendingRequests.begin(); it != m_pendingRequests.end();)
-    {
-        if (it->second.target == target)
-        {
-            it = m_pendingRequests.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+    const auto matches = [target](const auto& entry) { return entry.second.target == target; };
+    std::erase_if(m_pendingRequests, matches);
+    std::erase_if(m_readyFailures, matches);
 }
 
 void NetClient::push(uint16_t msgId, const char* data, size_t length)
@@ -243,73 +279,64 @@ void NetClient::listenRecv(const RecvCallback& callback, const std::string& key)
 {
     for (auto& entry : m_recvListeners)
     {
-        if (entry.key == key && !entry.removed)
+        if (entry->key == key)
         {
-            entry.callback = callback;
+            entry->removed = true;
+            entry = std::make_shared<RecvListener>(RecvListener{callback, key, false});
             return;
         }
     }
-    m_recvListeners.push_back({callback, key, false});
+    m_recvListeners.push_back(std::make_shared<RecvListener>(RecvListener{callback, key, false}));
 }
 
 void NetClient::unlistenRecv(const std::string& key)
 {
-    for (auto& entry : m_recvListeners)
-    {
-        if (entry.key == key)
-        {
-            entry.removed        = true;
-            m_recvListenersDirty = true;
-        }
-    }
+    std::erase_if(m_recvListeners, [&](const auto& entry) {
+        if (entry->key != key)
+            return false;
+        entry->removed = true;
+        return true;
+    });
 }
 
 // yasio 事件回调
 void NetClient::handleEvent(int eventType, int id, const std::string_view& data)
 {
+    if (id < 0 || id != m_connectionId)
+        return;
     switch (static_cast<YasioClient::Event>(eventType))
     {
     case YasioClient::Event::ConnectSuccess:
-        NET_LOGI("connected to {}:{}, connection id: {}", m_host, m_port, id);
-        m_connectionId = id;
-        m_state        = ConnState::Connected;
-        if (m_connectCallback)
-        {
-            m_connectCallback(true, ""sv);
-            m_connectCallback = nullptr;
-        }
-        break;
-
     case YasioClient::Event::ConnectFailed:
-        NET_LOGI("failed to connect to {}:{}, error: {}", m_host, m_port, data);
-        m_state = ConnState::Disconnected;
-        if (m_connectCallback)
+    {
+        if (m_state != ConnState::Connecting)
+            return;
+        const bool success = static_cast<YasioClient::Event>(eventType) == YasioClient::Event::ConnectSuccess;
+        auto callback = std::exchange(m_connectCallback, nullptr);
+        if (success)
         {
-            m_connectCallback(false, data);
-            m_connectCallback = nullptr;
-        }
-        break;
-
-    case YasioClient::Event::Disconnect:
-        NET_LOGI("disconnected, connection id: {}", id);
-        if (m_state == ConnState::Connected)
-        {
-            m_connectionId = -1;
-            m_state        = ConnState::Disconnected;
-
-            failPending(NET_ERR_CONNECTION_LOST);
-
-            if (m_disconnectCallback && !m_destroying)
-                m_disconnectCallback();
+            NET_LOGI("connected to {}:{}, connection id: {}", m_host, m_port, id);
+            m_state = ConnState::Connected;
         }
         else
         {
+            NET_LOGI("failed to connect to {}:{}, error: {}", m_host, m_port, data);
+            m_connectionId = -1;
             m_state = ConnState::Disconnected;
+            invalidateSession();
         }
+        if (callback)
+            callback(success, success ? ""sv : data);
+        break;
+    }
+    case YasioClient::Event::Disconnect:
+        if (isConnected())
+            endConnection(true);
         break;
 
     case YasioClient::Event::RecvData:
-        handleFrame(data);
+        if (isConnected())
+            handleFrame(data);
         break;
     }
 }
@@ -331,6 +358,19 @@ void NetClient::handleFrame(const std::string_view& data)
     const char* payload = data.data() + NET_FRAME_BODY_HEADER_SIZE;
     size_t payloadLen   = data.size() - NET_FRAME_BODY_HEADER_SIZE;
 
+    const std::weak_ptr session = m_session;
+    if (serial > 0)
+    {
+        const auto it = m_pendingRequests.find(serial);
+        if (it == m_pendingRequests.end() || !it->second.sent)
+            return;
+        const bool gatewayError = cmd == CMD_GATEWAY_MESSAGE &&
+                                  msgId == static_cast<uint16_t>(PB::GatewayClient::GatewayErrorResp::Id);
+        if (!gatewayError && cmd != it->second.cmd)
+            return;
+    }
+    const auto listeners = m_recvListeners;
+
     if (cmd == CMD_BUSINESS)
     {
         // 收到业务逻辑消息请求的回复了
@@ -349,6 +389,8 @@ void NetClient::handleFrame(const std::string_view& data)
     {
         if (msgId == static_cast<uint16_t>(PB::GatewayClient::ServerStatusPush::Id))
         {
+            if (serial < 0)
+                return;
             handleServerStatus(serial, payload, payloadLen);
         }
         else if (msgId == static_cast<uint16_t>(PB::GatewayClient::GatewayErrorResp::Id))
@@ -363,30 +405,19 @@ void NetClient::handleFrame(const std::string_view& data)
         return;
     }
 
-    // 清理掉被标记为 removed 的回调
-    if (m_recvListenersDirty)
+    for (const auto& entry : listeners)
     {
-        m_recvListenersDirty = false;
-        m_recvListeners.erase(std::remove_if(m_recvListeners.begin(), m_recvListeners.end(),
-                                             [](const RecvListener& e) { return e.removed; }),
-                              m_recvListeners.end());
-    }
-    // 派发给所有回调
-    if (!m_recvListeners.empty())
-    {
-        for (auto& entry : m_recvListeners)
-        {
-            if (!entry.removed)
-            {
-                entry.callback(cmd, msgId, serial, std::string_view(payload, payloadLen));
-            }
-        }
+        if (session.expired())
+            return;
+        if (!entry->removed)
+            entry->callback(cmd, msgId, serial, std::string_view(payload, payloadLen));
     }
 }
 
 // 处理网关下发的服务器状态信息
 void NetClient::handleServerStatus(int32_t serial, const char* payload, size_t length)
 {
+    const std::weak_ptr session = m_session;
     PB::GatewayClient::ServerStatusPush push;
     if (!push.ParseFromArray(payload, static_cast<int>(length)))
     {
@@ -452,9 +483,10 @@ void NetClient::handleServerStatus(int32_t serial, const char* payload, size_t l
         }
     }
 
-    if (m_statusChangeCallback)
+    if (!session.expired() && m_statusChangeCallback)
     {
-        m_statusChangeCallback();
+        auto callback = m_statusChangeCallback;
+        callback();
     }
 }
 
@@ -510,7 +542,7 @@ void NetClient::handleGatewayError(int32_t serial, const char* payload, size_t l
 
 int NetClient::writeFrame(uint8_t cmd, uint16_t msgId, int32_t serial, const char* data, size_t length)
 {
-    if (m_connectionId == -1)
+    if (!isConnected())
         return -1;
 
     uint32_t frameLen = static_cast<uint32_t>(NET_FRAME_HEADER_SIZE + length);
@@ -534,7 +566,12 @@ void NetClient::checkTimeouts(float dt)
     lastTime = n;
 #endif
 
-    m_tempCallbacks.clear();
+    advanceTimeouts(dt);
+}
+
+void NetClient::advanceTimeouts(float dt)
+{
+    std::vector<int32_t> ids;
     for (auto it = m_pendingRequests.begin(); it != m_pendingRequests.end();)
     {
         it->second.timeout -= dt;
@@ -542,8 +579,8 @@ void NetClient::checkTimeouts(float dt)
         {
             // 超时了
             NET_LOGD("request serial: {} timed out", it->first);
-            m_tempCallbacks.emplace_back(std::move(it->second.callback));
-            it = m_pendingRequests.erase(it);
+            ids.push_back(it->first);
+            m_readyFailures.insert(m_pendingRequests.extract(it++));
         }
         else
         {
@@ -551,9 +588,8 @@ void NetClient::checkTimeouts(float dt)
         }
     }
 
-    for (auto& cb : m_tempCallbacks)
-        cb(false, 0, NET_ERR_TIMEOUT);
-    m_tempCallbacks.clear();
+    std::sort(ids.begin(), ids.end());
+    dispatchFailures(ids, NET_ERR_TIMEOUT);
 }
 
 }  // namespace net

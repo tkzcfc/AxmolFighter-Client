@@ -50,6 +50,10 @@ public:
     void connect(const ConnectCallback& callback);
     void disconnect();
 
+    // 同一连接切换游戏会话时取消旧请求，保留连接内的流水号。
+    void invalidateSession();
+    uint64_t sessionGeneration() const { return *m_session; }
+
     // 发送请求并等待响应回调
     int32_t request(uint16_t msgId,
                     const char* data,
@@ -92,6 +96,12 @@ public:
     void setOnServiceStatusChange(const StatusChangeCallback& callback) { m_statusChangeCallback = callback; }
 
 private:
+#if _AX_TESTS
+    friend class NetRecoveryTransportTest;
+#endif
+    void beginAttempt(int id, const ConnectCallback& callback);
+    void endConnection(bool lost);
+    void advanceSession();
     void handleEvent(int eventType, int id, const std::string_view& data);
 
     void handleFrame(const std::string_view& data);
@@ -104,9 +114,10 @@ private:
 
     int writeFrame(uint8_t cmd, uint16_t msgId, int32_t serial, const char* data, size_t length);
 
-    void failPending(const std::string_view& error);
+    void dispatchFailures(const std::vector<int32_t>& ids, const std::string_view& error);
 
     void checkTimeouts(float dt);
+    void advanceTimeouts(float dt);
 
     enum class ConnState : uint8_t
     {
@@ -120,6 +131,8 @@ private:
         RequestCallback callback;
         float timeout;
         void* target;
+        uint8_t cmd;
+        bool sent;
     };
 
     struct RecvListener
@@ -133,22 +146,23 @@ private:
     std::unique_ptr<YasioClient> m_transport;
     std::string m_host;
     int m_port;
-    int m_connectionId;
+    int m_connectionId; // Yasio 从排队开始分配的单调连接代号，覆盖整个连接尝试。
     ConnState m_state;
     bool m_destroying;
 
     int32_t m_nextSerial;
 
+    // 回调可能销毁客户端，失效检查不能依赖 this 仍然存活。
+    std::shared_ptr<const uint64_t> m_session = std::make_shared<const uint64_t>(0);
     std::unordered_map<int32_t, PendingRequest> m_pendingRequests;
+    std::unordered_map<int32_t, PendingRequest> m_readyFailures;
 
     ConnectCallback m_connectCallback;
     DisconnectCallback m_disconnectCallback;
 
-    std::vector<RecvListener> m_recvListeners;
-    bool m_recvListenersDirty;
+    std::vector<std::shared_ptr<RecvListener>> m_recvListeners;
 
     std::vector<ServiceStatus> m_serviceStatuses;
-    std::vector<RequestCallback> m_tempCallbacks;
     StatusChangeCallback m_statusChangeCallback;
 };
 
