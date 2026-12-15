@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/core/Screen.h"
+#include "net/NetAgent.h"
 #include "ui/core/Navigation.h"
 #include "ui/party/PartyState.h"
 #include "ui/battle/LocalPresentationBatch.h"
@@ -21,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <net/game_types.pb.h>
@@ -97,11 +99,22 @@ public:
     // 未建立 TownSync 时暂不判断；已有同步状态只接纳严格更新的权威入场编号。
     std::optional<bool> acceptsNewerServerEnter(std::uint64_t enterId) const;
 #if _AX_TESTS
+    net::NetAgent& networkForTest() { return m_network; }
     const TownSync* townSyncForTest() const { return m_townSync.get(); }
 #endif
 
+protected:
+    void replayReturnPushes(const std::vector<std::pair<std::uint16_t, std::string>>& pushes);
+
 private:
+    class TownNetwork final : public net::NetAgent
+    {
+    public:
+        void replayReturnPush(std::uint16_t id, std::string_view bytes) { dispatchPush(id, bytes); }
+    };
+
     void onPrepareLoad() override;
+    void onDeactivate() override;
     bool sameSession() const;
     bool isCurrentTown() const;
 
@@ -196,6 +209,7 @@ private:
     // 本地按键采样器（城镇只用方向）。
     mugen::sim::InputSampler m_sampler;
     mugen::Entity m_localEntity;
+    TownNetwork m_network;
     std::unique_ptr<TownSync> m_townSync;
     std::shared_ptr<TownNpcInteraction> m_npcInteraction;
     // 物理键 → 逻辑输入。

@@ -3,6 +3,8 @@
 #include "FashionMainPanel.h"
 
 #include "ui/utils/UiQualityRes.h"
+#include "ui/progress/FashionSave.h"
+#include "ui/widgets/common/MessageDialog.h"
 
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -12,8 +14,6 @@
 
 #include <algorithm>
 #include <string>
-#include "ui/progress/FeatureProgressSync.h"
-#include "core/event/EventDispatcher.h"
 
 namespace gameui
 {
@@ -75,7 +75,7 @@ GComponent* FashionDressPanel::container() const
 
 void FashionDressPanel::onCreate()
 {
-    addClickListener(getChild<GButton>("btnBack"), AX_CALLBACK_1(FashionDressPanel::onClickBack, this));
+    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { onBack(); });
 
     auto* root     = container();
     m_tabList      = root->getChild("tabList")->as<GList>();
@@ -92,14 +92,20 @@ void FashionDressPanel::onCreate()
         addClickListener(m_walkButton, AX_CALLBACK_1(FashionDressPanel::onClickWalk, this));
     }
 
-    loadDraftFromSession();
+    m_draftEquip = AppContext::get().fashionSave()->draft();
     rebuildTabs();
 }
 
 void FashionDressPanel::onShow()
 {
-    rebuildItemList();
-    refreshAvatar();
+    auto* save = AppContext::get().fashionSave();
+    m_saveObserver = save->observe([this] { refreshSaveState(); });
+    refreshSaveState();
+}
+
+void FashionDressPanel::onHide()
+{
+    m_saveObserver.reset();
 }
 
 void FashionDressPanel::onDestroy()
@@ -111,9 +117,24 @@ void FashionDressPanel::onDestroy()
     FashionMainPanel::requestRefresh();
 }
 
-void FashionDressPanel::onClickBack(EventContext*)
+void FashionDressPanel::onBack()
 {
-    close();
+    auto* save = AppContext::get().fashionSave();
+    if (m_draftEquip == save->draft() && (save->saving() || save->resultUnknown() || m_draftEquip == save->confirmed()))
+    {
+        close();
+        return;
+    }
+    const std::weak_ptr<void> subscription = m_saveObserver;
+    MessageDialog::show("放弃未提交的试穿修改并离开？取消可继续编辑。",
+        [this, subscription, revision = m_saveRevision] {
+            if (subscription.expired() || revision != m_saveRevision)
+                return;
+            auto* current = AppContext::get().fashionSave();
+            if (!current->saving() && !current->resultUnknown())
+                current->discardDraft();
+            close();
+        }, [] {}, MessageDialog::BackPolicy::Cancel);
 }
 
 void FashionDressPanel::onClickWalk(EventContext*)
@@ -126,22 +147,68 @@ void FashionDressPanel::onClickWalk(EventContext*)
 
 void FashionDressPanel::onClickSave(EventContext*)
 {
-    saveDraftToSession();
-    AXLOGI("FashionDressPanel: save applied locally (network wear protocol not implemented)");
-    close();
+    auto* save = AppContext::get().fashionSave();
+    if (save->saving())
+        return;
+    if (save->resultUnknown())
+    {
+        MessageDialog::show(save->saveMessage());
+        return;
+    }
+    if (m_draftEquip == save->confirmed())
+    {
+        save->discardDraft();
+        return;
+    }
+    if (!save->hasConflict())
+    {
+        save->submit(m_draftEquip);
+        return;
+    }
+
+    auto confirmed = save->confirmed();
+    std::string changes = "服务器 → 试穿（时装编号）";
+    for (const auto part : kPartTabs)
+    {
+        const auto before = confirmed[part];
+        const auto after = m_draftEquip.count(part) ? m_draftEquip.at(part) : 0;
+        if (before != after)
+            changes += std::string("\n") + partTitle(part) + "  " + std::to_string(before) + " → " + std::to_string(after);
+    }
+    const std::weak_ptr<void> subscription = m_saveObserver;
+    MessageDialog::show(changes + "\n重新提交试穿外观？取消可继续编辑。",
+        [this, subscription, revision = m_saveRevision] {
+            if (!subscription.expired() && revision == m_saveRevision)
+                AppContext::get().fashionSave()->submit(m_draftEquip);
+        }, [] {}, MessageDialog::BackPolicy::Cancel);
 }
 
-void FashionDressPanel::loadDraftFromSession()
+void FashionDressPanel::refreshSaveState()
 {
-    m_draftEquip.clear();
-    auto* session = AppContext::get().gameSession();
-    if (!session)
-        return;
-    for (const auto& f : session->selectedCharacter.fashions)
-    {
-        if (f.worn && f.configID > 0)
-            m_draftEquip[static_cast<mugen::FashionPosition>(f.position)] = f.configID;
-    }
+    ++m_saveRevision;
+    auto* save = AppContext::get().fashionSave();
+    m_draftEquip = save->draft();
+    m_selectedSuitId = 0;
+    m_selectedFashionId = 0;
+    rebuildItemList();
+    refreshAvatar();
+    refreshSaveButton();
+    const auto message = save->saveMessage();
+    if (!save->saving() && !message.empty() && getState() == UIState::Visible)
+        MessageDialog::show(message);
+}
+
+void FashionDressPanel::refreshSaveButton()
+{
+    auto* save = AppContext::get().fashionSave();
+    const bool changed = m_draftEquip != save->confirmed();
+    const bool restore = !changed && save->draft() != m_draftEquip;
+    const bool enabled = !save->saving() && (changed || save->resultUnknown() || restore);
+    m_itemList->setTouchable(!save->saving());
+    m_saveButton->setTouchable(enabled);
+    m_saveButton->setGrayed(!enabled);
+    m_saveButton->setTitle(save->saving() ? "保存中" : save->resultUnknown() ? "结果待确认" :
+                           restore ? "恢复穿戴" : save->hasConflict() ? "核对修改" : changed ? "保存" : "已保存");
 }
 
 int32_t FashionDressPanel::occupation() const
@@ -387,6 +454,7 @@ void FashionDressPanel::onClickSuitItem(int32_t suitId)
     applySuit(suitId);
     refreshSelectionHighlights();
     refreshAvatar();
+    refreshSaveButton();
 }
 
 void FashionDressPanel::onClickFashionItem(int32_t fashionId)
@@ -398,6 +466,7 @@ void FashionDressPanel::onClickFashionItem(int32_t fashionId)
     applyFashion(fashionId);
     refreshSelectionHighlights();
     refreshAvatar();
+    refreshSaveButton();
 }
 
 void FashionDressPanel::applySuit(int32_t suitId)
@@ -462,97 +531,5 @@ void FashionDressPanel::refreshAvatar()
     m_avatarLoader->setContent(avatar);
     m_avatar = avatar;
 }
-
-void FashionDressPanel::saveDraftToSession()
-{
-    auto* session = AppContext::get().gameSession();
-    if (!session)
-        return;
-
-    auto& fashions = session->selectedCharacter.fashions;
-
-    for (const auto& kv : m_draftEquip)
-    {
-        const int32_t fashionId = kv.second;
-        const auto pos          = static_cast<int32_t>(kv.first);
-        bool found              = false;
-        for (auto& f : fashions)
-        {
-            if (f.configID == fashionId)
-            {
-                found = true;
-                break;
-            }
-        }
-        if (!found)
-        {
-            game::model::FashionModel model;
-            model.id       = fashionId;
-            model.configID = fashionId;
-            model.position = pos;
-            model.worn     = false;
-            fashions.push_back(model);
-        }
-    }
-
-    for (auto& f : fashions)
-        f.worn = false;
-    for (const auto& kv : m_draftEquip)
-    {
-        for (auto& f : fashions)
-        {
-            if (f.configID == kv.second)
-            {
-                f.position = static_cast<int32_t>(kv.first);
-                f.worn     = true;
-                break;
-            }
-        }
-    }
-
-    auto& inv = session->selectedInventory.fashions;
-    if (!inv.empty())
-    {
-        for (auto& f : inv)
-            f.worn = false;
-        for (const auto& kv : m_draftEquip)
-        {
-            bool found = false;
-            for (auto& f : inv)
-            {
-                if (f.configID == kv.second)
-                {
-                    f.position = static_cast<int32_t>(kv.first);
-                    f.worn     = true;
-                    found      = true;
-                    break;
-                }
-            }
-            if (!found)
-            {
-                game::model::FashionModel model;
-                model.id       = kv.second;
-                model.configID = kv.second;
-                model.position = static_cast<int32_t>(kv.first);
-                model.worn     = true;
-                inv.push_back(model);
-            }
-        }
-    }
-
-    PB::Game::FashionWearReq req;
-    for (const auto& f : fashions)
-    {
-        auto* out = req.add_fashions();
-        out->set_id(f.id);
-        out->set_config_id(f.configID);
-        out->set_position(f.position);
-        out->set_worn(f.worn);
-    }
-    FeatureProgressSync::instance().syncFashionWear(req);
-    if (auto* ed = AppContext::get().eventDispatcher())
-        ed->dispatch(game::GameEvent::FashionWornChanged);
-}
-
 
 }  // namespace gameui

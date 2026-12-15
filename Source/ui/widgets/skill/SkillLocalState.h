@@ -4,6 +4,7 @@
 #include "SkillTypes.h"
 
 #include "net/game_types.pb.h"
+#include "ui/progress/SkillSave.h"
 
 #include <functional>
 #include <string>
@@ -18,7 +19,6 @@ class SkillLocalState
 {
 public:
     SkillLocalState() = default;
-    ~SkillLocalState();
     SkillLocalState(const SkillLocalState&) = delete;
     SkillLocalState& operator=(const SkillLocalState&) = delete;
     static SkillLocalState& instance();
@@ -30,15 +30,24 @@ public:
     void loadFromServer(const PB::Types::CharacterInfo& character);
     void persistToServer();
 
-    // 转发给 FeatureProgressSync::changeProfession（切职单一入口）。
-    void changeProfession(int32_t professionId, ProfessionChangeCompletion completion);
+    void suspendSession() { m_save.suspendSession(); }
+    void resetSession() { m_save.resetSession(); }
+    void hydrateFromCharacter(const PB::Types::CharacterInfo& character);
+    bool saving() const { return m_save.saving(); }
+    bool resultUnknown() const { return m_save.resultUnknown(); }
+    bool hasConflict() const { return m_save.hasConflict(); }
+    void discardDraft() { m_save.discardDraft(); }
+    std::optional<SkillSave::Retry> conflictAction() const { return m_save.conflictAction(); }
+    std::optional<SkillSave::Retry> retryAction() const { return m_save.retryAction(); }
+    void retryDraft() { m_save.retryDraft(); }
+    std::shared_ptr<void> observe(std::function<void()> observer) { return m_save.observe(std::move(observer)); }
+    std::string saveMessage() const { return m_save.message(); }
 
-    // 切职 RPC 成功后原子替换库存并写回 session。失败不改本地状态。
-    bool commitConfirmedProfession(int32_t professionId, const std::vector<game::model::SkillSlotModel>& slots,
-                                   std::string& error);
+    void changeProfession(int32_t professionId, ProfessionChangeCompletion completion);
 
     int32_t professionId() const { return m_inv.professionId; }
     const std::unordered_map<int32_t, int32_t>& slotToLeaf() const { return m_inv.slotToLeaf; }
+    const std::vector<game::model::SkillSlotModel>& confirmedSlots() const { return m_save.confirmedSlots(); }
 
     std::vector<SkillLeafState> listLeaves() const;
     std::vector<SkillLeafState> allLeaves() const;
@@ -46,13 +55,9 @@ public:
     SkillUpgradeState upgradeState(int32_t leafId) const;
     // 每次调用恰好通知一次；仅成功升级返回 true。code=7 刷新权威等级后返回 false。
     void upgradeLeaf(int32_t leafId, UpgradeCompletion onComplete);
-    bool upgradePending() const { return m_pendingUpgradeLeaf != 0; }
+    bool upgradePending() const { return m_save.pendingLeaf() != 0; }
 
-    const SkillSlotSaveState& slotSaveState() const { return m_slotSaveState; }
-    // 同步器只在本次角色/职业上下文中调用；失败恢复最近确认快照。
-    void beginSlotSave();
-    void finishSlotSave(bool success, const std::vector<game::model::SkillSlotModel>& slots,
-                        bool morePending, const std::string& reason);
+    const SkillSlotSaveState& slotSaveState() const { return m_save.slotState(); }
     int64_t characterId() const { return m_inv.characterId; }
 
     // 按 hotbar_slot 表顺序列出全部装配栏位的当前绑定。
@@ -67,15 +72,11 @@ public:
     void resetSlotsToDefault();
 
 private:
-    void applyConfirmedToSession(int32_t professionId, const std::vector<game::model::SkillSlotModel>& slots);
-    void cancelUpgrade(const std::string& reason);
+    friend class SkillSave;
+    void loadFromServer(const PB::Types::CharacterInfo& character, bool hydrate);
 
     skill_local::Inventory m_inv;
-    std::vector<game::model::SkillSlotModel> m_confirmedSlots;
-    SkillSlotSaveState m_slotSaveState;
-    uint64_t m_upgradeEpoch = 0;
-    int32_t m_pendingUpgradeLeaf = 0;
-    UpgradeCompletion m_upgradeCompletion;
+    SkillSave m_save{*this};
 };
 
 }  // namespace gameui

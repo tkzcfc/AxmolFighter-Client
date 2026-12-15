@@ -96,11 +96,22 @@ public:
     void setOnServiceStatusChange(const StatusChangeCallback& callback) { m_statusChangeCallback = callback; }
 
 private:
+    friend class NetAgent;
+    int32_t requestImpl(uint16_t msgId,
+                        const char* data,
+                        size_t length,
+                        const RequestCallback& callback,
+                        void* target,
+                        float timeout,
+                        bool reportNotSent);
+
 #if _AX_TESTS
     friend class NetRecoveryTransportTest;
     bool m_captureSeeds = false;
     std::vector<std::string> m_armamentSeeds;
     std::vector<std::string> m_petSeeds;
+    bool m_captureProfessions = false;
+    std::vector<std::string> m_professionRequests;
 #endif
     void beginAttempt(int id, const ConnectCallback& callback);
     void endConnection(bool lost);
@@ -136,6 +147,7 @@ private:
         void* target;
         uint8_t cmd;
         bool sent;
+        bool reportNotSent = false;
     };
 
     struct RecvListener

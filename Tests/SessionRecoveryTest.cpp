@@ -2,6 +2,7 @@
 #include "mugen/core/StdC.h"
 
 #if defined(RUNTIME_IN_AXMOL) && _AX_TESTS
+#    include "ArtifactCacheGuard.h"
 #    include "GhostRenderScene.h"
 #    include "NetRecoveryTransportTest.h"
 #    include "SessionRecoveryTestAccess.h"
@@ -11,13 +12,14 @@
 #    include "net/client_game.pb.h"
 #    include "net/gateway_client.pb.h"
 #    include "ui/battle/LocalRoleUtils.h"
-#    include "ui/input/ArtifactLoadoutData.h"
-#    include "ui/progress/FeatureProgressSync.h"
+#    include "ui/progress/ArtifactSave.h"
 #    include "ui/screens/GameScreen.h"
 #    include "ui/screens/LoginScreen.h"
 #    include "ui/screens/TownScreen.h"
 #    include "ui/widgets/common/MessageDialog.h"
+#    include "ui/widgets/pet/PetLocalState.h"
 #    include "ui/widgets/skill/SkillLocalState.h"
+#    include "ui/widgets/weapon/WeaponLocalState.h"
 #    include <optional>
 
 namespace
@@ -29,6 +31,29 @@ using Priority = gameui::NavigationPriority;
 constexpr int64_t kCharacter = 91000002001LL;
 constexpr int64_t kOtherCharacter = 91000002002LL;
 constexpr auto kAccount = "recovery-test";
+using SaveState = gameui::ArtifactSave::State;
+const mugen::sim::ArtifactSlotSetup kSlot{141002, 1, 1};
+
+PB::Game::ArtifactSlotSyncResp artifactReply()
+{
+    PB::Game::ArtifactSlotSyncResp reply;
+    reply.set_character_id(kCharacter);
+    auto* slot = reply.add_confirmed_slots();
+    slot->set_slot(1);
+    slot->set_armament_id(kSlot.armamentId);
+    slot->set_occupation(kSlot.occupation);
+    slot->set_star(kSlot.star);
+    return reply;
+}
+
+void checkArtifact(const std::vector<mugen::sim::ArtifactSlotSetup>& slots,
+                   const mugen::sim::ArtifactSlotSetup& expected = kSlot)
+{
+    REQUIRE(slots.size() == 1);
+    CHECK(slots.front().armamentId == expected.armamentId);
+    CHECK(slots.front().occupation == expected.occupation);
+    CHECK(slots.front().star == expected.star);
+}
 
 PB::Game::LoginResp loginReply()
 {
@@ -106,32 +131,10 @@ public:
         REQUIRE((config.loaded() || config.load("/mugen/config/config.bin")));
         auto* assets = mugen::AvatarAssetCache::getInstance();
         REQUIRE((assets->isLoaded() || assets->load("/mugen/config/avatar.bin")));
-        std::string error;
-        constexpr std::string_view absent = "missing";
-        for (auto id : {kCharacter, kOtherCharacter})
-        {
-            const auto key = gameui::artifactSlotsStorageKey(id, error).value();
-            const auto raw = ax::UserDefault::getInstance()->getStringForKey(key.c_str(), absent);
-            m_original.emplace_back(key, std::nullopt);
-            if (raw.data() != absent.data())
-                m_original.back().second = std::string(raw);
-        }
         app().connectToServer("localhost", 17000);
     }
 
-    ~RecoveryFixture()
-    {
-        m_scene->onExit();
-        auto* storage = ax::UserDefault::getInstance();
-        for (const auto& [key, original] : m_original)
-        {
-            if (original)
-                storage->setStringForKey(key.c_str(), *original);
-            else
-                storage->deleteValueForKey(key.c_str());
-        }
-        storage->flush();
-    }
+    ~RecoveryFixture() { m_scene->onExit(); }
 
     AppContext& app() { return AppContext::get(); }
     net::NetClient& client() { return *app().netClient(); }
@@ -196,18 +199,19 @@ public:
 
     void queueArtifactSave(std::function<void()> cancelled)
     {
-        auto& sync = *app().featureProgressSync();
+        auto& save = *app().artifactSave();
         const auto before = serial();
-        sync.syncArtifactSlots({}, {});
+        save.submit({kSlot});
         REQUIRE(serial() == before + 1);
         acceptWrite();
-        sync.syncArtifactSlots({}, [cancelled = std::move(cancelled)](bool ok, std::string_view error) {
+        save.submit({}, [cancelled = std::move(cancelled)](bool ok, std::string_view error) {
             CHECK_FALSE(ok);
             CHECK_FALSE(error.empty());
             cancelled();
         });
         REQUIRE(serial() == before + 1);
-        REQUIRE(sync.pendingArtifactSlots().has_value());
+        REQUIRE(save.saving());
+        REQUIRE(save.pending().has_value());
     }
 
     gameui::MessageDialog* topDialog()
@@ -249,14 +253,48 @@ public:
         REQUIRE(Access::confirmed(app()) == 0);
     }
 
-    void selected()
+    int32_t selectWithPendingSeeds()
     {
         loggedIn();
         REQUIRE(select());
+        const auto selectionRequest = serial();
         reply(selection());
         REQUIRE(m_results.size() == 2);
         REQUIRE(m_results.back().empty());
         checkSelection(3);
+        REQUIRE(serial() == selectionRequest + 3);
+        REQUIRE(app().weaponLocalState()->saving());
+        REQUIRE(app().skillLocalState()->saving());
+        REQUIRE(app().petLocalState()->saving());
+        for (auto id = selectionRequest + 1; id <= selectionRequest + 3; ++id)
+        {
+            REQUIRE(Wire::pending(client(), id));
+            Wire::sent(client(), id);
+        }
+        return selectionRequest + 1;
+    }
+
+    template <class Response, class Save>
+    void confirmSeed(int32_t id, Save& save)
+    {
+        REQUIRE(Wire::pending(client(), id));
+        Response response;
+        response.set_code(0);
+        response.set_message("accepted");
+        deliver(id, response);
+        REQUIRE_FALSE(Wire::pending(client(), id));
+        REQUIRE_FALSE(save.saving());
+        REQUIRE_FALSE(save.resultUnknown());
+        REQUIRE_FALSE(save.hasConflict());
+    }
+
+    void selected()
+    {
+        const auto first = selectWithPendingSeeds();
+        confirmSeed<PB::Game::ArmamentSyncResp>(first, *app().weaponLocalState());
+        confirmSeed<PB::Game::SkillSlotsSyncResp>(first + 1, *app().skillLocalState());
+        confirmSeed<PB::Game::PetSyncResp>(first + 2, *app().petLocalState());
+        REQUIRE(serial() == first + 2);
     }
 
     gameui::NavigationTicket reconnectWith(const PB::Game::SelectCharacterResp& response)
@@ -306,6 +344,7 @@ public:
 
 protected:
     std::vector<std::string> m_results;
+    gameui::test::ArtifactCacheGuard m_cache{kCharacter};
 
 private:
     AppContext::SessionCompletion completion()
@@ -314,7 +353,7 @@ private:
     }
 
     int m_connection = 0;
-    std::vector<std::pair<std::string, std::optional<std::string>>> m_original;
+    gameui::test::ArtifactCacheGuard m_otherCache{kOtherCharacter};
     std::optional<ghost_render_test::SceneScope> m_running;
     ax::RefPtr<ax::Scene> m_scene;
     gameui::test::WidgetTestContext m_context;
@@ -443,6 +482,354 @@ TEST_SUITE("SessionRecovery")
         CHECK_FALSE(Access::ticket(app()).pending());
     }
 
+    TEST_CASE_FIXTURE(RecoveryFixture, "session and same-class setups use only confirmed skill slots")
+    {
+        loggedIn();
+        REQUIRE(select());
+        auto selectedCharacter = selection();
+        // 两个技能都不同于第一栏的职业默认值，防止回退默认装配掩盖确认值丢失。
+        constexpr mugen::conf::HotbarSlotId slot{1};
+        constexpr int32_t original = 10060;
+        constexpr int32_t edited = 10070;
+        const auto& slots = mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>();
+        for (const auto& row : slots)
+        {
+            auto* binding = selectedCharacter.mutable_character()->add_skill_slots();
+            binding->set_slot(static_cast<int32_t>(row.id));
+            binding->set_leaf_id(row.id == slot ? original : 0);
+        }
+        // 只让本次技能编辑进入超时，重选时也不需要补种其他进度。
+        gameui::WeaponLocalState weapons;
+        weapons.ensureUnlockedForOccupation(selectedCharacter.character().class_id());
+        const auto armaments = weapons.listForOccupation(selectedCharacter.character().class_id());
+        REQUIRE_FALSE(armaments.empty());
+        auto* armament = selectedCharacter.mutable_character()->add_armaments();
+        armament->set_config_id(armaments.front().configId);
+        armament->set_level(1);
+        gameui::PetLocalState pets;
+        pets.ensureUnlocked();
+        const auto companions = pets.list();
+        REQUIRE_FALSE(companions.empty());
+        auto* pet = selectedCharacter.mutable_character()->add_pets();
+        pet->set_config_id(companions.front().configId);
+        pet->set_level(1);
+        reply(selectedCharacter);
+        checkSelection(3);
+
+        auto& skills = *app().skillLocalState();
+        auto checkSetups = [&](int32_t expected) {
+            const auto session = gameui::resolveSessionPlayerSetup();
+            const auto sameClass = gameui::resolveClassPlayerSetup(model().selectedCharacter.classID);
+            REQUIRE(session.has_value());
+            REQUIRE(sameClass.has_value());
+            REQUIRE_FALSE(session->hotbarLeafIds.empty());
+            REQUIRE_FALSE(sameClass->hotbarLeafIds.empty());
+            CHECK(static_cast<int32_t>(session->hotbarLeafIds.front()) == expected);
+            CHECK(static_cast<int32_t>(sameClass->hotbarLeafIds.front()) == expected);
+        };
+        REQUIRE(skills.leafInSlot(slot) == original);
+        checkSetups(original);
+
+        const auto before = serial();
+        skills.assignSlot(slot, edited);
+        REQUIRE(serial() == before + 1);
+        const auto request = serial();
+        acceptWrite();
+        REQUIRE(skills.saving());
+        REQUIRE(skills.leafInSlot(slot) == edited);
+        checkSetups(original);
+
+        PB::Game::SkillSlotsSyncResp success;
+        success.set_code(0);
+        success.set_message("accepted");
+        SUBCASE("1505 success publishes the edited skill")
+        {
+            deliver(request, success);
+            CHECK_FALSE(skills.saving());
+            CHECK_FALSE(skills.resultUnknown());
+            CHECK(skills.leafInSlot(slot) == edited);
+            checkSetups(edited);
+        }
+        SUBCASE("timeout and late success leave the draft visible only in the panel")
+        {
+            Wire::tick(client(), 11.0f);
+            REQUIRE_FALSE(Wire::pending(client(), request));
+            CHECK_FALSE(skills.saving());
+            REQUIRE(skills.resultUnknown());
+            CHECK(skills.leafInSlot(slot) == edited);
+            checkSetups(original);
+            deliver(request, success);
+            CHECK(skills.resultUnknown());
+            CHECK(skills.leafInSlot(slot) == edited);
+            checkSetups(original);
+
+            const auto identity = model().party.identity();
+            auto reselect = [&](const PB::Game::SelectCharacterResp& response) {
+                const auto beforeSelection = serial();
+                const auto completions = m_results.size();
+                REQUIRE(select(kCharacter));
+                REQUIRE(serial() == beforeSelection + 1);
+                reply(response);
+                REQUIRE(m_results.size() == completions + 1);
+                CHECK(serial() == beforeSelection + 1);
+                CHECK_FALSE(skills.saving());
+            };
+            auto authority = selectedCharacter;
+            authority.mutable_inventory()->mutable_items(0)->set_count(8);
+            auto* bindings = authority.mutable_character()->mutable_skill_slots();
+            REQUIRE(bindings->size() >= 2);
+            REQUIRE(bindings->Get(0).slot() == static_cast<int32_t>(slot));
+            bindings->Mutable(0)->set_leaf_id(edited);
+
+            auto rejectThenReconcile = [&](const PB::Game::SelectCharacterResp& invalid) {
+                reselect(invalid);
+                CHECK_FALSE(m_results.back().empty());
+                CHECK(model().party.matches(identity));
+                checkSelection(3);
+                CHECK(skills.resultUnknown());
+                CHECK_FALSE(skills.hasConflict());
+                CHECK(skills.leafInSlot(slot) == edited);
+                checkSetups(original);
+                const auto& confirmed = skills.confirmedSlots();
+                CHECK(confirmed.size() == slots.size());
+                for (const auto& binding : confirmed)
+                    CHECK(binding.leafId == (binding.slot == static_cast<int32_t>(slot) ? original : 0));
+                CHECK(serial() == request + 1);
+
+                reselect(authority);
+                REQUIRE(m_results.back().empty());
+                CHECK_FALSE(model().party.matches(identity));
+                checkSelection(8);
+                CHECK_FALSE(skills.resultUnknown());
+                CHECK_FALSE(skills.hasConflict());
+                CHECK(skills.leafInSlot(slot) == edited);
+                checkSetups(edited);
+                CHECK(serial() == request + 2);
+            };
+            SUBCASE("same-character reselect rejects incomplete nonempty skill slots")
+            {
+                auto invalid = authority;
+                invalid.mutable_character()->mutable_skill_slots()->RemoveLast();
+                rejectThenReconcile(invalid);
+            }
+            SUBCASE("same-character reselect rejects a duplicate skill slot")
+            {
+                auto invalid = authority;
+                invalid.mutable_character()->mutable_skill_slots(1)->set_slot(static_cast<int32_t>(slot));
+                rejectThenReconcile(invalid);
+            }
+            SUBCASE("same-character reselect rejects a skill outside the profession")
+            {
+                auto invalid = authority;
+                invalid.mutable_character()->mutable_skill_slots(0)->set_leaf_id(20050);
+                rejectThenReconcile(invalid);
+            }
+            SUBCASE("empty authority keeps the unknown edit as a conflict without reseeding")
+            {
+                authority.mutable_character()->clear_skill_slots();
+                reselect(authority);
+                REQUIRE(m_results.back().empty());
+                CHECK_FALSE(model().party.matches(identity));
+                checkSelection(8);
+                CHECK_FALSE(skills.resultUnknown());
+                CHECK(skills.hasConflict());
+                CHECK(skills.leafInSlot(slot) == edited);
+                checkSetups(10050);
+                CHECK(serial() == request + 1);
+            }
+        }
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "artifact write failure and sent timeout have distinct outcomes")
+    {
+        selected();
+        auto& save = *app().artifactSave();
+        const auto before = serial();
+        int completions = 0;
+        save.submit({kSlot}, [&](bool ok, std::string_view error) {
+            ++completions;
+            CHECK_FALSE(ok);
+            CHECK_FALSE(error.empty());
+        });
+        const auto request = serial();
+        REQUIRE(request == before + 1);
+        REQUIRE(Wire::pending(client(), request));
+        REQUIRE(save.state() == SaveState::Saving);
+        SaveState expected = SaveState::NotSent;
+        SUBCASE("write never reached transport") { Wire::tick(client()); }
+        SUBCASE("sent request timed out")
+        {
+            expected = SaveState::Unknown;
+            acceptWrite();
+            Wire::tick(client(), 11);
+        }
+        REQUIRE_FALSE(Wire::pending(client(), request));
+        REQUIRE(completions == 1);
+        CHECK_FALSE(save.saving());
+        CHECK(save.state() == expected);
+        checkArtifact(save.draft());
+        deliver(request, artifactReply());
+        CHECK(completions == 1);
+        CHECK(save.state() == expected);
+        CHECK(serial() == request);
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "manual character change waits for each initial progress seed")
+    {
+        const auto first = selectWithPendingSeeds();
+        auto& weapons = *app().weaponLocalState();
+        auto& skills = *app().skillLocalState();
+        auto& pets = *app().petLocalState();
+        auto checkBlocked = [&] {
+            REQUIRE(select(kOtherCharacter));
+            REQUIRE(m_results.size() == 3);
+            CHECK_FALSE(m_results.back().empty());
+            REQUIRE(serial() == first + 2);
+            checkSelection(3);
+        };
+        SUBCASE("armament")
+        {
+            confirmSeed<PB::Game::SkillSlotsSyncResp>(first + 1, skills);
+            confirmSeed<PB::Game::PetSyncResp>(first + 2, pets);
+            REQUIRE(weapons.saving());
+            checkBlocked();
+            confirmSeed<PB::Game::ArmamentSyncResp>(first, weapons);
+        }
+        SUBCASE("skill slots")
+        {
+            confirmSeed<PB::Game::ArmamentSyncResp>(first, weapons);
+            confirmSeed<PB::Game::PetSyncResp>(first + 2, pets);
+            REQUIRE(skills.saving());
+            checkBlocked();
+            confirmSeed<PB::Game::SkillSlotsSyncResp>(first + 1, skills);
+        }
+        SUBCASE("pet")
+        {
+            confirmSeed<PB::Game::ArmamentSyncResp>(first, weapons);
+            confirmSeed<PB::Game::SkillSlotsSyncResp>(first + 1, skills);
+            REQUIRE(pets.saving());
+            checkBlocked();
+            confirmSeed<PB::Game::PetSyncResp>(first + 2, pets);
+        }
+        REQUIRE(select(kOtherCharacter));
+        REQUIRE(serial() == first + 3);
+        auto next = selection(8);
+        next.mutable_character()->set_character_id(kOtherCharacter);
+        reply(next);
+        REQUIRE(m_results.size() == 4);
+        CHECK(m_results.back().empty());
+        CHECK(Access::confirmed(app()) == kOtherCharacter);
+        CHECK(serial() == first + 6);
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "manual character change waits for artifact save")
+    {
+        selected();
+        auto& save = *app().artifactSave();
+        save.submit({kSlot});
+        REQUIRE(save.saving());
+        acceptWrite();
+        const auto request = serial();
+        REQUIRE(select(kOtherCharacter));
+        REQUIRE(m_results.size() == 3);
+        CHECK_FALSE(m_results.back().empty());
+        CHECK(serial() == request);
+        checkSelection(3);
+        deliver(request, artifactReply());
+        REQUIRE(save.state() == SaveState::Ready);
+        REQUIRE(select(kOtherCharacter));
+        auto next = selection(8);
+        next.mutable_character()->set_character_id(kOtherCharacter);
+        reply(next);
+        REQUIRE(m_results.size() == 4);
+        CHECK(m_results.back().empty());
+        CHECK(Access::confirmed(app()) == kOtherCharacter);
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "automatic reselect keeps the latest conflicting artifact draft until logout")
+    {
+        selected();
+        auto& save = *app().artifactSave();
+        save.submit({kSlot});
+        acceptWrite();
+        const auto request = serial();
+        const auto old = Wire::snapshot(client(), request);
+        auto latest = kSlot;
+        latest.star = 2;
+        save.submit({latest});
+        REQUIRE(serial() == request);
+        checkArtifact(save.draft(), latest);
+        SUBCASE("disconnect with a sent request and a queued edit") { REQUIRE(save.saving()); }
+        SUBCASE("sent request timed out before disconnect")
+        {
+            Wire::tick(client(), 11);
+            REQUIRE(save.state() == SaveState::Unknown);
+            REQUIRE_FALSE(save.saving());
+            checkArtifact(save.draft(), latest);
+            CHECK(serial() == request);
+        }
+
+        auto authority = kSlot;
+        authority.star = 3;
+        auto response = selection(8);
+        auto* slot = response.mutable_character()->add_artifact_slots();
+        slot->set_slot(1);
+        slot->set_armament_id(authority.armamentId);
+        slot->set_occupation(authority.occupation);
+        slot->set_star(authority.star);
+        const auto entry = reconnectWith(response);
+        // 网关、登录、选角各一次，另有武装、技能、宠物补种，不应补发神器草稿。
+        REQUIRE(serial() == 6);
+        REQUIRE(save.state() == SaveState::Conflict);
+        old(true, static_cast<uint16_t>(PB::Game::ArtifactSlotSyncResp::Id), artifactReply().SerializeAsString());
+        CHECK(save.state() == SaveState::Conflict);
+        CHECK_FALSE(save.saving());
+        CHECK_FALSE(save.pending().has_value());
+        checkArtifact(save.draft(), latest);
+        REQUIRE(save.confirmed().has_value());
+        checkArtifact(*save.confirmed(), authority);
+        const auto setup = gameui::resolveSessionPlayerSetup();
+        REQUIRE(setup.has_value());
+        checkArtifact(setup->artifactSlots, authority);
+        CHECK(serial() == 6);
+        REQUIRE(entry.pending());
+
+        app().returnToLogin();
+        checkLoginReset();
+        CHECK(save.draft().empty());
+        CHECK_FALSE(save.confirmed().has_value());
+        CHECK_FALSE(save.pending().has_value());
+    }
+
+    TEST_CASE_FIXTURE(RecoveryFixture, "confirmed artifacts enter battle despite cache failure and retry stays local")
+    {
+        selected();
+        auto& save = *app().artifactSave();
+        REQUIRE_FALSE(save.cacheDirty());
+        m_cache.blockWrite();
+        const auto before = serial();
+        save.submit({kSlot});
+        REQUIRE(serial() == before + 1);
+        reply(artifactReply());
+        REQUIRE(save.state() == SaveState::Ready);
+        REQUIRE(save.cacheDirty());
+        REQUIRE(save.confirmed().has_value());
+        checkArtifact(*save.confirmed());
+        REQUIRE_FALSE(gameui::loadArtifactSlotsForCharacter(kCharacter).has_value());
+        const auto setup = gameui::resolveSessionPlayerSetup();
+        REQUIRE(setup.has_value());
+        checkArtifact(setup->artifactSlots);
+        CHECK_FALSE(save.retryCache());
+        CHECK(save.cacheDirty());
+        m_cache.unblockWrite();
+        REQUIRE(save.retryCache());
+        CHECK_FALSE(save.cacheDirty());
+        CHECK(serial() == before + 1);
+        const auto stored = gameui::loadArtifactSlotsForCharacter(kCharacter);
+        REQUIRE(stored.has_value());
+        checkArtifact(*stored);
+    }
+
     TEST_CASE_FIXTURE(RecoveryFixture, "nested selection success during artifact cancellation publishes and seeds only once")
     {
         selected();
@@ -450,7 +837,11 @@ TEST_SUITE("SessionRecovery")
         Wire::captureSeeds(client());
         auto next = selection(8);
         next.mutable_character()->set_character_id(kOtherCharacter);
-        net::RequestCallback extracted;
+        // 选角先发出，响应到达前旧角色又提交了保存。换代时仍要同步结清旧回调。
+        REQUIRE(select(kOtherCharacter));
+        acceptWrite();
+        const auto request = serial();
+        const auto extracted = Wire::snapshot(client(), request);
         int cancellations = 0;
         queueArtifactSave([&] {
             ++cancellations;
@@ -459,10 +850,8 @@ TEST_SUITE("SessionRecovery")
             extracted(true, static_cast<uint16_t>(PB::Game::SelectCharacterResp::Id), next.SerializeAsString());
             CHECK(m_results.size() == 2);
         });
-        REQUIRE(select(kOtherCharacter));
-        const auto request = serial();
-        extracted = Wire::snapshot(client(), request);
-        reply(next);
+        const auto beforeSeeds = serial();
+        deliver(request, next);
         REQUIRE(cancellations == 1);
         REQUIRE(m_results.size() == 3);
         CHECK(m_results.back().empty());
@@ -472,11 +861,11 @@ TEST_SUITE("SessionRecovery")
         REQUIRE(model().selectedInventory.items.size() == 1);
         CHECK(model().selectedInventory.items.front().count == 8);
         // 空武装、技能、宠物各补种一次，旧角色在途写入不计入本次增量。
-        REQUIRE(serial() == request + 3);
+        REQUIRE(serial() == beforeSeeds + 3);
         CHECK(Wire::armamentSeeds(client()).size() == 1);
         CHECK(Wire::petSeeds(client()).size() == 1);
         for (int offset = 1; offset <= 3; ++offset)
-            CHECK(Wire::pending(client(), request + offset));
+            CHECK(Wire::pending(client(), beforeSeeds + offset));
         CHECK_FALSE(Access::ticket(app()).pending());
         app().enterSelectedCharacter();
         const auto entry = Access::ticket(app());
@@ -496,6 +885,10 @@ TEST_SUITE("SessionRecovery")
         bool destroy = false;
         SUBCASE("return to login") {}
         SUBCASE("destroy context") { destroy = true; }
+        REQUIRE(select(kOtherCharacter));
+        acceptWrite();
+        const auto request = serial();
+        const auto old = Wire::snapshot(client(), request);
         int cancellations = 0;
         queueArtifactSave([&] {
             ++cancellations;
@@ -504,19 +897,17 @@ TEST_SUITE("SessionRecovery")
             else
                 app().returnToLogin();
         });
-        REQUIRE(select(kOtherCharacter));
-        const auto request = serial();
-        const auto old = Wire::snapshot(client(), request);
+        const auto beforeSeeds = serial();
         auto next = selection(8);
         next.mutable_character()->set_character_id(kOtherCharacter);
-        reply(next);
+        deliver(request, next);
         REQUIRE(cancellations == 1);
         REQUIRE(AppContext::exists() == !destroy);
         old(true, static_cast<uint16_t>(PB::Game::SelectCharacterResp::Id), next.SerializeAsString());
         CHECK(m_results.size() == 2);
         if (!destroy)
         {
-            CHECK(serial() == request);
+            CHECK(serial() == beforeSeeds);
             app().enterSelectedCharacter();
             checkLoginReset();
         }

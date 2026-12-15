@@ -1,5 +1,6 @@
 #include "WidgetTestContext.h"
 #include "doctest/doctest.h"
+#include "net/NetAgent.h"
 #include "net/client_game.pb.h"
 #include "resource/ResourceLoaderRegistry.h"
 #include "ui/core/Screen.h"
@@ -7,12 +8,15 @@
 
 #include <functional>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 namespace
 {
 using namespace gameui;
 using namespace fairygui;
+
+static_assert(!std::is_base_of_v<net::NetAgent, Screen>);
 
 constexpr float kStep = 1.0f / 60.0f;
 
@@ -41,6 +45,7 @@ struct Trace
     int revealed = 0;
     int backs = 0;
     int failures = 0;
+    int deactivated = 0;
     int exited = 0;
     int destroyed = 0;
     bool loading = false;
@@ -58,10 +63,16 @@ struct Trace
     std::function<bool(Screen&)> failed;
 };
 
-class ProbePage final : public Screen
+class PageAgent final : public net::NetAgent
 {
 public:
     using net::NetAgent::dispatchPush;
+};
+
+class ProbePage final : public Screen
+{
+public:
+    std::shared_ptr<PageAgent> agent() const { return m_agent; }
     explicit ProbePage(Trace* trace) : m_trace(*trace) { ++m_trace.constructed; }
     ~ProbePage() override { ++m_trace.destroyed; }
 
@@ -137,8 +148,15 @@ public:
         return m_trace.failed && m_trace.failed(*this);
     }
 
+    void onDeactivate() override
+    {
+        ++m_trace.deactivated;
+        m_agent->detach();
+    }
+
     void onExit() override
     {
+        CHECK(m_trace.deactivated == 1);
         ++m_trace.exited;
         if (m_trace.exit)
             m_trace.exit(*this);
@@ -146,6 +164,7 @@ public:
 
 private:
     Trace& m_trace;
+    std::shared_ptr<PageAgent> m_agent = std::make_shared<PageAgent>();
 };
 
 class HideWidget final : public UIWidget
@@ -407,13 +426,17 @@ TEST_SUITE("ScreenNavigation")
 
     TEST_CASE("network push queues navigation until typed dispatch has returned")
     {
+        int received = 0;
         Trace base, top;
         NavigationTicket pop;
         NavigationFixture fixture;
         auto& screens = fixture.screens();
         auto& original = fixture.push(base);
         auto& page = static_cast<ProbePage&>(fixture.push(top));
-        page.listenPush([&](PB::Game::AccountKickedPush&) {
+        auto agent = page.agent();
+        agent->listenPush([&](PB::Game::AccountKickedPush&) {
+            if (++received != 1)
+                return;
             pop = screens.popFrom(page);
             CHECK(pop.pending());
             CHECK(page.isActive());
@@ -422,7 +445,15 @@ TEST_SUITE("ScreenNavigation")
         PB::Game::AccountKickedPush push;
         std::string bytes;
         REQUIRE(push.SerializeToString(&bytes));
-        page.dispatchPush(static_cast<uint16_t>(PB::Game::AccountKickedPush::Id), bytes);
+        const auto dispatch = [bytes](PageAgent& target) {
+            target.dispatchPush(static_cast<uint16_t>(PB::Game::AccountKickedPush::Id), bytes);
+        };
+        top.exit = [dispatch, &received](Screen& self) {
+            dispatch(*static_cast<ProbePage&>(self).agent());
+            CHECK(received == 1);
+        };
+        dispatch(*agent);
+        REQUIRE(received == 1);
         REQUIRE(pop.pending());
         CHECK(screens.getCurrentScreen() == &page);
         screens.update(kStep);
@@ -430,6 +461,10 @@ TEST_SUITE("ScreenNavigation")
         CHECK(screens.getCurrentScreen() == &original);
         CHECK(top.updated == 0);
         CHECK(top.destroyed == 1);
+        CHECK(top.deactivated == 1);
+        CHECK(top.exited == 1);
+        dispatch(*agent);
+        CHECK(received == 1);
     }
 
     TEST_CASE("same source keeps first arguments, rejects conflicts and allows cancellation")
@@ -611,6 +646,7 @@ TEST_SUITE("ScreenNavigation")
         CHECK_FALSE(static_cast<bool>(failed));
         CHECK(bad.constructed == 1);
         CHECK(bad.destroyed == 1);
+        CHECK(bad.deactivated == 1);
         CHECK(bad.prepared == 0);
         CHECK(bad.exited == 0);
         REQUIRE(screens.getCurrentScreen() == &page);
@@ -836,15 +872,24 @@ TEST_SUITE("ScreenNavigation")
             top.create = leave;
             resume = true;
         }
-        fixture.push(top);
+        auto agent = static_cast<ProbePage&>(fixture.push(top)).agent();
         REQUIRE(pop.pending());
         CHECK(top.entered == 0);
+        CHECK(top.deactivated == 0);
+        int received = 0;
+        agent->listenPush([&](PB::Game::AccountKickedPush&) { ++received; });
+        const auto dispatch = [&] { agent->dispatchPush(static_cast<uint16_t>(PB::Game::AccountKickedPush::Id), ""); };
+        dispatch();
+        REQUIRE(received == 1);
         if (!resume)
         {
             screens.update(kStep);
             CHECK(pop.committed());
             CHECK(top.destroyed == 1);
             CHECK(top.exited == 0);
+            CHECK(top.deactivated == 1);
+            dispatch();
+            CHECK(received == 1);
         }
         else
         {
@@ -854,6 +899,9 @@ TEST_SUITE("ScreenNavigation")
             CHECK(top.created == 1);
             CHECK(top.entered == 1);
             CHECK(top.updated == 0);
+            CHECK(top.deactivated == 0);
+            dispatch();
+            CHECK(received == 2);
         }
     }
 

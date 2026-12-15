@@ -95,19 +95,34 @@ bool UIWidget::_create()
     return true;
 }
 
+void UIWidget::_deactivate()
+{
+    if (m_deactivated)
+        return;
+    m_deactivated = true;
+    onDeactivate();
+}
+
+void UIWidget::_notifyHide()
+{
+    // 停用回调可能同步触发强制关闭，由先到的路径配对 onShow。
+    if (!m_hidePending)
+        return;
+    m_hidePending = false;
+    onHide();
+}
+
 void UIWidget::_destroy()
 {
-    // 外部可能仍持有控件引用，关闭时就解除网络订阅。
-    detach();
+    if (m_destroying)
+        return;
+    m_destroying = true;
+    _deactivate();
 
     // 让子类有机会停止动画，避免动画结束后回调访问已经销毁的对象
     onStopAnimations();
 
-    // 已执行 onShow 的控件在强制关闭时也需要配对一次 onHide。
-    if (m_state == UIState::Visible || m_state == UIState::Hiding)
-    {
-        onHide();
-    }
+    _notifyHide();
 
     onDestroy();
     if (m_root)
@@ -127,7 +142,7 @@ void UIWidget::_destroy()
 
 void UIWidget::close()
 {
-    if (m_state != UIState::Visible)
+    if (m_destroying || m_state != UIState::Visible)
         return;
     _doHide();
 }
@@ -139,9 +154,10 @@ void UIWidget::_doShow()
     std::weak_ptr<UIWidget> weak = weak_from_this();
     doShowAnimation(onceCallback([weak]() {
         auto self = weak.lock();
-        if (!self || !self->m_manager || self->m_state != UIState::Showing)
+        if (!self || !self->m_manager || self->m_destroying || self->m_state != UIState::Showing)
             return;
         self->m_state = UIState::Visible;
+        self->m_hidePending = true;
         self->onShow();
     }, "doShowAnimation: callback fired more than once"));
 }
@@ -152,11 +168,12 @@ void UIWidget::_doHide()
     std::weak_ptr<UIWidget> weak = weak_from_this();
     doHideAnimation(onceCallback([weak]() {
         auto self = weak.lock();
-        if (!self || !self->m_manager || self->m_state != UIState::Hiding)
+        if (!self || !self->m_manager || self->m_destroying || self->m_state != UIState::Hiding)
             return;
         self->m_state = UIState::Hidden;
         self->m_root->setVisible(false);
-        self->onHide();
+        self->_deactivate();
+        self->_notifyHide();
         UIManager* mgr = self->m_manager;
         if (mgr)
             mgr->_onWidgetHidden(self.get());

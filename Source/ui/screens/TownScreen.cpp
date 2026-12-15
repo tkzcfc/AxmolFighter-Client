@@ -134,13 +134,18 @@ TownScreen::~TownScreen()
         m_npcInteraction->shutdown();
 }
 
+void TownScreen::onDeactivate()
+{
+    m_network.detach();
+}
+
 void TownScreen::stopTownSync()
 {
     if (!m_townSync)
         return;
     // 推送监听挂在页面上，初始化失败时页面仍可能存活。先撤销回调，再释放同步器和表现层。
     m_entryRetryLifetime.reset();
-    detach();
+    m_network.detach();
     m_townSync->clear();
     m_townSync.reset();
 }
@@ -153,11 +158,17 @@ TownScreen::TownScreen(TownBootParams boot) : m_boot(std::move(boot))
     m_characterId = session.selectedCharacter.characterID;
     if (m_boot.townId <= 0)
         m_boot.townId = DEFAULT_TOWN_ID;
-    m_townSync = std::make_unique<TownSync>(m_world, *this);
+    m_townSync = std::make_unique<TownSync>(m_world, m_network);
     if (m_boot.serverReturn)
         m_enterId = m_townSync->beginServerEnterAttempt(m_boot.serverReturn->enterId);
     // 构造时接收加载窗口内的增量；入场编号必须先于监听生效。
     m_townSync->start();
+}
+
+void TownScreen::replayReturnPushes(const std::vector<std::pair<std::uint16_t, std::string>>& pushes)
+{
+    for (const auto& [id, bytes] : pushes)
+        m_network.replayReturnPush(id, bytes);
 }
 
 bool TownScreen::sameSession() const
@@ -788,7 +799,7 @@ void TownScreen::refreshLocalPet()
 void TownScreen::requestEnterScene(const PB::Game::EnterSceneReq& request,
                                    std::function<void(const PB::Game::EnterSceneResp*, std::string_view)> reply)
 {
-    call(request, std::move(reply));
+    m_network.call(request, std::move(reply));
 }
 
 void TownScreen::presentEnterNetworkError()
@@ -937,7 +948,7 @@ void TownScreen::reportLocalState(float delta)
     report.set_client_time_ms(static_cast<uint64_t>(monotonicNowMs()));
     report.set_ack_correction_seq(m_ackCorrectionSeq);
     fillLocalMovement(report.mutable_movement());
-    this->notify(report);
+    m_network.notify(report);
 
     m_reportTimer  = 0.0f;
     m_forceReport  = false;
@@ -964,9 +975,9 @@ void TownScreen::applyLocalCorrection()
 
 void TownScreen::addMessagePushReceiver()
 {
-    this->listenPush([this](PB::Town::TownPositionCorrectionPush& push) { receivePositionCorrection(push); });
+    m_network.listenPush([this](PB::Town::TownPositionCorrectionPush& push) { receivePositionCorrection(push); });
 
-    this->listenPush([this](PB::Game::DuelInvitePush& push) {
+    m_network.listenPush([this](PB::Game::DuelInvitePush& push) {
         if (!isCurrentTown())
             return;
         cancelNpcInteraction();
@@ -977,7 +988,7 @@ void TownScreen::addMessagePushReceiver()
         m_interactingPlayerId = push.from_player_id();
     });
 
-    this->listenPush([this](PB::Game::DuelStartPush& push) {
+    m_network.listenPush([this](PB::Game::DuelStartPush& push) {
         // 决斗可能在选关页覆盖城镇后才成立，入场只依赖原会话和有效场次。
         if (!canEnterDuel(m_identity) || !push.battle_id() || push.room_id() <= 0 || push.class_ids_size() != 2 ||
             push.opponent_player_id() <= 0 || push.opponent_player_id() == m_playerId ||
@@ -1009,7 +1020,7 @@ void TownScreen::addMessagePushReceiver()
             AXLOGW("TownScreen: duel entry rejected for battle {}", m_duelBattleId);
     });
 
-    this->listenPush([this](PB::Game::DuelEndPush& push) {
+    m_network.listenPush([this](PB::Game::DuelEndPush& push) {
         if (!sameSession())
             return;
         cancelNpcInteraction();
@@ -1290,7 +1301,7 @@ void TownScreen::sendDuelInvite(int64_t targetPlayerId)
     req.set_target_player_id(targetPlayerId);
     m_interactingPlayerId = targetPlayerId;
     const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
-    call(req, [this, weak, targetPlayerId](const PB::Game::DuelInviteResp* resp, std::string_view err) {
+    m_network.call(req, [this, weak, targetPlayerId](const PB::Game::DuelInviteResp* resp, std::string_view err) {
         if (weak.expired() || !isCurrentTown())
             return;
         if ((!resp || resp->code() != 0) && m_interactingPlayerId == targetPlayerId)
@@ -1316,7 +1327,7 @@ void TownScreen::respondDuelInvite(int32_t accept)
     PB::Game::DuelRespondReq req;
     req.set_accept(accept);
     const std::weak_ptr<EntryRetryLifetime> weak = m_entryRetryLifetime;
-    call(req, [this, weak, interactingPlayerId](const PB::Game::DuelRespondResp* resp, std::string_view err) {
+    m_network.call(req, [this, weak, interactingPlayerId](const PB::Game::DuelRespondResp* resp, std::string_view err) {
         if (weak.expired() || !isCurrentTown())
             return;
         if ((!resp || resp->code() != 0) && m_interactingPlayerId == interactingPlayerId)

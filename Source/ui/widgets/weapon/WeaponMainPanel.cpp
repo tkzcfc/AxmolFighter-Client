@@ -6,8 +6,8 @@
 
 #include "AppContext.h"
 #include "ui/input/ArtifactLoadoutData.h"
-#include "ui/input/ArtifactLoadoutStore.h"
-#include "ui/progress/FeatureProgressSync.h"
+#include "ui/progress/ArtifactSave.h"
+#include "ui/widgets/common/MessageDialog.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/GameDef.h"
@@ -50,6 +50,40 @@ std::vector<mugen::sim::ArtifactSlotSetup> buildArtifactSlotVector(
         slots = {draft[0]};
     return slots;
 }
+
+using SaveState = ArtifactSave::State;
+
+bool canResolveWeapon(const WeaponLocalState& state)
+{
+    // 未发送和明确拒绝也会保留草稿，只有就绪时没有状态消息。
+    return !state.saving() && !state.resultUnknown() && (state.hasConflict() || !state.saveMessage().empty());
+}
+
+GButton* addAction(GComponent* root, float x, float y, const char* title)
+{
+    auto* button = UIPackage::createObject("Common_Base", "ButtonYes")->as<GButton>();
+    button->setPosition(x, y);
+    button->setTitle(title);
+    button->setVisible(false);
+    root->addChild(button);
+    return button;
+}
+
+bool canRetry(SaveState state)
+{
+    return state == SaveState::NotSent || state == SaveState::Rejected || state == SaveState::Conflict;
+}
+
+std::string describeSlots(const ArtifactSave::Slots& slots)
+{
+    auto describe = [&](size_t index) -> std::string {
+        if (index >= slots.size() || !slots[index].armamentId)
+            return "空";
+        const auto& slot = slots[index];
+        return fmt::format("#{} 职业{} {}星", slot.armamentId, slot.occupation, slot.star);
+    };
+    return fmt::format("槽1 {}　槽2 {}", describe(0), describe(1));
+}
 }  // namespace
 
 GComponent* WeaponMainPanel::container() const
@@ -59,7 +93,7 @@ GComponent* WeaponMainPanel::container() const
 
 void WeaponMainPanel::onCreate()
 {
-    addClickListener(getChild<GButton>("btnBack"), AX_CALLBACK_1(WeaponMainPanel::onClickBack, this));
+    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { onBack(); });
 
     auto* root          = container();
     m_itemList          = root->getChild("itemList")->as<GList>();
@@ -92,6 +126,15 @@ void WeaponMainPanel::onCreate()
 
     m_itemList->setDefaultItem(kItemUrl);
 
+    m_detailText->setAutoSize(AutoSizeType::SHRINK);
+    m_retryWeapon = addAction(root, 40, 588, "重新提交武装");
+    m_discardWeapon = addAction(root, 220, 588, "放弃武装草稿");
+    addClickListener(m_retryWeapon, [](EventContext*) {
+        auto& state = WeaponLocalState::instance();
+        if (canResolveWeapon(state))
+            state.retryDraft();
+    });
+    addClickListener(m_discardWeapon, [this](EventContext*) { confirmDraftAction(DraftAction::DiscardWeapon); });
     bindArtifactSlots();
 }
 
@@ -130,6 +173,34 @@ void WeaponMainPanel::bindArtifactSlots()
         const int32_t slotIndex = static_cast<int32_t>(i);
         addClickListener(button, [this, slotIndex](EventContext*) { onClickArtifactSlot(slotIndex); });
     }
+
+    // 详情和预览之间放状态，恢复操作沿用列表下方的空行。
+    m_detailText->setSize(m_detailText->getWidth(), 132);
+    auto* status = GBasicTextField::create();
+    status->setTouchable(false);
+    status->setAutoSize(AutoSizeType::SHRINK);
+    status->setSingleLine(false);
+    *status->getTextFormat() = *m_detailText->getTextFormat();
+    status->applyTextFormat();
+    status->setPosition(640, 178);
+    status->setSize(614, 98);
+    root->addChild(status);
+    m_artifactStatus = status;
+
+    m_retryArtifact = addAction(root, 40, 652, "重试神器保存");
+    m_discardArtifact = addAction(root, 220, 652, "放弃神器草稿");
+    m_retryCache = addAction(root, 400, 652, "重试本地保存");
+    addClickListener(m_retryArtifact, [](EventContext*) {
+        auto& save = *AppContext::get().artifactSave();
+        if (canRetry(save.state()))
+            save.submit(save.draft());
+    });
+    addClickListener(m_discardArtifact, [this](EventContext*) { confirmDraftAction(DraftAction::DiscardArtifact); });
+    addClickListener(m_retryCache, [](EventContext*) {
+        auto& save = *AppContext::get().artifactSave();
+        if (save.cacheDirty() && !save.retryCache())
+            MessageDialog::show("本地保存仍未成功，请检查存储空间。服务器已保存的神器不会丢失。");
+    });
 }
 
 void WeaponMainPanel::onShow()
@@ -138,50 +209,36 @@ void WeaponMainPanel::onShow()
     // 重新显示时退出指派模式，列表恢复本职业过滤。
     m_assignSlot = -1;
     rebuildList();
-    hydrateArtifactDraft();
+    const std::weak_ptr<WeaponMainPanel> weakPanel = std::static_pointer_cast<WeaponMainPanel>(shared_from_this());
+    m_weaponObserver = WeaponLocalState::instance().observe([weakPanel] {
+        if (auto panel = weakPanel.lock(); panel && panel->getState() == UIState::Visible)
+        {
+            ++panel->m_weaponRevision;
+            panel->refreshSelectionHighlights();
+            panel->refreshDetail();
+        }
+    });
+    m_artifactObserver = AppContext::get().artifactSave()->observe([weakPanel] {
+        if (auto panel = weakPanel.lock(); panel && panel->getState() == UIState::Visible)
+            panel->refreshArtifactSlots();
+    });
     refreshArtifactSlots();
     refreshDetail();
     refreshSpinePreview();
 }
 
-// 每次显示前回填草稿，权威顺序：在途同步请求（服务端下一次将确认的装配）
-// → 本地存储（已确认）。面板关闭即销毁，若只读存储，ack 写库前重开的面板
-// 会用过期装配做整槽替换，丢失在途确认的槽位。城镇只读不写；ack 后的写库仍归 FPS。
-// — AMENDMENT 2
-void WeaponMainPanel::hydrateArtifactDraft()
+void WeaponMainPanel::onHide()
 {
-    m_artifactDraft = {};
-    auto* session = AppContext::get().gameSession();
-    if (!session || session->selectedCharacter.characterID <= 0)
-        return;
-
-    const auto pending = FeatureProgressSync::instance().pendingArtifactSlots();
-    if (pending)
-    {
-        // 与存储路径同构：size1 → {v[0], 空}；size2 → {v[0], v[1]}；空 → 全零。
-        if (!pending->empty())
-            m_artifactDraft[0] = (*pending)[0];
-        if (pending->size() > 1)
-            m_artifactDraft[1] = (*pending)[1];
-        return;
-    }
-
-    const auto stored = loadArtifactSlotsForCharacter(session->selectedCharacter.characterID);
-    if (!stored)
-    {
-        // 存储文本损坏：保持全零草稿，不改写存储。
-        AXLOGW("WeaponMainPanel: invalid local artifact slot storage for character {}; using empty slots",
-               session->selectedCharacter.characterID);
-        return;
-    }
-    if (!stored->empty())
-        m_artifactDraft[0] = (*stored)[0];
-    if (stored->size() > 1)
-        m_artifactDraft[1] = (*stored)[1];
+    m_weaponObserver.reset();
+    m_artifactObserver.reset();
 }
 
 void WeaponMainPanel::onDestroy()
 {
+    m_weaponObserver.reset();
+    m_retryWeapon = nullptr;
+    m_discardWeapon = nullptr;
+    m_artifactObserver.reset();
     if (m_previewSpine)
         m_previewSpine->setContent(nullptr);
     m_itemList        = nullptr;
@@ -197,10 +254,14 @@ void WeaponMainPanel::onDestroy()
     m_btnFormPreview  = nullptr;
     m_artifactSlots.fill(nullptr);
     m_artifactIcons.fill(nullptr);
+    m_artifactStatus = nullptr;
+    m_retryArtifact = nullptr;
+    m_discardArtifact = nullptr;
+    m_retryCache = nullptr;
     m_previewSpineId  = 0;
 }
 
-void WeaponMainPanel::onClickBack(EventContext*)
+void WeaponMainPanel::onBack()
 {
     // 指派模式中先退出指派并恢复本职业列表，再次点击才关闭面板。
     if (m_assignSlot >= 0)
@@ -209,7 +270,55 @@ void WeaponMainPanel::onClickBack(EventContext*)
         rebuildList();
         return;
     }
-    close();
+    confirmDraftAction(DraftAction::Leave);
+}
+
+void WeaponMainPanel::confirmDraftAction(DraftAction action)
+{
+    const auto& weapon = WeaponLocalState::instance();
+    const auto artifact = AppContext::get().artifactSave()->state();
+    const bool leave = action == DraftAction::Leave;
+    const bool discardWeapon = action != DraftAction::DiscardArtifact && canResolveWeapon(weapon);
+    const bool discardArtifact = action != DraftAction::DiscardWeapon && canRetry(artifact);
+    std::string message;
+    if (leave && (weapon.resultUnknown() || artifact == SaveState::Unknown))
+    {
+        const auto pending = weapon.resultUnknown() ? (artifact == SaveState::Unknown ? "武装和神器" : "武装") : "神器";
+        message = fmt::format("{}保存结果待确认。请重登选角核对，重登会清除未提交的草稿。\n", pending);
+    }
+    if (discardWeapon || discardArtifact)
+    {
+        const auto drafts = discardWeapon ? (discardArtifact ? "武装和神器" : "武装") : "神器";
+        message += fmt::format("放弃{}草稿{}吗？取消可继续编辑。", drafts, leave ? "并离开" : "并恢复已确认的设置");
+    }
+    else if (!message.empty())
+        message += "现在离开吗？";
+    else
+    {
+        if (leave)
+            close();
+        return;
+    }
+
+    const std::weak_ptr<WeaponMainPanel> weakPanel = std::static_pointer_cast<WeaponMainPanel>(shared_from_this());
+    const std::weak_ptr<void> visit = m_weaponObserver;
+    MessageDialog::show(message, [weakPanel, visit, leave, discardWeapon, discardArtifact,
+                                  weaponRevision = m_weaponRevision, artifactRevision = m_artifactRevision] {
+        auto panel = weakPanel.lock();
+        if (!panel || visit.expired() || panel->getState() != UIState::Visible)
+            return;
+        // 单独放弃时，另一路保存的回执不应取消本次选择。
+        if ((leave || discardWeapon) && panel->m_weaponRevision != weaponRevision)
+            return;
+        if ((leave || discardArtifact) && panel->m_artifactRevision != artifactRevision)
+            return;
+        if (discardWeapon)
+            WeaponLocalState::instance().discardDraft();
+        if (discardArtifact)
+            AppContext::get().artifactSave()->discardDraft();
+        if (leave)
+            panel->close();
+    }, [] {}, MessageDialog::BackPolicy::Cancel);
 }
 
 int32_t WeaponMainPanel::occupation() const
@@ -279,7 +388,7 @@ void WeaponMainPanel::bindItem(GComponent* item, int32_t armamentId, bool select
         url = !cfg->iconList.empty() ? cfg->iconList : cfg->icon;
     icon->setURL(url);
 
-    const bool isAppearance = (WeaponLocalState::instance().appearanceId() == armamentId);
+    const bool isAppearance = (WeaponLocalState::instance().draftAppearanceId() == armamentId);
     if (auto* title = item->getChild("title"))
     {
         title->setText(fmt::format("#{} L{}★{}{}", armamentId, inst ? inst->level : 1, inst ? inst->star : 0,
@@ -317,7 +426,7 @@ void WeaponMainPanel::rebuildList()
 
         if (m_titleText)
             m_titleText->setText(
-                fmt::format("神器槽位 {} / Assign artifact ({} items)", m_assignSlot + 1, m_listIds.size()));
+                fmt::format("神器槽位 {} · 选武装或再点槽位卸下", m_assignSlot + 1));
         AXLOGI("WeaponMainPanel: listed {} assign candidates (slot={})", m_listIds.size(), m_assignSlot + 1);
         return;
     }
@@ -364,12 +473,27 @@ void WeaponMainPanel::onClickItem(int32_t armamentId)
 void WeaponMainPanel::refreshDetail()
 {
     auto& state      = WeaponLocalState::instance();
+    const bool resolve = canResolveWeapon(state);
+    m_retryWeapon->setVisible(resolve);
+    m_discardWeapon->setVisible(resolve);
+    m_itemList->setHeight(resolve ? 496 : 560);
+    auto status = state.saveMessage();
+    if (status.empty())
+        status = state.appearanceId() ? fmt::format("已确认外观：#{}", state.appearanceId()) : "已确认外观：无";
+    if (state.resultUnknown())
+        status += "\n可继续编辑或离开。";
+    if (!state.hasConflict() && state.appearanceId() != state.draftAppearanceId())
+    {
+        auto appearance = [](int32_t id) { return id ? fmt::format("#{}", id) : std::string("无"); };
+        status += fmt::format("\n外观 · 已确认：{}　草稿：{}", appearance(state.appearanceId()),
+                              appearance(state.draftAppearanceId()));
+    }
     const auto* inst = state.find(m_selectedId);
     const auto* cfg  = findConfig(m_selectedId);
 
     if (!inst || !cfg)
     {
-        m_detailText->setText("No selection");
+        m_detailText->setText("请选择武装\n" + status);
         return;
     }
 
@@ -385,20 +509,14 @@ void WeaponMainPanel::refreshDetail()
         }
     }
     const std::string artifactLine =
-        artifactRow ? fmt::format("artifact skillId={} star={}", artifactRow->skillId, artifactRow->star)
-                    : "artifact skillId: (no authored row)";
+        artifactRow ? fmt::format("神器技能 #{}（{}星）", artifactRow->skillId, artifactRow->star)
+                    : "暂无神器技能";
 
     m_detailText->setText(fmt::format(
-        "ID: {}  nameId: {}  quality: {}  occupation: {}\n"
-        "level: {}/{}  star: {}/{}  grade: {}/{}\n"
-        "skillId: {} (combo={})  appearance: {}\n"
-        "spineId: {}  anim: {}  videoId: {}\n"
-        "video: {}\n"
-        "{}",
-        cfg->id, cfg->nameId, cfg->quality, cfg->occupation, inst->level, WeaponLocalState::kMaxLevel, inst->star,
-        WeaponLocalState::kMaxStar, inst->grade, WeaponLocalState::kMaxGrade, inst->skillId, cfg->comboSkill,
-        state.appearanceId() == inst->configId ? "YES" : "no", cfg->spineId, cfg->spineAnim, cfg->video,
-        cfg->videoPath.empty() ? "(none)" : cfg->videoPath, artifactLine));
+        "武装 #{}　品质 {}　职业 {}　{}\n等级 {}/{}　星级 {}/{}　进阶 {}/{}\n技能 #{}　{}\n{}",
+        cfg->id, cfg->quality, cfg->occupation, state.draftAppearanceId() == inst->configId ? "已选外观" : "",
+        inst->level, WeaponLocalState::kMaxLevel, inst->star, WeaponLocalState::kMaxStar, inst->grade,
+        WeaponLocalState::kMaxGrade, inst->skillId, artifactLine, status));
 }
 
 void WeaponMainPanel::refreshArtifactSlots()
@@ -407,8 +525,51 @@ void WeaponMainPanel::refreshArtifactSlots()
     if (!m_artifactSlots[0] || !m_artifactSlots[1])
         return;
 
-    // 双空槽同样可见可点（AMENDMENT 1）：城镇是指派入口，空槽沿用与占用槽旁
-    // 空格一致的显示规则；战斗 HUD 的双空隐藏规则不适用于此处。
+    const auto& save = *AppContext::get().artifactSave();
+    const auto draft = save.draft();
+    const auto confirmed = save.confirmed();
+    const auto state = save.state();
+    ++m_artifactRevision;
+    if (!save.saving())
+        m_replacedEdit = false;
+    m_artifactDraft = {};
+    std::copy_n(draft.begin(), std::min(draft.size(), kArtifactSlotCount), m_artifactDraft.begin());
+
+    std::string status;
+    switch (state)
+    {
+    case SaveState::Ready:
+        status = "神器 · 点击右侧槽位更换武装";
+        break;
+    case SaveState::Saving:
+        status = m_replacedEdit ? "神器保存中，之前待发的修改已被最新编辑替换。"
+                                : "神器保存中，可继续编辑或离开。";
+        break;
+    case SaveState::NotSent:
+        status = "神器未发送，请检查连接和装配后重试。";
+        break;
+    case SaveState::Rejected:
+        status = "服务器拒绝了神器装配，已保留草稿。可修改后重试。";
+        break;
+    case SaveState::Unknown:
+        status = "神器保存结果待确认，可继续编辑或离开。\n请重新登录选角核对，重登将清除未提交的草稿。";
+        break;
+    case SaveState::Conflict:
+        status = "神器装配与服务器不同，请核对后选择重新提交或放弃草稿。";
+        break;
+    }
+    if (canRetry(state) || state == SaveState::Saving)
+        status += fmt::format("\n已确认：{}\n草　稿：{}", confirmed ? describeSlots(*confirmed) : "暂无记录",
+                              describeSlots(draft));
+    if (save.cacheDirty())
+        status += "\n已确认的神器装配尚未保存到本地。";
+    m_artifactStatus->setText(status);
+    m_retryArtifact->setTitle(state == SaveState::Conflict ? "重新提交神器" : "重试神器保存");
+    m_retryArtifact->setVisible(canRetry(state));
+    m_discardArtifact->setVisible(canRetry(state));
+    m_retryCache->setVisible(save.cacheDirty());
+    m_retryCache->setX(canRetry(state) ? 400 : 40);
+
     for (size_t i = 0; i < kArtifactSlotCount; ++i)
     {
         auto* button        = m_artifactSlots[i];
@@ -437,22 +598,18 @@ void WeaponMainPanel::refreshArtifactSlots()
             }
             button->setGrayed(false);
         }
-        button->setTouchable(!m_artifactSyncInFlight);
+        button->setTouchable(true);
     }
 }
 
 void WeaponMainPanel::onClickArtifactSlot(int32_t slotIndex)
 {
-    if (!m_artifactSlots[0] || m_artifactSyncInFlight)
-        return;
-
     // 指派模式下再次点击同一占用槽 = 清空该槽并请求保存。
     if (m_artifactDraft[slotIndex].armamentId != 0 && m_assignSlot == slotIndex)
     {
         m_artifactDraft[slotIndex] = {};
         m_assignSlot               = -1;
         rebuildList();
-        refreshArtifactSlots();
         requestSave();
         return;
     }
@@ -463,10 +620,10 @@ void WeaponMainPanel::onClickArtifactSlot(int32_t slotIndex)
 }
 
 // 指派列表点击：按该行自身职业校验作者星级行、技能元数据与两槽职业唯一性，
-// 通过后写入草稿并请求保存；任一拒绝仅英文告警，草稿保持不变、停留在指派模式。
+// 校验未通过时保留当前草稿与指派模式。
 void WeaponMainPanel::tryAssignFromRow(int32_t armamentId, int32_t rowOccupation)
 {
-    if (m_assignSlot < 0 || m_artifactSyncInFlight)
+    if (m_assignSlot < 0)
         return;
 
     // 星级优先用本地实例星级（须存在同星级的作者行），否则退回 1 星作者行；
@@ -481,18 +638,21 @@ void WeaponMainPanel::tryAssignFromRow(int32_t armamentId, int32_t rowOccupation
     {
         AXLOGW("WeaponMainPanel: no authored artifact star row for armament={} occupation={}", armamentId,
                rowOccupation);
+        MessageDialog::show("该武装没有可用的神器星级，请选择其他武装。");
         return;
     }
     if (!starRow->skillIdPresent || starRow->skillId <= 0)
     {
         AXLOGW("WeaponMainPanel: artifact star row armament={} occupation={} star={} has no positive item-artifact-skill id",
                armamentId, rowOccupation, starRow->star);
+        MessageDialog::show("该武装没有神器技能，请选择其他武装。");
         return;
     }
     if (!starRow->skill.metadataFound)
     {
         AXLOGW("WeaponMainPanel: artifact star row armament={} occupation={} star={} skill metadata row is missing",
                armamentId, rowOccupation, starRow->star);
+        MessageDialog::show("神器技能资料不完整，请选择其他武装。");
         return;
     }
     // 两个占用槽不得同职业；不清空另一槽、不自动切职业。
@@ -500,6 +660,7 @@ void WeaponMainPanel::tryAssignFromRow(int32_t armamentId, int32_t rowOccupation
     if (m_artifactDraft[other].armamentId != 0 && m_artifactDraft[other].occupation == rowOccupation)
     {
         AXLOGW("WeaponMainPanel: artifact slot {} already equips occupation {}", other + 1, rowOccupation);
+        MessageDialog::show(fmt::format("槽位 {} 已装配同职业武装，请选择其他职业。", other + 1));
         return;
     }
 
@@ -509,51 +670,50 @@ void WeaponMainPanel::tryAssignFromRow(int32_t armamentId, int32_t rowOccupation
     if (!encodeArtifactSlots(buildArtifactSlotVector(draft), encodeError))
     {
         AXLOGW("WeaponMainPanel: artifact slots rejected before save: {}", encodeError);
+        MessageDialog::show("神器槽位数据无效，请重新选择武装。");
         return;
     }
 
     m_artifactDraft = draft;
     m_assignSlot     = -1;
     rebuildList();
-    refreshArtifactSlots();
     requestSave();
 }
 
-// 仅在同步确认后落地：请求期间禁用两格槽位按钮，草稿向量按 0/1/2 元素编码发送。
+// 保存对象统一处理排队与待确认期间的草稿，面板不从单次请求的回执还原预览。
 void WeaponMainPanel::requestSave()
 {
-    if (m_artifactSyncInFlight || !m_artifactSlots[0])
-        return;
-
-    m_artifactSyncInFlight = true;
-    for (auto* button : m_artifactSlots)
-        button->setTouchable(false);
-
+    auto& save = *AppContext::get().artifactSave();
     const auto slots = buildArtifactSlotVector(m_artifactDraft);
-    const std::weak_ptr<WeaponMainPanel> weakPanel =
-        std::static_pointer_cast<WeaponMainPanel>(shared_from_this());
-    FeatureProgressSync::instance().syncArtifactSlots(
-        slots, [weakPanel, slots](bool success, std::string_view error) {
-            if (auto panel = weakPanel.lock())
-                panel->onArtifactSyncCompleted(success, error, slots);
-        });
-}
-
-void WeaponMainPanel::onArtifactSyncCompleted(bool success, std::string_view error,
-                                             const std::vector<mugen::sim::ArtifactSlotSetup>& confirmed)
-{
-    m_artifactSyncInFlight = false;
-    if (success)
+    const std::weak_ptr<WeaponMainPanel> weakPanel = std::static_pointer_cast<WeaponMainPanel>(shared_from_this());
+    const std::weak_ptr<void> visit = m_artifactObserver;
+    if (save.state() == SaveState::Conflict)
     {
-        // 成功时发送向量即服务器确认后的形状，按其回写本地工作集并刷新显示。
-        m_artifactDraft[0] = confirmed.size() > 0 ? confirmed[0] : mugen::sim::ArtifactSlotSetup{};
-        m_artifactDraft[1] = confirmed.size() > 1 ? confirmed[1] : mugen::sim::ArtifactSlotSetup{};
+        // 玩家核对新方案前，仍展示保存对象中保留的草稿。
         refreshArtifactSlots();
+        MessageDialog::show(fmt::format("用以下装配覆盖服务器记录吗？\n{}", describeSlots(slots)),
+                            [weakPanel, visit, slots, revision = m_artifactRevision] {
+                                auto panel = weakPanel.lock();
+                                if (panel && !visit.expired() && panel->getState() == UIState::Visible &&
+                                    panel->m_artifactRevision == revision)
+                                    AppContext::get().artifactSave()->submit(slots);
+                            }, [] {}, MessageDialog::BackPolicy::Cancel);
         return;
     }
-    // 失败：服务器未写库，草稿保持用户本地的形状，仅英文记录并恢复按钮可用性。
-    AXLOGW("WeaponMainPanel: artifact slot sync failed: {}", error);
-    refreshArtifactSlots();
+    save.submit(slots, [weakPanel, visit](bool success, std::string_view error) {
+        if (success || visit.expired())
+            return;
+        auto panel = weakPanel.lock();
+        if (!panel || panel->getState() != UIState::Visible)
+            return;
+        if (error == "superseded by a newer artifact slot request")
+            panel->m_replacedEdit = true;
+        else if (error == "no selected character")
+        {
+            panel->refreshArtifactSlots();
+            MessageDialog::show("请重新选择角色后再保存神器。");
+        }
+    });
 }
 
 void WeaponMainPanel::refreshSpinePreview()

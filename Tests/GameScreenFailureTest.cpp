@@ -6,6 +6,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/sim/net/NetCodec.h"
 #include "net/client_game.pb.h"
+#include "net/NetAgent.h"
 #include "ui/battle/BattleResultPanel.h"
 #include "ui/battle/LocalBattleMode.h"
 #include "ui/battle/LocalRoleUtils.h"
@@ -24,6 +25,12 @@ namespace gameui
 // 只替代战斗启动与表现输入。包管理、挂接、按钮、导航提交和页面销毁均使用实际实现。
 class GameScreenFailureFixture final : public GameScreen
 {
+    class BattleDispatch final : public net::NetAgent
+    {
+    public:
+        static constexpr auto dispatch = &BattleDispatch::dispatchPush;
+    };
+
     class Mode final : public LocalBattleMode
     {
     public:
@@ -119,7 +126,7 @@ public:
             params.copyId = 101;
             REQUIRE(model.party.startDungeon(identity, params.battleId, params.partyDungeonId, params.copyId));
         }
-        m_battleMode = std::make_unique<Online>(params, *this);
+        m_battleMode = std::make_unique<Online>(params, m_network);
         REQUIRE(m_battleMode->init(*getContent()->displayObject()));
         return static_cast<Online&>(*m_battleMode);
     }
@@ -128,7 +135,7 @@ public:
     {
         std::string bytes;
         REQUIRE(push.SerializeToString(&bytes));
-        dispatchPush(static_cast<uint16_t>(Push::Id), bytes);
+        (m_network.*BattleDispatch::dispatch)(static_cast<uint16_t>(Push::Id), bytes);
     }
     void endDuel(uint32_t battleId, int64_t playerId, int reason = 2, int slot = 0, uint32_t endFrame = 0)
     {

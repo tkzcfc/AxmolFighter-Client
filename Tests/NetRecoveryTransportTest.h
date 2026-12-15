@@ -24,6 +24,9 @@ public:
     static const auto& armamentSeeds(const NetClient& client) { return client.m_armamentSeeds; }
     static const auto& petSeeds(const NetClient& client) { return client.m_petSeeds; }
 
+    static void captureProfessions(NetClient& client) { client.m_captureProfessions = true; }
+    static const auto& professionRequests(const NetClient& client) { return client.m_professionRequests; }
+
     static int32_t lastSerial(const NetClient& client) { return -client.m_nextSerial; }
     static bool pending(const NetClient& client, int32_t serial) { return client.m_pendingRequests.count(serial) != 0; }
     static RequestCallback snapshot(const NetClient& client, int32_t serial)

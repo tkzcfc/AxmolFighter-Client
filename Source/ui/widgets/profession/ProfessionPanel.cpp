@@ -6,7 +6,7 @@
 #include "mugen/conf/ProfessionRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/SkillTables.h"
-#include "ui/progress/FeatureProgressSync.h"
+#include "ui/widgets/skill/SkillPresentation.h"
 #include "ui/widgets/skill/SkillLocalState.h"
 
 #include "fairygui/GButton.h"
@@ -25,6 +25,7 @@ namespace gameui
 
 namespace
 {
+constexpr auto kPage = skill_presentation::Page::Profession;
 constexpr float kContainerWidth = 1120.0f;
 constexpr float kContainerHeight = 640.0f;
 constexpr float kMaximumScale = 1.35f;
@@ -45,13 +46,29 @@ void ProfessionPanel::onCreate()
     bindCard(0, "choiceLeft");
     bindCard(1, "choiceRight");
     addClickListener(m_confirmButton, AX_CALLBACK_1(ProfessionPanel::onClickConfirm, this));
-    addClickListener(m_container->getChild("closeButton"), [this](EventContext*) { close(); });
+    addClickListener(m_container->getChild("closeButton"), [this](EventContext*) { onBack(); });
     refreshProfessionChoices();
     layoutForScreen();
 }
 
+void ProfessionPanel::onBack()
+{
+    if (skill_presentation::ownsConflict(kPage))
+    {
+        skill_presentation::confirmDraft(kPage, m_saveObserver, false, [this] { close(); });
+        return;
+    }
+    close();
+}
+
+void ProfessionPanel::onHide()
+{
+    m_saveObserver.reset();
+}
+
 void ProfessionPanel::onShow()
 {
+    m_saveObserver = SkillLocalState::instance().observe([this] { refreshProfessionChoices(); });
     refreshProfessionChoices();
     layoutForScreen();
 }
@@ -69,12 +86,12 @@ void ProfessionPanel::onDestroy()
     m_feedbackText = nullptr;
     m_confirmButton = nullptr;
     m_professionIds.fill(0);
-    m_requestInFlight = false;
 }
 
 void ProfessionPanel::bindCard(size_t index, const char* objectName)
 {
     m_choiceButtons[index] = m_container->getChild(objectName)->as<GButton>();
+    m_choiceButtons[index]->setChangeStateOnClick(false);
     addClickListener(m_choiceButtons[index], [this, index](EventContext*) { onClickCard(index); });
 }
 
@@ -151,6 +168,10 @@ void ProfessionPanel::refreshProfessionChoices()
             refreshCard(index);
     }
 
+    const auto& state = SkillLocalState::instance();
+    const auto action = state.conflictAction();
+    const bool professionConflict = action && action->kind == SkillSave::Kind::Profession;
+    const bool retryProfession = professionConflict && state.retryAction() == action;
     if (candidateCount == 0)
     {
         m_selectedProfessionId = 0;
@@ -161,14 +182,21 @@ void ProfessionPanel::refreshProfessionChoices()
         const bool selectionAvailable =
             m_selectedProfessionId > 0 &&
             std::find(m_professionIds.begin(), m_professionIds.end(), m_selectedProfessionId) != m_professionIds.end();
-        if (!selectionAvailable)
+        if (professionConflict)
+            m_selectedProfessionId = action->target;
+        else if (!selectionAvailable)
             m_selectedProfessionId = m_professionIds[0];
         for (size_t index = 0; index < m_choiceButtons.size(); ++index)
             m_choiceButtons[index]->setSelected(m_professionIds[index] == m_selectedProfessionId);
         m_feedbackText->setText("选择一个进阶方向，确认后即可转职。");
     }
 
-    const bool canConfirm = candidateCount > 0 && !m_requestInFlight;
+    const auto feedback = skill_presentation::saveFeedback(kPage);
+    if (!feedback.empty())
+        m_feedbackText->setText(feedback);
+    m_confirmButton->setTitle(retryProfession ? "重试转职" : "确认转职");
+    const bool canConfirm = candidateCount > 0 && !state.saving() && !state.resultUnknown() &&
+                            (!state.hasConflict() || retryProfession);
     m_confirmButton->setTouchable(canConfirm);
     m_confirmButton->setGrayed(!canConfirm);
 }
@@ -232,8 +260,14 @@ void ProfessionPanel::layoutForScreen()
 
 void ProfessionPanel::onClickCard(size_t index)
 {
-    if (m_requestInFlight || m_professionIds[index] <= 0)
+    if (m_professionIds[index] <= 0)
         return;
+    const auto& state = SkillLocalState::instance();
+    if (state.saving() || state.resultUnknown() || state.hasConflict())
+    {
+        refreshProfessionChoices();
+        return;
+    }
     m_selectedProfessionId = m_professionIds[index];
     for (size_t cardIndex = 0; cardIndex < m_choiceButtons.size(); ++cardIndex)
         m_choiceButtons[cardIndex]->setSelected(m_professionIds[cardIndex] == m_selectedProfessionId);
@@ -244,44 +278,27 @@ void ProfessionPanel::onClickCard(size_t index)
 
 void ProfessionPanel::onClickConfirm(EventContext*)
 {
-    if (m_requestInFlight || m_selectedProfessionId <= 0)
+    auto& state = SkillLocalState::instance();
+    if (state.saving() || state.resultUnknown() || m_selectedProfessionId <= 0)
         return;
-
-    m_requestInFlight = true;
-    m_confirmButton->setTouchable(false);
-    m_confirmButton->setGrayed(true);
-    m_confirmButton->setTitle("正在提交…");
-    m_feedbackText->setText("正在向服务器确认转职结果…");
-
-    const int32_t requestedId = m_selectedProfessionId;
-    const auto weak = std::static_pointer_cast<ProfessionPanel>(shared_from_this());
-    std::weak_ptr<ProfessionPanel> weakPanel = weak;
-    FeatureProgressSync::instance().changeProfession(requestedId, [weakPanel, requestedId](bool success, std::string_view) {
-        if (auto panel = weakPanel.lock())
-            panel->onChangeCompleted(success, requestedId);
-    });
-}
-
-void ProfessionPanel::onChangeCompleted(bool success, int32_t professionId)
-{
-    if (!getUIManager() || getState() == UIState::None)
-        return;
-
-    m_requestInFlight = false;
-    m_confirmButton->setTitle("确认转职");
-    if (success)
+    if (state.hasConflict())
     {
-        m_selectedProfessionId = professionId;
-        refreshCurrentProfession();
-        refreshProfessionChoices();
-        const auto* profession = mugen::conf::Config::instance().find<mugen::conf::ProfessionConfig>(professionId);
-        m_feedbackText->setText("已成功转职为 " + profession->name + "！可以继续选择其他方向。");
+        const auto action = state.retryAction();
+        if (action && action->kind == SkillSave::Kind::Profession && action->target == m_selectedProfessionId)
+            skill_presentation::confirmDraft(kPage, m_saveObserver, true);
+        else
+            refreshProfessionChoices();
         return;
     }
-
-    m_feedbackText->setText("转职未成功，请检查网络后重试。");
-    m_confirmButton->setTouchable(m_selectedProfessionId > 0);
-    m_confirmButton->setGrayed(m_selectedProfessionId <= 0);
+    const std::weak_ptr<void> subscription = m_saveObserver;
+    state.changeProfession(m_selectedProfessionId, [this, subscription](bool success, std::string_view reason) {
+        if (subscription.expired())
+            return;
+        refreshProfessionChoices();
+        const auto& current = SkillLocalState::instance();
+        if (!current.resultUnknown() && !current.hasConflict())
+            m_feedbackText->setText(success ? std::string("转职成功。") : std::string(reason));
+    });
 }
 
 }  // namespace gameui

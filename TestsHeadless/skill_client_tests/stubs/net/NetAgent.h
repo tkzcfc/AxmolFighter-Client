@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/NetErr.h"
+
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -41,7 +43,7 @@ public:
         using Resp = std::remove_cv_t<std::remove_pointer_t<Arg>>;
         if (synchronousFailure)
         {
-            callback(nullptr, "serialize failed");
+            callback(nullptr, NET_ERR_SERIALIZE_FAILED);
             return 0;
         }
         if (unavailable)
@@ -63,6 +65,14 @@ public:
         };
         pending.push_back(std::move(request));
         return static_cast<int32_t>(pending.size());
+    }
+
+    template <typename ReqT, typename Callback>
+    int32_t callForSave(const ReqT& req, Callback callback, float timeout = 10.0f)
+    {
+        if (unavailable)
+            return 0;
+        return call(req, std::move(callback), timeout);
     }
 
     static Pending take()

@@ -141,7 +141,7 @@ void GameScreen::invalidateBattleSession()
             InputFocus::setSampler(nullptr);
         }
     }
-    detach();
+    m_network.detach();
     // 隐藏旧页弹窗，避免从当前确认回调内同步销毁控件；切页提交时由管理器正常销毁。
     getScreenManager()->getUIManager()->setVisibleByOwner(this, false);
 }
@@ -255,6 +255,11 @@ void GameScreen::onEnter()
         setLoadingMessage("正在准备战斗场景…");
     AXLOGI("GameScreen: entered (localRoom={}, netBattle={})", m_local.has_value() ? m_local->roomId : 0,
            m_net.has_value() ? m_net->battleId : 0);
+}
+
+void GameScreen::onDeactivate()
+{
+    m_network.detach();
 }
 
 void GameScreen::onExit()
@@ -905,7 +910,7 @@ std::unique_ptr<IBattleMode> GameScreen::createBattleMode()
     if (m_local)
         return std::make_unique<LocalBattleMode>(*m_local);
     if (m_net)
-        return std::make_unique<NetBattleMode>(*m_net, *this);
+        return std::make_unique<NetBattleMode>(*m_net, m_network);
     return std::make_unique<LocalBattleMode>();
 }
 
@@ -1021,7 +1026,7 @@ void GameScreen::updateNetRecovery(NetBattleMode& net)
 void GameScreen::leaveTownScene()
 {
     PB::Game::LeaveSceneReq req;
-    this->call(req, [](const PB::Game::LeaveSceneResp* resp, std::string_view err) {
+    m_network.call(req, [](const PB::Game::LeaveSceneResp* resp, std::string_view err) {
         if (!resp)
         {
             AXLOGW("GameScreen: leave town scene request failed: {}", err);

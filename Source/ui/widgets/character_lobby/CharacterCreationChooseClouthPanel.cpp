@@ -135,6 +135,11 @@ void CharacterCreationChooseClouthPanel::onShow()
     doSpecialEffect(nullptr);
 }
 
+void CharacterCreationChooseClouthPanel::onDeactivate()
+{
+    m_network.detach();
+}
+
 void CharacterCreationChooseClouthPanel::onDestroy()
 {
     m_createPending.reset();
@@ -294,8 +299,8 @@ void CharacterCreationChooseClouthPanel::onClickCreateButton(EventContext*)
     const auto attempt = std::make_shared<const PartySessionIdentity>(AppContext::get().gameSession()->party.identity());
     m_createPending = attempt;
     setCreating(true);
-    const auto request = call(req, [weak = weak_from_this(), attempt](const PB::Game::CreateCharacterResp* resp,
-                                                                    std::string_view) {
+    const auto request = m_network.call(req, [weak = weak_from_this(), attempt](
+                                                const PB::Game::CreateCharacterResp* resp, std::string_view) {
         const auto panel = std::static_pointer_cast<CharacterCreationChooseClouthPanel>(weak.lock());
         if (!panel || panel->m_createPending != attempt || panel->getState() != UIState::Visible || !panel->m_ownerScreen)
             return;

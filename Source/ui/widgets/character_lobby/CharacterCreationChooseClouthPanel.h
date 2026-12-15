@@ -1,5 +1,6 @@
 #pragma once
 
+#include "net/NetAgent.h"
 #include "ui/widgets/common/Panel.h"
 #include "mugen/conf/GameDef.h"
 
@@ -28,6 +29,7 @@ protected:
     virtual void onShow() override;
 
     virtual void onDestroy() override;
+    void onDeactivate() override;
     void onBack() override;
 
     void updateUI();
@@ -44,6 +46,7 @@ private:
     bool canSubmit() const;
     void setCreating(bool creating);
     void showUnknownResult();
+    net::NetAgent m_network;
     std::shared_ptr<const PartySessionIdentity> m_createPending;
     GButton* m_createButton = nullptr;
     std::string m_createTitle;

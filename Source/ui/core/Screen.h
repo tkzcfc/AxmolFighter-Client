@@ -9,8 +9,6 @@
 #include "FairyGUI.h"
 #include "GLoader3D.h"
 #include "ScreenManager.h"
-#include "net/NetErr.h"
-#include "net/NetAgent.h"
 #include "resource/Resource.h"
 #include "resource/ResourceLoader.h"
 
@@ -20,7 +18,7 @@ using namespace fairygui;
 
 class LoadingLayer;
 
-class Screen : public net::NetAgent
+class Screen
 {
 public:
     Screen();
@@ -66,6 +64,9 @@ public:
     }
 
 protected:
+    // 离场清理前调用一次，即使尚未进入页面。临时遮挡不触发。
+    virtual void onDeactivate() {}
+
     // 声明进入本 Screen 前要准备的资源；什么都不声明就不会显示加载界面，直接创建正式内容。
     // 默认空实现。只应该在这个函数里调用 getResourceLoader() / setResourceLoader()。
     virtual void onPrepareLoad() {}

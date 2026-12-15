@@ -5,6 +5,7 @@
 #include "mugen/conf/tables/ProfessionTables.h"
 #include "net/client_game.pb.h"
 #include "ui/party/PartyWire.h"
+#include "ui/widgets/skill/SkillLocalLogic.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -243,6 +244,14 @@ bool GameSessionModel::setSelectedFromSelectResp(const PB::Game::SelectCharacter
     }
 
     auto nextCharacter = characterFromProto(resp.character());
+    // 发布前用装载时的同一套规则校验。空表允许首次播种，残缺存档不能替换当前角色。
+    gameui::skill_local::Inventory nextSkills;
+    std::string skillError;
+    if (!gameui::skill_local::loadForCharacter(nextSkills, nextCharacter.characterID, nextCharacter.professionId,
+                                               nextCharacter.skillSlots, skillError, nextCharacter.skillLevels,
+                                               nextCharacter.level))
+        return false;
+
     nextInventory.equipments = nextCharacter.equipments;
     nextInventory.fashions = nextCharacter.fashions;
     // 重连可以跳过列表请求，只刷新已有的列表项。

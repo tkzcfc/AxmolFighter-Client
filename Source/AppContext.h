@@ -19,7 +19,8 @@ class EventDispatcher;
 
 namespace gameui
 {
-class FeatureProgressSync;
+class ArtifactSave;
+class FashionSave;
 class ConnectionFeedback;
 struct NetBattleParams;
 class PartyClient;
@@ -58,7 +59,8 @@ public:
     gameui::UIManager* uiManager() const;
 
     game::EventDispatcher* eventDispatcher() const { return m_eventDispatcher.get(); }
-    gameui::FeatureProgressSync* featureProgressSync();
+    gameui::FashionSave* fashionSave() const { return m_fashionSave.get(); }
+    gameui::ArtifactSave* artifactSave() const { return m_artifactSave.get(); }
     gameui::PartyClient* partyClient() const { return m_partyClient.get(); }
     gameui::WeaponLocalState* weaponLocalState() const { return m_weaponLocalState.get(); }
     gameui::SkillLocalState* skillLocalState() const { return m_skillLocalState.get(); }
@@ -121,7 +123,8 @@ private:
     std::unique_ptr<game::model::GameSessionModel> m_gameSession;
     // 页面和本地状态退出时还会取消事件订阅，事件分发器须最后释放。
     std::unique_ptr<game::EventDispatcher> m_eventDispatcher;
-    std::unique_ptr<gameui::FeatureProgressSync> m_featureProgressSync;
+    std::unique_ptr<gameui::FashionSave> m_fashionSave;
+    std::unique_ptr<gameui::ArtifactSave> m_artifactSave;
     std::unique_ptr<gameui::PartyClient> m_partyClient;
     std::unique_ptr<gameui::WeaponLocalState> m_weaponLocalState;
     std::unique_ptr<gameui::SkillLocalState> m_skillLocalState;

@@ -46,8 +46,7 @@ public:
         ++AppContext::get().partyClient()->m_returnCandidateAttempts;
 #endif
         // 只分发给本候选，不改队首。取包被拒时随候选销毁，重试仍有完整原件。
-        for (const auto& [id, bytes] : delivery->pushes)
-            dispatchPush(id, bytes);
+        replayReturnPushes(delivery->pushes);
     }
 };
 

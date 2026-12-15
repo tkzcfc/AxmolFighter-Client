@@ -1,9 +1,6 @@
 #include "PetLocalState.h"
 
 #include "AppContext.h"
-#include "core/event/EventDispatcher.h"
-
-#include "ui/progress/FeatureProgressSync.h"
 
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/PetTables.h"
@@ -12,6 +9,17 @@
 
 namespace gameui
 {
+namespace
+{
+InventorySave::Snapshot petSnapshot(const PB::Types::CharacterInfo& character)
+{
+    InventorySave::Snapshot value;
+    value.selected = character.active_pet_id();
+    for (const auto& pet : character.pets())
+        value.rows[pet.config_id()] = {pet.level(), pet.star()};
+    return value;
+}
+}  // namespace
 
 PetLocalState& PetLocalState::instance()
 {
@@ -72,8 +80,6 @@ void PetLocalState::setActive(int32_t configId)
     m_activeId = configId;
     AXLOGI("PetLocalState: active pet={}", configId);
     persistToServer();
-    if (auto* ed = AppContext::get().eventDispatcher())
-        ed->dispatch(game::GameEvent::PetFollowChanged);
 }
 
 void PetLocalState::addLevel(int32_t configId, int32_t delta)
@@ -100,23 +106,56 @@ void PetLocalState::addStar(int32_t configId, int32_t delta)
 
 void PetLocalState::loadFromServer(const PB::Types::CharacterInfo& character)
 {
+    auto value = petSnapshot(character);
+    restore(value);
+    m_save.load(std::move(value));
+}
+
+void PetLocalState::hydrateFromCharacter(const PB::Types::CharacterInfo& character)
+{
+    if (!m_save.beginSelection(character.character_id(), character.class_id()))
+        return;
+    auto value = petSnapshot(character);
+    restore(value);
+    m_save.hydrate(std::move(value), snapshot());
+}
+
+void PetLocalState::resetSession()
+{
+    m_byId.clear();
+    m_seeded = false;
+    m_activeId = 0;
+    m_save.resetSession();
+}
+
+void PetLocalState::restore(const InventorySave::Snapshot& value)
+{
     // 空表补种和部分表补齐都从当前配置开始，不能沿用上一角色的等级和星级。
     m_byId.clear();
     ensureUnlocked();
-    for (const auto& p : character.pets())
+    for (const auto& [id, row] : value.rows)
     {
-        auto* st = find(p.config_id());
+        auto* st = find(id);
         if (!st)
             continue;
-        st->level = std::max(1, p.level());
-        st->star  = std::max(0, p.star());
+        st->level = std::max(1, row.level);
+        st->star  = std::max(0, row.star);
     }
-    m_activeId = character.active_pet_id();
+    m_activeId = value.selected;
+}
+
+InventorySave::Snapshot PetLocalState::snapshot() const
+{
+    InventorySave::Snapshot value;
+    value.selected = m_activeId;
+    for (const auto& [id, st] : m_byId)
+        value.rows[id] = {st.level, st.star};
+    return value;
 }
 
 void PetLocalState::persistToServer()
 {
-    FeatureProgressSync::instance().syncPets();
+    m_save.submit(snapshot());
 }
 
 }  // namespace gameui

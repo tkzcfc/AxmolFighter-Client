@@ -4,14 +4,32 @@
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "ui/battle/LocalLoadout.h"
-#include "ui/input/ArtifactLoadoutStore.h"
 #include "ui/input/ClickRunModeStore.h"
+#include "ui/progress/ArtifactSave.h"
 #include "ui/widgets/skill/SkillLocalState.h"
 
 #include <unordered_map>
 
 namespace gameui
 {
+namespace
+{
+using Hotbar = std::unordered_map<int32_t, int32_t>;
+
+std::optional<Hotbar> confirmedHotbar(const game::model::CharacterModel& character)
+{
+    const auto& skills = SkillLocalState::instance();
+    if (skills.characterId() != character.characterID || skills.professionId() != character.professionId ||
+        skills.confirmedSlots().empty())
+        return std::nullopt;
+
+    // 显式清空的栏位仍属于确认快照，只有缺少快照时才使用职业默认装配。
+    Hotbar slots;
+    for (const auto& binding : skills.confirmedSlots())
+        slots.emplace(binding.slot, binding.leafId);
+    return slots;
+}
+}  // namespace
 
 std::optional<int32_t> resolveLocalPlayerRoleId()
 {
@@ -56,25 +74,27 @@ std::optional<mugen::sim::PlayerSetup> resolveSessionPlayerSetup()
         AXLOGE("resolveSessionPlayerSetup: selected character level {} is not positive", level);
         return std::nullopt;
     }
-    auto& skills = SkillLocalState::instance();
-    if (skills.professionId() <= 0)
-        skills.ensureUnlockedForProfession(session->selectedCharacter.professionId);
-    auto setup = makeSessionPlayerSetup(session->selectedCharacter.classID, session->selectedCharacter.professionId,
-                                        skills.slotToLeaf(), level);
+    const auto& character = session->selectedCharacter;
+    const auto slots = confirmedHotbar(character);
+    auto setup = makeProfessionPlayerSetup(character.classID, character.professionId);
     if (!setup)
     {
         AXLOGE("resolveSessionPlayerSetup: invalid class {} or profession {}", session->selectedCharacter.classID,
                session->selectedCharacter.professionId);
         return setup;
     }
+    if (slots)
+        applyHotbarLeaves(*setup, *slots);
+    setup->level = level;
     const auto clickRunMode = resolveSessionClickRunMode();
     if (!clickRunMode)
         return std::nullopt;
     setup->clickRunMode = *clickRunMode;
-    const auto artifactSlots = loadArtifactSlotsForCharacter(session->selectedCharacter.characterID);
+    // 服务端已确认的装配立即生效，本地缓存可能尚未写入。
+    const auto artifactSlots = AppContext::get().artifactSave()->confirmed();
     if (!artifactSlots)
     {
-        AXLOGE("resolveSessionPlayerSetup: stored artifact slots for character {} is invalid",
+        AXLOGE("resolveSessionPlayerSetup: no confirmed artifact slots for character {}",
                session->selectedCharacter.characterID);
         return std::nullopt;
     }
@@ -104,15 +124,10 @@ std::optional<mugen::sim::PlayerSetup> resolveClassPlayerSetup(int32_t classId)
         session && session->selectedCharacter.characterID != 0 ? session->selectedCharacter.classID : 0;
     const int32_t sessionProfessionId =
         session && session->selectedCharacter.characterID != 0 ? session->selectedCharacter.professionId : 0;
-    const std::unordered_map<int32_t, int32_t>* sessionSlots = nullptr;
+    std::optional<Hotbar> sessionSlots;
     if (sessionClassId == classId && sessionProfessionId > 0)
-    {
-        auto& skills = SkillLocalState::instance();
-        if (skills.professionId() != sessionProfessionId)
-            skills.ensureUnlockedForProfession(sessionProfessionId);
-        sessionSlots = &skills.slotToLeaf();
-    }
-    auto setup = makeClassPlayerSetup(classId, sessionClassId, sessionProfessionId, sessionSlots);
+        sessionSlots = confirmedHotbar(session->selectedCharacter);
+    auto setup = makeClassPlayerSetup(classId, sessionClassId, sessionProfessionId, sessionSlots ? &*sessionSlots : nullptr);
     if (!setup)
         AXLOGE("resolveClassPlayerSetup: invalid class {}", classId);
     return setup;

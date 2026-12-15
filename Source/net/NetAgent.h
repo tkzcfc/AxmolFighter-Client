@@ -71,6 +71,27 @@ public:
     template <typename ReqT, typename Callback>
     int32_t call(const ReqT& req, Callback&& callback, float timeout = 10.0f)
     {
+        return callImpl(req, std::forward<Callback>(callback), timeout, false);
+    }
+
+    /// 保存请求仅在传输层确定未发出时将超时或断线错误替换为 NET_ERR_NOT_SENT。
+    template <typename ReqT, typename Callback>
+    int32_t callForSave(const ReqT& req, Callback&& callback, float timeout = 10.0f)
+    {
+        return callImpl(req, std::forward<Callback>(callback), timeout, true);
+    }
+
+private:
+    int32_t requestImpl(uint16_t msgId,
+                        const char* data,
+                        size_t length,
+                        const std::function<void(bool, uint16_t, const std::string_view&)>& callback,
+                        float timeout,
+                        bool reportNotSent);
+
+    template <typename ReqT, typename Callback>
+    int32_t callImpl(const ReqT& req, Callback&& callback, float timeout, bool reportNotSent)
+    {
         using RespT = detail::CallRespT<Callback>;
         auto cb     = std::decay_t<Callback>(std::forward<Callback>(callback));
 
@@ -81,8 +102,8 @@ public:
             cb(nullptr, NET_ERR_SERIALIZE_FAILED);
             return 0;
         }
-        return request(static_cast<uint16_t>(ReqT::Id), data.data(), data.size(),
-                       [cb = std::move(cb)](bool success, uint16_t msgId, const std::string_view& payload) mutable {
+        return requestImpl(static_cast<uint16_t>(ReqT::Id), data.data(), data.size(),
+                           [cb = std::move(cb)](bool success, uint16_t msgId, const std::string_view& payload) mutable {
             if (!success)
             {
                 cb(nullptr, payload);
@@ -117,9 +138,10 @@ public:
                     cb(nullptr, NET_ERR_UNKNOWN_SERVER_ERROR);
                 }
             }
-        }, timeout);
+        }, timeout, reportNotSent);
     }
 
+public:
     /// 发送单向消息（无需响应）
     void push(uint16_t msgId, const char* data, size_t length);
 

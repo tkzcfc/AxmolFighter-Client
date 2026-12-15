@@ -4,6 +4,7 @@
 #if defined(RUNTIME_IN_AXMOL) && _AX_TESTS
 #    include "net/NetAgent.h"
 #    include "NetRecoveryTransportTest.h"
+#    include "net/client_game.pb.h"
 #    include "net/gateway_client.pb.h"
 
 namespace net
@@ -211,6 +212,71 @@ TEST_SUITE("NetRecoveryTransport")
         Wire::tick(client, 0.5f);
         Wire::receive(client, 3, timed);
         CHECK(order == "wt");
+    }
+
+    TEST_CASE("save failures distinguish failed writes from sent requests in the same session")
+    {
+        NetClient client(1);
+        Wire::begin(client, 11);
+        Wire::event(client, 11, Event::ConnectSuccess);
+        NetAgent agent(&client);
+        using Response = PB::Game::ArtifactSlotSyncResp;
+        const PB::Game::ArtifactSlotSyncReq req;
+        int failedCalls = 0, sentCalls = 0;
+        std::string sentError;
+        const auto failed = agent.callForSave(req, [&](const Response* view, std::string_view error) {
+            CHECK(view == nullptr);
+            CHECK(error == NET_ERR_NOT_SENT);
+            ++failedCalls;
+        });
+        const auto sent = agent.callForSave(req, [&](const Response* view, std::string_view error) {
+            CHECK(view == nullptr);
+            sentError = error;
+            ++sentCalls;
+        });
+        REQUIRE(failed != sent);
+        REQUIRE(Wire::pending(client, failed));
+        REQUIRE(Wire::pending(client, sent));
+        Wire::sent(client, sent, 1.0f);
+        CHECK(failedCalls == 0);
+        CHECK(sentCalls == 0);
+
+        SUBCASE("tick reports the failed write before the sent request times out")
+        {
+            Wire::tick(client);
+            CHECK(failedCalls == 1);
+            CHECK(sentCalls == 0);
+            Wire::tick(client, 1.0f);
+            CHECK(sentError == NET_ERR_TIMEOUT);
+        }
+        SUBCASE("connection loss before the first tick")
+        {
+            Wire::event(client, 11, Event::Disconnect);
+            CHECK(sentError == NET_ERR_CONNECTION_LOST);
+        }
+        SUBCASE("explicit disconnect before the first tick")
+        {
+            client.disconnect();
+            CHECK(sentError == NET_ERR_DISCONNECTED);
+        }
+        SUBCASE("detach cancels both pending saves")
+        {
+            agent.detach();
+            CHECK_FALSE(client.isBusy());
+            Wire::tick(client, 1.0f);
+            Wire::event(client, 11, Event::Disconnect);
+            CHECK(failedCalls == 0);
+            CHECK(sentCalls == 0);
+            return;
+        }
+
+        CHECK(failedCalls == 1);
+        CHECK(sentCalls == 1);
+        CHECK_FALSE(client.isBusy());
+        Wire::tick(client, 10.0f);
+        client.disconnect();
+        CHECK(failedCalls == 1);
+        CHECK(sentCalls == 1);
     }
 
     TEST_CASE("typed response remains readable during detach and nested dispatch")

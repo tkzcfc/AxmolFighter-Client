@@ -212,15 +212,21 @@ bool ScreenManager::_apply(Intent& intent)
 
     // 先确认包已整批取得，再关闭旧页。失败不触碰旧页控件、可见性或栈顶代次。
     std::unique_ptr<Screen> candidate;
+    bool packagesAcquired = false;
     try
     {
         candidate = intent.create();
-        if (!candidate->_acquirePackages())
-            return false;
+        packagesAcquired = candidate->_acquirePackages();
     }
     catch (const std::exception& error)
     {
         AXLOGE("ScreenManager: navigation candidate failed: {}", error.what());
+    }
+    if (!packagesAcquired)
+    {
+        // 构造成功后即使未入栈，也要在派生类析构前停用候选页。
+        if (candidate)
+            candidate->_destroy();
         return false;
     }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "ui/widgets/common/Panel.h"
 
 #include <array>
@@ -23,10 +25,14 @@ protected:
     GComponent* onCreatePanelContent() override;
     void onCreate() override;
     void onShow() override;
+    void onBack() override;
+    void onHide() override;
     void onUpdate(float delta) override;
     void onDestroy() override;
 
 private:
+    std::shared_ptr<void> m_saveObserver;
+
     void bindCard(size_t index, const char* objectName);
     void refreshProfessionChoices();
     void refreshCard(size_t index);
@@ -34,7 +40,6 @@ private:
     void layoutForScreen();
     void onClickCard(size_t index);
     void onClickConfirm(EventContext* context);
-    void onChangeCompleted(bool success, int32_t professionId);
     int32_t currentProfessionId() const;
 
     GComponent* m_container = nullptr;
@@ -46,7 +51,6 @@ private:
     int32_t m_selectedProfessionId = 0;
     float m_layoutWidth = -1.0f;
     float m_layoutHeight = -1.0f;
-    bool m_requestInFlight = false;
 };
 
 }  // namespace gameui

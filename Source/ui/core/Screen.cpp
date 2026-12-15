@@ -91,8 +91,11 @@ void Screen::_createContent()
 
 void Screen::_destroy()
 {
+    // 致命失败会提前清理，回调重入也不能再次离场。
+    if (!m_clickLifetime)
+        return;
     m_clickLifetime.reset();
-    detach();
+    onDeactivate();
 
     // 只有执行过 onEnter 才能调用 onExit。准备、加载和创建中途离开也要归还已取得的引用。
     if (isActive())

@@ -6,6 +6,7 @@
 #include "mugen/conf/tables/MapTables.h"
 #include "net/client_game.pb.h"
 #include "net/client_town.pb.h"
+#include "net/NetAgent.h"
 #include "net/NetErr.h"
 #include "ui/party/PartyInvitePrompt.h"
 #include "ui/screens/DungeonSelectScreen.h"
@@ -25,6 +26,12 @@ using namespace fairygui;
 
 class NavigationTown : public TownScreen
 {
+    class TownDispatch final : public net::NetAgent
+    {
+    public:
+        static constexpr auto dispatch = &TownDispatch::dispatchPush;
+    };
+
 public:
     using TownScreen::TownScreen;
 
@@ -42,7 +49,7 @@ public:
     {
         std::string bytes;
         REQUIRE(push.SerializeToString(&bytes));
-        dispatchPush(static_cast<uint16_t>(Push::Id), bytes);
+        (networkForTest().*TownDispatch::dispatch)(static_cast<uint16_t>(Push::Id), bytes);
     }
 };
 
@@ -54,14 +61,18 @@ public:
     bool inputAttempted = false;
     int delivered = 0;
 
+    void observeDetach()
+    {
+        // 使用独立消息，保留 TownSync 注册的四个场景监听。
+        networkForTest().listenPush([this](const PB::Game::PartyDungeonReturnPush&) { ++delivered; });
+    }
+
 private:
     bool initInput() override
     {
         inputAttempted = true;
         return false;
     }
-
-    void onPush(uint16_t, const std::string_view&) override { ++delivered; }
 };
 
 void finishWidgetAnimation(UIWidget& widget, UIState target)
@@ -117,8 +128,10 @@ TEST_SUITE("TownNavigation")
                 push.set_enter_id(71);
                 town->receive(push);
             };
-            deliver(PB::Town::ScenePlayerLeavePush{});
+            town->observeDetach();
+            town->receive(PB::Game::PartyDungeonReturnPush{});
             REQUIRE(town->delivered == 1);
+            deliver(PB::Town::ScenePlayerLeavePush{});
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             while (town->isLoading() && std::chrono::steady_clock::now() < deadline)
             {
@@ -133,6 +146,7 @@ TEST_SUITE("TownNavigation")
             deliver(PB::Town::ScenePlayerLeavePush{});
             deliver(PB::Town::ScenePlayerAppearancePush{});
             deliver(PB::Town::ScenePlayerStatesPush{});
+            town->receive(PB::Game::PartyDungeonReturnPush{});
             CHECK(town->delivered == 1);
             const auto leave = screens.switchFrom<Screen>(*town);
             screens.update(0);

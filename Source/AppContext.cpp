@@ -14,7 +14,8 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/render/spine/SpineSkeletonCache.h"
 #include "core/event/EventDispatcher.h"
-#include "ui/progress/FeatureProgressSync.h"
+#include "ui/progress/ArtifactSave.h"
+#include "ui/progress/FashionSave.h"
 #include "ui/party/PartyClient.h"
 #include "ui/widgets/weapon/WeaponLocalState.h"
 #include "ui/widgets/skill/SkillLocalState.h"
@@ -120,8 +121,12 @@ bool AppContext::create(std::unique_ptr<ResidentResources> resources)
     s_instance = new AppContext();
     s_instance->m_resources = std::move(resources);
     // 网络代理在构造时经 AppContext::get() 注册收包监听。
-    s_instance->m_featureProgressSync = std::make_unique<gameui::FeatureProgressSync>();
+    s_instance->m_fashionSave = std::make_unique<gameui::FashionSave>();
+    s_instance->m_artifactSave = std::make_unique<gameui::ArtifactSave>();
     s_instance->m_partyClient = std::make_unique<gameui::PartyClient>();
+    s_instance->m_weaponLocalState = std::make_unique<gameui::WeaponLocalState>();
+    s_instance->m_skillLocalState = std::make_unique<gameui::SkillLocalState>();
+    s_instance->m_petLocalState = std::make_unique<gameui::PetLocalState>();
     return true;
 }
 
@@ -135,20 +140,34 @@ void AppContext::destroy()
     if (!s_instance || !s_instance->m_lifetime)
         return;
 
-    // NetClient 析构时会结清在途请求，先撤下可能访问界面的认证回调。
-    auto& client = *s_instance->m_netClient;
+    // 释放请求和结清保存都可能重入 destroy 或返回登录，先关闭会话入口。
     s_instance->m_lifetime.reset();
     s_instance->m_phase = ConnectionPhase::Resetting;
-    client.invalidateSession();
+    ++s_instance->m_requestEpoch;
+    ++s_instance->m_connectionEpoch;
+    auto& client = *s_instance->m_netClient;
     client.unlistenRecv("AppContext");
     client.setOnDisconnect({});
     client.setOnServiceStatusChange({});
-    s_instance->m_completion = {};
+    {
+        [[maybe_unused]] auto cancelled = std::exchange(s_instance->m_completion, {});
+        client.invalidateSession();
+    }
+    s_instance->m_artifactSave->resetSession();
+    s_instance->m_fashionSave->resetSession();
+    s_instance->m_weaponLocalState->resetSession();
+    s_instance->m_skillLocalState->resetSession();
+    s_instance->m_petLocalState->resetSession();
+    s_instance->m_artifactSave->detach();
+    s_instance->m_fashionSave->detach();
     s_instance->m_feedback.reset();
-    s_instance->m_featureProgressSync->detach();
     s_instance->m_partyClient->detach();
     // 页面离场仍可查询会话和常驻包。先拆界面树，再释放资源和各服务。
     s_instance->m_screenManager.reset();
+    // 本地状态内部的网络代理须在上下文和网络客户端仍有效时退订。
+    s_instance->m_petLocalState.reset();
+    s_instance->m_skillLocalState.reset();
+    s_instance->m_weaponLocalState.reset();
     s_instance->m_resources.reset();
     UIConfig::onMusicCallback = nullptr;
     delete s_instance;
@@ -164,9 +183,6 @@ AppContext::AppContext()
     m_feedback    = std::make_unique<gameui::ConnectionFeedback>();
     m_gameSession = std::make_unique<game::model::GameSessionModel>();
     m_eventDispatcher  = std::make_unique<game::EventDispatcher>();
-    m_weaponLocalState = std::make_unique<gameui::WeaponLocalState>();
-    m_skillLocalState  = std::make_unique<gameui::SkillLocalState>();
-    m_petLocalState    = std::make_unique<gameui::PetLocalState>();
 }
 
 AppContext::~AppContext() = default;
@@ -260,14 +276,29 @@ bool AppContext::clearSession()
     if (alive.expired() || epoch != m_requestEpoch)
         return false;
     m_navigation.cancel();
+    if (alive.expired() || epoch != m_requestEpoch)
+        return false;
     m_navigation = {};
     m_netClient->invalidateSession();
     if (alive.expired() || epoch != m_requestEpoch)
         return false;
     m_gatewayGeneration = m_netClient->sessionGeneration();
     m_gameSession->clear();
-    m_featureProgressSync->resetSession();
-    return !alive.expired() && epoch == m_requestEpoch;
+    const auto cleared = m_gameSession->party.identity();
+    const auto stillCleared = [&] {
+        return !alive.expired() && epoch == m_requestEpoch && cleared == m_gameSession->party.identity();
+    };
+    // 只有等待重连和提示重试保留原选角，连续重试也要保留待核对的编辑。
+    const bool recovering = m_confirmed.playerId > 0 && m_confirmed.characterId > 0;
+    const auto clearSave = [&](auto& save) {
+        if (recovering)
+            save.suspendSession();
+        else
+            save.resetSession();
+        return stillCleared();
+    };
+    return clearSave(*m_artifactSave) && clearSave(*m_fashionSave) && clearSave(*m_weaponLocalState) &&
+           clearSave(*m_skillLocalState) && clearSave(*m_petLocalState);
 }
 
 bool AppContext::resetConnection(ConnectionPhase next)
@@ -481,6 +512,24 @@ bool AppContext::selectCharacter(int64_t characterId, SessionCompletion done)
     if (!done || characterId <= 0 || m_completion || m_phase != ConnectionPhase::Ready || m_navigation.pending() ||
         !gatewayAuthenticated() || m_confirmed.playerId <= 0 || m_gameSession->account.playerID != m_confirmed.playerId)
         return false;
+    if (m_artifactSave->saving())
+    {
+        done("神器装配正在保存，请稍候再切换角色");
+        return true;
+    }
+    if (m_fashionSave->saving() || m_weaponLocalState->saving() || m_skillLocalState->saving() || m_petLocalState->saving())
+    {
+        done("角色数据正在保存，请稍候再切换角色");
+        return true;
+    }
+    // 重选当前角色可取得权威数据，换到其他角色则无法核对上次提交。
+    if (characterId != m_confirmed.characterId &&
+        (m_artifactSave->state() == gameui::ArtifactSave::State::Unknown || m_fashionSave->resultUnknown() ||
+         m_weaponLocalState->resultUnknown() || m_skillLocalState->resultUnknown() || m_petLocalState->resultUnknown()))
+    {
+        done("保存结果待确认，请先重选当前角色或重新登录。重新登录会清除未提交的编辑");
+        return true;
+    }
     m_completion = std::move(done);
     requestSelection(characterId);
     return true;
@@ -512,10 +561,25 @@ void AppContext::requestSelection(int64_t characterId)
         if (alive.expired() || commit != m_requestEpoch || !m_gameSession->party.matches(selected))
             return;
         m_gatewayGeneration = m_netClient->sessionGeneration();
-        m_featureProgressSync->hydrateFromCharacter(response->character());
-        if (alive.expired() || commit != m_requestEpoch || !gatewayAuthenticated() || !m_gameSession->party.matches(selected))
+        // 旧保存的结束通知可能同步退出或重新选角，不能继续装载已失效的响应。
+        const auto stillSelected = [&] {
+            return !alive.expired() && commit == m_requestEpoch && gatewayAuthenticated() &&
+                   m_gameSession->party.matches(selected);
+        };
+        if (!stillSelected())
             return;
-        m_rejoin = response->has_rejoin() ? resolveRejoin(response->rejoin(), selected) : nullptr;
+        // 每个模块自行核对断线前的编辑；初始化写入和旧请求的结束通知都可能重入。
+        const auto hydrate = [&](auto& save) {
+            save.hydrateFromCharacter(response->character());
+            return stillSelected();
+        };
+        if (!hydrate(*m_artifactSave) || !hydrate(*m_fashionSave) || !hydrate(*m_weaponLocalState) ||
+            !hydrate(*m_skillLocalState) || !hydrate(*m_petLocalState))
+            return;
+        auto rejoin = response->has_rejoin() ? resolveRejoin(response->rejoin(), selected) : nullptr;
+        if (!stillSelected())
+            return;
+        m_rejoin = std::move(rejoin);
         m_entryReady = true;
         completeRequest({});
     });
@@ -607,9 +671,4 @@ void AppContext::checkNavigation()
 gameui::UIManager* AppContext::uiManager() const
 {
     return m_screenManager ? m_screenManager->getUIManager() : nullptr;
-}
-
-gameui::FeatureProgressSync* AppContext::featureProgressSync()
-{
-    return m_featureProgressSync.get();
 }

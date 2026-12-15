@@ -14,8 +14,15 @@ namespace gameui
 {
 namespace
 {
+constexpr auto kPage = skill_presentation::Page::Slots;
 constexpr auto kSkillItemUrl = "ui://Panel_Skill/SkillItem";
 constexpr auto kDragHint = "将左侧技能图标拖到右侧技能槽，即可装备；再次拖动可移动或覆盖。";
+
+bool canEditSlots()
+{
+    const auto& state = SkillLocalState::instance();
+    return !state.hasConflict() && (!state.saving() || state.slotSaveState().pending);
+}
 
 void setItemSelectedVisual(GComponent* item, bool selected)
 {
@@ -36,7 +43,7 @@ GComponent* SkillConfigPanel::container() const
 
 void SkillConfigPanel::onCreate()
 {
-    addClickListener(getChild<GButton>("btnBack"), AX_CALLBACK_1(SkillConfigPanel::onClickBack, this));
+    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { onBack(); });
 
     auto* root      = container();
     m_skillPad      = root->getChild("skillPad")->as<GComponent>();
@@ -82,6 +89,7 @@ void SkillConfigPanel::onShow()
         SkillLocalState::instance().ensureUnlockedForProfession(session->selectedCharacter.professionId);
     m_selectedSlot = mugen::conf::HotbarSlotId::None;
     m_hasSlotSaveSnapshot = false;
+    m_saveObserver = SkillLocalState::instance().observe([this] { refreshSlotSaveState(true); });
     refreshSlotSaveState(true);
     DragDropManager::getInstance()->getAgent()->removeEventListener(UIEventType::DragEnd, EventTag(this));
     DragDropManager::getInstance()->getAgent()->addEventListener(
@@ -124,7 +132,15 @@ void SkillConfigPanel::refreshSlotSaveState(bool force)
     rebuildSlots();
     rebuildSkills();
     refreshSelectionText();
-    if (save.pending)
+    const auto feedback = skill_presentation::saveFeedback(kPage);
+    const bool retrySlots = skill_presentation::ownsRetry(kPage);
+    m_btnReset->setTitle(retrySlots ? "重试装配" : "恢复默认");
+    const bool blocked = !retrySlots && !canEditSlots();
+    m_btnReset->setTouchable(!blocked);
+    m_btnReset->setGrayed(blocked);
+    if (!feedback.empty())
+        m_hintText->setText(feedback);
+    else if (save.pending)
         m_hintText->setText("技能装配保存中，等待服务端确认…");
     else if (!save.saved)
         m_hintText->setText(fmt::format("技能装配保存失败：{}", save.reason));
@@ -134,6 +150,7 @@ void SkillConfigPanel::refreshSlotSaveState(bool force)
 
 void SkillConfigPanel::onHide()
 {
+    m_saveObserver.reset();
     cancelSkillDrag();
     DragDropManager::getInstance()->getAgent()->removeEventListener(UIEventType::DragEnd, EventTag(this));
 }
@@ -153,9 +170,14 @@ void SkillConfigPanel::onDestroy()
     m_btnReset      = nullptr;
 }
 
-void SkillConfigPanel::onClickBack(EventContext*)
+void SkillConfigPanel::onBack()
 {
     cancelSkillDrag();
+    if (skill_presentation::ownsConflict(kPage))
+    {
+        skill_presentation::confirmDraft(kPage, m_saveObserver, false, [this] { close(); });
+        return;
+    }
     close();
 }
 
@@ -163,7 +185,12 @@ void SkillConfigPanel::onClickClearSlot(EventContext*)
 {
     cancelSkillDrag();
     refreshSlotSaveState();
-    if (m_selectedSlot == mugen::conf::HotbarSlotId::None)
+    if (skill_presentation::ownsConflict(kPage))
+    {
+        skill_presentation::confirmDraft(kPage, m_saveObserver, false);
+        return;
+    }
+    if (!canEditSlots() || m_selectedSlot == mugen::conf::HotbarSlotId::None)
         return;
     SkillLocalState::instance().clearSlot(m_selectedSlot);
     refreshSlotSaveState(true);
@@ -172,6 +199,13 @@ void SkillConfigPanel::onClickClearSlot(EventContext*)
 void SkillConfigPanel::onClickReset(EventContext*)
 {
     cancelSkillDrag();
+    if (skill_presentation::ownsRetry(kPage))
+    {
+        skill_presentation::confirmDraft(kPage, m_saveObserver, true);
+        return;
+    }
+    if (!canEditSlots())
+        return;
     SkillLocalState::instance().resetSlotsToDefault();
     refreshSlotSaveState(true);
 }
@@ -314,7 +348,10 @@ void SkillConfigPanel::refreshSkillHighlights()
 void SkillConfigPanel::refreshSelectionText()
 {
     const auto& state = SkillLocalState::instance();
-    const bool canClear = m_selectedSlot != mugen::conf::HotbarSlotId::None && state.leafInSlot(m_selectedSlot) > 0;
+    const bool slotConflict = skill_presentation::ownsConflict(kPage);
+    m_btnClear->setTitle(slotConflict ? "放弃修改" : "清空槽位");
+    const bool canClear = slotConflict || (canEditSlots() && m_selectedSlot != mugen::conf::HotbarSlotId::None &&
+                                         state.leafInSlot(m_selectedSlot) > 0);
     m_btnClear->setGrayed(!canClear);
     m_btnClear->setTouchable(canClear);
     for (const auto& binding : state.slotBindings())
@@ -354,7 +391,8 @@ void SkillConfigPanel::beginSkillDrag(int32_t leafId, GLoader* icon, EventContex
     auto* dragManager = DragDropManager::getInstance();
     auto* agent = dragManager->getAgent();
     const auto& state = SkillLocalState::instance();
-    if (m_draggedLeafId > 0 || agent->getParent() != nullptr ||
+    if (!canEditSlots() ||
+        m_draggedLeafId > 0 || agent->getParent() != nullptr ||
         m_observedCharacterId != state.characterId() || m_observedProfessionId != state.professionId())
         return;
     const int touchId = context->getInput()->getTouchId();
@@ -389,7 +427,7 @@ void SkillConfigPanel::onDropSlot(mugen::conf::HotbarSlotId slot, EventContext* 
     if (leafId != m_draggedLeafId)
         return;
     auto& state = SkillLocalState::instance();
-    if (m_observedCharacterId != state.characterId() || m_observedProfessionId != state.professionId())
+    if (!canEditSlots() || m_observedCharacterId != state.characterId() || m_observedProfessionId != state.professionId())
         return;
     state.assignSlot(slot, leafId);
     m_dropAccepted = state.leafInSlot(slot) == leafId;
@@ -411,9 +449,8 @@ void SkillConfigPanel::finishSkillDrag()
     m_dragContextValid = false;
     refreshSlotSaveState(true);
     const auto& save = SkillLocalState::instance().slotSaveState();
-    if (!m_dropAccepted && save.saved)
-        m_hintText->setText(save.revision == 0 ? "已取消拖动，继续拖动图标即可装备。" :
-                                               "已取消拖动。技能装配已保存。");
+    if (!m_dropAccepted && save.saved && skill_presentation::saveFeedback(kPage).empty())
+        m_hintText->setText("已取消拖动，继续拖动图标即可装备。");
 }
 
 void SkillConfigPanel::cancelSkillDrag()

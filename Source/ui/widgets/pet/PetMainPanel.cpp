@@ -1,6 +1,7 @@
 #include "PetMainPanel.h"
 
 #include "PetLocalState.h"
+#include "ui/widgets/common/MessageDialog.h"
 
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
@@ -14,6 +15,12 @@ namespace gameui
 namespace
 {
 const char* kItemUrl = "ui://Panel_Pet/PetItem";
+
+bool canResolvePet(const PetLocalState& state)
+{
+    // 未发送和明确拒绝也会保留草稿，只有就绪时没有状态消息。
+    return !state.saving() && !state.resultUnknown() && (state.hasConflict() || !state.saveMessage().empty());
+}
 
 void setItemSelectedVisual(GComponent* item, bool selected)
 {
@@ -31,7 +38,7 @@ GComponent* PetMainPanel::container() const
 
 void PetMainPanel::onCreate()
 {
-    addClickListener(getChild<GButton>("btnBack"), AX_CALLBACK_1(PetMainPanel::onClickBack, this));
+    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { onBack(); });
 
     auto* root      = container();
     m_itemList      = root->getChild("itemList")->as<GList>();
@@ -43,6 +50,23 @@ void PetMainPanel::onCreate()
     m_btnStar       = root->getChild("btnStar")->as<GButton>();
 
     m_titleText->setText("宠物");
+    m_detailText->setAutoSize(AutoSizeType::SHRINK);
+    auto addAction = [root](float x, const char* title) {
+        auto* button = UIPackage::createObject("Common_Base", "ButtonYes")->as<GButton>();
+        button->setPosition(x, 652);
+        button->setTitle(title);
+        button->setVisible(false);
+        root->addChild(button);
+        return button;
+    };
+    m_retryPet = addAction(40, "重新提交");
+    m_discardPet = addAction(220, "放弃草稿");
+    addClickListener(m_retryPet, [](EventContext*) {
+        auto& state = PetLocalState::instance();
+        if (canResolvePet(state))
+            state.retryDraft();
+    });
+    addClickListener(m_discardPet, [this](EventContext*) { confirmDiscard(false); });
     m_btnActive->setTitle("设为跟随");
     m_btnLevel->setTitle("升级");
     m_btnStar->setTitle("升星");
@@ -57,12 +81,29 @@ void PetMainPanel::onShow()
 {
     PetLocalState::instance().ensureUnlocked();
     rebuildList();
+    const std::weak_ptr<PetMainPanel> weakPanel = std::static_pointer_cast<PetMainPanel>(shared_from_this());
+    m_petObserver = PetLocalState::instance().observe([weakPanel] {
+        if (auto panel = weakPanel.lock(); panel && panel->getState() == UIState::Visible)
+        {
+            ++panel->m_petRevision;
+            panel->refreshItemCells();
+            panel->refreshDetail();
+        }
+    });
     refreshDetail();
     refreshSpinePreview();
 }
 
+void PetMainPanel::onHide()
+{
+    m_petObserver.reset();
+}
+
 void PetMainPanel::onDestroy()
 {
+    m_petObserver.reset();
+    m_retryPet = nullptr;
+    m_discardPet = nullptr;
     if (m_previewSpine)
         m_previewSpine->setContent(nullptr);
     m_itemList       = nullptr;
@@ -75,9 +116,36 @@ void PetMainPanel::onDestroy()
     m_previewSpineId = 0;
 }
 
-void PetMainPanel::onClickBack(EventContext*)
+void PetMainPanel::onBack()
 {
-    close();
+    confirmDiscard(true);
+}
+
+void PetMainPanel::confirmDiscard(bool leave)
+{
+    const auto& state = PetLocalState::instance();
+    const bool unknown = state.resultUnknown();
+    const bool discard = canResolvePet(state);
+    if (!discard && (!leave || !unknown))
+    {
+        if (leave)
+            close();
+        return;
+    }
+    const auto message = unknown ? "宠物保存结果待确认。请重新登录选角核对，重登会清除未提交的草稿。现在离开吗？"
+                         : leave ? "放弃宠物草稿并离开吗？取消可继续编辑。"
+                                 : "放弃宠物草稿并恢复已确认的设置吗？";
+    const std::weak_ptr<PetMainPanel> weakPanel = std::static_pointer_cast<PetMainPanel>(shared_from_this());
+    const std::weak_ptr<void> visit = m_petObserver;
+    MessageDialog::show(message, [weakPanel, visit, revision = m_petRevision, discard, leave] {
+        auto panel = weakPanel.lock();
+        if (!panel || visit.expired() || panel->getState() != UIState::Visible || panel->m_petRevision != revision)
+            return;
+        if (discard)
+            PetLocalState::instance().discardDraft();
+        if (leave)
+            panel->close();
+    }, [] {}, MessageDialog::BackPolicy::Cancel);
 }
 
 const mugen::conf::PetConfig* PetMainPanel::findConfig(int32_t petId) const
@@ -92,7 +160,7 @@ void PetMainPanel::bindItem(GComponent* item, int32_t petId, bool selected)
     const auto* inst = PetLocalState::instance().find(petId);
     icon->setURL(cfg ? cfg->icon : std::string());
 
-    const bool isActive = PetLocalState::instance().activeId() == petId;
+    const bool isActive = PetLocalState::instance().draftActiveId() == petId;
     if (auto* title = item->getChild("title"))
     {
         title->setText(fmt::format("#{} L{}★{}{}", petId, inst ? inst->level : 1, inst ? inst->star : 0,
@@ -149,24 +217,35 @@ void PetMainPanel::refreshSelectionHighlights()
 
 void PetMainPanel::refreshDetail()
 {
+    const auto& state = PetLocalState::instance();
+    const bool resolve = canResolvePet(state);
+    m_retryPet->setVisible(resolve);
+    m_discardPet->setVisible(resolve);
+    auto status = state.saveMessage();
+    if (status.empty())
+        status = state.activeId() ? fmt::format("已确认跟随：#{}", state.activeId()) : "已确认跟随：无";
+    if (state.resultUnknown())
+        status += "\n可继续编辑或离开。";
+    if (!state.hasConflict() && state.activeId() != state.draftActiveId())
+    {
+        auto follow = [](int32_t id) { return id ? fmt::format("#{}", id) : std::string("无"); };
+        status += fmt::format("\n跟随 · 已确认：{}　草稿：{}", follow(state.activeId()), follow(state.draftActiveId()));
+    }
     const auto* cfg  = findConfig(m_selectedId);
     const auto* inst = PetLocalState::instance().find(m_selectedId);
     if (!cfg || !inst)
     {
-        m_detailText->setText("Select a pet");
+        m_detailText->setText("请选择宠物\n" + status);
         return;
     }
 
-    const bool active = PetLocalState::instance().activeId() == m_selectedId;
+    const bool active = state.draftActiveId() == m_selectedId;
+    m_btnActive->setTitle(active ? "取消跟随" : "设为跟随");
     m_detailText->setText(fmt::format(
-        "ID: {}\nnameId: {}  descId: {}\nquality: {}  rare: {}\n"
-        "Level: {}/{}  Star: {}/{}\npetId: {}  spineId: {}  anim: {}\n{}\n\n"
-        "All pets unlocked (dev). 设为跟随 = local active pet.",
-        cfg->id, cfg->nameId, cfg->descId, cfg->quality, cfg->rare, inst->level,
+        "宠物 #{}　品质 {}　稀有度 {}\n等级 {}/{}　星级 {}/{}\n\n{}",
+        cfg->id, cfg->quality, cfg->rare, inst->level,
         cfg->levelMax > 0 ? cfg->levelMax : PetLocalState::kMaxLevel, inst->star,
-        cfg->starMax > 0 ? cfg->starMax : PetLocalState::kMaxStar, cfg->petId, cfg->spineId,
-        cfg->spineAnim.empty() ? "stand1" : cfg->spineAnim,
-        active ? "Status: ACTIVE follow" : "Status: not following"));
+        cfg->starMax > 0 ? cfg->starMax : PetLocalState::kMaxStar, status));
 }
 
 void PetMainPanel::refreshSpinePreview()
@@ -226,7 +305,7 @@ void PetMainPanel::onClickActive(EventContext*)
     if (m_selectedId <= 0)
         return;
     auto& state = PetLocalState::instance();
-    if (state.activeId() == m_selectedId)
+    if (state.draftActiveId() == m_selectedId)
         state.setActive(0);
     else
         state.setActive(m_selectedId);

@@ -26,6 +26,8 @@ inline constexpr std::string_view NET_GATEWAY_ERR_OTHER = "gateway error";
 /// 客户端无法解析网关返回的错误信息
 inline constexpr std::string_view NET_GATEWAY_ERR_DECODE_FAILED = "gateway error decode failed";
 
+/// 保存请求确定未发出
+inline constexpr std::string_view NET_ERR_NOT_SENT = "not sent";
 /// 网络请求超时
 inline constexpr std::string_view NET_ERR_TIMEOUT = "timeout";
 /// 网络连接断开

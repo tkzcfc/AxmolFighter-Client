@@ -17,6 +17,7 @@ namespace gameui
 
 namespace
 {
+constexpr auto kPage = skill_presentation::Page::Main;
 const char* kItemUrl = "ui://Panel_Skill/SkillItem";
 
 void setItemSelectedVisual(GComponent* item, bool selected)
@@ -88,7 +89,7 @@ GComponent* SkillMainPanel::container() const
 
 void SkillMainPanel::onCreate()
 {
-    addClickListener(getChild<GButton>("btnBack"), AX_CALLBACK_1(SkillMainPanel::onClickBack, this));
+    addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { onBack(); });
 
     auto* root     = container();
     m_itemList     = root->getChild("itemList")->as<GList>();
@@ -133,32 +134,23 @@ void SkillMainPanel::onShow()
         AXLOGE("SkillMainPanel: selected profession unset");
     else
         SkillLocalState::instance().ensureUnlockedForProfession(session->selectedCharacter.professionId);
-    rebuildList();
-    refreshDetail();
-    m_feedbackText->setText("");
-    const auto& state = SkillLocalState::instance();
-    m_observedCharacterId = state.characterId();
-    m_observedProfessionId = state.professionId();
-    m_observedSlotRevision = state.slotSaveState().revision;
+    m_saveObserver = SkillLocalState::instance().observe([this] { refreshSaveState(); });
+    refreshSaveState();
 }
 
-void SkillMainPanel::onUpdate(float)
+void SkillMainPanel::refreshSaveState()
 {
-    if (getState() != UIState::Visible || !getRoot()->isVisible())
-        return;
-    const auto& state = SkillLocalState::instance();
-    if (m_observedCharacterId == state.characterId() && m_observedProfessionId == state.professionId() &&
-        m_observedSlotRevision == state.slotSaveState().revision)
-        return;
-    m_observedCharacterId = state.characterId();
-    m_observedProfessionId = state.professionId();
-    m_observedSlotRevision = state.slotSaveState().revision;
     rebuildList();
     refreshDetail();
+    const auto action = SkillLocalState::instance().retryAction();
+    m_btnConfig->setTitle(!action || action->kind == SkillSave::Kind::Profession ? "技能配置" :
+                          action->kind == SkillSave::Kind::Upgrade ? "核对升级" : "核对装配");
+    m_feedbackText->setText(skill_presentation::saveFeedback(kPage));
 }
 
 void SkillMainPanel::onHide()
 {
+    m_saveObserver.reset();
     ++m_showGeneration;
 }
 
@@ -172,13 +164,23 @@ void SkillMainPanel::onDestroy()
     m_btnConfig  = nullptr;
 }
 
-void SkillMainPanel::onClickBack(EventContext*)
+void SkillMainPanel::onBack()
 {
+    if (skill_presentation::ownsConflict(kPage))
+    {
+        skill_presentation::confirmDraft(kPage, m_saveObserver, false, [this] { close(); });
+        return;
+    }
     close();
 }
 
 void SkillMainPanel::onClickConfigSlots(EventContext*)
 {
+    if (skill_presentation::ownsRetry(kPage))
+    {
+        skill_presentation::confirmDraft(kPage, m_saveObserver, true);
+        return;
+    }
     getUIManager()->open<SkillConfigPanel>();
 }
 
@@ -212,8 +214,9 @@ void SkillMainPanel::bindItem(GComponent* item, int32_t leafId, bool selected)
     upgrade->setVisible(true);
     upgrade->setTitle(upgradeState.pending ? "处理中…" :
         (upgradeState.level >= upgradeState.maxLevel ? "已满级" : "升级"));
-    upgrade->setGrayed(!upgradeState.canUpgrade || upgradeState.pending);
-    upgrade->setTouchable(upgradeState.canUpgrade && !upgradeState.pending);
+    const bool canUpgrade = upgradeState.canUpgrade && !upgradeState.pending && !state.hasConflict();
+    upgrade->setGrayed(!canUpgrade);
+    upgrade->setTouchable(canUpgrade);
     upgrade->addClickListener(
         [this, leafId](EventContext* context) { onClickUpgrade(leafId, context); }, EventTag(this));
     upgrade->addEventListener(UIEventType::TouchBegin,
@@ -316,6 +319,11 @@ void SkillMainPanel::onClickUpgrade(int32_t leafId, EventContext* context)
     refreshSelectionHighlights();
     refreshDetail();
     auto& state = SkillLocalState::instance();
+    if (state.hasConflict())
+    {
+        m_feedbackText->setText(skill_presentation::saveFeedback(kPage));
+        return;
+    }
     const auto upgrade = state.upgradeState(leafId);
     if (!upgrade.canUpgrade || upgrade.pending)
     {
@@ -334,7 +342,10 @@ void SkillMainPanel::onClickUpgrade(int32_t leafId, EventContext* context)
             return;
         panel->rebuildList();
         panel->refreshDetail();
-        panel->m_feedbackText->setText(success ? "技能升级成功，等级已更新。" : reason);
+        if (SkillLocalState::instance().resultUnknown() || SkillLocalState::instance().hasConflict())
+            panel->m_feedbackText->setText(skill_presentation::saveFeedback(kPage));
+        else
+            panel->m_feedbackText->setText(success ? "技能升级成功，等级已更新。" : reason);
     });
     rebuildList();
     refreshDetail();

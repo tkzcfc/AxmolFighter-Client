@@ -68,6 +68,11 @@ void CharacterLobbyScreen::onEnter()
     requestCharacterList();
 }
 
+void CharacterLobbyScreen::onDeactivate()
+{
+    m_network.detach();
+}
+
 void CharacterLobbyScreen::onExit()
 {
     m_source.reset();
@@ -112,7 +117,8 @@ void CharacterLobbyScreen::requestCharacterList()
     const auto attempt = std::make_shared<int>(0);
     m_listPending = attempt;
     PB::Game::FetchCharacterListReq req;
-    call(req, [weak, attempt, identity = m_source->identity](const PB::Game::FetchCharacterListResp* resp, std::string_view) {
+    m_network.call(req, [weak, attempt, identity = m_source->identity](const PB::Game::FetchCharacterListResp* resp,
+                                                                      std::string_view) {
         const auto source = weak.lock();
         if (!source || source->lobby.m_listPending.lock() != attempt)
             return;

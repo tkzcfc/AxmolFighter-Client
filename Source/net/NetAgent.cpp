@@ -63,9 +63,19 @@ int32_t NetAgent::request(uint16_t msgId,
                           const std::function<void(bool, uint16_t, const std::string_view&)>& callback,
                           float timeout)
 {
+    return requestImpl(msgId, data, length, callback, timeout, false);
+}
+
+int32_t NetAgent::requestImpl(uint16_t msgId,
+                              const char* data,
+                              size_t length,
+                              const std::function<void(bool, uint16_t, const std::string_view&)>& callback,
+                              float timeout,
+                              bool reportNotSent)
+{
     if (auto* client = this->client())
     {
-        return client->request(msgId, data, length, callback, this, timeout);
+        return client->requestImpl(msgId, data, length, callback, this, timeout, reportNotSent);
     }
     return 0;
 }

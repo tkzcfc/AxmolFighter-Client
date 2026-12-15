@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "ui/widgets/common/Panel.h"
 
 #include <cstdint>
@@ -26,12 +28,14 @@ protected:
 
     void onCreate() override;
     void onShow() override;
+    void onBack() override;
     void onHide() override;
     void onDestroy() override;
-    void onUpdate(float delta) override;
+    void refreshSaveState();
 
 private:
-    void onClickBack(EventContext* context);
+    std::shared_ptr<void> m_saveObserver;
+
     void onClickConfigSlots(EventContext* context);
     void onClickItem(int32_t leafId);
     void onClickUpgrade(int32_t leafId, EventContext* context);
@@ -53,9 +57,6 @@ private:
 
     int32_t m_selectedLeafId = 0;
     uint64_t m_showGeneration = 0;
-    int64_t m_observedCharacterId = 0;
-    int32_t m_observedProfessionId = 0;
-    uint64_t m_observedSlotRevision = 0;
     std::vector<int32_t> m_listIds;
 };
 

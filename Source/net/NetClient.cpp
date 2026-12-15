@@ -167,7 +167,10 @@ void NetClient::dispatchFailures(const std::vector<int32_t>& ids, const std::str
             return;
         auto request = m_readyFailures.extract(id);
         if (request)
-            request.mapped().callback(false, 0, error);
+        {
+            auto& pending = request.mapped();
+            pending.callback(false, 0, pending.reportNotSent && !pending.sent ? NET_ERR_NOT_SENT : error);
+        }
     }
 }
 
@@ -177,6 +180,17 @@ int32_t NetClient::request(uint16_t msgId,
                            const RequestCallback& callback,
                            void* target,
                            float timeout)
+{
+    return requestImpl(msgId, data, length, callback, target, timeout, false);
+}
+
+int32_t NetClient::requestImpl(uint16_t msgId,
+                               const char* data,
+                               size_t length,
+                               const RequestCallback& callback,
+                               void* target,
+                               float timeout,
+                               bool reportNotSent)
 {
     --m_nextSerial;
     int32_t serial    = m_nextSerial;
@@ -188,6 +202,7 @@ int32_t NetClient::request(uint16_t msgId,
     req.target   = target;
     req.cmd      = CMD_BUSINESS;
     req.sent     = true;
+    req.reportNotSent = reportNotSent;
     m_pendingRequests.emplace(requestId, std::move(req));
 
     if (writeFrame(CMD_BUSINESS, msgId, serial, data, length) < 0)
@@ -566,6 +581,9 @@ int NetClient::writeFrame(uint8_t cmd, uint16_t msgId, int32_t serial, const cha
         else if (msgId == static_cast<uint16_t>(PB::Game::PetSyncReq::Id))
             m_petSeeds.emplace_back(data, length);
     }
+    if (m_captureProfessions && cmd == CMD_BUSINESS && serial < 0 &&
+        msgId == static_cast<uint16_t>(PB::Game::ProfessionChangeReq::Id))
+        m_professionRequests.emplace_back(data, length);
 #endif
     return m_transport->send(m_connectionId, obs);
 }

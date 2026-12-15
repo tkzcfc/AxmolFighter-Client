@@ -9,12 +9,12 @@
 #include "mugen/core/StdC.h"
 
 #ifdef RUNTIME_IN_AXMOL
+#    include "ArtifactCacheGuard.h"
 #    include "GhostRenderScene.h"
 #    include "NetRecoveryTransportTest.h"
 #    include "SessionRecoveryTestAccess.h"
 #    include "WidgetTestContext.h"
 #    include "net/gateway_client.pb.h"
-#    include "ui/input/ArtifactLoadoutData.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 #    include "net/client_town.pb.h"
 #    include "ui/screens/DungeonSelectScreen.h"
@@ -159,7 +159,7 @@ public:
         REQUIRE(town);
         REQUIRE(town->isLoading());
         auto dispatch = &TransitionDispatch::dispatchPush;
-        (town->*dispatch)(static_cast<std::uint16_t>(Push::Id), push.SerializeAsString());
+        (town->networkForTest().*dispatch)(static_cast<std::uint16_t>(Push::Id), push.SerializeAsString());
     }
 
 };
@@ -312,13 +312,6 @@ class PartyConnection final
 public:
     explicit PartyConnection(bool captain) : m_captain(captain)
     {
-        std::string error;
-        m_key = gameui::artifactSlotsStorageKey(kCharacter, error).value();
-        constexpr std::string_view absent = "missing";
-        const auto raw = ax::UserDefault::getInstance()->getStringForKey(m_key.c_str(), absent);
-        if (raw.data() != absent.data())
-            m_original = std::string(raw);
-
         const auto player = captain ? 1001 : 1002;
         m_login.set_player_id(player);
         m_login.set_nickname("PartyTest");
@@ -333,16 +326,6 @@ public:
         character->set_class_id(captain ? 1 : 2);
         character->set_profession_id(captain ? 11 : 21);
         character->set_level(60);
-    }
-
-    ~PartyConnection()
-    {
-        auto* storage = ax::UserDefault::getInstance();
-        if (m_original)
-            storage->setStringForKey(m_key.c_str(), *m_original);
-        else
-            storage->deleteValueForKey(m_key.c_str());
-        storage->flush();
     }
 
     void selectParty()
@@ -476,8 +459,7 @@ private:
     int m_connection = 0;
     PB::Game::LoginResp m_login;
     PB::Game::SelectCharacterResp m_selection;
-    std::string m_key;
-    std::optional<std::string> m_original;
+    gameui::test::ArtifactCacheGuard m_cache{kCharacter};
 };
 
 void checkDisconnectedRun(TransitionFixture& fixture)

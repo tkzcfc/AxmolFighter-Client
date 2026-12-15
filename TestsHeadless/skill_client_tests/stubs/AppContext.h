@@ -13,7 +13,7 @@ class GameSessionModel;
 }
 namespace gameui
 {
-class FeatureProgressSync;
+class ArtifactSave;
 class SkillLocalState;
 }
 
@@ -24,19 +24,19 @@ public:
     static AppContext& get() { return *s_current; }
     static void bind(AppContext* context) { s_current = context; }
     game::model::GameSessionModel* gameSession() const { return m_session; }
-    gameui::FeatureProgressSync* featureProgressSync() const { return m_sync; }
+    gameui::ArtifactSave* artifactSave() const { return m_artifact; }
     gameui::SkillLocalState* skillLocalState() const { return m_skills; }
-    void set(game::model::GameSessionModel* session, gameui::FeatureProgressSync* sync,
-             gameui::SkillLocalState* skills)
+    void set(game::model::GameSessionModel* session,
+             gameui::SkillLocalState* skills, gameui::ArtifactSave* artifact)
     {
         m_session = session;
-        m_sync = sync;
         m_skills = skills;
+        m_artifact = artifact;
     }
 
 private:
     inline static AppContext* s_current = nullptr;
     game::model::GameSessionModel* m_session = nullptr;
-    gameui::FeatureProgressSync* m_sync = nullptr;
     gameui::SkillLocalState* m_skills = nullptr;
+    gameui::ArtifactSave* m_artifact = nullptr;
 };

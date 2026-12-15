@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "ui/widgets/common/Panel.h"
 #include "fairygui/GLoader3D.h"
 #include "mugen/conf/GameDef.h"
@@ -13,8 +15,7 @@
 namespace gameui
 {
 
-// Dress panel: suit whole-set wear / single-part override; Save writes local session fashion.
-// No WearFashion protocol yet — Save only updates GameSessionModel (stub logged).
+// 试穿仅影响面板内预览，确认结果由 FashionSave 发布。
 class FashionDressPanel : public Panel
 {
 public:
@@ -34,16 +35,20 @@ protected:
 
     void onCreate() override;
     void onShow() override;
+    void onBack() override;
+    void onHide() override;
     void onDestroy() override;
 
 private:
+    std::shared_ptr<void> m_saveObserver;
+    uint64_t m_saveRevision = 0;
+
     struct TabEntry
     {
         std::optional<mugen::FashionPosition> part;  // nullopt = Suit
         const char* title = "";
     };
 
-    void onClickBack(EventContext* context);
     void onClickSave(EventContext* context);
     void onClickWalk(EventContext* context);
     void onClickTab(int index);
@@ -51,7 +56,8 @@ private:
     void onClickFashionItem(int32_t fashionId);
 
     GComponent* container() const;
-    void loadDraftFromSession();
+    void refreshSaveState();
+    void refreshSaveButton();
     void rebuildTabs();
     void configureItemListLayout();
     void rebuildItemList();
@@ -59,7 +65,6 @@ private:
     void refreshAvatar();
     void applySuit(int32_t suitId);
     void applyFashion(int32_t fashionId);
-    void saveDraftToSession();
     int32_t occupation() const;
     int32_t roleId() const;
     const mugen::conf::FashionConfig* findFashion(int32_t fashionId) const;

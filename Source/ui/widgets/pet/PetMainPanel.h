@@ -5,6 +5,7 @@
 #include "fairygui/GLoader.h"
 #include "fairygui/GLoader3D.h"
 
+#include <memory>
 #include <vector>
 
 namespace gameui
@@ -28,10 +29,12 @@ protected:
 
     void onCreate() override;
     void onShow() override;
+    void onHide() override;
+    void onBack() override;
     void onDestroy() override;
 
 private:
-    void onClickBack(EventContext* context);
+    void confirmDiscard(bool leave);
     void onClickActive(EventContext* context);
     void onClickLevel(EventContext* context);
     void onClickStar(EventContext* context);
@@ -53,6 +56,10 @@ private:
     GButton* m_btnActive     = nullptr;
     GButton* m_btnLevel      = nullptr;
     GButton* m_btnStar       = nullptr;
+    GButton* m_retryPet = nullptr;
+    GButton* m_discardPet = nullptr;
+    std::shared_ptr<void> m_petObserver;
+    uint64_t m_petRevision = 0;
 
     int32_t m_selectedId     = 0;
     int32_t m_previewSpineId = 0;

@@ -1,9 +1,6 @@
 #include "WeaponLocalState.h"
 
 #include "AppContext.h"
-#include "core/event/EventDispatcher.h"
-
-#include "ui/progress/FeatureProgressSync.h"
 
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/ArmamentTables.h"
@@ -12,6 +9,17 @@
 
 namespace gameui
 {
+namespace
+{
+InventorySave::Snapshot armamentSnapshot(const PB::Types::CharacterInfo& character)
+{
+    InventorySave::Snapshot value;
+    value.selected = std::max(0, character.armament_appearance_id());
+    for (const auto& item : character.armaments())
+        value.rows[item.config_id()] = {item.level(), item.star(), item.grade(), item.skin_id(), item.skill_id()};
+    return value;
+}
+}  // namespace
 
 WeaponLocalState& WeaponLocalState::instance()
 {
@@ -86,11 +94,24 @@ const WeaponInstanceState* WeaponLocalState::find(int32_t configId) const
 
 void WeaponLocalState::setAppearance(int32_t configId)
 {
+    // 穿戴与面板紧接着设置的默认皮肤属于同一次编辑。
+    if (configId != 0)
+    {
+        auto* st = find(configId);
+        if (!st)
+            return;
+        for (const auto& row : mugen::conf::Config::instance().table<mugen::conf::ArmamentConfig>())
+        {
+            if (row.id == configId && row.occupation == m_seededOccupation && row.skin != 0)
+            {
+                st->skinId = row.skin;
+                break;
+            }
+        }
+    }
     m_appearanceId = configId;
     AXLOGI("WeaponLocalState: set appearance armamentId={}", configId);
     persistToServer();
-    if (auto* ed = AppContext::get().eventDispatcher())
-        ed->dispatch(game::GameEvent::ArmamentAppearanceChanged);
 }
 
 
@@ -140,32 +161,66 @@ void WeaponLocalState::addGrade(int32_t configId, int32_t delta)
 
 void WeaponLocalState::setSkin(int32_t configId, int32_t skinId)
 {
-    if (auto* st = find(configId))
-    {
-        st->skinId = skinId;
-        AXLOGI("WeaponLocalState: skin armamentId={} skinId={}", configId, skinId);
-    }
+    auto* st = find(configId);
+    if (!st || st->skinId == skinId)
+        return;
+    st->skinId = skinId;
     persistToServer();
 }
 
 
 void WeaponLocalState::loadFromServer(int32_t occupation, const PB::Types::CharacterInfo& character)
 {
+    m_seededOccupation = occupation;
+    auto value = armamentSnapshot(character);
+    restore(value);
+    m_save.load(std::move(value));
+}
+
+void WeaponLocalState::hydrateFromCharacter(const PB::Types::CharacterInfo& character)
+{
+    if (!m_save.beginSelection(character.character_id(), character.class_id()))
+        return;
+    m_seededOccupation = character.class_id();
+    auto value = armamentSnapshot(character);
+    restore(value);
+    m_save.hydrate(std::move(value), snapshot());
+}
+
+void WeaponLocalState::resetSession()
+{
+    m_byId.clear();
+    m_seededOccupation = -1;
+    m_appearanceId = 0;
+    m_save.resetSession();
+}
+
+void WeaponLocalState::restore(const InventorySave::Snapshot& value)
+{
     // 同职业也可能是另一角色，缺行只能保留配置默认值。
     m_byId.clear();
-    ensureUnlockedForOccupation(occupation);
-    for (const auto& a : character.armaments())
+    ensureUnlockedForOccupation(m_seededOccupation);
+    for (const auto& [id, row] : value.rows)
     {
-        auto* st = find(a.config_id());
+        auto* st = find(id);
         if (!st)
             continue;
-        st->level   = std::max(1, a.level());
-        st->star    = std::max(0, a.star());
-        st->grade   = std::max(0, a.grade());
-        st->skinId  = std::max(0, a.skin_id());
-        st->skillId = std::max(0, a.skill_id());
+        st->level   = std::max(1, row.level);
+        st->star    = std::max(0, row.star);
+        st->grade   = std::max(0, row.grade);
+        st->skinId  = std::max(0, row.skinId);
+        st->skillId = std::max(0, row.skillId);
     }
-    m_appearanceId = std::max(0, character.armament_appearance_id());
+    m_appearanceId = value.selected;
+}
+
+InventorySave::Snapshot WeaponLocalState::snapshot() const
+{
+    InventorySave::Snapshot value;
+    value.selected = m_appearanceId;
+    for (const auto& [id, st] : m_byId)
+        value.rows[id] = {st.level, st.star, st.grade, st.skinId, st.skillId};
+    return value;
 }
 
 std::vector<WeaponInstanceState> WeaponLocalState::snapshotAll() const
@@ -179,7 +234,7 @@ std::vector<WeaponInstanceState> WeaponLocalState::snapshotAll() const
 
 void WeaponLocalState::persistToServer()
 {
-    FeatureProgressSync::instance().syncArmaments();
+    m_save.submit(snapshot());
 }
 
 }  // namespace gameui

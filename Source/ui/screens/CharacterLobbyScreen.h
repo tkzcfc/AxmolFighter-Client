@@ -1,5 +1,6 @@
 #pragma once
 
+#include "net/NetAgent.h"
 #include "ui/core/Screen.h"
 
 namespace gameui
@@ -24,6 +25,9 @@ public:
     bool beginCreation();
     void finishCreation(bool characterAdded);
 
+protected:
+    void onDeactivate() override;
+
 private:
     void requestCharacterList();
     void updateCharacterList();
@@ -35,6 +39,7 @@ private:
     void onClickCreatePlayerButton(EventContext* context);
 
     struct CallbackSource;
+    net::NetAgent m_network;
     std::shared_ptr<CallbackSource> m_source;
     std::weak_ptr<const void> m_listPending;
     std::weak_ptr<const void> m_selecting;

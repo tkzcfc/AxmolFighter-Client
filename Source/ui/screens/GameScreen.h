@@ -1,5 +1,6 @@
 #pragma once
 
+#include "net/NetAgent.h"
 #include "ui/core/Navigation.h"
 #include "ui/core/Screen.h"
 #include "ui/battle/BattleBootParams.h"
@@ -47,8 +48,13 @@ public:
     void onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);
 
+protected:
+    void onDeactivate() override;
+
 private:
+#if _AX_TESTS
     friend class GameScreenFailureFixture;
+#endif
     enum class Failure { None, Widget, Return, AwaitingConfirmation, AwaitingPartyReturn, AwaitingDuelEnd };
     void returnToTown();
     std::function<void()> leaveHandler();
@@ -86,6 +92,8 @@ private:
     std::shared_ptr<CallbackLifetime> m_callbacks = std::make_shared<CallbackLifetime>();
     std::optional<LocalBattleParams> m_local;
     std::optional<NetBattleParams> m_net;
+    // NetBattleMode 持有代理引用，必须先于代理析构。
+    net::NetAgent m_network;
     std::unique_ptr<IBattleMode> m_battleMode;
     // 本地剧情门控与播放边界；联网与离线练习不创建。
     std::unique_ptr<StoryController> m_story;

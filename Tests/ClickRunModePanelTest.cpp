@@ -9,6 +9,7 @@
 #endif
 
 #if AF_TEST_HAS_CLICK_RUN_MODE_PANEL
+#    include "ArtifactCacheGuard.h"
 #    include "GhostRenderScene.h"
 #    include "WidgetTestContext.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
@@ -17,12 +18,14 @@
 #    include "mugen/sim/World.h"
 #    include "mugen/sim/net/NetCodec.h"
 #    include "mugen/sim/view/WorldView.h"
+#    include "net/client_game.pb.h"
 #    include "ui/battle/LocalLoadout.h"
 #    include "ui/battle/LocalRoleUtils.h"
 #    include "ui/core/Screen.h"
 #    include "ui/input/ClickRunModeStore.h"
 #    include "ui/input/InputFocus.h"
 #    include "ui/input/KeyBindings.h"
+#    include "ui/progress/ArtifactSave.h"
 #    include "ui/screens/TownScreen.h"
 #    include "ui/widgets/common/MessageDialog.h"
 
@@ -390,14 +393,21 @@ mugen::sim::PlayerSetup selectSessionCharacter(PanelFixture& fixture)
         return row.baseClassId == classes.front() && row.parentProfessionId == mugen::conf::ProfessionId::None;
     });
     REQUIRE(profession != professions.end());
-    auto& selected = fixture.session().selectedCharacter;
-    selected.characterID = kCharacterA;
-    selected.classID = static_cast<int32_t>(classes.front());
-    selected.professionId = static_cast<int32_t>(profession->id);
-    selected.level = 1;
-    selected.name = "Panel test character";
-    fixture.session().selectedCharacterID = kCharacterA;
+    PB::Game::SelectCharacterResp selection;
+    selection.mutable_inventory();
+    auto* selected = selection.mutable_character();
+    selected->set_character_id(kCharacterA);
+    selected->set_class_id(static_cast<int32_t>(classes.front()));
+    selected->set_profession_id(static_cast<int32_t>(profession->id));
+    selected->set_level(1);
+    selected->set_name("Panel test character");
     fixture.session().account.playerID = kAccountIdentity;
+    REQUIRE(fixture.session().setSelectedFromSelectResp(selection, kCharacterA));
+    auto* artifacts = AppContext::get().artifactSave();
+    artifacts->hydrateFromCharacter(selection.character());
+    const auto confirmed = artifacts->confirmed();
+    REQUIRE(confirmed.has_value());
+    REQUIRE(confirmed->empty());
     const auto setup = resolveSessionPlayerSetup();
     REQUIRE(setup.has_value());
     return *setup;
@@ -877,6 +887,7 @@ TEST_SUITE("ClickRunModePanel")
         OwnedUserDefaultKeys keys;
         const auto key = keys.character(kCharacterA);
         seedRaw(key, std::string("0"));
+        gameui::test::ArtifactCacheGuard cache(kCharacterA);
         PanelFixture fixture;
         const auto oldPlayer = selectSessionCharacter(fixture);
         REQUIRE(oldPlayer.clickRunMode == ClickRunMode::Run);
@@ -1068,6 +1079,7 @@ TEST_SUITE("ClickRunModePanel")
         REQUIRE(KeyBindings::defaults().save());
         REQUIRE(ensurePanelGraphics());
         ghost_render_test::SceneScope runningScene;
+        gameui::test::ArtifactCacheGuard cache(kCharacterA);
         PanelFixture fixture;
         REQUIRE(InputFocus::sampler() == nullptr);
         selectSessionCharacter(fixture);

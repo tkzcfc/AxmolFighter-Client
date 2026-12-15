@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "ui/widgets/common/Panel.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/conf/tables/LoadoutTables.h"
@@ -29,12 +31,14 @@ protected:
 
     void onCreate() override;
     void onShow() override;
+    void onBack() override;
     void onHide() override;
     void onDestroy() override;
     void onUpdate(float delta) override;
 
 private:
-    void onClickBack(EventContext* context);
+    std::shared_ptr<void> m_saveObserver;
+
     void onClickClearSlot(EventContext* context);
     void onClickReset(EventContext* context);
     void onClickSlot(mugen::conf::HotbarSlotId slot);

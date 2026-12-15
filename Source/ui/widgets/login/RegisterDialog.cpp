@@ -26,6 +26,11 @@ bool RegisterDialog::canSubmit() const
            !ui->getScreenManager()->isLeaving(*m_ownerScreen) && dynamic_cast<LoginScreen*>(m_ownerScreen);
 }
 
+void RegisterDialog::onDeactivate()
+{
+    m_network.detach();
+}
+
 void RegisterDialog::onBack()
 {
     if (canSubmit() && !getUIManager()->open<LoginDialog>().expired())
@@ -88,8 +93,8 @@ void RegisterDialog::onClickRegisterButton(EventContext*)
 
     const auto attempt = std::make_shared<int>(0);
     m_registerPending = attempt;
-    call(req, [weak = weak_from_this(), attempt, identity = AppContext::get().gameSession()->party.identity()](
-                  const PB::Game::RegisterResp* resp, std::string_view error) {
+    m_network.call(req, [weak = weak_from_this(), attempt, identity = AppContext::get().gameSession()->party.identity()](
+                            const PB::Game::RegisterResp* resp, std::string_view error) {
         const auto dialog = std::static_pointer_cast<RegisterDialog>(weak.lock());
         if (!dialog || dialog->m_registerPending.lock() != attempt || !dialog->canSubmit() ||
             !AppContext::get().gatewayAuthenticated() || AppContext::get().gameSession()->party.identity() != identity)

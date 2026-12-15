@@ -1,14 +1,13 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 #include "FairyGUI.h"
 #include "UITypes.h"
 #include "UIManager.h"
-#include "net/NetErr.h"
-#include "net/NetAgent.h"
 
 namespace gameui
 {
@@ -16,7 +15,7 @@ using namespace fairygui;
 
 class Screen;
 
-class UIWidget : public std::enable_shared_from_this<UIWidget>, public net::NetAgent
+class UIWidget : public std::enable_shared_from_this<UIWidget>
 {
 public:
     UIWidget();
@@ -79,6 +78,9 @@ protected:
     // 在界面打开动画执行完毕后调用
     virtual void onShow() {}
 
+    // 正常隐藏完成或强制关闭时调用一次，临时遮挡不触发。
+    virtual void onDeactivate() {}
+
     // 在界面关闭动画执行完毕后调用
     virtual void onHide() {}
 
@@ -116,6 +118,13 @@ protected:
     UIWidgetLifecycle m_lifecycle = UIWidgetLifecycle::WithOwner;
     uint32_t m_zorder             = 0;
     bool m_stackVisible           = true;
+
+private:
+    void _deactivate();
+    void _notifyHide();
+    bool m_deactivated = false;
+    bool m_hidePending = false;
+    bool m_destroying  = false;
 };
 
 }  // namespace gameui
