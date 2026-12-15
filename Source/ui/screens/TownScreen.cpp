@@ -1,6 +1,6 @@
 #include "TownScreen.h"
 #include "mugen/sim/town/TownCommands.h"
-#include "ui/battle/LocalPresentationBatch.h"
+#include "ui/battle/BattlePresentation.h"
 
 #include "AppContext.h"
 #include "DungeonSelectScreen.h"
@@ -48,19 +48,6 @@ namespace gameui
 
 namespace
 {
-PresentationAck mapPresentationAck(mugen::PresentationStatus status)
-{
-    switch (status)
-    {
-    case mugen::PresentationStatus::Preparing:
-        return PresentationAck::Preparing;
-    case mugen::PresentationStatus::Presented:
-        return PresentationAck::Presented;
-    case mugen::PresentationStatus::Failed:
-        return PresentationAck::Failed;
-    }
-}
-
 constexpr int32_t DEFAULT_TOWN_ID = 41;
 // 移动上报频率上限（10 Hz）。
 constexpr float REPORT_INTERVAL   = 1.0f / 10.0f;

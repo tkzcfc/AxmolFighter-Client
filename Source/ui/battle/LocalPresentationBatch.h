@@ -23,6 +23,21 @@ enum class PresentationAck : uint8_t
     Failed,
 };
 
+// 当前交付的值快照。回调只携带候选或批次编号，不借用世界或事件队列。
+struct BattleDelivery
+{
+    uint64_t scene = 0;
+    uint64_t branch = 0;
+    uint64_t candidate = 0;
+    uint64_t batch = 0;
+    uint64_t frame = 0;
+    mugen::sim::MapPresentationView map{};
+    PresentationAck ack = PresentationAck::Preparing;
+    bool retryable = false;
+    bool mapFailure = false;
+    bool awaitingReveal = false;
+};
+
 // 调用方在引导完成和每次成功 tick 后保留有序副本；零 tick 不得重新收集世界队列。
 class LocalPresentationBatch
 {

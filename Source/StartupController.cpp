@@ -298,7 +298,7 @@ void StartupController::checkResources()
         return;
     }
 
-    const auto offline = LaunchOptions::offlineBattle();
+    auto offline = LaunchOptions::offlineBattle();
     if (!AppContext::create(m_batch->takeResources()))
     {
         fail(StartupFailure::Interface);
@@ -309,7 +309,10 @@ void StartupController::checkResources()
     auto& context = AppContext::get();
     context.init(&m_scene);
     if (offline)
+    {
+        offline->offlineLaunch = true;
         m_initial = context.screenManager()->switchScreen<gameui::GameScreen>(*offline);
+    }
     else
     {
         // 登录页直接解引用导出的子控件。探测用的包引用保留到正式页面接管。

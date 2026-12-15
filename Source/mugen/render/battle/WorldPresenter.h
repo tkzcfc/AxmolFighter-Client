@@ -85,6 +85,14 @@ public:
     std::optional<sim::MapPresentationView> pendingIdentity() const;
     // 已结算失败（Avatar/Spine/头顶包）。瞬时地图 prepare 失败为 false，下次 present 仍重试 prepare。
     bool pendingFailed() const noexcept;
+    // 回滚只撤销未交付分支，保留发布树、文本与已消费序号。
+    void invalidatePending();
+    // 上层管理重试额度；此处只重建候选，下一次呈现才读取资源和采样。
+    bool rebuildFailedPresentation();
+    // 仅可识别的临时读取错误允许重建。
+    bool canRebuildPresentation() const;
+    // 最近一次交付是否失败于候选地图装配（包括无效地图）。
+    bool mapPreparationFailed() const;
     // 文本呈现代次只属于渲染；接收方据此清除上一入口的活动文本。
     std::uint64_t textEpoch() const noexcept { return m_textEpoch; }
     // 转交已接受的文本事件，未接收期间保留顺序；转交后队列为空。
@@ -205,6 +213,8 @@ private:
     std::unique_ptr<PendingEntry> m_pending;
     // 既有快照重置调用提供帧号无法表达的同帧/前进重同步事实。
     bool m_resetPublication = false;
+    // 显式回滚保留已交付序号，即使世界帧早于上次发布。
+    bool m_rollbackPending = false;
 };
 
 NS_MG_END

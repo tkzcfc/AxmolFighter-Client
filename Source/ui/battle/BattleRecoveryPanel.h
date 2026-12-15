@@ -21,6 +21,7 @@ public:
     BattleRecoveryPanel(int32_t usedRevives, int32_t maxRevives);
 
     void setRevives(int32_t usedRevives, int32_t maxRevives);
+    void setLeaveHandler(std::function<void()> handler) { m_leave = std::move(handler); }
     // 一次选择只交付一次；等待房间状态变化期间不允许重复提交。
     std::optional<Action> takeAction();
 
@@ -33,6 +34,7 @@ protected:
     }
 
     void onCreate() override;
+    void onBack() override;
     void onShow() override;
     void onStopAnimations() override;
 
@@ -43,6 +45,7 @@ private:
     int32_t m_usedRevives;
     int32_t m_maxRevives;
     bool m_submitted = false;
+    std::function<void()> m_leave;
     std::optional<Action> m_action;
 };
 

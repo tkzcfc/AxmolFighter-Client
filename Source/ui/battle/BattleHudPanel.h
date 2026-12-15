@@ -19,6 +19,7 @@ namespace gameui
 
 class IBattleMode;
 class BattleTextPresentation;
+class MessageDialog;
 class NetBattleMode;
 
 // 队友 HUD 一行的绑定句柄；血量与倒下状态逐帧从战斗世界投影。
@@ -39,6 +40,9 @@ class BattleHudPanel : public Panel
 {
 public:
     explicit BattleHudPanel(IBattleMode& battle);
+    void setLeaveHandler(std::function<void()> handler);
+    void markRevealed() { m_revealed = true; }
+    void dismissPause();
     // 借用的文本节点在本对象的 onDestroy 中先于 UIWidget 释放，析构需在 cpp 中可见完整类型。
     ~BattleHudPanel() override;
 
@@ -56,6 +60,7 @@ protected:
     }
 
     void onCreate() override;
+    void onBack() override;
     void onUpdate(float dt) override;
     void onDestroy() override;
 
@@ -95,6 +100,8 @@ private:
     void updateAutoButton();
 
     void updatePlayer(mugen::Entity player);
+    void refreshHud(float dt);
+    void showTransition(bool visible);
     void updateSkills(mugen::Entity player);
     // 组队副本队友栏：只在 PartyDungeon 战斗显示，逐帧投影血量/倒下/队长标记。
     void bindPartyHud();
@@ -110,6 +117,11 @@ private:
     void updateCombo(mugen::Entity player);
 
     IBattleMode& m_battle;
+    std::function<void()> m_leave;
+    std::weak_ptr<MessageDialog> m_pause;
+    bool m_paused = false;
+    GComponent* m_transition = nullptr;
+    bool m_revealed = false;
     BattleTouchInput& m_touchInput;
 
     GComponent* m_playerStatus = nullptr;

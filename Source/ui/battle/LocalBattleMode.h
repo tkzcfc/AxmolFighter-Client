@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/battle/BattleMode.h"
+#include "ui/battle/BattlePresentation.h"
 #include "ui/battle/BattleBootParams.h"
 #include "mugen/sim/World.h"
 #include "mugen/sim/BattleBootstrap.h"
@@ -16,6 +17,7 @@
 #include "ui/battle/LocalAutoFightController.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace gameui
@@ -34,7 +36,11 @@ public:
     bool presentationReady() const override;
     PresentationAck lastPresentationAck() const override { return m_hud.lastAck(); }
     bool hasPublishedPresentation() const override { return m_hud.published(); }
-    bool gameplayControlsFrozen() const override { return m_hud.frozen(); }
+    BattleDelivery delivery() const override { return m_presentation.delivery(); }
+    bool retryPresentation(uint64_t candidate) override;
+    void acknowledgeReveal(uint64_t batch) override;
+    void setControlsBlocked(bool blocked) override;
+    bool gameplayControlsFrozen() const override;
     const mugen::sim::World& hudWorld() const override;
     mugen::Entity hudLocalPlayer() const override;
     void setKey(mugen::sim::InputKey key, bool down, mugen::sim::InputSource source,
@@ -46,9 +52,9 @@ public:
     void onExit() override;
     std::uint64_t textEpoch() const noexcept override;
     std::vector<mugen::sim::PresentationEvent> takeTextBatch() override;
-    bool textPresentationRevealed() const noexcept override { return m_textRevealed; }
-    void onLoadingRevealed() override { m_textRevealed = true; }
-    void renderDebugPanel();
+    bool textPresentationRevealed() const noexcept override { return !m_presentation.frozen(); }
+    void onLoadingRevealed() override { acknowledgeReveal(delivery().batch); }
+    void renderDebugPanel(const std::function<void()>& onLeave);
     // 切换碰撞框调试绘制，只影响表现层。
     void toggleCollisionDebug();
 
@@ -60,7 +66,11 @@ public:
     int32_t roomId() const { return m_roomId; }
     int32_t autotestFrames() const { return m_autotestFrames; }
     // 按钮只提交下一帧系统命令。
-    void requestRevive() { m_systemCommands.push_back(mugen::sim::ReviveCommand{}); }
+    void requestRevive()
+    {
+        if (!gameplayControlsFrozen())
+            m_systemCommands.push_back(mugen::sim::ReviveCommand{});
+    }
     void requestReturnToTown() { m_systemCommands.push_back(mugen::sim::ReturnToTownCommand{}); }
     // 客户端请求房间导演进入 StoryDoing；剧情身份由调用方保留并与观察结果比对。
     void requestStoryBegin(std::int64_t storyId);
@@ -75,7 +85,7 @@ public:
     // 开启重新武装本地自动战斗；关闭立即交还控制权。
     void setAutoFightEnabled(bool enabled) override
     {
-        if (enabled && isAutoFightSupported())
+        if (enabled && isAutoFightSupported() && !gameplayControlsFrozen())
             m_autoFight.reset();
         else
             m_autoFight.stop();
@@ -97,6 +107,12 @@ public:
     bool hasLatchedResult() const { return m_result.has_value(); }
 
 private:
+#ifdef _AX_TESTS
+    friend class LocalBattleFrameTestAccess;
+#endif
+    bool updateFrame(float delta);
+    void syncControlFreeze(bool wasFrozen);
+
     int32_t m_roomId         = 0;
     int32_t m_copyId         = 0;
     int32_t m_roleId         = 0;
@@ -118,12 +134,12 @@ private:
     BattleTouchInput m_touchInput{m_sampler};
     mugen::sim::Replay m_replay;
     std::string m_replayPath;
-    // 当前渲染帧内所有 tick 的完整表现事件。
+    BattlePresentation m_presentation;
+    bool m_controlsBlocked = false;
+    // 上次确认以来所有 tick 的完整表现事件。
     LocalPresentationBatch m_presentationBatch;
     float m_accumulator    = 0.0f;
     bool m_initialized     = false;
-    // 仅由 GameScreen 的实际加载揭盖置位，控制 HUD 是否可排空文本。
-    bool m_textRevealed    = false;
     bool m_debugPaused     = false;
     bool m_debugSingleStep = false;
     BattleDebugPanel m_debugPanel;

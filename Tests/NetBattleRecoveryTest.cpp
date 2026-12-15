@@ -4,10 +4,12 @@
 
 #include "GhostRenderScene.h"
 #include "WidgetTestContext.h"
+#include "../TestsHeadless/support/AdmittedTransfer.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/avatar/render/SpineBody.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/MapTables.h"
+#include "mugen/core/io/FileUtils.h"
 #include "mugen/core/serialize/ByteBuffer.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/Singletons.h"
@@ -19,7 +21,9 @@
 #include "net/NetAgent.h"
 #include "ui/battle/LocalRoleUtils.h"
 #include "ui/battle/NetBattleMode.h"
+#include "vfs/VirtualFileSystem.h"
 
+#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <thread>
@@ -293,7 +297,6 @@ public:
         return mode;
     }
 
-private:
     static void pump()
     {
         ax::AutoreleasePool callbacks("NetBattleRecovery.callbacks");
@@ -301,6 +304,7 @@ private:
         std::this_thread::yield();
     }
 
+private:
     std::optional<ghost_render_test::SceneScope> m_running;
     ax::RefPtr<ax::Scene> m_scene;
     test::WidgetTestContext m_context;
@@ -457,6 +461,48 @@ TEST_CASE("only a correlated authoritative End supersedes a rejected recovery sn
     SUBCASE("timeout without authoritative history") { checkEnd(1); }
 }
 
+TEST_CASE("only the current published batch can reveal controls and a blocked confirmation cannot reopen them")
+{
+    BattleFixture f;
+    auto& mode = f.ready();
+    f.receive(f.start());
+    f.receive(f.snapshot());
+    f.publish();
+    const auto first = mode.delivery();
+    REQUIRE(first.ack == PresentationAck::Presented);
+    REQUIRE(first.awaitingReveal);
+    REQUIRE(first.batch != 0);
+    REQUIRE(first.candidate != 0);
+    REQUIRE(first.frame == mode.hudWorld().frame());
+    REQUIRE(first.map == view::readMapPresentation(mode.hudWorld()));
+    f.advance();
+    const auto current = mode.delivery();
+    REQUIRE(current.ack == PresentationAck::Presented);
+    REQUIRE(current.scene == first.scene);
+    REQUIRE(current.branch == first.branch);
+    REQUIRE(current.map == first.map);
+    REQUIRE(current.frame == first.frame + 1);
+    REQUIRE(current.batch != first.batch);
+    REQUIRE(mode.hudWorld().hash() == mode.world().hash());
+    REQUIRE(mode.hudLocalPlayer() == view::playerEntity(mode.hudWorld(), mode.localSlot()));
+    mode.acknowledgeReveal(first.batch);
+    REQUIRE(mode.delivery().awaitingReveal);
+    REQUIRE_FALSE(mode.textPresentationRevealed());
+    f.checkClosed();
+    mode.setControlsBlocked(true);
+    mode.acknowledgeReveal(current.batch);
+    REQUIRE_FALSE(mode.delivery().awaitingReveal);
+    REQUIRE_FALSE(mode.canSubmitInput());
+    mode.setKey(InputKey::Attack, true, InputSource::Keyboard, 1);
+    mode.setControlsBlocked(false);
+    REQUIRE(mode.canSubmitInput());
+    f.advance();
+    const auto pending = f.pending();
+    REQUIRE_FALSE(pending.empty());
+    CHECK(pending.back().second.held == InputKey::None);
+    CHECK(pending.back().second.pressed == InputKey::None);
+}
+
 TEST_CASE("party resync freezes a new occurrence before catch-up and preserves same-room holds")
 {
     BattleFixture f;
@@ -467,6 +513,9 @@ TEST_CASE("party resync freezes a new occurrence before catch-up and preserves s
     REQUIRE_FALSE(submitted.empty());
     REQUIRE(submitted.back().second.held == InputKey::Attack);
     const auto published = mugen::sim::view::readMapPresentation(mode.hudWorld());
+    const auto old = mode.delivery();
+    REQUIRE(old.ack == PresentationAck::Presented);
+    REQUIRE_FALSE(old.awaitingReveal);
     auto world = f.snapshotWorld(9, true);
     const auto actor = mugen::sim::view::playerEntity(world, mode.localSlot());
     REQUIRE(world.ecs().get<PlayerInputStateComponent>(actor).held == InputKey::Attack);
@@ -478,6 +527,8 @@ TEST_CASE("party resync freezes a new occurrence before catch-up and preserves s
         world.ecs().singleton<MapRegion>().enteredFrame = world.frame();
         changed = true;
     }
+    const auto targetMap = view::readMapPresentation(world);
+    REQUIRE((targetMap != published) == changed);
     f.receive(f.snapshot(world));
     REQUIRE(mode.world().frame() == 9);
     REQUIRE(mugen::sim::view::readMapPresentation(mode.hudWorld()) == published);
@@ -515,6 +566,174 @@ TEST_CASE("party resync freezes a new occurrence before catch-up and preserves s
     }
     Access::flush(mode);
     CHECK(Access::sent(mode) == 2);
+    const auto corrected = mode.delivery();
+    REQUIRE(corrected.scene == old.scene);
+    REQUIRE(corrected.branch != old.branch);
+    REQUIRE(corrected.batch != old.batch);
+    REQUIRE(corrected.candidate != old.candidate);
+    REQUIRE(view::readMapPresentation(mode.world()) == targetMap);
+    REQUIRE(corrected.map == targetMap);
+    CHECK(corrected.frame == 11);
+    CHECK_FALSE(mode.retryPresentation(old.candidate));
+    // 追帧前的候选失效不代表出现遮盖。同入口只有实际交付经历 Preparing 才需再次揭盖。
+    const bool preparing = corrected.ack == PresentationAck::Preparing;
+    const bool needsReveal = targetMap != published || preparing;
+    if (!preparing)
+        REQUIRE(corrected.ack == PresentationAck::Presented);
+    // 保持目标帧不动，允许异步资源在零逻辑步更新中完成。
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (mode.delivery().ack == PresentationAck::Preparing && std::chrono::steady_clock::now() < deadline)
+    {
+        REQUIRE_FALSE(mode.canSubmitInput());
+        CHECK(view::readMapPresentation(mode.hudWorld()) == published);
+        BattleFixture::pump();
+        mode.onUpdate(0);
+        REQUIRE(mode.world().frame() == 11);
+    }
+    const auto delivered = mode.delivery();
+    REQUIRE(delivered.ack == PresentationAck::Presented);
+    REQUIRE(delivered.map == targetMap);
+    REQUIRE(delivered.awaitingReveal == needsReveal);
+    REQUIRE(mode.canSubmitInput() == !needsReveal);
+    REQUIRE(mode.hudWorld().hash() == mode.world().hash());
+    REQUIRE(mode.hudLocalPlayer() == view::playerEntity(mode.hudWorld(), mode.localSlot()));
+    mode.acknowledgeReveal(old.batch);
+    CHECK(mode.delivery().awaitingReveal == needsReveal);
+    CHECK(mode.canSubmitInput() == !needsReveal);
+    if (preparing)
+    {
+        REQUIRE(delivered.batch != corrected.batch);
+        mode.acknowledgeReveal(corrected.batch);
+        CHECK(mode.delivery().awaitingReveal);
+        CHECK_FALSE(mode.canSubmitInput());
+    }
+    mode.acknowledgeReveal(delivered.batch);
+    CHECK_FALSE(mode.delivery().awaitingReveal);
+    CHECK(mode.canSubmitInput());
+}
+
+TEST_CASE("same entry snapshot preserves only the unused map rebuild and invalidates stale callbacks")
+{
+    BattleFixture f;
+    auto& mode = f.openParty();
+    const auto published = mode.delivery();
+    const auto hudHash = mode.hudWorld().hash();
+    // 让权威世界先完成异图换房，避免初始地图预载或同图复用绕过地图读取。
+    auto authority = f.snapshotWorld(5);
+    const auto& rooms = mugen::conf::Config::instance().table<mugen::conf::RoomConfig>();
+    const auto target = std::find_if(rooms.begin(), rooms.end(), [&](const auto& room) {
+        return room.id != published.map.roomId && !room.mapKey.empty() && room.mapKey != published.map.mapKey;
+    });
+    REQUIRE(target != rooms.end());
+    const auto path = target->mapKey.ends_with(".layer") ? target->mapKey : "/mugen/map/" + target->mapKey + ".layer";
+    MapRegion region;
+    region.mapKey = target->mapKey;
+    REQUIRE(region.load(path));
+    std::vector<room::rules::PlayerRoomSpawn> spawns;
+    std::string error;
+    for (const auto& range : region.moveRanges)
+    {
+        const mugen::FixedVec3 center{range.x + range.width / mugen::Fixed::fromInt(2), {},
+                                      range.y + range.height / mugen::Fixed::fromInt(2)};
+        if (!room::rules::queryTransferPlayerSpawns(authority, region, center, 1, spawns, error))
+            continue;
+        mugen::test::admitTransferRequest(authority, target->id, center, 1);
+        break;
+    }
+    REQUIRE(authority.tick(FrameInput{.frame = 6}));
+    const auto destination = view::readMapPresentation(authority);
+    REQUIRE(destination.roomId == target->id);
+    REQUIRE(destination.mapKey == target->mapKey);
+    const auto snapshot = f.snapshot(authority);
+    f.receive(snapshot);
+    REQUIRE(view::readMapPresentation(mode.world()) == destination);
+
+    bool spent = false;
+    SUBCASE("unused rebuild survives correction") {}
+    SUBCASE("spent rebuild stays spent after correction") { spent = true; }
+    BattleDelivery first;
+    BattleDelivery failed;
+    {
+        // 只遮住渲染器要读的这一份文件，退出作用域后恢复真实资源，包括断言失败路径。
+        class HiddenLayer final
+        {
+        public:
+            explicit HiddenLayer(const std::string& file)
+            {
+                m_mount = mugen::io::vfs()->mountMemory(file, {100, vfs::MountFlags::ReadOnly | vfs::MountFlags::Opaque});
+                REQUIRE(m_mount != 0);
+            }
+            ~HiddenLayer() { CHECK(mugen::io::vfs()->unmount(m_mount) == vfs::Error::OK); }
+
+        private:
+            vfs::MountId m_mount = 0;
+        } hidden(path);
+        REQUIRE(mugen::io::vfs()->fileSize(path) < 0);
+        mode.onUpdate(0);
+        first = mode.delivery();
+        REQUIRE(first.map == destination);
+        REQUIRE(first.ack == PresentationAck::Failed);
+        REQUIRE(first.mapFailure);
+        REQUIRE(first.retryable);
+        if (spent)
+        {
+            REQUIRE(mode.retryPresentation(first.candidate));
+            mode.onUpdate(0);
+            REQUIRE(mode.delivery().candidate != first.candidate);
+        }
+        failed = mode.delivery();
+        REQUIRE(failed.ack == PresentationAck::Failed);
+        REQUIRE(failed.mapFailure);
+        REQUIRE(failed.retryable == !spent);
+    }
+    REQUIRE(mugen::io::vfs()->fileSize(path) > 0);
+    // 同一份序列化快照必须真正进入 onSnapshot，不能靠资源恢复自动重建。
+    f.receive(snapshot);
+    REQUIRE(mode.delivery().branch != failed.branch);
+    CHECK_FALSE(mode.retryPresentation(failed.candidate));
+    mode.onUpdate(0);
+    const auto corrected = mode.delivery();
+    REQUIRE(corrected.scene == failed.scene);
+    REQUIRE(corrected.map == destination);
+    REQUIRE(corrected.candidate != 0);
+    REQUIRE(corrected.candidate != failed.candidate);
+    REQUIRE(corrected.ack == PresentationAck::Failed);
+    REQUIRE(corrected.mapFailure);
+    CHECK(mode.hudWorld().hash() == hudHash);
+    CHECK_FALSE(mode.retryPresentation(first.candidate));
+    CHECK_FALSE(mode.retryPresentation(failed.candidate));
+    mode.acknowledgeReveal(failed.batch);
+    CHECK_FALSE(mode.canSubmitInput());
+    CHECK(corrected.retryable == !spent);
+    if (spent)
+    {
+        CHECK_FALSE(mode.retryPresentation(corrected.candidate));
+        mode.onUpdate(0);
+        CHECK(mode.delivery().ack == PresentationAck::Failed);
+        CHECK(mode.hudWorld().hash() == hudHash);
+        return;
+    }
+    REQUIRE(mode.retryPresentation(corrected.candidate));
+    REQUIRE(mode.delivery().candidate != corrected.candidate);
+    CHECK_FALSE(mode.retryPresentation(corrected.candidate));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (mode.delivery().ack == PresentationAck::Preparing && std::chrono::steady_clock::now() < deadline)
+    {
+        BattleFixture::pump();
+        mode.onUpdate(0);
+    }
+    const auto rebuilt = mode.delivery();
+    REQUIRE(rebuilt.ack == PresentationAck::Presented);
+    REQUIRE(mode.presentationReady());
+    REQUIRE(rebuilt.map == destination);
+    REQUIRE(rebuilt.awaitingReveal);
+    CHECK(mode.hudWorld().hash() == mode.world().hash());
+    mode.acknowledgeReveal(published.batch);
+    mode.acknowledgeReveal(failed.batch);
+    CHECK(mode.delivery().awaitingReveal);
+    CHECK_FALSE(mode.canSubmitInput());
+    mode.acknowledgeReveal(rebuilt.batch);
+    CHECK(mode.canSubmitInput());
 }
 
 TEST_CASE("serialized resume snapshot must preserve the admitted slot to actor bindings")
@@ -724,6 +943,39 @@ TEST_CASE("authoritative disconnect wins while waiting for recovery")
     f.checkClosed();
 }
 
+TEST_CASE("missing final history preserves the published HUD and rejects rebuild and late reveal")
+{
+    BattleFixture f;
+    auto& mode = f.open();
+    const auto prior = mode.delivery();
+    REQUIRE(prior.ack == PresentationAck::Presented);
+    REQUIRE(prior.candidate != 0);
+    const auto hash = mode.hudWorld().hash();
+    const auto player = mode.hudLocalPlayer();
+    const auto frame = static_cast<uint32_t>(prior.frame + 1);
+    REQUIRE(Access::sync(mode).authoritativeThrough() < frame);
+    mode.setControlsBlocked(true);
+    f.receive(f.end(1, frame));
+    REQUIRE(mode.ending().stage() == Stage::Draining);
+    mode.requestLeave();
+    mode.setControlsBlocked(false);
+    mode.acknowledgeReveal(prior.batch);
+    mode.onUpdate(0);
+    REQUIRE(mode.ending().stage() == Stage::Failed);
+    REQUIRE(mode.ending().dialog() == "战斗已结束，无法展示终局画面");
+    CHECK_FALSE(mode.delivery().retryable);
+    CHECK_FALSE(mode.retryPresentation(prior.candidate));
+    CHECK_FALSE(mode.retryPresentation(mode.delivery().candidate));
+    f.receive(f.snapshot(frame));
+    f.receive(f.end(2, frame));
+    mode.onUpdate(0);
+    CHECK(mode.ending().stage() == Stage::Failed);
+    CHECK(mode.hudWorld().hash() == hash);
+    CHECK(mode.hudLocalPlayer() == player);
+    CHECK_FALSE(mode.recoveryFailed());
+    f.checkClosed();
+}
+
 TEST_CASE("KO drains the delayed snapshot and requires the exact authoritative end frame")
 {
     BattleFixture f;
@@ -748,6 +1000,9 @@ TEST_CASE("KO drains the delayed snapshot and requires the exact authoritative e
     else
     {
         CHECK(mode.ending().stage() == Stage::Failed);
+        CHECK(mode.ending().dialog() == "战斗已结束，无法展示终局画面");
+        CHECK_FALSE(mode.delivery().retryable);
+        CHECK_FALSE(mode.retryPresentation(mode.delivery().candidate));
         CHECK_FALSE(mode.hasPublishedPresentation());
     }
     CHECK_FALSE(mode.recoveryFailed());

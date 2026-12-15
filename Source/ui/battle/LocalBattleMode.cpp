@@ -26,22 +26,6 @@
 
 namespace gameui
 {
-namespace
-{
-PresentationAck mapPresentationAck(mugen::PresentationStatus status)
-{
-    switch (status)
-    {
-    case mugen::PresentationStatus::Preparing:
-        return PresentationAck::Preparing;
-    case mugen::PresentationStatus::Presented:
-        return PresentationAck::Presented;
-    case mugen::PresentationStatus::Failed:
-        return PresentationAck::Failed;
-    }
-}
-}  // namespace
-
 class LocalBattleMode::WorldPresenterHolder
 {
 public:
@@ -75,6 +59,8 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
 {
     if (m_initialized)
         onExit();
+    m_presentation.reset();
+    m_controlsBlocked = false;
     m_presentationBatch.clear();
     m_accumulator     = 0.0f;
     m_debugPaused     = false;
@@ -89,7 +75,6 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     m_sampler.resetBaseline(mugen::sim::InputDirection::Neutral, mugen::sim::InputKey::None);
     m_localPlayer    = {};
     m_opponentPlayer = {};
-    m_textRevealed   = false;
     // 默认手动开战：自动战斗只在 HUD 开关显式开启后生效。
     m_autoFight.stop();
     m_opponentAutoFight.stop();
@@ -204,6 +189,7 @@ bool LocalBattleMode::init(ax::Node& screenRoot)
     m_replay.configSchemaHash = mugen::conf::configSchemaHash();
     m_replay.setup = setup;
     m_initialized  = true;
+    syncControlFreeze(false);
     subscribeAppearanceEvents();
     AXLOGI("LocalBattleMode: ready (room={})", m_roomId);
     return true;
@@ -214,15 +200,70 @@ bool LocalBattleMode::presentationReady() const
     return m_initialized && m_presenter && m_presenter->presenter->presentationReady();
 }
 
+bool LocalBattleMode::retryPresentation(uint64_t candidate)
+{
+    return m_initialized && m_presentation.retry(*m_presenter->presenter, candidate);
+}
+
+void LocalBattleMode::acknowledgeReveal(uint64_t batch)
+{
+    const bool wasFrozen = gameplayControlsFrozen();
+    m_presentation.reveal(batch);
+    syncControlFreeze(wasFrozen);
+}
+
+void LocalBattleMode::setControlsBlocked(bool blocked)
+{
+    const bool wasFrozen = gameplayControlsFrozen();
+    m_controlsBlocked = blocked;
+    syncControlFreeze(wasFrozen);
+}
+
+bool LocalBattleMode::gameplayControlsFrozen() const
+{
+    // 追帧中途可能已经切房，此时 present 尚未看到新入口。
+    return m_controlsBlocked || m_presentation.frozen() || m_hud.frozen() ||
+           delivery().map != mugen::sim::view::readMapPresentation(m_world);
+}
+
+void LocalBattleMode::syncControlFreeze(bool wasFrozen)
+{
+    const bool frozen = gameplayControlsFrozen();
+    if (wasFrozen == frozen)
+        return;
+    // HUD 也能直接写入触屏采样器，揭盖时丢弃遮挡期间产生的触点和边沿。
+    if (!frozen)
+    {
+        if (m_sampler.hasChange())
+            m_inputBoundary.freeze(m_sampler, m_touchInput);
+        return;
+    }
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+    m_autoFight.stop();
+    // 剧情恢复与已确认的回城仍须由下一次逻辑步处理。
+    std::erase_if(m_systemCommands, [](const auto& command) {
+        return std::holds_alternative<mugen::sim::ReviveCommand>(command);
+    });
+}
+
 void LocalBattleMode::onUpdate(float delta)
 {
+    if (updateFrame(delta))
+        std::exit(0);
+}
+
+bool LocalBattleMode::updateFrame(float delta)
+{
     if (!m_initialized)
-        return;
+        return false;
     m_accumulator    = std::min(m_accumulator + delta, 4.0f / 30.0f);
     uint32_t catchUp = 0;
-    const bool frozen = gameplayControlsFrozen();
-    while (m_accumulator >= (1.0f / 30.0f) && catchUp < 4 && (!m_debugPaused || m_debugSingleStep))
+    const auto targetReached = [this]() {
+        return m_autotestFrames > 0 && mugen::sim::view::worldFrame(m_world) >= static_cast<uint64_t>(m_autotestFrames);
+    };
+    while (m_accumulator >= (1.0f / 30.0f) && catchUp < 4 && (!m_debugPaused || m_debugSingleStep) && !targetReached())
     {
+        const bool frozen = gameplayControlsFrozen();
         m_touchInput.syncWarning(mugen::sim::view::readBossWarning(m_world));
         mugen::sim::FrameInput input;
         input.frame          = mugen::sim::view::worldFrame(m_world) + 1;
@@ -230,6 +271,9 @@ void LocalBattleMode::onUpdate(float delta)
         m_systemCommands.clear();
         if (const auto neutral = m_inputBoundary.pendingNeutral(0))
             input.players.push_back(*neutral);
+        else if (frozen && !m_offlinePractice)
+            // 普通手动模式无操作时也逐帧提交槽位 0，保持首屏输入与单步回放一致。
+            input.players.emplace_back();
         else if (!frozen && m_offlinePractice)
         {
             if (m_sampler.hasChange())
@@ -240,7 +284,12 @@ void LocalBattleMode::onUpdate(float delta)
             if (const auto playerInput = m_autoFight.sample(m_world, m_localPlayer, m_sampler))
                 input.players.push_back(*playerInput);
         }
-        if (!frozen && m_offlinePractice)
+        if (frozen && m_offlinePractice)
+        {
+            // 缺席会沿用练习对手上一步的追击方向。
+            input.players.emplace_back().slot = 1;
+        }
+        else if (m_offlinePractice)
         {
             if (const auto opponentInput =
                     m_opponentAutoFight.sample(m_world, m_opponentPlayer, m_opponentSampler))
@@ -287,6 +336,7 @@ void LocalBattleMode::onUpdate(float delta)
         m_accumulator -= 1.0f / 30.0f;
         ++catchUp;
         m_debugSingleStep = false;
+        syncControlFreeze(frozen);
     }
     mugen::sim::view::ViewerContext viewer;
     const auto currentViewer = mugen::sim::view::playerEntity(m_world, 0);
@@ -294,17 +344,21 @@ void LocalBattleMode::onUpdate(float delta)
         viewer = currentViewer;
     m_presenter->presenter->setViewerContext(viewer);
     (void)m_presenter->presenter->textEpoch();
-    const auto status =
-        m_presenter->presenter->presentEvents(m_presentationBatch.events(), m_world, m_accumulator * 30.0f, delta);
-    applyPresentationAck(mapPresentationAck(status));
-    if (m_autotestFrames > 0 && mugen::sim::view::worldFrame(m_world) >= static_cast<uint64_t>(m_autotestFrames))
+    const bool frozen = gameplayControlsFrozen();
+    const auto ack = m_presentation.present(*m_presenter->presenter, m_presentationBatch.events(), m_world,
+                                            m_accumulator * 30.0f, delta);
+    applyPresentationAck(ack);
+    syncControlFreeze(frozen);
+    if (targetReached())
     {
+        const auto frame = mugen::sim::view::worldFrame(m_world);
         const uint64_t hash = m_world.hash();
-        AXLOGI("world hash {} {:016x}", m_autotestFrames, hash);
-        std::cout << fmt::format("world hash {} {:016x}\n", m_autotestFrames, hash);
+        AXLOGI("world hash {} {:016x}", frame, hash);
+        std::cout << fmt::format("world hash {} {:016x}\n", frame, hash);
         std::cout.flush();
-        std::exit(0);
+        return true;
     }
+    return false;
 }
 
 void LocalBattleMode::onExit()
@@ -320,11 +374,14 @@ void LocalBattleMode::onExit()
         ed->unsubscribeAll(this);
     if (m_presenter)
         m_presenter->presenter->resetTextPresentation();
+    m_inputBoundary.freeze(m_sampler, m_touchInput);
+    m_systemCommands.clear();
+    m_presentation.reset();
+    m_controlsBlocked = false;
     m_autoFight.stop();
     m_opponentAutoFight.stop();
     m_opponentSampler.releaseAll();
     m_opponentPlayer = {};
-    m_textRevealed = false;
     m_hud = {};
     m_inputBoundary = {};
     m_resultPresented = false;
@@ -342,7 +399,7 @@ std::uint64_t LocalBattleMode::textEpoch() const noexcept
 std::vector<mugen::sim::PresentationEvent> LocalBattleMode::takeTextBatch()
 {
     // 揭盖前的破坏性读取必须保持表现层待交付队列不变。
-    if (!m_textRevealed || !m_presenter)
+    if (!textPresentationRevealed() || !m_presenter)
         return {};
     return m_presenter->presenter->takeTextBatch();
 }
@@ -370,8 +427,7 @@ void LocalBattleMode::latchResult(bool win)
 void LocalBattleMode::applyPresentationAck(PresentationAck ack)
 {
     const auto revision = m_presenter->presenter->publishedRevision();
-    if (m_hud.apply(ack, revision, m_world, localPlayer(), m_presentationBatch.events()))
-        m_inputBoundary.freeze(m_sampler, m_touchInput);
+    m_hud.apply(ack, revision, m_world, localPlayer(), m_presentationBatch.events());
     if (ack == PresentationAck::Presented && m_result)
         m_resultPresented = true;
     m_presentationBatch.consumeIfPresented(ack);
@@ -425,7 +481,7 @@ void LocalBattleMode::refreshFollowPet()
     m_presenter->presenter->setPet(resolveFollowPetId());
 }
 
-void LocalBattleMode::renderDebugPanel()
+void LocalBattleMode::renderDebugPanel(const std::function<void()>& onLeave)
 {
     if (m_initialized)
     {
@@ -442,10 +498,10 @@ void LocalBattleMode::renderDebugPanel()
         ImGui::Text("Revives %d / %d", room.usedRevives, room.maxRevives);
         ImGui::BeginDisabled(!room.reviving || room.failure);
         if (ImGui::Button("Revive"))
-            m_systemCommands.push_back(mugen::sim::ReviveCommand{});
+            requestRevive();
         ImGui::EndDisabled();
         if (ImGui::Button("Back to town"))
-            requestReturnToTown();
+            onLeave();
         ImGui::End();
     }
 }

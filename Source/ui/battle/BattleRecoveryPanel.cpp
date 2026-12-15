@@ -15,7 +15,18 @@ void BattleRecoveryPanel::onCreate()
 {
     refreshRevives();
     addClickListener(getChild<GButton>("btnRevive"), [this](EventContext*) { submitAction(Action::Revive); });
-    addClickListener(getChild<GButton>("btnReturn"), [this](EventContext*) { submitAction(Action::ReturnToTown); });
+    addClickListener(getChild<GButton>("btnReturn"), [this](EventContext*) { onBack(); });
+}
+
+void BattleRecoveryPanel::onBack()
+{
+    if (m_submitted || getState() != UIState::Visible)
+        return;
+    // 询问期间保留未提交状态，取消后仍可选择复活。
+    if (m_leave)
+        m_leave();
+    else
+        submitAction(Action::ReturnToTown);
 }
 
 void BattleRecoveryPanel::setRevives(int32_t usedRevives, int32_t maxRevives)

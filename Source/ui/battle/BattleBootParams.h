@@ -48,6 +48,8 @@ struct LocalBattleParams
     OfflineOpponentPolicy opponentPolicy = OfflineOpponentPolicy::ChaseAndTap;
     // 副本入口捕获的返城来源；缺省表示无来源（调试路径保持默认返城）。
     std::optional<TownReturnSource> returnSource;
+    // 城镇也能开启离线练习，只有启动入口没有城镇会话。
+    bool offlineLaunch = false;
 };
 
 // 本地副本结算快照。只记录战斗里已经算好的结果，不包含奖励。

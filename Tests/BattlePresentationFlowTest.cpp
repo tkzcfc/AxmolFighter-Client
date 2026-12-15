@@ -4,9 +4,33 @@
 
 #ifdef RUNTIME_IN_AXMOL
 
+#    include "GhostRenderScene.h"
+#    include "PresenterFixtureReady.h"
+#    include "WidgetTestContext.h"
+#    include "../TestsHeadless/support/AdmittedTransfer.h"
+#    include "mugen/avatar/data/AvatarAssetCache.h"
+#    include "mugen/avatar/render/SpineBody.h"
+#    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/sim/World.h"
+#    include "mugen/sim/intent/IntentComponents.h"
+#    include "mugen/sim/motion/MapRegion.h"
 #    include "mugen/sim/present/PresentationEvent.h"
+#    include "ui/battle/LocalBattleMode.h"
 #    include "ui/battle/LocalPresentationBatch.h"
+
+#    include <algorithm>
+#    include <chrono>
+#    include <cstdio>
+#    include <thread>
+
+namespace gameui
+{
+class LocalBattleFrameTestAccess
+{
+public:
+    static bool update(LocalBattleMode& mode, float delta) { return mode.updateFrame(delta); }
+};
+}  // namespace gameui
 
 namespace
 {
@@ -17,6 +41,222 @@ using mugen::sim::PresentationEvent;
 using mugen::sim::PresentationEvents;
 using mugen::sim::Sound;
 using mugen::sim::World;
+
+constexpr int32_t kBattleRoom = 2010101;
+
+void ensureBattleResources()
+{
+    auto* director = ax::Director::getInstance();
+    if (!director->getRenderView())
+    {
+        auto* view = ax::RenderViewImpl::createWithRect("BattlePresentationFlow", ax::Rect(0, 0, 1136, 640));
+        REQUIRE(view);
+        director->setRenderView(view);
+        view->setDesignResolutionSize(1136, 640, ResolutionPolicy::SHOW_ALL);
+    }
+    auto& config = mugen::conf::Config::instance();
+    REQUIRE((config.loaded() || config.load("/mugen/config/config.bin")));
+    REQUIRE(config.find<mugen::conf::RoomConfig>(kBattleRoom));
+    auto& assets = *mugen::AvatarAssetCache::getInstance();
+    REQUIRE((assets.isLoaded() || assets.load("/mugen/config/avatar.bin")));
+}
+
+// 同一用例内的各局先退订并释放表现资源，最后才销毁上下文和共享骨架缓存。
+class LocalBattleContext
+{
+public:
+    LocalBattleContext()
+    {
+        REQUIRE_FALSE(AppContext::exists());
+        m_context.create();
+        REQUIRE(AppContext::exists());
+        m_scene = ax::Scene::create();
+        REQUIRE(m_scene.get());
+        AppContext::get().init(m_scene.get());
+        REQUIRE(AppContext::get().eventDispatcher());
+        m_scene->onEnter();
+    }
+
+    ~LocalBattleContext() { m_scene->onExit(); }
+    ax::Scene& scene() { return *m_scene; }
+
+private:
+    ghost_render_test::SceneScope m_running;
+    ax::RefPtr<ax::Scene> m_scene;
+    gameui::test::WidgetTestContext m_context;
+};
+
+class LocalFrameFixture
+{
+public:
+    explicit LocalFrameFixture(int32_t target)
+        : m_mode(gameui::LocalBattleParams{.roomId = kBattleRoom, .roleId = 101, .petId = 17102, .autotestFrames = target})
+    {}
+
+    ~LocalFrameFixture()
+    {
+        ax::Director::getInstance()->getRenderer()->render();
+        m_mode.onExit();
+        m_pool.clear();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        do
+        {
+            presenter_fixture::pumpCancelledCallbacks();
+        } while (mugen::SpineBody::pendingResourceRequests() && std::chrono::steady_clock::now() < deadline);
+        CHECK_EQ(mugen::SpineBody::pendingResourceRequests(), 0U);
+    }
+
+    void start(ax::Scene& scene)
+    {
+        REQUIRE(m_mode.init(scene));
+        REQUIRE_EQ(m_mode.world().frame(), 0U);
+    }
+
+    gameui::LocalBattleMode& mode() { return m_mode; }
+
+    void waitForPublication()
+    {
+        const auto frame = m_mode.world().frame();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (m_mode.lastPresentationAck() == PresentationAck::Preparing && std::chrono::steady_clock::now() < deadline)
+        {
+            ax::AutoreleasePool callbacks("BattlePresentationFlow.prepare");
+            ax::Director::getInstance()->getScheduler()->update(0.0f);
+            m_mode.onUpdate(0.0f);
+            std::this_thread::yield();
+        }
+        REQUIRE(m_mode.lastPresentationAck() == PresentationAck::Presented);
+        CHECK(m_mode.world().frame() == frame);
+        CHECK(m_mode.hudWorld().hash() == m_mode.world().hash());
+        CHECK(m_mode.hudLocalPlayer() == m_mode.localPlayer());
+        CHECK(m_mode.delivery().awaitingReveal);
+        CHECK(m_mode.gameplayControlsFrozen());
+    }
+
+    uint64_t update(float delta, uint64_t expectedFrame, bool expectedExit)
+    {
+        const bool exitDue = gameui::LocalBattleFrameTestAccess::update(m_mode, delta);
+        const auto frame = m_mode.world().frame();
+        const auto hash = m_mode.world().hash();
+        std::printf("LocalBattleMode target=%d frame=%llu hash=%016llx exit=%d\n", m_mode.autotestFrames(),
+                    static_cast<unsigned long long>(frame), static_cast<unsigned long long>(hash), exitDue);
+        CHECK_EQ(frame, expectedFrame);
+        CHECK_EQ(exitDue, expectedExit);
+        return hash;
+    }
+
+private:
+    ax::AutoreleasePool m_pool{"BattlePresentationFlow.local"};
+    gameui::LocalBattleMode m_mode;
+};
+
+// 只布置已准入的传送请求，换房与输入采样仍走 LocalBattleMode 的完整调度。
+int32_t requestTransfer(gameui::LocalBattleMode& mode, bool sameKey)
+{
+    using namespace mugen;
+    using namespace mugen::sim;
+    auto& world = const_cast<World&>(mode.world());
+    const auto initial = view::readMapPresentation(world);
+    const auto& rooms = conf::Config::instance().table<conf::RoomConfig>();
+    const auto target = std::find_if(rooms.begin(), rooms.end(), [&](const auto& room) {
+        return room.id != initial.roomId && !room.mapKey.empty() && (room.mapKey == initial.mapKey) == sameKey;
+    });
+    REQUIRE(target != rooms.end());
+    MapRegion region;
+    region.mapKey = target->mapKey;
+    REQUIRE(region.load(region.mapKey.ends_with(".layer") ? region.mapKey : "/mugen/map/" + region.mapKey + ".layer"));
+    std::vector<room::rules::PlayerRoomSpawn> spawns;
+    std::string error;
+    for (const auto& range : region.moveRanges)
+    {
+        const FixedVec3 center{range.x + range.width / Fixed::fromInt(2), {}, range.y + range.height / Fixed::fromInt(2)};
+        if (room::rules::queryTransferPlayerSpawns(world, region, center, 1, spawns, error))
+        {
+            mugen::test::admitTransferRequest(world, target->id, center, 1);
+            return target->id;
+        }
+    }
+    FAIL("No admissible transfer spawn: " << error);
+    return 0;
+}
+
+void checkLocalTransfer(bool sameKey, bool failMap)
+{
+    using namespace mugen::sim;
+    ensureBattleResources();
+    LocalBattleContext context;
+    LocalFrameFixture fixture(0);
+    fixture.start(context.scene());
+    auto& mode = fixture.mode();
+    CHECK(mode.gameplayControlsFrozen());
+    mode.onUpdate(0.0f);
+    fixture.waitForPublication();
+    mode.onLoadingRevealed();
+    REQUIRE_FALSE(mode.gameplayControlsFrozen());
+    mode.setDirectionKey(DirectionKey::Right, true, InputSource::Keyboard, 1);
+    mode.setKey(InputKey::Attack, true, InputSource::Keyboard, 2);
+    mode.onUpdate(1.0f / 30.0f);
+    const auto input = [&]() -> const PlayerInputStateComponent& {
+        return mode.world().ecs().get<PlayerInputStateComponent>(mode.localPlayer());
+    };
+    REQUIRE(input().held == InputKey::Attack);
+    REQUIRE(input().direction == InputDirection::Right);
+    const auto published = mode.delivery();
+    REQUIRE(published.ack == PresentationAck::Presented);
+    const auto hudHash = mode.hudWorld().hash();
+    const auto player = mode.hudLocalPlayer();
+    const auto generation = mode.touchInput().generation();
+    const auto target = requestTransfer(mode, sameKey);
+    mode.onUpdate(1.0f / 30.0f);
+    REQUIRE(view::readMapPresentation(mode.world()).roomId == target);
+    REQUIRE(mode.lastPresentationAck() == PresentationAck::Preparing);
+    const auto pending = mode.delivery();
+    CHECK(pending.candidate != published.candidate);
+    CHECK(mode.touchInput().generation() == generation + 1);
+    CHECK(mode.gameplayControlsFrozen());
+    CHECK_FALSE(mode.sampler().hasChange());
+    if (failMap)
+    {
+        // 逻辑地图已由 P12 验证并进入，单独让待发布的地图资源路径不可读。
+        const_cast<World&>(mode.world()).ecs().singleton<MapRegion>().mapKey = "missing_battle_delivery_fixture";
+    }
+    mode.setKey(InputKey::Jump, true, InputSource::Keyboard, 3);
+    mode.onUpdate(0.0f);
+    CHECK(mode.world().frame() == pending.frame);
+    CHECK(mode.lastPresentationAck() == (failMap ? PresentationAck::Failed : PresentationAck::Preparing));
+    CHECK(mode.hudWorld().hash() == hudHash);
+    CHECK(mode.hudLocalPlayer() == player);
+    CHECK(view::readMapPresentation(mode.hudWorld()) == published.map);
+    CHECK(mode.touchInput().generation() == generation + 1);
+    CHECK_FALSE(mode.sampler().hasChange());
+    mode.onUpdate(1.0f / 30.0f);
+    CHECK(mode.world().frame() == pending.frame + 1);
+    CHECK(input().held == InputKey::None);
+    CHECK(input().direction == InputDirection::Neutral);
+    CHECK(mode.touchInput().generation() == generation + 1);
+    CHECK(mode.gameplayControlsFrozen());
+    if (failMap)
+    {
+        CHECK(mode.delivery().mapFailure);
+        CHECK(mode.delivery().retryable);
+        CHECK_FALSE(mode.retryPresentation(pending.candidate));
+        CHECK(mode.hudWorld().hash() == hudHash);
+        return;
+    }
+    fixture.waitForPublication();
+    REQUIRE(view::readMapPresentation(mode.hudWorld()).roomId == target);
+    const auto current = mode.delivery();
+    mode.acknowledgeReveal(published.batch);
+    CHECK(mode.gameplayControlsFrozen());
+    mode.acknowledgeReveal(current.batch);
+    REQUIRE_FALSE(mode.gameplayControlsFrozen());
+    mode.acknowledgeReveal(current.batch);
+    mode.onUpdate(1.0f / 30.0f);
+    CHECK(input().held == InputKey::None);
+    CHECK(input().direction == InputDirection::Neutral);
+    CHECK(mode.hudWorld().frame() == current.frame + 1);
+    CHECK(mode.hudWorld().hash() == mode.world().hash());
+}
 
 PresentationEvent makeEvent(uint64_t frame, uint64_t seq)
 {
@@ -49,6 +289,50 @@ PresentationEvent hurt(uint64_t frame, mugen::Entity target)
 
 TEST_SUITE("BattlePresentationFlow")
 {
+TEST_CASE("LocalBattleMode same-map transfer retains HUD and neutralizes submitted holds before reveal")
+{
+    checkLocalTransfer(true, false);
+}
+
+TEST_CASE("LocalBattleMode different-map transfer retains HUD and neutralizes submitted holds before reveal")
+{
+    checkLocalTransfer(false, false);
+}
+
+TEST_CASE("LocalBattleMode failed map keeps the last HUD and neutralizes held input without reveal")
+{
+    checkLocalTransfer(false, true);
+}
+
+TEST_CASE("LocalBattleMode catch-up stops at autotest frame 5 with the single-step world hash")
+{
+    ensureBattleResources();
+    LocalBattleContext context;
+    // 三局均使用默认手动控制且不按键，只有帧目标和渲染更新间隔不同。
+    uint64_t referenceHash = 0;
+    {
+        LocalFrameFixture reference(0);
+        reference.start(context.scene());
+        for (uint64_t frame = 1; frame <= 5; ++frame)
+            referenceHash = reference.update(1.0f / 30.0f, frame, false);
+    }
+    LocalFrameFixture limited(5);
+    limited.start(context.scene());
+    limited.update(4.0f / 30.0f, 4, false);
+    const auto actualHash = limited.update(4.0f / 30.0f, 5, true);
+    CHECK_EQ(actualHash, referenceHash);
+}
+
+TEST_CASE("LocalBattleMode autotest target zero allows both four-tick updates")
+{
+    ensureBattleResources();
+    LocalBattleContext context;
+    LocalFrameFixture unlimited(0);
+    unlimited.start(context.scene());
+    unlimited.update(4.0f / 30.0f, 4, false);
+    unlimited.update(4.0f / 30.0f, 8, false);
+}
+
 TEST_CASE("bootstrap collect retains order and clears only on Presented")
 {
     World world;

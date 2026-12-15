@@ -29,7 +29,7 @@ PB::Battle::BattleEndPush endingPush(int reason, uint32_t frame, bool win, int w
     return push;
 }
 
-World endingWorld()
+World endingWorld(uint32_t slots = 1)
 {
     auto archive = mugen::test::syntheticPresentationConfigArchive();
     archive.input_rule.push_back({mugen::conf::kInputRuleId, 5, 8});
@@ -37,18 +37,22 @@ World endingWorld()
     World world;
     REQUIRE(mugen::test::initEmptyPresentationWorld(world));
     auto& ecs = world.ecs();
-    const auto player = ecs.create();
-    ecs.add(player, PlayerInputStateComponent{});
-    ecs.add(player, PlayerControlComponent{});
-    ecs.singleton<PlayerSlots>().entities.emplace(0, player);
+    for (uint32_t slot = 0; slot < slots; ++slot)
+    {
+        const auto player = ecs.create();
+        ecs.add(player, PlayerInputStateComponent{});
+        ecs.add(player, PlayerControlComponent{});
+        ecs.singleton<PlayerSlots>().entities.emplace(slot, player);
+    }
     return world;
 }
 
-FrameInput endingFrame(uint64_t frame)
+FrameInput endingFrame(uint64_t frame, uint32_t slots = 1)
 {
     FrameInput input;
     input.frame = frame;
-    input.players.emplace_back().slot = 0;
+    for (uint32_t slot = 0; slot < slots; ++slot)
+        input.players.emplace_back().slot = slot;
     return input;
 }
 
@@ -88,6 +92,76 @@ TEST_CASE("delayed frames keep normal ending closed until exact publication")
     CHECK(flow.dialog() == "胜利");
     flow.acknowledge(PresentationAck::Failed, 1, hud, sync.session());
     CHECK(flow.stage() == Stage::Presented);
+}
+
+TEST_CASE("confirmed slots through frame three cannot replace the missing frame two command list")
+{
+    mugen::test::ScopedPresentationSingletons scope;
+    auto expected = endingWorld(2);
+    // 移除另一槽位后，房间会检查留场角色是否已经死亡。
+    expected.ecs().add(view::playerEntity(expected, 0), RoleStateComponent{});
+    NetBattleSync sync(0, 2);
+    sync.start(expected.clone(), 0, 0);
+    auto& session = sync.session();
+    const auto first = endingFrame(1, 2);
+    auto second = endingFrame(2, 2);
+    second.systemCommands.emplace_back(RemoveParticipantCommand{1});
+    const auto third = endingFrame(3, 2);
+    REQUIRE(sync.confirmAuthoritativeFrame(1, first));
+    for (const auto& player : second.players)
+        sync.confirmInput(2, player.slot, player);
+    REQUIRE(sync.confirmAuthoritativeFrame(3, third));
+    REQUIRE(session.advanceTo(4));
+    REQUIRE(session.confirmedFrame() == 3);
+    REQUIRE(sync.authoritativeThrough() == 1);
+    REQUIRE(expected.tick(first));
+    REQUIRE(expected.tick(second));
+    REQUIRE(expected.tick(third));
+    REQUIRE(session.hashAt(3) != expected.hash());
+
+    BattleEndingFlow flow;
+    REQUIRE(flow.accept(endingPush(1, 3, true), NetBattleKind::Duel, 0, 51));
+    flow.prepare(&sync, true);
+    REQUIRE(flow.stage() == Stage::Draining);
+    REQUIRE(flow.dialog().empty());
+    BattleHudPublication hud;
+    SUBCASE("correction arrives before drain")
+    {
+        REQUIRE(sync.confirmAuthoritativeFrame(2, second));
+        REQUIRE(sync.authoritativeThrough() == 3);
+        REQUIRE(session.confirmedFrame() == 3);
+        REQUIRE(session.stats().rollbacks == 0);
+        flow.prepare(&sync, false);
+        REQUIRE(flow.stage() == Stage::Presenting);
+        CHECK(session.stats().rollbacks == 1);
+        CHECK(session.currentFrame() == 4);
+        CHECK(flow.world().frame() == 3);
+        CHECK(flow.world().hash() == expected.hash());
+        REQUIRE_FALSE(flow.events().empty());
+        for (const auto& event : flow.events())
+            CHECK(event.frame <= 3);
+        flow.acknowledge(PresentationAck::Preparing, 1, hud, session);
+        CHECK(flow.dialog().empty());
+        CHECK_FALSE(hud.published());
+        flow.acknowledge(PresentationAck::Presented, 1, hud, session);
+        REQUIRE(hud.published());
+        CHECK(hud.world().hash() == expected.hash());
+        CHECK(flow.dialog() == "胜利");
+    }
+    SUBCASE("drain finishes with a gap")
+    {
+        flow.prepare(&sync, false);
+        REQUIRE(flow.stage() == Stage::Failed);
+        CHECK(session.stats().rollbacks == 0);
+        CHECK(flow.events().empty());
+        REQUIRE(sync.confirmAuthoritativeFrame(2, second));
+        REQUIRE(sync.authoritativeThrough() == 3);
+        flow.prepare(&sync, false);
+        flow.acknowledge(PresentationAck::Presented, 1, hud, session);
+        CHECK(flow.stage() == Stage::Failed);
+        CHECK_FALSE(hud.published());
+        CHECK(flow.dialog() == "战斗已结束，无法展示终局画面");
+    }
 }
 
 TEST_CASE("a previously queued resume snapshot can supply the end frame after confirmation")
@@ -185,8 +259,14 @@ TEST_CASE("missing restore, slot-only confirmation, evicted history and presente
             REQUIRE(sync.confirmAuthoritativeFrame(i, endingFrame(i)));
             REQUIRE(sync.session().tick());
         }
+        REQUIRE(sync.session().confirmedFrame() == 5);
+        REQUIRE(sync.authoritativeThrough() == 5);
+        REQUIRE(sync.session().currentFrame() == 5);
+        REQUIRE(sync.session().advanceTo(6));
+        World exact;
+        REQUIRE_FALSE(sync.copyAuthoritativeWorldAt(flow.endFrame(), exact));
         flow.prepare(&sync, false);
-        CHECK(sync.session().currentFrame() == 5);
+        CHECK(sync.session().currentFrame() == 6);
     }
     SUBCASE("failed presentation retains the prior HUD")
     {
@@ -200,7 +280,9 @@ TEST_CASE("missing restore, slot-only confirmation, evicted history and presente
         CHECK(hud.frozen());
     }
     CHECK(flow.stage() == Stage::Failed);
-    CHECK(flow.dialog() == "无法进入场景，请返回。");
+    CHECK(flow.dialog() == "战斗已结束，无法展示终局画面");
+    CHECK_FALSE(flow.accept(endingPush(2, 1, true), NetBattleKind::Duel, 0, 51));
+    CHECK(flow.stage() == Stage::Failed);
 }
 
 TEST_CASE("confirmed immediate endings distinguish the local actor without final history")

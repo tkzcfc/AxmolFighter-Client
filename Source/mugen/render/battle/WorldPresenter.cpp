@@ -286,6 +286,40 @@ bool WorldPresenter::pendingFailed() const noexcept
     return m_pending && m_pending->failed;
 }
 
+void WorldPresenter::invalidatePending()
+{
+    dropPending();
+    m_rollbackPending = true;
+    m_lastDelivery = PresentationStatus::Preparing;
+}
+
+bool WorldPresenter::mapPreparationFailed() const
+{
+    return m_lastDelivery == PresentationStatus::Failed && m_pending && !m_pending->failed &&
+           !m_pending->sameKey && !m_pending->identity.mapKey.empty() && !m_pending->prepared;
+}
+
+bool WorldPresenter::canRebuildPresentation() const
+{
+    // 身体失败也可能是无效动作、骨架或外观，不能把它当作临时 IO 错误。
+    return mapPreparationFailed() && m_pending->prepared.readFailed() && m_overheadHp.ready();
+}
+
+bool WorldPresenter::rebuildFailedPresentation()
+{
+    if (!canRebuildPresentation())
+        return false;
+    const auto identity = m_pending->identity;
+    const auto frame = m_pending->lastFrame;
+    // 快照重置由这次显式重建承接，避免下一次同步再次丢弃新候选。
+    const bool resetSequence = std::exchange(m_resetPublication, false) || m_pending->resetSequence;
+    stagePending(identity, false, m_mapPresentation.has_value() && !resetSequence);
+    m_pending->lastFrame = frame;
+    m_pending->resetSequence = resetSequence;
+    m_lastDelivery = PresentationStatus::Preparing;
+    return true;
+}
+
 void WorldPresenter::dropPending()
 {
     if (!m_pending)
@@ -321,12 +355,6 @@ void WorldPresenter::stagePending(const sim::MapPresentationView& identity, bool
         m_pending->avatars->setEntityLayer(*m_pending->detachedRoot);
         return;
     }
-    if (identity.mapKey.empty())
-        return;
-    m_pending->prepared = m_map.prepare(identity.mapKey);
-    if (!m_pending->prepared)
-        return;
-    m_pending->avatars->setEntityLayer(m_pending->prepared.entityLayer());
 }
 
 void WorldPresenter::reconstructPending()
@@ -349,7 +377,8 @@ void WorldPresenter::reconstructPending()
 
 void WorldPresenter::commitPending(sim::World& world)
 {
-    resetTextPresentation();
+    if (m_pending->resetSequence || m_mapPresentation != m_pending->identity)
+        resetTextPresentation();
     if (m_pending->resetSequence)
         m_lastEventSequence = 0;
     m_overheadHp.clear();
@@ -419,6 +448,7 @@ void WorldPresenter::synchronizeMap(sim::World& world)
     const auto current = sim::view::readMapPresentation(world);
     const uint64_t frame = sim::view::worldFrame(world);
     const bool resetPublication = std::exchange(m_resetPublication, false);
+    const bool rollback = std::exchange(m_rollbackPending, false);
     const bool resetSequence = resetPublication || (m_pending && m_pending->resetSequence);
 
     if (m_pending)
@@ -433,9 +463,12 @@ void WorldPresenter::synchronizeMap(sim::World& world)
         dropPending();
     }
 
-    const bool publishedRewound = (m_lastWorldFrame && frame < *m_lastWorldFrame) ||
-                                  (m_mapPresentation && current.enteredFrame < m_mapPresentation->enteredFrame);
-    if (!resetPublication && !publishedRewound && m_mapPresentation &&
+    const bool publishedRewound = !rollback &&
+        ((m_lastWorldFrame && frame < *m_lastWorldFrame) ||
+         (m_mapPresentation && current.enteredFrame < m_mapPresentation->enteredFrame));
+    // 已发布树上仍在准备或失败的身体也可能属于旧预测。已就绪时原地保留纠正轨迹。
+    const bool replaceBodies = rollback && (!m_avatars->presentationReady() || m_avatars->hasSettledFailure());
+    if (!resetPublication && !publishedRewound && !replaceBodies && m_mapPresentation &&
         *m_mapPresentation == current && m_map.loadedKey() == current.mapKey)
     {
         m_lastWorldFrame = frame;
@@ -500,8 +533,7 @@ PresentationStatus WorldPresenter::presentBatch(sim::World& world, float interpo
             return m_lastDelivery;
         }
 
-        if (m_pending->sameKey || m_pending->prepared)
-            m_pending->avatars->present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
+        m_pending->avatars->present(world, std::clamp(interpolationAlpha, 0.0f, 1.0f), renderDelta);
         if (m_pending->avatars->hasSettledFailure())
         {
             m_pending->failed = true;
@@ -612,7 +644,14 @@ void WorldPresenter::resetTextPresentation()
 void WorldPresenter::resetPortalDeniedPresentation()
 {
     m_avatars->clearPortalDeniedOverrides();
-    dropPending();
+    // 临时读失败时尚未挂层或采样。保留读取凭据，入口改变时由上层撤销。
+    if (canRebuildPresentation())
+    {
+        reconstructPending();
+        m_pending->lastFrame.reset();
+    }
+    else
+        dropPending();
     m_resetPublication = true;
 }
 

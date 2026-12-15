@@ -123,6 +123,26 @@ BattleHudPanel::BattleHudPanel(IBattleMode& battle) : m_battle(battle), m_touchI
 
 BattleHudPanel::~BattleHudPanel() = default;
 
+void BattleHudPanel::setLeaveHandler(std::function<void()> handler)
+{
+    m_leave = std::move(handler);
+    auto* back = UIPackage::createObject("Common_Base", "ButtonBack")->as<GButton>();
+    back->name = "battleBack";
+    back->setPosition(getRoot()->getWidth() - back->getWidth() - 16, 12);
+    back->addRelation(getRoot(), RelationType::Right_Right);
+    getRoot()->addChild(back);
+    addClickListener(back, [this](EventContext*) {
+        if (getUIManager()->getTopRenderedWidget() == this)
+            getUIManager()->requestBack();
+    });
+}
+
+void BattleHudPanel::onBack()
+{
+    if (m_leave)
+        m_leave();
+}
+
 void BattleHudPanel::onCreate()
 {
     m_playerStatus = getChild<GComponent>("playerStatus");
@@ -459,6 +479,8 @@ void BattleHudPanel::updatePageFlipLabel()
 
 void BattleHudPanel::onClickPageFlip(EventContext* /*context*/)
 {
+    if (m_battle.gameplayControlsFrozen())
+        return;
     syncWarningTouch();
     if (!m_touchInput.enabled())
         return;
@@ -495,13 +517,28 @@ void BattleHudPanel::bindJoystick()
 
 void BattleHudPanel::onClickPause(EventContext* /*context*/)
 {
-    if (m_battle.gameplayControlsFrozen())
+    if (m_battle.gameplayControlsFrozen() || getUIManager()->getTopRenderedWidget() != this)
         return;
-    m_battle.setPaused(true);
-    MessageDialog::show("游戏已暂停", [this, weak = weak_from_this()] {
-        if (auto panel = weak.lock(); panel && panel->getUIManager())
-            m_battle.setPaused(false);
-    });
+    const bool online = dynamic_cast<NetBattleMode*>(&m_battle) != nullptr;
+    m_pause = MessageDialog::show(online ? "联网战斗仍在进行。" : "游戏已暂停");
+    if (!m_pause.expired())
+    {
+        m_paused = true;
+        m_battle.setControlsBlocked(true);
+        m_battle.setPaused(true);
+    }
+}
+
+void BattleHudPanel::dismissPause()
+{
+    if (!m_paused)
+        return;
+    if (auto dialog = m_pause.lock())
+        dialog->dismiss();
+    m_pause.reset();
+    m_paused = false;
+    m_battle.setPaused(false);
+    m_battle.setControlsBlocked(false);
 }
 
 // 绑定自动战斗开关：发布包尚未包含节点时警告一次并整体跳过，不阻塞其余 HUD。
@@ -610,6 +647,59 @@ void BattleHudPanel::updateAutoButton()
 }
 
 void BattleHudPanel::onUpdate(float dt)
+{
+    if (m_paused)
+    {
+        auto dialog = m_pause.lock();
+        if (!dialog || dialog->getState() == UIState::None)
+            dismissPause();
+    }
+    const auto delivery = m_battle.delivery();
+    refreshHud(dt);
+    if (!m_revealed)
+        return;
+    showTransition(delivery.ack != PresentationAck::Presented && m_battle.hasPublishedPresentation());
+    if (delivery.ack == PresentationAck::Presented && delivery.awaitingReveal)
+        m_battle.acknowledgeReveal(delivery.batch);
+}
+
+void BattleHudPanel::showTransition(bool visible)
+{
+    if (visible == (m_transition && m_transition->isVisible()))
+        return;
+    if (!m_transition)
+    {
+        m_transition = GComponent::create();
+        m_transition->name = "roomTransition";
+        m_transition->setTouchable(false);
+        m_transition->setSize(286, 56);
+        getRoot()->addChild(m_transition);
+        m_transition->setPosition((getRoot()->getWidth() - 286) / 2, getRoot()->getHeight() * 0.69f);
+        m_transition->addRelation(getRoot(), RelationType::Center_Center);
+        m_transition->addRelation(getRoot(), RelationType::Middle_Middle);
+        auto* shade = GGraph::create();
+        shade->drawRect(286, 56, 0, ax::Color4F::BLACK, ax::Color4F(0.04f, 0.07f, 0.12f, 0.86f));
+        m_transition->addChild(shade);
+        auto* label = GBasicTextField::create();
+        label->setAutoSize(AutoSizeType::NONE);
+        label->setSize(286, 56);
+        auto& format = *label->getTextFormat();
+        format.face = "fonts/font-normal.ttf";
+        format.fontSize = 24;
+        format.color = ax::Color3B::WHITE;
+        format.align = ax::TextHAlignment::CENTER;
+        format.verticalAlign = ax::TextVAlignment::CENTER;
+        label->applyTextFormat();
+        label->setText("正在换房…");
+        m_transition->addChild(label);
+    }
+    m_transition->setVisible(visible);
+    for (const char* name : {"joystick", "skillPad", "artifact1", "artifact2", "autoButton"})
+        if (auto* control = getContent()->getChild(name))
+            control->setAlpha(visible ? 0.35f : 1.0f);
+}
+
+void BattleHudPanel::refreshHud(float dt)
 {
     // 纪元与文本交付先于玩家视图有效性判断：缺数据时仍须清空或推进已接受的文本。
     if (m_battle.textPresentationRevealed())

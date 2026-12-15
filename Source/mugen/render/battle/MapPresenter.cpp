@@ -3,7 +3,9 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "mugen/conf/LayerLoader.h"
+#    include "mugen/core/io/FileUtils.h"
 #    include "mugen/render/LayerRuntimeLoader.h"
+#    include "vfs/VirtualFileSystem.h"
 
 #    include <utility>
 
@@ -15,6 +17,7 @@ MapPresenter::Prepared& MapPresenter::Prepared::operator=(Prepared&& other) noex
         return *this;
     if (m_map)
         m_map->release();
+    m_readFailed  = std::exchange(other.m_readFailed, false);
     m_map         = other.m_map;
     m_entityLayer = other.m_entityLayer;
     m_camera      = std::move(other.m_camera);
@@ -60,6 +63,15 @@ MapPresenter::Prepared MapPresenter::prepare(const std::string& mapKey)
         return prepared;
 
     const std::string path = mapKey.ends_with(".layer") ? mapKey : "/mugen/map/" + mapKey + ".layer";
+    // 元数据读取能区分 IO 与无效文档，节点工厂只返回空指针。
+    const auto metadata = LayerLoader::load(path);
+    if (metadata.status != LayerLoadStatus::Success)
+    {
+        // ReadFailure 也包含已知空文件，空文档需要修复资源。
+        prepared.m_readFailed = metadata.status == LayerLoadStatus::ReadFailure && io::vfs()->fileSize(path) != 0;
+        MG_LOG_E("MapPresenter: failed to read map metadata '{}'", path);
+        return prepared;
+    }
     auto* stagedMap        = LayerRuntimeLoader::loadNode(path);
     if (!stagedMap)
     {
@@ -72,14 +84,6 @@ MapPresenter::Prepared MapPresenter::prepare(const std::string& mapKey)
     if (!stagedEntity)
     {
         MG_LOG_E("MapPresenter: map '{}' has no entity layer", path);
-        stagedMap->release();
-        return prepared;
-    }
-
-    const auto metadata = LayerLoader::load(path);
-    if (metadata.status != LayerLoadStatus::Success)
-    {
-        MG_LOG_E("MapPresenter: failed to read map metadata '{}'", path);
         stagedMap->release();
         return prepared;
     }

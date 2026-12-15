@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/battle/BattleMode.h"
+#include "ui/battle/BattlePresentation.h"
 #include "ui/battle/BattleBootParams.h"
 #include "ui/battle/BattleDebugPanel.h"
 #include "ui/battle/BattleTouchInput.h"
@@ -57,7 +58,7 @@ struct NetBattlePerfWindow
     // 网络回调（确认输入、回滚重推、哈希对账）耗时：合计与单次最大值（毫秒）。
     double netMsTotal = 0.0;
     double netMsMax   = 0.0;
-    // 表现层 presentEvents 耗时：合计与单次最大值（毫秒）。
+    // 表现层交付耗时：合计与单次最大值（毫秒）。
     double presentMsTotal = 0.0;
     double presentMsMax   = 0.0;
     // 快照克隆的次数、合计与单次最大耗时（毫秒，包含在 sim/net 耗时内）。
@@ -131,10 +132,11 @@ public:
     bool init(ax::Node& screenRoot) override;
     void onUpdate(float delta) override;
     bool presentationReady() const override;
-    PresentationAck lastPresentationAck() const override
-    {
-        return m_ending.stage() == BattleEndingFlow::Stage::Failed ? PresentationAck::Failed : m_hud.lastAck();
-    }
+    BattleDelivery delivery() const override;
+    bool retryPresentation(uint64_t candidate) override;
+    void acknowledgeReveal(uint64_t batch) override;
+    void setControlsBlocked(bool blocked) override;
+    PresentationAck lastPresentationAck() const override { return delivery().ack; }
     bool hasPublishedPresentation() const override { return m_hud.published(); }
     bool gameplayControlsFrozen() const override { return !canSubmitInput(); }
     const mugen::sim::World& hudWorld() const override;
@@ -148,9 +150,9 @@ public:
     void onExit() override;
     std::uint64_t textEpoch() const noexcept override;
     std::vector<mugen::sim::PresentationEvent> takeTextBatch() override;
-    bool textPresentationRevealed() const noexcept override { return m_textRevealed; }
+    bool textPresentationRevealed() const noexcept override { return m_textRevealed && !m_presentation.frozen(); }
     void onLoadingRevealed() override;
-    void renderDebugPanel();
+    void renderDebugPanel(const std::function<void()>& onLeave);
 
     const mugen::sim::World& world() const override;
     // 当前本地槽位的完整代际句柄；快照替换后仍以当前同步 World 为准。
@@ -175,6 +177,8 @@ public:
     // 投降：发送 BattleLeaveReq。仅由玩家显式操作触发，关闭客户端 / 断线 / 切屏都不会调用。
     void requestLeave();
     bool partyLeaveRejected() const;
+    bool leaveUnknown() const;
+    bool leavePending() const;
     // 组队副本全员复活请求：服务端校验全灭暂停态后排队 ReviveCommand，重复提交由服务端合并；
     // 复活生效以权威帧改写房间事实为准，客户端不做乐观本地复活。
     void requestRevive();
@@ -216,6 +220,8 @@ private:
     void refreshLocalAppearance();
     int32_t resolveFollowPetId() const;
     void applyPresentationAck(PresentationAck ack);
+    bool controlsBlocked() const;
+    void invalidatePresentation();
     void freezeChangedOccurrence();
     // 收到下行推送：模拟时延关闭且队列为空时直接处理，否则按模拟时延排队。
     void deliverFrames(const PB::Battle::BattleFramesPush& push);
@@ -262,6 +268,8 @@ private:
     uint32_t m_frameMs   = 33;
     // 仅由 GameScreen 的实际加载揭盖置位，控制 HUD 是否可排空文本。
     bool m_textRevealed  = false;
+    BattlePresentation m_presentation;
+    bool m_controlsBlocked = false;
     BattleHudPublication m_hud;
     BattleInputBoundary m_inputBoundary;
     bool m_occurrenceFrozen = false;
@@ -270,6 +278,8 @@ private:
     bool m_awaitSnapshot = false;
     BattleEndingFlow m_ending;
     bool m_leaveSent     = false;
+    bool m_duelSendFailed = false;
+    double m_duelLeaveElapsed = 0;
     // 每次申请独占一份结果，旧回执不能影响下一次申请或已销毁的战斗。
     enum class PartyLeave { Pending, Accepted, Rejected, Unknown };
     std::shared_ptr<PartyLeave> m_partyLeave;

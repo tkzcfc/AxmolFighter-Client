@@ -54,6 +54,24 @@ public:
         bool presentationReady() const override { return true; }
         bool hasPublishedPresentation() const override { return true; }
         int requests() const { return m_requests; }
+        int retries() const { return m_retries; }
+        void failCandidate() { m_failCandidate = true; }
+        BattleDelivery delivery() const override
+        {
+            auto value = NetBattleMode::delivery();
+            if (m_failCandidate)
+            {
+                value.candidate = 17;
+                value.ack = PresentationAck::Failed;
+                value.retryable = true;
+            }
+            return value;
+        }
+        bool retryPresentation(uint64_t candidate) override
+        {
+            ++m_retries;
+            return NetBattleMode::retryPresentation(candidate);
+        }
         PartyClient::OpCallback callback() const { return m_callback; }
         void respond(int code)
         {
@@ -78,6 +96,8 @@ public:
             ++m_requests;
         }
         int m_requests = 0;
+        int m_retries = 0;
+        bool m_failCandidate = false;
         PartyClient::OpCallback m_callback;
     };
 
@@ -110,11 +130,12 @@ public:
         REQUIRE(push.SerializeToString(&bytes));
         dispatchPush(static_cast<uint16_t>(Push::Id), bytes);
     }
-    void endDuel(uint32_t battleId, int64_t playerId, int reason = 2, int slot = 0)
+    void endDuel(uint32_t battleId, int64_t playerId, int reason = 2, int slot = 0, uint32_t endFrame = 0)
     {
         PB::Battle::BattleEndPush push;
         push.set_battle_id(battleId);
         push.set_reason(reason);
+        push.set_end_frame(endFrame);
         auto* result = push.add_players();
         result->set_player_id(playerId);
         result->set_slot(slot);
@@ -175,10 +196,12 @@ public:
             GameScreen::onPrepareLoad();
     }
     bool initialized() const { return m_battleInitialized; }
+    void useOfflineLaunch() { m_local.emplace().offlineLaunch = true; }
     bool hasMode() const { return static_cast<bool>(m_battleMode); }
     NetBattleMode* netMode() const { return dynamic_cast<NetBattleMode*>(m_battleMode.get()); }
     std::function<void()> recoveryConfirmationForTest() { return recoveryConfirmation(); }
     void showResult() { openDungeonResult(static_cast<Mode&>(*m_battleMode), DungeonBattleResult{}); }
+    void showCandidateFailure() { presentEntryFailure(); }
     void failEntry()
     {
         static_cast<Mode&>(*m_battleMode).failEntry();
@@ -376,7 +399,9 @@ public:
             auto* label = dialog->getContent()->getChild("textContent")->as<GLabel>();
             CHECK(std::string_view(label->getText()).find(expected) != std::string_view::npos);
         }
-        dialog->getContent()->getChild("confirmButtonCenter")->dispatchEvent(UIEventType::Click);
+        auto* content = dialog->getContent();
+        const bool single = content->getController("c1")->getSelectedPage() == "single";
+        content->getChild(single ? "confirmButtonCenter" : "confirmButton")->dispatchEvent(UIEventType::Click);
     }
     NavigationTicket confirm()
     {
@@ -543,6 +568,8 @@ TEST_SUITE("GameScreenFailure")
         context.frames(40);
         CHECK(mode.requests() == 0);
         context.clickConfirm("退出队伍");
+        REQUIRE(mode.leavePending());
+        REQUIRE_FALSE(mode.leaveUnknown());
         auto old = mode.callback();
         REQUIRE(static_cast<bool>(old));
         mode.requestLeave();
@@ -553,6 +580,15 @@ TEST_SUITE("GameScreenFailure")
         SUBCASE("unknown transport outcome does not imply rejection")
         {
             mode.respond(kPartyLocalRejected);
+            REQUIRE(mode.leaveUnknown());
+            REQUIRE_FALSE(mode.partyLeaveRejected());
+            REQUIRE(party.dungeonParticipation().has_value());
+            REQUIRE_FALSE(party.dungeonParticipation()->leavePending);
+            // 传输层已释放请求标志，旧回调和重复退出都不能把未知结果变成明确拒绝。
+            old(PartyOpResult{7, {}});
+            REQUIRE(mode.leaveUnknown());
+            mode.requestLeave();
+            REQUIRE(mode.requests() == 1);
             context.frames(120);
             CHECK_FALSE(context.ui().hasRenderedWidget());
             CHECK(mode.requests() == 1);
@@ -561,6 +597,9 @@ TEST_SUITE("GameScreenFailure")
         SUBCASE("rejection and retry")
         {
             mode.respond(7);
+            REQUIRE(mode.partyLeaveRejected());
+            REQUIRE_FALSE(mode.leavePending());
+            REQUIRE_FALSE(mode.leaveUnknown());
             context.frames(45);
             const auto opened = context.ui().openSequence();
             context.frames(45);
@@ -569,6 +608,8 @@ TEST_SUITE("GameScreenFailure")
             context.clickConfirm("重新申请退出队伍");
             REQUIRE(mode.requests() == 2);
             old(PartyOpResult{7, {}});
+            REQUIRE(mode.leavePending());
+            REQUIRE_FALSE(mode.partyLeaveRejected());
             mode.respond(0);
             mode.requestLeave();
             context.frames(90);
@@ -586,6 +627,136 @@ TEST_SUITE("GameScreenFailure")
             CHECK(context.screens().isLeaving(context.page()));
             CHECK(context.page().ticket().status() == NavigationStatus::Empty);
         }
+    }
+
+    TEST_CASE("a correlated End prevents a visible scene retry from reaching the battle mode")
+    {
+        BattlePageContext context;
+        auto& page = context.page();
+        auto& mode = page.online(NetBattleKind::Duel);
+        mode.failCandidate();
+        page.showCandidateFailure();
+        context.finishDialogAnimation();
+        auto* dialog = dynamic_cast<MessageDialog*>(context.ui().getTopRenderedWidget());
+        REQUIRE(dialog);
+        REQUIRE(dialog->getChild<GButton>("confirmButton")->getTitle() == "重建场景");
+        SUBCASE("ordinary failure reaches retry")
+        {
+            context.clickConfirm("重建");
+            CHECK(mode.retries() == 1);
+        }
+        SUBCASE("KO arrives before the next screen update")
+        {
+            page.endDuel(71, 1001, 0, 0, 42);
+            REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Draining);
+            context.clickConfirm("重建");
+            CHECK(mode.retries() == 0);
+            CHECK(mode.requests() == 0);
+            CHECK(page.ticket().status() == NavigationStatus::Empty);
+        }
+    }
+
+    TEST_CASE("duel back confirmation cancels without surrender and rechecks End on click")
+    {
+        BattlePageContext context;
+        auto& page = context.page();
+        auto& mode = page.online(NetBattleKind::Duel);
+        page.onBack();
+        context.finishDialogAnimation();
+        auto* dialog = dynamic_cast<MessageDialog*>(context.ui().getTopRenderedWidget());
+        REQUIRE(dialog);
+        REQUIRE(dialog->getState() == UIState::Visible);
+        REQUIRE(dialog->getContent()->getController("c1")->getSelectedPage() == "double");
+        CHECK(dialog->getChild<GButton>("confirmButton")->getTitle() == "确认投降");
+        auto opened = context.ui().openSequence();
+        page.onBack();
+        CHECK(context.ui().openSequence() == opened);
+        SUBCASE("back cancels") { REQUIRE(context.ui().requestBack()); }
+        SUBCASE("cancel button") { dialog->getChild<GButton>("cancelButton")->dispatchEvent(UIEventType::Click); }
+        SUBCASE("End arrives before the visible confirmation callback")
+        {
+            page.endDuel(71, 1001, 3);
+            REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Immediate);
+            context.clickConfirm("投降将判负");
+        }
+        context.finishDialogAnimation();
+        REQUIRE_FALSE(context.ui().hasRenderedWidget());
+        CHECK(mode.requests() == 0);
+        CHECK_FALSE(mode.leavePending());
+        CHECK(page.ticket().status() == NavigationStatus::Empty);
+        CHECK_FALSE(context.screens().isLeaving(page));
+        if (mode.hasEnded())
+        {
+            context.frames(1);
+            context.finishDialogAnimation();
+            context.clickConfirm("连接中断");
+            auto ticket = page.ticket();
+            REQUIRE(ticket.pending());
+            CHECK(ticket.cancel());
+        }
+    }
+
+    TEST_CASE("a timed out duel surrender cannot be sent again and a correlated End takes priority")
+    {
+        BattlePageContext context;
+        PackageConflict battle("Screen_Battle");
+        auto& page = context.page();
+        auto& mode = page.online(NetBattleKind::Duel);
+        context.frames(40);
+        context.clickConfirm("投降");
+        REQUIRE(mode.requests() == 1);
+        REQUIRE(mode.leavePending());
+        // 单独推进模式时钟，在页面处理连接恢复之前交付权威终局。
+        mode.onUpdate(11.0f);
+        REQUIRE(mode.leaveUnknown());
+        REQUIRE_FALSE(mode.leavePending());
+        mode.requestLeave();
+        REQUIRE(mode.requests() == 1);
+        page.endDuel(72, 1001, 3);
+        REQUIRE(mode.leaveUnknown());
+        page.endDuel(71, 1001, 3);
+        REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Immediate);
+        CHECK_FALSE(mode.leaveUnknown());
+        CHECK_FALSE(mode.leavePending());
+        mode.requestLeave();
+        CHECK(mode.requests() == 1);
+        CHECK(mode.ending().dialog() == "连接中断，本场已结束。");
+    }
+
+    TEST_CASE("party HUD failure keeps a terminal missing frame ahead of a late leave rejection until 1424")
+    {
+        BattlePageContext context;
+        PackageConflict battle("Screen_Battle");
+        auto& page = context.page();
+        auto& mode = page.online(NetBattleKind::PartyDungeon);
+        context.frames(40);
+        context.clickConfirm("退出队伍");
+        REQUIRE(mode.requests() == 1);
+        context.frames(45);
+        page.endDuel(71, 1002, 0, 1, 42);
+        REQUIRE_FALSE(mode.hasEnded());
+        page.endDuel(71, 1001, 0, 0, 42);
+        REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Draining);
+        mode.respond(7);
+        context.frames(1);
+        REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Failed);
+        REQUIRE_FALSE(mode.delivery().retryable);
+        CHECK_FALSE(mode.retryPresentation(mode.delivery().candidate));
+        context.finishDialogAnimation();
+        context.clickConfirm("战斗已结束，无法展示终局画面\n请等待返城。");
+        mode.requestLeave();
+        context.frames(60);
+        REQUIRE(mode.requests() == 1);
+        REQUIRE_FALSE(context.ui().hasRenderedWidget());
+        REQUIRE(page.ticket().status() == NavigationStatus::Empty);
+        REQUIRE_FALSE(context.screens().isLeaving(page));
+        auto& config = mugen::conf::Config::instance();
+        REQUIRE((config.loaded() || config.load("/mugen/config/config.bin")));
+        ReturnDispatch::deliver();
+        REQUIRE(AppContext::get().gameSession()->party.pendingReturnCount() == 1);
+        AppContext::get().partyClient()->update();
+        CHECK(context.screens().isLeaving(page));
+        CHECK(page.ticket().status() == NavigationStatus::Empty);
     }
 
     TEST_CASE("duel HUD failure requires surrender confirmation and a correlated battle end before Town")
@@ -636,6 +807,95 @@ TEST_SUITE("GameScreenFailure")
             CHECK(mode.requests() == 1);
             CHECK(retry.cancel());
         }
+    }
+
+    TEST_CASE("duel HUD failure waits for authoritative KO or timeout confirmation when surrender is pending")
+    {
+        BattlePageContext context;
+        PackageConflict battle("Screen_Battle");
+        auto& page = context.page();
+        auto& mode = page.online(NetBattleKind::Duel);
+        context.frames(40);
+        context.clickConfirm("投降");
+        context.frames(45);
+        REQUIRE(mode.requests() == 1);
+        REQUIRE_FALSE(mode.hasEnded());
+        REQUIRE_FALSE(context.ui().hasRenderedWidget());
+        REQUIRE(page.ticket().status() == NavigationStatus::Empty);
+        REQUIRE(mode.leavePending());
+
+        int reason = 0;
+        SUBCASE("KO") { reason = 0; }
+        SUBCASE("Timeout") { reason = 1; }
+        page.endDuel(71, 1001, reason, 0, 42);
+        REQUIRE(mode.hasEnded());
+        REQUIRE(mode.ending().endFrame() == 42);
+        REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Draining);
+        REQUIRE(mode.ending().dialog().empty());
+        page.endDuel(71, 1001, 2);
+        REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Draining);
+        REQUIRE(mode.ending().endFrame() == 42);
+
+        // 夹具没有同步基线，无法取得第 42 帧。拦住提前切城，让错误导航留下 Rejected 票据。
+        PackageConflict town("Screen_Town");
+        context.frames(1);
+        REQUIRE(&context.page() == &page);
+        REQUIRE(mode.ending().stage() == BattleEndingFlow::Stage::Failed);
+        REQUIRE_FALSE(mode.ending().dialog().empty());
+        REQUIRE(page.ticket().status() == NavigationStatus::Empty);
+        REQUIRE_FALSE(context.screens().isLeaving(page));
+
+        CHECK(mode.ending().dialog() == "战斗已结束，无法展示终局画面");
+        CHECK_FALSE(mode.delivery().retryable);
+        CHECK_FALSE(mode.retryPresentation(mode.delivery().candidate));
+        context.finishDialogAnimation();
+        context.clickConfirm(mode.ending().dialog());
+        auto ticket = page.ticket();
+        REQUIRE(ticket.pending());
+        CHECK(mode.requests() == 1);
+        CHECK(ticket.cancel());
+    }
+
+    TEST_CASE("offline launch can cancel exit then return to the entry and request another battle")
+    {
+        BattlePageContext context;
+        auto& page = context.page();
+        page.useOfflineLaunch();
+        const auto life = page.lifetime();
+        page.onBack();
+        context.finishDialogAnimation();
+        auto* question = dynamic_cast<MessageDialog*>(context.ui().getTopRenderedWidget());
+        REQUIRE(question);
+        REQUIRE(question->getState() == UIState::Visible);
+        REQUIRE(question->getChild<GButton>("cancelButton")->getTitle() == "取消");
+        question->getChild<GButton>("cancelButton")->dispatchEvent(UIEventType::Click);
+        context.finishDialogAnimation();
+        REQUIRE_FALSE(context.ui().hasRenderedWidget());
+        REQUIRE_FALSE(life.expired());
+        REQUIRE(&context.page() == &page);
+        REQUIRE_FALSE(context.screens().isLeaving(page));
+        REQUIRE(page.ticket().status() == NavigationStatus::Empty);
+
+        page.onBack();
+        context.finishDialogAnimation();
+        context.clickConfirm("结束本次离线战斗，返回启动入口？");
+        const auto exit = page.ticket();
+        REQUIRE(exit.pending());
+        context.frames(1);
+        REQUIRE(exit.committed());
+        REQUIRE(life.expired());
+
+        context.frames(45);
+        auto* entry = context.screens().getCurrentScreen();
+        REQUIRE(entry);
+        REQUIRE_FALSE(context.screens().isLeaving(*entry));
+        auto* dialog = dynamic_cast<MessageDialog*>(context.ui().getTopRenderedWidget());
+        REQUIRE(dialog);
+        REQUIRE(dialog->getChild<GButton>("confirmButton")->getTitle() == "重新进入");
+        REQUIRE(dialog->getChild<GButton>("cancelButton")->getTitle() == "退出游戏");
+        context.clickConfirm("离线战斗已结束。是否重新进入？");
+        // 只观察入口页已发起切换，下一帧才会启动真实战斗加载。
+        CHECK(context.screens().isLeaving(*entry));
     }
 
     TEST_CASE("initial presentation failure offers another exit after Town acquisition fails")

@@ -17,6 +17,8 @@ namespace gameui
 class LocalBattleMode;
 class NetBattleMode;
 class BattleRecoveryPanel;
+class BattleHudPanel;
+class UIWidget;
 class BattleResultPanel;
 class MessageDialog;
 class StoryController;
@@ -35,6 +37,7 @@ public:
     virtual void onEnter() override;
     virtual void onExit() override;
     void onUpdate(float delta) override;
+    void onBack() override;
     virtual void onImGUIRender() override;
     bool isReadyToReveal() const override;
     bool isPartyBattle(std::uint32_t battleId) const;
@@ -48,6 +51,11 @@ private:
     friend class GameScreenFailureFixture;
     enum class Failure { None, Widget, Return, AwaitingConfirmation, AwaitingPartyReturn, AwaitingDuelEnd };
     void returnToTown();
+    std::function<void()> leaveHandler();
+    void dismissChoice();
+    void closeLoadingBack();
+    bool currentFailure(const BattleDelivery& delivery) const;
+    const char* leaveQuestion() const;
     void presentFailure();
     void presentRecoveryFailure();
     std::function<void()> recoveryConfirmation();
@@ -68,7 +76,7 @@ private:
     // 组队副本全员复活等待：成员共享已用/上限复活次数，提交后等待权威帧改变房间事实。
     void updateNetRecovery(NetBattleMode& net);
     void closeBattleRecovery();
-    // 初次 Failed 保留遮盖，联网离场等待权威结果。转场 Failed 保留已发布房间，弹窗一次。
+    // 失败弹窗绑定当前候选，纠错和终局会撤销旧选择。
     void presentEntryFailure();
     void presentNetEnding(NetBattleMode& net);
 
@@ -92,6 +100,15 @@ private:
     bool m_finalPoseVisible                        = false;
     NavigationTicket m_navigation;
     Failure m_failure = Failure::None;
+    bool m_leaveAfterLoad = false;
+    bool m_recoveringLeave = false;
+    bool m_hudFailed = false;
+    bool m_offerLeave = false;
+    bool m_resumeAfterChoice = false;
+    std::optional<BattleDelivery> m_failedDelivery;
+    std::weak_ptr<UIWidget> m_loadingBack;
+    std::weak_ptr<BattleHudPanel> m_hud;
+    std::weak_ptr<MessageDialog> m_choice;
     float m_dialogDelay = 0;
     std::weak_ptr<MessageDialog> m_recoveryFailureDialog;
     std::weak_ptr<BattleResultPanel> m_resultPanel;

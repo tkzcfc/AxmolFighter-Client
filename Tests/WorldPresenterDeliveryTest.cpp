@@ -10,6 +10,7 @@
 #include "2d/FontFNT.h"
 #include "mugen/render/spine/SpineSkeletonCache.h"
 #include "mugen/sim/Systems.h"
+#include "ui/battle/BattlePresentation.h"
 
 #include <memory>
 #include <functional>
@@ -20,6 +21,7 @@
 namespace
 {
 using mugen::PresentationStatus;
+using gameui::PresentationAck;
 
 class ScopedAvatarCleanup
 {
@@ -99,6 +101,33 @@ public:
         return m_presenter->presentEvents(events, m_world, 1.0f, 0.0f);
     }
 
+    PresentationAck renderBattle(gameui::BattlePresentation& battle,
+                                const std::vector<mugen::sim::PresentationEvent>& events)
+    {
+        ax::AutoreleasePool frame("BattleDelivery.present");
+        const auto ack = battle.present(*m_presenter, events, m_world, 1.0f, 0.0f);
+        const auto delivery = battle.delivery();
+        CHECK(delivery.ack == ack);
+        CHECK(delivery.frame == m_world.frame());
+        CHECK(delivery.map == mugen::sim::view::readMapPresentation(m_world));
+        return ack;
+    }
+
+    void finishBattle(gameui::BattlePresentation& battle, const std::vector<mugen::sim::PresentationEvent>& events)
+    {
+        mugen::test::finishPresentationLoads([&] {
+            const auto ack = renderBattle(battle, events);
+            REQUIRE(ack != PresentationAck::Failed);
+            if (ack == PresentationAck::Preparing)
+            {
+                CHECK(battle.frozen());
+                CHECK(presenter().takeTextBatch().empty());
+            }
+            return ack == PresentationAck::Presented;
+        });
+        REQUIRE(battle.delivery().ack == PresentationAck::Presented);
+    }
+
     void complete(const std::vector<mugen::sim::PresentationEvent>& events = {})
     {
         mugen::test::finishPresentationLoads([&] {
@@ -170,6 +199,202 @@ mugen::AvatarDesc syntheticBodyDesc()
 
 TEST_SUITE("WorldPresenter.Delivery")
 {
+TEST_CASE("BattlePresentation first reveal and same-map zero-step correction deliver only the current branch")
+{
+    DeliveryFixture fixture;
+    auto& presenter = fixture.presenter();
+    gameui::BattlePresentation battle;
+    battle.reset();
+    fixture.enter("room_a", 1, 0, 1);
+    const auto role = mugen::test::addPresentationRole(fixture.world());
+    giveAsyncAppearance(fixture, role);
+    const std::vector first{tip(1, 101, 1)};
+    REQUIRE(fixture.renderBattle(battle, first) == PresentationAck::Preparing);
+    CHECK(battle.frozen());
+    CHECK_FALSE(presenter.publishedIdentity());
+    CHECK(presenter.takeTextBatch().empty());
+    fixture.finishBattle(battle, first);
+    const auto initial = battle.delivery();
+    REQUIRE(initial.awaitingReveal);
+    CHECK(battle.frozen());
+    battle.reveal(initial.batch);
+    CHECK_FALSE(battle.frozen());
+    expectTip(presenter, 101);
+    auto* map = mugen::test::publishedMapNode(fixture.root());
+    REQUIRE(map);
+    auto* body = mugen::test::presentationBody(*map);
+    REQUIRE(body);
+    const auto revision = presenter.publishedRevision();
+
+    fixture.enter("room_a", 2, 10, 12);
+    const std::vector abandoned{tip(12, 102, 2)};
+    REQUIRE(fixture.renderBattle(battle, abandoned) == PresentationAck::Preparing);
+    const auto old = battle.delivery();
+    REQUIRE(fixture.renderBattle(battle, abandoned) == PresentationAck::Preparing);
+    CHECK(battle.delivery().candidate == old.candidate);
+    CHECK(battle.frozen());
+    CHECK(presenter.takeTextBatch().empty());
+    battle.invalidate(presenter);
+    CHECK_FALSE(presenter.hasPending());
+    gameui::LocalPresentationBatch corrected;
+    auto& queue = fixture.world().ecs().singleton<mugen::sim::PresentationEvents>().events;
+    queue = {tip(10, 103, 1), tip(12, 104, 2), tip(13, 105, 3)};
+    corrected.collect(fixture.world());
+    REQUIRE(fixture.renderBattle(battle, corrected.events()) == PresentationAck::Preparing);
+    corrected.consumeIfPresented(battle.delivery().ack);
+    REQUIRE(corrected.events().size() == 3);
+    CHECK(battle.delivery().scene == initial.scene);
+    CHECK(battle.delivery().branch != old.branch);
+    CHECK(battle.delivery().candidate != old.candidate);
+    CHECK_FALSE(battle.retry(presenter, old.candidate));
+    CHECK(presenter.publishedRevision() == revision);
+    CHECK(mugen::test::presentationBody(*map) == body);
+    fixture.finishBattle(battle, corrected.events());
+    const auto committed = battle.delivery();
+    corrected.consumeIfPresented(committed.ack);
+    CHECK(corrected.events().empty());
+    CHECK(committed.batch != initial.batch);
+    CHECK(presenter.publishedRevision() == revision + 1);
+    CHECK(mugen::test::publishedMapNode(fixture.root()) == map);
+    CHECK(mugen::test::presentationBody(*map) != body);
+    REQUIRE(fixture.renderBattle(battle, corrected.events()) == PresentationAck::Presented);
+    const auto latest = battle.delivery();
+    CHECK(latest.map == committed.map);
+    CHECK(latest.frame == committed.frame);
+    CHECK(latest.batch != committed.batch);
+    battle.reveal(initial.batch);
+    CHECK(battle.frozen());
+    battle.reveal(committed.batch);
+    CHECK(battle.frozen());
+    battle.reveal(latest.batch);
+    CHECK_FALSE(battle.frozen());
+    expectTip(presenter, 104);
+    battle.reveal(latest.batch);
+    REQUIRE(fixture.renderBattle(battle, corrected.events()) == PresentationAck::Presented);
+    CHECK(presenter.takeTextBatch().empty());
+    mugen::test::setWorldFrame(fixture.world(), 13);
+    REQUIRE(fixture.renderBattle(battle, {tip(13, 106, 4)}) == PresentationAck::Presented);
+    CHECK(battle.delivery().batch != latest.batch);
+    CHECK(presenter.publishedRevision() == revision + 1);
+    expectTip(presenter, 106);
+}
+
+TEST_CASE("BattlePresentation missing map retains publication until one explicit current-candidate retry")
+{
+    DeliveryFixture fixture;
+    auto& presenter = fixture.presenter();
+    gameui::BattlePresentation battle;
+    battle.reset();
+    fixture.enter("room_a", 1, 0, 1);
+    REQUIRE(fixture.renderBattle(battle, {}) == PresentationAck::Presented);
+    const auto previous = battle.delivery();
+    battle.reveal(previous.batch);
+    auto* map = mugen::test::publishedMapNode(fixture.root());
+    REQUIRE(map);
+    const auto revision = presenter.publishedRevision();
+    const auto epoch = presenter.textEpoch();
+    fixture.enter("absent", 2, 10, 12);
+    gameui::LocalPresentationBatch batch;
+    fixture.world().ecs().singleton<mugen::sim::PresentationEvents>().events = {tip(11, 201, 1), tip(12, 202, 2)};
+    batch.collect(fixture.world());
+    REQUIRE(fixture.renderBattle(battle, batch.events()) == PresentationAck::Failed);
+    const auto failed = battle.delivery();
+    batch.consumeIfPresented(failed.ack);
+    REQUIRE(batch.events().size() == 2);
+    CHECK(failed.mapFailure);
+    REQUIRE(failed.retryable);
+    CHECK(battle.frozen());
+    CHECK_FALSE(battle.retry(presenter, previous.candidate));
+    fixture.vfs().put("/mugen/map/absent.layer", mugen::test::layerJson("absent", 640, 480));
+    REQUIRE(fixture.renderBattle(battle, batch.events()) == PresentationAck::Failed);
+    CHECK(battle.delivery().candidate == failed.candidate);
+    CHECK(mugen::test::publishedMapNode(fixture.root()) == map);
+    CHECK(presenter.publishedRevision() == revision);
+    CHECK(presenter.textEpoch() == epoch);
+    CHECK(presenter.takeTextBatch().empty());
+    REQUIRE(battle.retry(presenter, failed.candidate));
+    CHECK_FALSE(battle.retry(presenter, failed.candidate));
+    REQUIRE(fixture.renderBattle(battle, batch.events()) == PresentationAck::Presented);
+    const auto rebuilt = battle.delivery();
+    batch.consumeIfPresented(rebuilt.ack);
+    CHECK(batch.events().empty());
+    CHECK(rebuilt.candidate != failed.candidate);
+    CHECK(presenter.publishedRevision() == revision + 1);
+    CHECK(mugen::test::publishedMapNode(fixture.root()) != map);
+    CHECK(presenter.publishedMapKey() == "absent");
+    CHECK(battle.frozen());
+    battle.reveal(rebuilt.batch);
+    CHECK_FALSE(battle.frozen());
+    const auto text = presenter.takeTextBatch();
+    REQUIRE(text.size() == 2);
+    CHECK(std::get<mugen::sim::FightTip>(text[0].payload).fightTipsId == 201);
+    CHECK(std::get<mugen::sim::FightTip>(text[1].payload).fightTipsId == 202);
+    battle.reveal(rebuilt.batch);
+    REQUIRE(fixture.renderBattle(battle, batch.events()) == PresentationAck::Presented);
+    CHECK(presenter.takeTextBatch().empty());
+}
+
+TEST_CASE("BattlePresentation second map failure exhausts retry and reset rejects the previous scene")
+{
+    DeliveryFixture fixture;
+    auto& presenter = fixture.presenter();
+    gameui::BattlePresentation battle;
+    battle.reset();
+    fixture.enter("missing", 1, 0, 1);
+    const std::vector batch{tip(1, 301, 1)};
+    REQUIRE(fixture.renderBattle(battle, batch) == PresentationAck::Failed);
+    const auto first = battle.delivery();
+    REQUIRE(battle.retry(presenter, first.candidate));
+    REQUIRE(fixture.renderBattle(battle, batch) == PresentationAck::Failed);
+    const auto second = battle.delivery();
+    CHECK(second.candidate != first.candidate);
+    CHECK_FALSE(second.retryable);
+    CHECK_FALSE(battle.retry(presenter, second.candidate));
+    CHECK_FALSE(presenter.publishedIdentity());
+    CHECK(presenter.takeTextBatch().empty());
+    battle.invalidate(presenter);
+    CHECK_FALSE(battle.retry(presenter, second.candidate));
+    REQUIRE(fixture.renderBattle(battle, batch) == PresentationAck::Failed);
+    CHECK(battle.delivery().branch != second.branch);
+    CHECK(battle.delivery().candidate != second.candidate);
+    CHECK_FALSE(battle.delivery().retryable);
+    battle.reset();
+    REQUIRE(fixture.renderBattle(battle, batch) == PresentationAck::Failed);
+    CHECK(battle.delivery().scene != first.scene);
+    CHECK(battle.delivery().retryable);
+    CHECK_FALSE(battle.retry(presenter, first.candidate));
+    CHECK(battle.frozen());
+}
+
+TEST_CASE("BattlePresentation invalid role resources cannot use map retry or publish pending text")
+{
+    DeliveryFixture fixture;
+    auto& presenter = fixture.presenter();
+    gameui::BattlePresentation battle;
+    battle.reset();
+    fixture.enter("room_a", 1, 0, 1);
+    REQUIRE(fixture.renderBattle(battle, {}) == PresentationAck::Presented);
+    battle.reveal(battle.delivery().batch);
+    const auto revision = presenter.publishedRevision();
+    const auto role = mugen::test::addPresentationRole(fixture.world());
+    giveAsyncAppearance(fixture, role);
+    REQUIRE(fixture.vfs().backend().removeFile("mugen/spine/q06_delivery/body.json") == vfs::Error::OK);
+    fixture.enter("room_b", 2, 10, 12);
+    const std::vector events{tip(12, 401, 1)};
+    REQUIRE(fixture.renderBattle(battle, events) == PresentationAck::Failed);
+    REQUIRE(presenter.pendingFailed());
+    const auto failed = battle.delivery();
+    CHECK_FALSE(failed.mapFailure);
+    CHECK_FALSE(failed.retryable);
+    CHECK_FALSE(battle.retry(presenter, failed.candidate));
+    mugen::test::installPresentationBody(fixture.vfs());
+    REQUIRE(fixture.renderBattle(battle, events) == PresentationAck::Failed);
+    CHECK(battle.frozen());
+    CHECK(presenter.publishedMapKey() == "room_a");
+    CHECK(presenter.publishedRevision() == revision);
+    CHECK(presenter.takeTextBatch().empty());
+}
+
 TEST_CASE("empty identity is exactly Preparing with a valid overhead package")
 {
     DeliveryFixture fixture;

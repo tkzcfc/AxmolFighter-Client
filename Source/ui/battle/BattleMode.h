@@ -46,6 +46,10 @@ public:
     virtual bool presentationReady() const             = 0;
     // 最近一次 present/presentEvents 的批次确认；与资源就绪分离。
     virtual PresentationAck lastPresentationAck() const { return PresentationAck::Preparing; }
+    virtual BattleDelivery delivery() const { return {}; }
+    virtual bool retryPresentation(uint64_t /*candidate*/) { return false; }
+    virtual void acknowledgeReveal(uint64_t /*batch*/) {}
+    virtual void setControlsBlocked(bool /*blocked*/) {}
     // 至少成功确认过一次完整目的地批次。
     virtual bool hasPublishedPresentation() const { return false; }
     // 已发布房间在 Preparing / Failed 期间冻结操作输入。

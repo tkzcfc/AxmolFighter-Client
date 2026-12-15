@@ -31,6 +31,7 @@ public:
 
         // 节点、entity、成功元数据与相机均已暂存。
         explicit operator bool() const noexcept { return m_map != nullptr; }
+        bool readFailed() const noexcept { return m_readFailed; }
         const std::string& mapKey() const { return m_mapKey; }
         // 仅在布尔值为真时有效；发布前不挂在 world 下。
         ax::Node& entityLayer() const { return *m_entityLayer; }
@@ -38,6 +39,8 @@ public:
 
     private:
         friend class MapPresenter;
+        // 仅文件读取失败允许显式重试，格式与层结构错误不能靠重建修复。
+        bool m_readFailed = false;
         ax::ParallaxNode* m_map         = nullptr;
         ax::Node* m_entityLayer         = nullptr;
         std::unique_ptr<VirtualCamera> m_camera;
