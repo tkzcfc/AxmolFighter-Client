@@ -4,6 +4,7 @@
 #include "ui/battle/BattleBootParams.h"
 #include "ui/dungeon/DungeonEntry.h"
 #include "ui/dungeon/DungeonText.h"
+#include "ui/party/PartyState.h"
 
 #include <cstdint>
 #include <functional>
@@ -35,6 +36,7 @@ public:
     std::vector<std::string> getPackages() const override;
     GComponent* onCreateContent() override;
     void onEnter() override;
+    void onUpdate(float dt) override;
     void onExit() override;
     void onBack() override;
     bool allowsLoadingBack() const override { return true; }
@@ -62,12 +64,15 @@ private:
     void selectCopy(int32_t copyId);
     void refreshDetail();
     void refreshEmptyState();
-    void setActionsEnabled(bool enabled);
+    bool sameSession() const;
+    void refreshPartyActions();
     // 开战提交：复核只走 findRunnableCopy，通过后装配本地战斗参数。
     void launchSelected(bool offlinePractice);
 
 private:
     DungeonSelectParams m_params;
+    PartySessionIdentity m_identity;
+    std::optional<std::uint64_t> m_rosterSequence;
     DungeonTextStore m_text;
     std::vector<ChapterGroup> m_groups;
     // 文本域是否完整可用：整文件拒绝或任一目录条目缺名都为假。
@@ -84,6 +89,8 @@ private:
     GTextField* m_chapterNameText = nullptr;
     GTextField* m_copyNameText    = nullptr;
     GTextField* m_recommendText   = nullptr;
+    GTextField* m_partyRosterText = nullptr;
+    GTextField* m_partyStatusText = nullptr;
     GButton* m_btnStart           = nullptr;
     GButton* m_btnPractice        = nullptr;
 };

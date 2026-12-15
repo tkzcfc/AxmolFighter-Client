@@ -54,6 +54,7 @@ public:
     // 队长发起组队副本入口；全体成员（含队长）由 1423 统一进战。
     void startDungeon(std::int32_t copyId, std::int32_t roomId, OpCallback callback);
     bool canStartDungeon() const noexcept;
+    PartyDungeonStartState dungeonStartState() const noexcept;
     void listParties(BrowseCallback callback);
     void inspectParty(PartyId partyId, InspectCallback callback);
     void listEligiblePlayers(EligibleCallback callback);
@@ -70,16 +71,17 @@ public:
 #endif
 
 protected:
-    void onDungeonStartResponse(PartySessionIdentity identity, const OpCallback& callback,
-                                const PB::Game::PartyEnterDungeonResp* response, std::string_view error);
+    void onDungeonStartResponse(PartySessionIdentity identity, PartyDungeonRequestToken token,
+                                const OpCallback& callback, const PB::Game::PartyEnterDungeonResp* response,
+                                std::string_view error);
 
 private:
     class PartyReturnScreen;
     // 注册 1420..1425 推送解码入口。
     void registerPartyPushes();
     bool sessionActive() const;
-    bool disconnectedRun(std::uint32_t battleId, std::uint64_t runId) const;
     void confirmNavigation();
+    void resolveReturnCandidates();
     void updateReturnFailure();
     void onPush(std::uint16_t msgId, const std::string_view& payload) override;
 
@@ -88,19 +90,10 @@ private:
     void onJoinRequestPush(const PB::Game::PartyJoinRequestPush& push);
     void onDungeonStartPush(const PB::Game::PartyDungeonStartPush& push);
     void onDungeonReturnPush(const PB::Game::PartyDungeonReturnPush& push);
+    void admitDungeonStart(const PartyDungeonLaunch& launch);
 
     // 1423 受理后的入战参数装配：roster/class_ids 槽位对齐；职业不可解析返回空。
     std::optional<NetBattleParams> buildPartyDungeonParams(const PartyDungeonLaunch& launch);
-
-    struct DisconnectedRun
-    {
-        PartyPlayerId playerId;
-        std::int64_t characterId;
-        std::uint32_t battleId;
-        std::uint64_t runId;
-        bool operator==(const DisconnectedRun&) const = default;
-    };
-    std::deque<DisconnectedRun> m_disconnectedRuns;
 
     // 结果只对应投递时的那一份载荷，晚到的确认不能清掉下一场。
     NavigationTicket m_ticket;

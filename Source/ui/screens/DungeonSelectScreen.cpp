@@ -7,10 +7,10 @@
 #include "ui/core/ScreenManager.h"
 #include "ui/core/UIManager.h"
 #include "ui/party/PartyClient.h"
-#include "ui/party/PartyPermissions.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include <algorithm>
+#include <string>
 #include <string_view>
 
 #include <fmt/format.h>
@@ -40,9 +40,87 @@ bool roomHasMonsters(const conf::RoomConfig& room)
 {
     return std::any_of(room.monsterIds.begin(), room.monsterIds.end(), [](const int32_t id) { return id > 0; });
 }
+
+GTextField* addPartyText(GComponent& parent, const char* name, const GTextField& style, bool roster)
+{
+    auto* text = GBasicTextField::create();
+    text->name = name;
+    text->setTouchable(false);
+    text->setAutoSize(AutoSizeType::SHRINK);
+    text->setSingleLine(!roster);
+    auto& format = *text->getTextFormat();
+    format = *style.getTextFormat();
+    format.align = roster ? ax::TextHAlignment::RIGHT : ax::TextHAlignment::LEFT;
+    text->applyTextFormat();
+    parent.addChild(text);
+    return text;
+}
+
+std::string rosterText(const PartyState& state)
+{
+    std::string captain;
+    std::string members;
+    for (const auto& member : state.members)
+    {
+        if (member.playerId == state.leaderPlayerId)
+        {
+            captain = fmt::format("队长：{}", member.displayName);
+            continue;
+        }
+        members += members.empty() ? "\n队员：" : "  ·  ";
+        members += member.displayName;
+        if (!member.online)
+            members += "（离线）";
+    }
+    return captain + members;
+}
+
+struct DungeonActions
+{
+    const char* title;
+    const char* hint;
+    bool startEnabled = false;
+    bool practiceEnabled = false;
+};
+
+// 展示与点击共用会话的开战判定。仅在不可用时按当前事实选择说明。
+DungeonActions dungeonActions(const PartyClient& client, bool sameSession, bool hasSelection)
+{
+    if (!sameSession)
+        return {"开始", "角色信息已更新，请返回城镇"};
+
+    switch (client.dungeonStartState())
+    {
+    case PartyDungeonStartState::Requesting: return {"正在请求", "返回城镇后，请求仍然有效。"};
+    case PartyDungeonStartState::AwaitingEntry: return {"等待入场", "返回城镇后，请求仍然有效。"};
+    case PartyDungeonStartState::Unknown: return {"结果待确认", "可返回城镇，请勿重复开战。"};
+    case PartyDungeonStartState::Idle: break;
+    }
+
+    if (!hasSelection)
+        return {"开始", ""};
+    const auto& party = client.session();
+    const auto& state = party.state();
+    const auto& participation = party.dungeonParticipation();
+    if (party.pendingReturnCount() || (participation && participation->leavePending))
+        return {"开始", "请先完成当前副本返城"};
+    if (participation || state.inDungeon)
+        return {"开始", "队伍正在副本中"};
+    if (!partyActive(state))
+        return {"开始", "", true, true};
+    if (client.canStartDungeon())
+        return {"开始", "组队中无法离线练习", true};
+    if (partyOnlineCount(state) != state.members.size())
+        return {"开始", "有离线队员，无法开始新副本"};
+    if (state.leaderPlayerId != party.identity().playerId)
+        return {"开始", "组队中仅队长可以开始副本"};
+    return {"开始", "当前无法开始组队副本"};
+}
 }  // namespace
 
-DungeonSelectScreen::DungeonSelectScreen(DungeonSelectParams params) : m_params(std::move(params)) {}
+DungeonSelectScreen::DungeonSelectScreen(DungeonSelectParams params)
+    : m_params(std::move(params)), m_identity(AppContext::get().gameSession()->party.identity())
+{}
 
 std::vector<std::string> DungeonSelectScreen::getPackages() const
 {
@@ -69,6 +147,12 @@ void DungeonSelectScreen::onEnter()
         refreshDetail();
     }
     refreshEmptyState();
+    refreshPartyActions();
+}
+
+void DungeonSelectScreen::onUpdate(float)
+{
+    refreshPartyActions();
 }
 
 void DungeonSelectScreen::onExit()
@@ -106,6 +190,13 @@ void DungeonSelectScreen::bindContent()
     m_recommendText      = m_detail->getChild("recommendText")->as<GTextField>();
     m_btnStart           = m_detail->getChild("btnStart")->as<GButton>();
     m_btnPractice        = m_detail->getChild("btnPractice")->as<GButton>();
+    // 放在原有标题右侧和推荐战力下方，跟随同一个容器缩放，不挪动列表和按钮。
+    m_partyRosterText = addPartyText(*m_container, "partyRosterText", *m_chapterNameText, true);
+    m_partyRosterText->setPosition(392, 16);
+    m_partyRosterText->setSize(840, 80);
+    m_partyStatusText = addPartyText(*m_detail, "partyStatusText", *m_chapterNameText, false);
+    m_partyStatusText->setPosition(m_recommendText->getX(), m_recommendText->getY() + m_recommendText->getHeight());
+    m_partyStatusText->setSize(m_recommendText->getWidth(), 36);
     m_emptyText->setVisible(false);
     bindAction(m_btnStart, [this]() { launchSelected(false); });
     bindAction(m_btnPractice, [this]() { launchSelected(true); });
@@ -249,7 +340,7 @@ void DungeonSelectScreen::refreshDetail()
         m_recommendText->setText("");
         return;
     }
-    // 详情只展示章节名 + 副本名 + 推荐战力；页面永不呈现关卡名。
+    // 副本信息与队伍提示独立刷新，页面不呈现关卡名。
     m_chapterNameText->setText(std::string(*m_text.findChapter(entry->chapterId)));
     m_copyNameText->setText(std::string(*m_text.findCopy(entry->copyId)));
     m_recommendText->setText(fmt::format("推荐战力 {}", entry->recommendFighting));
@@ -264,15 +355,39 @@ void DungeonSelectScreen::refreshEmptyState()
         m_emptyText->setText(std::string(kTextUnavailableMessage));
     else if (catalogEmpty)
         m_emptyText->setText(std::string(kEmptyCatalogMessage));
-    setActionsEnabled(m_textUsable && !m_groups.empty());
 }
 
-void DungeonSelectScreen::setActionsEnabled(bool enabled)
+bool DungeonSelectScreen::sameSession() const
 {
-    m_btnStart->setGrayed(!enabled);
-    m_btnStart->setTouchable(enabled);
-    m_btnPractice->setGrayed(!enabled);
-    m_btnPractice->setTouchable(enabled);
+    const auto& model = *AppContext::get().gameSession();
+    // 离线本地入口没有联网身份。仍须核对代次，防止旧队伍页在断线后改走本地开战。
+    return model.party.identity() == m_identity && model.account.playerID == m_identity.playerId.value &&
+           model.selectedCharacterID == m_identity.characterId &&
+           model.selectedCharacter.characterID == m_identity.characterId;
+}
+
+void DungeonSelectScreen::refreshPartyActions()
+{
+    const auto& client = *AppContext::get().partyClient();
+    const auto& party = client.session();
+    const bool current = sameSession();
+    const bool showRoster = current && partyActive(party.state());
+    if (showRoster != m_partyRosterText->isVisible() || m_rosterSequence != party.changeSequence())
+    {
+        m_partyRosterText->setVisible(showRoster);
+        m_partyRosterText->setText(showRoster ? rosterText(party.state()) : "");
+        m_rosterSequence = party.changeSequence();
+    }
+
+    const auto actions = dungeonActions(client, current, m_textUsable && m_selectedCopyId > 0);
+    if (m_btnStart->getTitle() != actions.title)
+        m_btnStart->setTitle(actions.title);
+    if (m_partyStatusText->getText() != actions.hint)
+        m_partyStatusText->setText(actions.hint);
+    m_btnStart->setGrayed(!actions.startEnabled);
+    m_btnStart->setTouchable(actions.startEnabled);
+    m_btnPractice->setGrayed(!actions.practiceEnabled);
+    m_btnPractice->setTouchable(actions.practiceEnabled);
 }
 
 void DungeonSelectScreen::onBack()
@@ -285,6 +400,14 @@ void DungeonSelectScreen::launchSelected(bool offlinePractice)
     if (m_selectedCopyId <= 0)
     {
         MessageDialog::show(kNoSelectionMessage);
+        return;
+    }
+
+    auto& client = *AppContext::get().partyClient();
+    const auto actions = dungeonActions(client, sameSession(), m_textUsable);
+    if (!(offlinePractice ? actions.practiceEnabled : actions.startEnabled))
+    {
+        refreshPartyActions();
         return;
     }
 
@@ -307,34 +430,26 @@ void DungeonSelectScreen::launchSelected(bool offlinePractice)
         return;
     }
 
-    // 组队开局门：已入队时「开始」与「离线练习」都不再本地开战——
-    // 离线练习是显式拒绝（不得绕过队长入口），「开始」改走 game 服组队副本入口。
-    auto* sessionModel = AppContext::get().gameSession();
-    if (sessionModel && partyActive(sessionModel->party.state()))
+    const auto& state = client.session().state();
+    if (partyActive(state))
     {
-        if (offlinePractice)
-        {
-            MessageDialog::show("组队中无法离线练习，请由队长开始副本");
-            return;
-        }
-        const PartyState& partyState = sessionModel->party.state();
-        const auto permissions = partyPermissions(partyState, PartyPlayerId{sessionModel->account.playerID});
-        if (!permissions.canEnterDungeon)
-        {
-            MessageDialog::show(partyState.inDungeon ? "队伍正在副本中" : "组队中仅队长可以开始副本");
-            return;
-        }
-        // 队长发起组队副本：本页不切换，全体成员由开始推送统一进战。
-        auto* partyClient = AppContext::get().partyClient();
         const std::weak_ptr<const void> lifetime = m_lifetime;
-        partyClient->startDungeon(m_selectedCopyId, stage->roomId, [this, lifetime](const PartyOpResult& result) {
-            if (result.accepted())
+        auto onResult = [this, lifetime, partyId = state.partyId](const PartyOpResult& result) {
+            if (lifetime.expired() || getScreenManager()->isLeaving(*this) || !sameSession())
+                return;
+            refreshPartyActions();
+            // 关页只结束提示。结果不明、推送已入场或正在返城都不能再弹开战失败。
+            const auto& current = *AppContext::get().partyClient();
+            const auto& party = current.session();
+            if (result.accepted() || current.dungeonStartState() != PartyDungeonStartState::Idle ||
+                party.dungeonParticipation() || party.pendingReturnCount() || !partyActive(party.state()) ||
+                party.state().partyId != partyId)
                 return;
             AXLOGW("DungeonSelectScreen: startDungeon rejected (code={}, message={})", result.code, result.message);
-            // 关页只结束这次提示的观察，入场推送仍由队伍会话负责。
-            if (!lifetime.expired() && !getScreenManager()->isLeaving(*this))
-                MessageDialog::show(partyUserText(result, "无法开始组队副本"));
-        });
+            MessageDialog::show(partyUserText(result, "无法开始组队副本"));
+        };
+        client.startDungeon(m_selectedCopyId, stage->roomId, std::move(onResult));
+        refreshPartyActions();
         AXLOGI("DungeonSelectScreen: captain requests party dungeon, copy={}", m_selectedCopyId);
         return;
     }

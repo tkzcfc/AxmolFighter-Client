@@ -251,6 +251,71 @@ GController& inviteController(InvitePlayerDialog& dialog)
 
 TEST_SUITE("PartyUiState")
 {
+    TEST_CASE("open My Team follows captain transfers and rejects a stale promotion")
+    {
+        PartyStateFixture fixture;
+        constexpr PartyPlayerId peer{2002};
+        PartyState initial{kParty, kLocal, {{kLocal, "Alice", 1, 60, 0}, {peer, "Bob", 2, 60, 1}},
+                           "Team", 1, false};
+        fixture.receive(initial);
+        auto panel = fixture.openTeam();
+        tab(*panel, "myTeamTab");
+
+        const auto checkTeam = [&](bool localCaptain) {
+            INFO("Party revision: ", fixture.session().state().revision);
+            REQUIRE(panel->getState() == UIState::Visible);
+            REQUIRE(page(*panel->getContent(), "mode") == "manage");
+            auto& manage = child<GComponent>(*panel->getContent(), "manageView");
+            CHECK(page(manage, "membership") == (localCaptain ? "captain" : "member"));
+            CHECK(child<GButton>(manage, "invitePlayersButton").isTouchable() == localCaptain);
+            CHECK(child<GComponent>(manage, "joinRequestPanel").isVisible() == localCaptain);
+
+            auto& list = child<GList>(manage, "memberList");
+            REQUIRE(list.numChildren() == 2);
+            int localRows = 0;
+            for (int index = 0; index < list.numChildren(); ++index)
+            {
+                auto* row = list.getChildAt(index)->as<GComponent>();
+                REQUIRE(row);
+                const auto name = child<GTextField>(*row, "memberNameText").getText();
+                INFO("Member: ", name);
+                const bool local = name == "Alice";
+                if (local)
+                    ++localRows;
+                else
+                    REQUIRE(name == "Bob");
+                CHECK(child<GTextField>(*row, "leaderMark").isVisible() == (local == localCaptain));
+                auto& transfer = child<GButton>(*row, "transferCaptainButton");
+                CHECK(transfer.isVisible() == (localCaptain && !local));
+                if (localCaptain && !local)
+                    CHECK(transfer.isTouchable());
+            }
+            CHECK(localRows == 1);
+        };
+        checkTeam(true);
+
+        auto transferred = initial;
+        transferred.leaderPlayerId = peer;
+        transferred.revision = 2;
+        fixture.receive(transferred);
+        fixture.update();
+        checkTeam(false);
+
+        auto& session = fixture.session();
+        PartyStateError error;
+        CHECK_FALSE(session.receiveState(session.identity(), initial, error));
+        CHECK(error == PartyStateError::StaleRevision);
+        fixture.update();
+        CHECK(session.state() == transferred);
+        checkTeam(false);
+
+        auto promoted = initial;
+        promoted.revision = 3;
+        fixture.receive(promoted);
+        fixture.update();
+        checkTeam(true);
+    }
+
     TEST_CASE("fresh inspect replaces stale full and in-dungeon summary including the current captain")
     {
         PartyStateFixture fixture;
