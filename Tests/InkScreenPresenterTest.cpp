@@ -11,6 +11,7 @@
 #if MG_INK_HAS_HEADER
 #    include "mugen/render/battle/InkScreenPresenter.h"
 #    include "mugen/render/battle/WorldPresenter.h"
+#    include "support/SyntheticPresentationFixture.h"
 #    include "mugen/render/spine/MgSkeletonAnimation.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
@@ -306,13 +307,23 @@ public:
     // 本地列表在取快照前写入；每次入口都检查实际 World 完全不变。
     void deliver(Entry entry, World& world, const std::vector<PresentationEvent>& events = {}, float delta = 0.0f)
     {
+        // 首次带时间的交付先用同入口空批完成准备，非零步只允许调用一次。
+        if (delta != 0.0f && m_presenter->lastDelivery() != PresentationStatus::Presented)
+            deliver(entry, world);
         if (entry == Entry::Local)
             world.ecs().singleton<PresentationEvents>().events = events;
         const auto before = worldFacts(world);
-        if (entry == Entry::Local)
-            m_presenter->present(world, 1.0f, delta);
+        const auto attempt = [&] {
+            const auto status = entry == Entry::Local ? m_presenter->present(world, 1.0f, delta)
+                                                      : m_presenter->presentEvents(events, world, 1.0f, delta);
+            REQUIRE_MESSAGE(status != PresentationStatus::Failed, "Ink presentation failed");
+            return status == PresentationStatus::Presented;
+        };
+        if (delta == 0.0f)
+            mugen::test::finishPresentationLoads(attempt);
         else
-            m_presenter->presentEvents(events, world, 1.0f, delta);
+            REQUIRE(attempt());
+        REQUIRE(m_presenter->lastDelivery() == PresentationStatus::Presented);
         checkWorld(world, before);
     }
     ax::Node& root() { return m_root; }
@@ -975,6 +986,8 @@ TEST_SUITE("InkScreenPresenter")
         for (int i = 0; i < 4; ++i)
             tick(world);
         WorldFixture fixture(world);
+        fixture.deliver(entry, world, {}, 0.0f);
+        REQUIRE(inkNodes(fixture.screen()).empty());
         std::vector<PresentationEvent> catchup;
         for (uint64_t i = 1; i <= 4; ++i)
             catchup.push_back(inkEvent(player, i, i));
@@ -1007,23 +1020,30 @@ TEST_SUITE("InkScreenPresenter")
         World world = battleWorld();
         const Entity player = view::playerEntity(world, 0);
         WorldFixture fixture(world);
-        fixture.deliver(entry, world, {inkEvent(player, world.frame(), 1)});
+        fixture.deliver(entry, world, {inkEvent(player, world.frame(), 1)}, 0.25f);
         ax::RefPtr<MgSkeletonAnimation> old = &onlyInk(fixture.screen());
-        // loadMap 的显式释放也须清理同 key 的短暂演出。
+        auto reference = referenceInk();
+        reference->update(0.25f);
+        checkPose(*old, *reference);
         fixture.presenter().loadMap(view::readMapPresentation(world).mapKey);
+        REQUIRE(&onlyInk(fixture.screen()) == old.get());
+        checkPose(*old, *reference);
         fixture.deliver(entry, world);
-        CHECK(inkNodes(fixture.screen()).empty());
-        CHECK(old->getParent() == nullptr);
+        REQUIRE(&onlyInk(fixture.screen()) == old.get());
+        checkPose(*old, *reference);
         uint64_t seq = 10;
         for (const int change : {0, 1, 2})
         {
-            fixture.deliver(entry, world, {inkEvent(player, world.frame(), seq++)});
+            if (change != 0)
+                fixture.deliver(entry, world, {inkEvent(player, world.frame(), seq++)});
             REQUIRE_EQ(inkNodes(fixture.screen()).size(), 1U);
+            ax::RefPtr<MgSkeletonAnimation> current = &onlyInk(fixture.screen());
             const int32_t destination = change == 0 ? view::readMapPresentation(world).roomId :
                                            destinationRoom(world, change == 1);
             transfer(world, destination);
             fixture.deliver(entry, world);
             CHECK(inkNodes(fixture.screen()).empty());
+            CHECK(current->getParent() == nullptr);
             // P11 事件须晚于 P12 entry，才属于新房间。
             tick(world);
         }

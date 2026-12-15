@@ -959,10 +959,15 @@ TEST_SUITE("TownNpcPicking")
         CHECK_FALSE(presenter.pickTownNpc({0.0f, 0.0f}).has_value());
         entityLayer.setScaleX(0.7f);
 
-        // 同键重载也释放旧人口批次；保持原有地图生命周期所有权。
+        // 同键加载保留原人口；显式重新装配才使旧批次的句柄失效。
         presenter.loadMap(town.mapKey);
-        CHECK_FALSE(presenter.queryTownNpc(target->handle).has_value());
+        REQUIRE(presenter.queryTownNpc(target->handle).has_value());
+        const auto retained = presenter.pickTownNpc(centerInWorld(*body));
+        REQUIRE(retained.has_value());
+        CHECK(retained->handle == target->handle);
         REQUIRE(presenter.setupTownNpcs(town.id));
+        CHECK(target->handle.occurrence.expired());
+        CHECK_FALSE(presenter.queryTownNpc(target->handle).has_value());
         body = dynamic_cast<MgSkeletonAnimation*>(findNode(root, fmt::format("town_npc_{}", town.npcSlots.front())));
         REQUIRE(body);
         const auto replacement = presenter.pickTownNpc(centerInWorld(*body));

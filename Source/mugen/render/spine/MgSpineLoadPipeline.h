@@ -15,12 +15,19 @@ NS_MG_BEGIN
 class MgSpineBackend;
 
 // 异步管线：工作线程解析（atlas 文本 + 骨架）与主线程贴图解码并行，二者都完成后在主线程收尾。
-// 回调总在主线程调用；调用方自行保证回调时自身仍存活
+// 入口与回调均在主线程；关闭时取消未完成的回调。
 class MgSpineLoadPipeline : public std::enable_shared_from_this<MgSpineLoadPipeline>
 {
 public:
     using SkeletonCallback = std::function<void(MgSkeletonDataPtr)>;
     using AtlasCallback    = std::function<void(MgAtlasHandlePtr)>;
+
+    // 启动独立加载会话；引擎 reset 由 AppDelegate 监听。
+    static void initialize();
+    // 主线程查询，关闭期间缓存不得再向引擎申请资源。
+    static bool isActive();
+    // 幂等关闭；仅等待正在访问引擎的解析任务，不等待主线程回调。
+    static void shutdown();
 
     // 加载骨架数据；exclusive 决定数据归属（见 MgSkeletonData）
     static void start(std::string_view skeletonFile,

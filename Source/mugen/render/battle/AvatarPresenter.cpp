@@ -104,6 +104,12 @@ std::optional<PortalDeniedAnimation> resolvePortalDeniedAnimation(const conf::Po
     return PortalDeniedAnimation{std::move(name), loop};
 }
 
+// 身份已在入口校验，省略角色 id 和显式指定当前角色表示同一套装备。
+bool sameOutfit(const FashionAppearance& lhs, const FashionAppearance& rhs)
+{
+    return lhs.baseFashion == rhs.baseFashion && lhs.equipFashion == rhs.equipFashion;
+}
+
 // 非时装身体使用逻辑侧绑定的动作文件与共享骨架。
 Avatar* createSharedAvatar(const AvatarLook& look, const SpineInfo& spine, const std::string& motionFile)
 {
@@ -246,9 +252,6 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         state.live = false;
         state.hitFlash.advance(renderDelta);
     }
-    // 请求与真正的骨架节点创建分别限流，异步批量完成也不能突破每帧一个身体。
-    bool remoteRequestStarted = false;
-    bool remoteBodyCreated = false;
     size_t hiddenCached = 0;
     sim::view::collectVisualEntities(world, m_visuals, m_viewer);
     for (const auto& v : m_visuals)
@@ -261,11 +264,12 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             resetState(v.entity.value, state);
         state.live = true;
         state.currentEligible = false;
+        state.waitingForAppearance = false;
         state.translucent = v.stealthActive && v.hostileToViewer.has_value() && !*v.hostileToViewer;
-        const bool remote = m_townRemotes.contains(v.entity.value);
         const TownRemotePresentation presentation = presentationFor(v.entity.value);
         if (!state.resolved)
         {
+            const bool remote = m_townRemotes.contains(v.entity.value);
             state.resolved        = true;
             state.identity        = identity;
             const AvatarLook look = resolveLook(v.kind, v.configId);
@@ -277,6 +281,16 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             // 变身组单独核对原形与跟随意图。
             state.useSessionFashion = roleEntity && v.transformOriginal.value == 0 && v.entity == m_followEntity;
             state.roleId            = look.roleId;
+            // 首次观察才发现错配时保留原请求，换房或唤醒也不能用默认身体掩盖失败。
+            if (state.overrideAppearance && state.overrideAppearance->roleId != 0 &&
+                state.overrideAppearance->roleId != state.roleId)
+            {
+                MG_LOG_W("AvatarPresenter: initial appearance role {} mismatches entity {} role {}",
+                         state.overrideAppearance->roleId, v.entity.value, state.roleId);
+                state.creationFailed = true;
+                state.appearanceDirty = false;
+                invalidateEligibility(v.entity.value, state);
+            }
             // 无显式换装且非职业角色的节点按外观键复用；时装角色实例私有，不入池。
             const bool poolable = !remote && (v.motionFile.empty() ||
                                   (!state.overrideAppearance && look.characterClass == CharacterClass::kUnknown));
@@ -310,21 +324,31 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         }
 
         state.hiddenSeconds = 0.0f;
+    }
+
+    const Entity remoteRequest = scheduleRemoteAppearance();
+    for (const auto& v : m_visuals)
+    {
+        const auto presentation = presentationFor(v.entity.value);
+        if (presentation.detail == TownRemoteDetail::Hidden)
+            continue;
+        auto& state = m_avatars.at(v.entity.value);
+        const bool remote = m_townRemotes.contains(v.entity.value);
+        const bool canRequest = !remote || v.entity == remoteRequest;
         if (!displayNode(state) && state.resSpineId != 0 && !state.creationFailed)
         {
-            const bool deferredBody = !v.motionFile.empty() &&
-                                      (state.fashionAvatar || state.overrideAppearance || state.inheritedAppearance);
-            if (remote && (remoteRequestStarted || (!deferredBody && remoteBodyCreated)))
+            if (!canRequest)
+            {
+                state.waitingForAppearance = true;
                 continue;
-            if (remote)
-                remoteRequestStarted = true;
+            }
             const AvatarLook look = resolveLook(v.kind, v.configId);
             const SpineInfo spine = AvatarPaths::resolveSpine(state.resSpineId);
             if (state.poolKey.empty() || !acquirePooled(state))
             {
                 if (v.motionFile.empty())
                     state.skeleton = MgSkeletonAnimation::createFromCache(look.resSpineId);
-                else if (deferredBody)
+                else if (state.fashionAvatar || state.overrideAppearance || state.inheritedAppearance)
                     state.avatar = Avatar::create(buildRoleAppearance(state), presentation.decorations, remote);
                 else
                     state.avatar = createSharedAvatar(look, spine, v.motionFile);
@@ -333,10 +357,9 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             if (!node)
             {
                 state.creationFailed = v.kind == sim::VisualEntityKind::Role;
+                resetHitFlash(state);
                 continue;
             }
-            if (remote && !deferredBody)
-                remoteBodyCreated = true;
             applyComposedOpacity(state);
             if (state.avatar || !state.overrideAppearance)
             {
@@ -364,46 +387,52 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
         }
         if (state.avatar)
         {
-            if (state.appearanceDirty)
+            if (state.appearanceDirty && canRequest)
             {
                 state.appearanceRejected = !state.avatar->setAppearance(buildRoleAppearance(state));
                 state.appearanceDirty = false;
                 state.needsResync = true;
             }
             state.avatar->setDecorationsEnabled(presentation.decorations);
-            if (remote && !remoteBodyCreated && state.avatar->materializePendingBody())
-            {
-                remoteBodyCreated = true;
-                state.needsResync = true;
-            }
         }
         else
             state.skeleton->setAutoUpdate(!remote && v.kind != sim::VisualEntityKind::Role);
         applyComposedOpacity(state);
         const auto layer = m_tierLayers.find(state.tier);
-        state.currentEligible = state.presentationActive && !state.appearanceDirty && !state.appearanceRejected &&
-                                layer != m_tierLayers.end() && node->getParent() == layer->second && node->isVisible() &&
-                                (state.avatar ? state.avatar->currentAppearanceReady() : state.skeleton->isValid());
-        if (!state.currentEligible)
+        const bool attached = state.presentationActive && layer != m_tierLayers.end() &&
+                              node->getParent() == layer->second && node->isVisible();
+        const bool failed = state.avatar ? state.avatar->hasSettledFailure()
+                                         : !state.skeleton->isValid() || state.appearanceDirty;
+        if (!attached || state.appearanceRejected || failed)
         {
             invalidateEligibility(v.entity.value, state);
             continue;
         }
-        // 只有当前合格身体可提供姿态；休眠/遗漏路径已清空旧采样，同帧回来也重新播种。
+        state.currentEligible = !state.appearanceDirty && (!state.avatar || state.avatar->currentAppearanceReady());
+        if (!state.currentEligible)
+        {
+            waitForAppearance(v.entity.value, state);
+            if (!state.avatar->isReady())
+                continue;
+        }
+        // 已显示的旧身体仍随世界移动，只有新外观就绪后才对外提供轨迹和附着点。
         state.track.setProfile(v.entity == m_followEntity ? CorrectionProfile::Local : CorrectionProfile::Remote);
         state.track.sample(frame,
                            {renderValue(v.position.x), renderValue(v.position.y), renderValue(v.position.z)});
         state.track.advance(renderDelta);
-        if (v.kind == sim::VisualEntityKind::Role && (!state.buffFront || !state.buffBack))
-            createBuffAnchors(state, state.tier);
-        reconcileGhost(v, state, presentation);
-        m_effects.setProtectionOutline(v.entity.value, presentation.decorations
-            ? sim::view::readProtectionOutline(world, v.entity) : sim::ProtectionOutlineView{});
+        if (state.currentEligible)
+        {
+            if (v.kind == sim::VisualEntityKind::Role && (!state.buffFront || !state.buffBack))
+                createBuffAnchors(state, state.tier);
+            reconcileGhost(v, state, presentation);
+            m_effects.setProtectionOutline(v.entity.value, presentation.decorations
+                ? sim::view::readProtectionOutline(world, v.entity) : sim::ProtectionOutlineView{});
+        }
         applyStateIntensity(state);
 
         state.poseElapsed += std::max(0.0f, renderDelta);
-        const bool poseDue = presentation.detail == TownRemoteDetail::Full || state.needsResync ||
-                             state.poseElapsed + 0.000001f >= kReducedPoseInterval;
+        const bool poseDue = state.currentEligible && (presentation.detail == TownRemoteDetail::Full ||
+                             state.needsResync || state.poseElapsed + 0.000001f >= kReducedPoseInterval);
         const float poseDelta = state.poseElapsed;
         if (poseDue)
         {
@@ -455,7 +484,7 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
             state.poseElapsed = 0.0f;
         }
         const RenderPose pose = interpolatePose(state, alpha);
-        if (v.kind == sim::VisualEntityKind::Role && v.showOverheadHp)
+        if (state.currentEligible && v.kind == sim::VisualEntityKind::Role && v.showOverheadHp)
             m_overheadHpRows.push_back({v.entity, v.configId,
                 {pose.x + renderValue(v.vertexPos.x), pose.y + pose.z + renderValue(v.vertexPos.y)},
                 renderValue(v.hpRatio)});
@@ -481,6 +510,8 @@ void AvatarPresenter::present(sim::World& world, float alpha, float renderDelta)
                           pose.y + offsetAxis(state.spineOffset, 1) + depth);
         node->setLocalZOrder(-static_cast<int>(std::floor(depth)));
         node->setScaleX(pose.towardX);
+        if (!state.currentEligible)
+            continue;
         if (state.buffBack)
         {
             state.buffBack->setPosition(node->getPosition());
@@ -840,14 +871,26 @@ void AvatarPresenter::applyCorrection(Entity entity, const VisualPos& shift)
         it->second.track.applyCorrection(shift);
 }
 
+void AvatarPresenter::queueRemoteAppearance(uint32_t entityValue, AvatarState& state)
+{
+    // 轮转前可能已有旧图集或最后一个挂件回投。初建没有可回退的身体，继续原加载。
+    if (state.avatar && state.avatar->isReady())
+        state.avatar->cancelPendingAppearance();
+    waitForAppearance(entityValue, state);
+    state.appearanceDirty = true;
+    state.appearanceRejected = false;
+}
+
 void AvatarPresenter::reconcileTransformAppearance(const sim::VisualEntityView& view, AvatarState& state)
 {
     const bool wasTransformed = state.transformed;
     state.transformed = view.transformOriginal.value != 0;
     bool session = !state.transformed && view.entity == m_followEntity;
     std::shared_ptr<const FashionAppearance> inherited;
+    state.appearanceSource = {};
     if (view.returnedToOriginalForm && !state.overrideAppearance)
     {
+        state.appearanceSource = view.transformOriginal;
         session = view.transformOriginal == m_followEntity || view.entity == m_followEntity;
         const auto it = m_avatars.find(view.transformOriginal.value);
         if (it != m_avatars.end())
@@ -874,6 +917,11 @@ void AvatarPresenter::reconcileTransformAppearance(const sim::VisualEntityView& 
         state.poolKey.clear();
     }
     state.creationFailed = state.resSpineId == 0;
+    if (m_townRemotes.contains(view.entity.value))
+    {
+        queueRemoteAppearance(view.entity.value, state);
+        return;
+    }
     state.appearanceDirty = true;
     state.appearanceRejected = false;
 }
@@ -965,6 +1013,60 @@ TownRemotePresentation AvatarPresenter::presentationFor(uint32_t entityValue) co
     return it == m_townRemotes.end() ? TownRemotePresentation{TownRemoteDetail::Full, true} : it->second;
 }
 
+Entity AvatarPresenter::scheduleRemoteAppearance()
+{
+    // 先选请求。同步工厂同时占用身体额度，异步初建和换装则可与回投并行。
+    Entity request{};
+    auto next = m_townRemotes.upper_bound(m_lastRemoteRequest.value);
+    for (size_t remaining = m_townRemotes.size(); remaining > 0; --remaining)
+    {
+        if (next == m_townRemotes.end())
+            next = m_townRemotes.begin();
+        const auto& [value, policy] = *next++;
+        const auto it = m_avatars.find(value);
+        if (policy.detail == TownRemoteDetail::Hidden || it == m_avatars.end() || !it->second.live)
+            continue;
+        const auto& state = it->second;
+        if (displayNode(state))
+        {
+            // 初建尚未落地时改图集会在实体化回调中另发请求，等身体落地后再统一提交。
+            if (!state.avatar || !state.appearanceDirty ||
+                (!state.avatar->isReady() && !state.avatar->hasSettledFailure()))
+                continue;
+        }
+        else if (!state.resSpineId || state.creationFailed)
+            continue;
+        request = Entity{value};
+        m_lastRemoteRequest = request;
+        if (!displayNode(state) && (!state.identity.hasMotionFile ||
+            (!state.fashionAvatar && !state.overrideAppearance && !state.inheritedAppearance)))
+        {
+            m_lastRemoteBody = request;
+            return request;
+        }
+        break;
+    }
+
+    next = m_townRemotes.upper_bound(m_lastRemoteBody.value);
+    for (size_t remaining = m_townRemotes.size(); remaining > 0; --remaining)
+    {
+        if (next == m_townRemotes.end())
+            next = m_townRemotes.begin();
+        const auto& [value, policy] = *next++;
+        const auto it = m_avatars.find(value);
+        if (policy.detail == TownRemoteDetail::Hidden || it == m_avatars.end() || !it->second.live)
+            continue;
+        auto& state = it->second;
+        if (state.avatar && state.avatar->materializePendingBody())
+        {
+            state.needsResync = true;
+            m_lastRemoteBody = Entity{value};
+            break;
+        }
+    }
+    return request;
+}
+
 void AvatarPresenter::eraseOverheadHpRow(Entity entity)
 {
     std::erase_if(m_overheadHpRows, [entity](const OverheadHpRow& row) { return row.entity == entity; });
@@ -972,20 +1074,36 @@ void AvatarPresenter::eraseOverheadHpRow(Entity entity)
 
 void AvatarPresenter::invalidateEligibility(uint32_t entityValue, AvatarState& state)
 {
-    state.currentEligible = false;
-    eraseOverheadHpRow(Entity{entityValue});
+    clearBodyDependents(entityValue, state);
+    state.waitingForAppearance = false;
     state.track = PoseTrack{};
-    state.needsResync = true;
-    state.poseElapsed = 0.0f;
     state.bodyShakeActive = false;
     resetHitFlash(state);
+    // 已发出的残影仍由 update 逐帧消退。
+    m_effects.erase(entityValue);
+}
+
+void AvatarPresenter::waitForAppearance(uint32_t entityValue, AvatarState& state)
+{
+    clearBodyDependents(entityValue, state);
+    state.waitingForAppearance = state.live && state.resolved &&
+                                 presentationFor(entityValue).detail != TownRemoteDetail::Hidden;
+    // 候选树首次加载也会经过这里，保留交接的残影相位直到当前身体可采样。
+    if (m_effects.active(entityValue))
+        m_effects.setProtectionOutline(entityValue, {});
+}
+
+void AvatarPresenter::clearBodyDependents(uint32_t entityValue, AvatarState& state)
+{
+    state.currentEligible = false;
+    eraseOverheadHpRow(Entity{entityValue});
+    state.needsResync = true;
+    state.poseElapsed = 0.0f;
     m_buffSpines.remove(entityValue);
     releaseBuffAnchors(state);
     releaseGroundAura(state);
     releasePet(entityValue);
     state.phantom.reset();
-    // erase 仅撤销当前采样/描边拥有权，已经发出的 Ghost 仍由 update 逐帧消退。
-    m_effects.erase(entityValue);
 }
 
 void AvatarPresenter::deactivateFiltered(uint32_t entityValue, AvatarState& state)
@@ -1139,6 +1257,7 @@ void AvatarPresenter::invalidateContinuousEffects()
     for (auto& [_, state] : m_avatars)
     {
         state.currentEligible = false;
+        state.waitingForAppearance = false;
         state.track = PoseTrack{};
         state.needsResync = true;
         resetHitFlash(state);
@@ -1493,6 +1612,8 @@ void AvatarPresenter::clear()
     m_avatars.clear();
     m_petIntents.clear();
     m_townRemotes.clear();
+    m_lastRemoteRequest = {};
+    m_lastRemoteBody = {};
     m_townHotspots.clear();
     m_townImportantEntity = {};
     m_followEntity = {};
@@ -1502,27 +1623,63 @@ void AvatarPresenter::clear()
 
 bool AvatarPresenter::setEntityAppearance(uint32_t entityValue, const FashionAppearance& appearance)
 {
-    auto& state             = m_avatars[entityValue];
-    invalidateEligibility(entityValue, state);
-    state.overrideAppearance = std::make_shared<const FashionAppearance>(appearance);
-    state.appearanceDirty = true;
-    state.appearanceRejected = false;
-    // 显式新请求允许重试空工厂结果，普通 present 不反复重建。
-    if (state.creationFailed && !displayNode(state))
-        state.resolved = false;
-    state.creationFailed = false;
-    if (m_townRemotes.contains(entityValue))
+    auto& state = m_avatars[entityValue];
+    const auto identity = state.resolved ? std::optional<LookIdentity>(state.identity) : state.retainedIdentity;
+    if (identity && (identity->kind != sim::VisualEntityKind::Role ||
+                     (appearance.roleId != 0 && appearance.roleId != identity->configId)))
+        return false;
+    const bool remote = m_townRemotes.contains(entityValue);
+    const auto previous = state.overrideAppearance ? state.overrideAppearance : state.inheritedAppearance;
+    if (remote && previous && !state.creationFailed && !state.appearanceRejected &&
+        (!state.avatar || !state.avatar->hasSettledFailure()) &&
+        (previous->roleId == appearance.roleId ||
+         (identity && (previous->roleId == 0 || previous->roleId == identity->configId))) &&
+        sameOutfit(*previous, appearance))
     {
-        state.phantom.reset();
-        state.needsResync = true;
+        // 从继承切到显式意图仍须解除来源绑定，相同装备的在途请求可继续完成。
+        state.overrideAppearance = previous;
+        state.appearanceSource = {};
         return true;
     }
+    state.overrideAppearance = std::make_shared<const FashionAppearance>(appearance);
+    state.appearanceSource = {};
+    // 原形可能已被过滤。按上次核实的继承关系立即撤销旧回调，不等下一帧重读视图。
+    for (const auto& [value, _] : m_townRemotes)
+    {
+        const auto it = m_avatars.find(value);
+        if (it == m_avatars.end() || !entityValue || it->second.appearanceSource.value != entityValue)
+            continue;
+        auto& target = it->second;
+        if (!target.live || !target.fashionAvatar || target.overrideAppearance ||
+            (identity && *identity != target.identity) || (appearance.roleId && appearance.roleId != target.roleId))
+            continue;
+        const bool unchanged = target.inheritedAppearance && sameOutfit(*target.inheritedAppearance, appearance);
+        target.inheritedAppearance = state.overrideAppearance;
+        if (!unchanged || target.appearanceRejected || (target.avatar && target.avatar->hasSettledFailure()))
+            queueRemoteAppearance(value, target);
+    }
+    // 通过身份校验的新请求可重试初建失败，重新解析前仍按已知身份拒绝过期换装。
+    if (state.creationFailed && !displayNode(state))
+    {
+        state.retainedIdentity = identity;
+        state.resolved = false;
+    }
+    state.creationFailed = false;
+    if (remote)
+    {
+        queueRemoteAppearance(entityValue, state);
+        return true;
+    }
+    waitForAppearance(entityValue, state);
+    state.appearanceDirty = true;
+    state.appearanceRejected = false;
     if (!state.avatar)
         return true;
-    if (!state.avatar->setAppearance(appearance))
+    if (!state.avatar->setAppearance(buildRoleAppearance(state)))
     {
         state.appearanceDirty = false;
         state.appearanceRejected = true;
+        invalidateEligibility(entityValue, state);
         return false;
     }
     state.appearanceDirty = false;
@@ -1577,7 +1734,9 @@ void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
         if (event.entity == m_followEntity && isMappedSkillKey(rejected->key))
         {
             auto it = m_avatars.find(event.entity.value);
-            if (it != m_avatars.end() && it->second.currentEligible)
+            // 本人换装时仍可在已显示的旧身体上反馈拒绝，不等待远端请求或新图集。
+            if (it != m_avatars.end() && (it->second.currentEligible ||
+                (it->second.waitingForAppearance && it->second.avatar && it->second.avatar->isReady())))
             {
                 it->second.bodyShakeActive = true;
                 it->second.bodyShakeElapsed = 0.0f;
@@ -1588,7 +1747,7 @@ void AvatarPresenter::consumeVisualEffect(const sim::PresentationEvent& event)
     const auto avatar = m_avatars.find(event.entity.value);
     if (const auto* hit = std::get_if<sim::HitImpact>(&event.payload))
     {
-        if (avatar != m_avatars.end() && avatar->second.currentEligible &&
+        if (avatar != m_avatars.end() && (avatar->second.currentEligible || avatar->second.waitingForAppearance) &&
             presentationFor(event.entity.value).detail != TownRemoteDetail::Hidden)
         {
             auto& state = avatar->second;
@@ -1722,8 +1881,10 @@ void AvatarPresenter::takeContinuousClocksFrom(AvatarPresenter& source)
         const auto srcIdentity = src.resolved ? std::optional<LookIdentity>(src.identity) : src.retainedIdentity;
         if (!dstIdentity || !srcIdentity || *dstIdentity != *srcIdentity)
             continue;
+        m_effects.takeGhostPhaseFrom(entityValue, source.m_effects);
         dst.track = src.track;
         dst.hitFlash = src.hitFlash;
+        dst.intensity = src.intensity;
         dst.skeletonTimeSeconds = src.skeletonTimeSeconds;
         dst.skeletonDurationSeconds = src.skeletonDurationSeconds;
         dst.lastSimTimeMs = src.lastSimTimeMs;

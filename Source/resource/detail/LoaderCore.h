@@ -41,7 +41,9 @@ struct Entry
 
     EntryStatus status = EntryStatus::Pending;
 
-    bool isStarted() const { return status != EntryStatus::Pending; }
+    // 排队时取消也会进入终态，只有实际派发给加载函数的条目才可能持有引用。
+    bool dispatched = false;
+
     bool isFinished() const { return status != EntryStatus::Pending && status != EntryStatus::Loading; }
     bool succeeded() const { return status == EntryStatus::Succeeded; }
 

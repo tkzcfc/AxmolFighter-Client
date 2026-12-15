@@ -95,13 +95,14 @@ bool Avatar::rebuild(const AvatarDesc& desc)
         return false;
     }
 
-    for (auto& accessory : m_accessories)
-        accessory.reset();
+    m_pendingAccessories = {};
+    m_accessories = {};
     m_body.reset();
     m_revealed = false;
 
     // 保留当前动作与时间（换角色时按动作名重新对应）
     m_desc      = desc;
+    m_pendingDesc.reset();
     m_motionMap = motionMap;
     m_motion    = m_motionName.empty() ? nullptr : m_motionMap->findMotion(m_motionName);
     ++m_appearanceRevision;
@@ -110,20 +111,8 @@ bool Avatar::rebuild(const AvatarDesc& desc)
     // 先建全部部件再开始加载：同步/命中缓存的回调会立即触发 tryReveal
     m_body = std::make_unique<SpineBody>(this, m_desc, m_mode, m_deferredBody);
     m_body->setPoseEnabled(m_presentationActive);
-    for (size_t i = 0; i < m_accessories.size(); ++i)
-    {
-        const auto slot = static_cast<AvatarAccessorySlot>(i);
-        if (accessoryId(slot) != 0)
-            m_accessories[i] = std::make_unique<AvatarAccessory>(
-                this, slot, accessoryId(slot), AvatarAccessoryRules::rule(slot, m_desc.characterClass));
-    }
-
-    m_body->load([this]() { onBodyLoaded(); });
-    for (auto& accessory : m_accessories)
-    {
-        if (accessory)
-            accessory->load(m_mode, [this](AvatarAccessory* a) { onAccessorySettled(a); });
-    }
+    m_body->setAtlasCallback([this] { tryCommitAppearance(); });
+    syncAccessories(AppearanceUpdate::Rebuild);
     return true;
 }
 
@@ -146,40 +135,94 @@ bool Avatar::setAppearance(const FashionAppearance& appearance)
     if (!sameSkeleton(desc, m_desc) || (!m_body->isReady() && m_body->hasSettledFailure()))
         return rebuild(desc);
 
-    m_body->setLook(desc.atlases, desc.skin);
-    m_desc = std::move(desc);
-    ++m_appearanceRevision;
-    syncAccessories();
+    if (m_revealed)
+        m_pendingDesc = std::move(desc);
+    else
+        m_desc = std::move(desc);
+    // 已显示的幻影按版本重建，延迟到提交点才使旧实例失效。
+    if (!m_revealed || !m_desc.phantom)
+        ++m_appearanceRevision;
+    syncAccessories(AppearanceUpdate::Outfit);
     return true;
 }
 
-// 按当前描述增删或保留挂件。
-void Avatar::syncAccessories()
+void Avatar::cancelPendingAppearance()
 {
-    bool changed = false;
+    if (!m_pendingDesc)
+        return;
+    // 无需重新提交旧外观，已显示的节点、嫁接和幻影仍由原描述持有。
+    m_body->cancelPendingLook();
+    m_pendingDesc.reset();
+    m_pendingAccessories = {};
+}
+
+// 按当前描述增删或保留挂件。
+void Avatar::syncAccessories(AppearanceUpdate update)
+{
+    std::array<AvatarAccessory*, static_cast<size_t>(AvatarAccessorySlot::kCount)> toLoad{};
     for (size_t i = 0; i < m_accessories.size(); ++i)
     {
         const auto slot  = static_cast<AvatarAccessorySlot>(i);
         const int32_t id = accessoryId(slot);
         auto& current    = m_accessories[i];
-        if (current ? current->resSpineId() == id : id == 0)
+        auto& target     = m_revealed ? m_pendingAccessories[i] : current;
+        // 回到原外观时直接保留已显示的节点，并销毁过期请求的回调令牌。
+        if (m_revealed && current && current->resSpineId() == id && current->node())
+        {
+            target.reset();
             continue;
-        current.reset();
-        changed = true;
-        if (id != 0)
-            createAccessory(slot);
+        }
+        if (target && target->resSpineId() == id && (!target->isSettled() || target->node()))
+            continue;
+        target.reset();
+        if (!id)
+            continue;
+        target = std::make_unique<AvatarAccessory>(this, slot, id,
+                                                   AvatarAccessoryRules::rule(slot, m_desc.characterClass));
+        toLoad[i] = target.get();
     }
-    if (changed)
-        syncGrafts();
+    // 命中缓存时 load 会同步回调，必须能看见所有尚未结算的槽位。
+    m_body->setLookBlocked(m_revealed);
+    if (update == AppearanceUpdate::Rebuild)
+        m_body->load([this] { onBodyLoaded(); });
+    else if (update == AppearanceUpdate::Outfit)
+    {
+        const auto& look = m_pendingDesc ? *m_pendingDesc : m_desc;
+        m_body->setLook(look.atlases, look.skin);
+    }
+    for (auto* accessory : toLoad)
+        if (accessory)
+            accessory->load(m_mode, [this](AvatarAccessory*) { tryCommitAppearance(); });
+    // 纯移除没有后续回调。
+    tryCommitAppearance();
 }
 
-// 创建并开始加载指定槽位的挂件。
-void Avatar::createAccessory(AvatarAccessorySlot slot)
+void Avatar::tryCommitAppearance()
 {
-    auto& accessory = m_accessories[static_cast<size_t>(slot)];
-    accessory       = std::make_unique<AvatarAccessory>(this, slot, accessoryId(slot),
-                                                        AvatarAccessoryRules::rule(slot, m_desc.characterClass));
-    accessory->load(m_mode, [this](AvatarAccessory* a) { onAccessorySettled(a); });
+    if (!m_revealed)
+    {
+        syncGrafts();
+        tryReveal();
+        return;
+    }
+    for (const auto& next : m_pendingAccessories)
+        if (next && (!next->node() || !next->node()->isValid()))
+            return;
+    m_body->setLookBlocked(false);
+    if (!m_body->currentLookReady())
+        return;
+    if (m_pendingDesc)
+    {
+        if (m_desc.phantom)
+            ++m_appearanceRevision;
+        m_desc = std::move(*m_pendingDesc);
+        m_pendingDesc.reset();
+    }
+    for (size_t i = 0; i < m_accessories.size(); ++i)
+        if (m_pendingAccessories[i] || !accessoryId(static_cast<AvatarAccessorySlot>(i)))
+            m_accessories[i] = std::move(m_pendingAccessories[i]);
+    syncGrafts();
+    refreshVisibility();
 }
 
 int32_t Avatar::accessoryId(AvatarAccessorySlot slot) const
@@ -187,7 +230,7 @@ int32_t Avatar::accessoryId(AvatarAccessorySlot slot) const
     if (!m_decorationsEnabled &&
         (slot == AvatarAccessorySlot::kHaloBack || slot == AvatarAccessorySlot::kHaloFront))
         return 0;
-    return m_desc.accessory(slot);
+    return (m_pendingDesc ? *m_pendingDesc : m_desc).accessory(slot);
 }
 
 void Avatar::setDecorationsEnabled(bool enabled)
@@ -195,9 +238,13 @@ void Avatar::setDecorationsEnabled(bool enabled)
     if (m_decorationsEnabled == enabled)
         return;
     m_decorationsEnabled = enabled;
-    syncAccessories();
-    tryReveal();
-    refreshVisibility();
+    if (!enabled)
+    {
+        // 预算关闭装饰时，即使其他部件仍在换装也要释放旧光环。
+        m_accessories[static_cast<size_t>(AvatarAccessorySlot::kHaloBack)].reset();
+        m_accessories[static_cast<size_t>(AvatarAccessorySlot::kHaloFront)].reset();
+    }
+    syncAccessories(AppearanceUpdate::Decorations);
 }
 
 void Avatar::setPresentationActive(bool active)
@@ -230,7 +277,7 @@ bool Avatar::hasSettledFailure() const
         const int32_t id = accessoryId(static_cast<AvatarAccessorySlot>(i));
         if (id == 0)
             continue;
-        const auto& accessory = m_accessories[i];
+        const auto& accessory = m_pendingAccessories[i] ? m_pendingAccessories[i] : m_accessories[i];
         if (accessory && accessory->isSettled() && !accessory->node())
             return true;
     }
@@ -245,11 +292,11 @@ bool Avatar::currentAppearanceReady() const
     for (size_t i = 0; i < m_accessories.size(); ++i)
     {
         const int32_t id = accessoryId(static_cast<AvatarAccessorySlot>(i));
-        if (id == 0)
-            continue;
         const auto& accessory = m_accessories[i];
-        if (!accessory || accessory->resSpineId() != id)
+        if (m_pendingAccessories[i] || (accessory ? accessory->resSpineId() : 0) != id)
             return false;
+        if (!accessory)
+            continue;
         const auto* node = accessory->node();
         if (!node || !node->isValid())
             return false;
@@ -270,15 +317,6 @@ void Avatar::onBodyLoaded()
     syncGrafts();
     applyTime();
     tryReveal();
-}
-
-// 在单个挂件加载结束后刷新显示状态。
-void Avatar::onAccessorySettled(AvatarAccessory* accessory)
-{
-    if (accessory->rule().graftSlots)
-        syncGrafts();
-    tryReveal();
-    refreshVisibility();
 }
 
 // 将可用武器和翅膀数据嫁接到身体。
@@ -303,6 +341,8 @@ void Avatar::syncGrafts()
 void Avatar::tryReveal()
 {
     if (m_revealed || !m_body || !m_body->isReady())
+        return;
+    if (!m_body->currentLookReady() && !m_body->hasSettledFailure())
         return;
     for (const auto& accessory : m_accessories)
     {

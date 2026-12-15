@@ -40,6 +40,11 @@ public:
     void purgeUnused();
 
 private:
+    friend class MgSpineLoadPipeline;
+
+    // 关闭解析会话时撤销旧代等待者，不创建缓存，也不触碰纹理和已完成的条目。
+    static void cancelPending();
+
     SpineSkeletonCache();
     ~SpineSkeletonCache();
 
@@ -66,8 +71,8 @@ private:
     std::unordered_map<std::string, CacheEntry> m_map;
     // 在途异步请求的回调队列
     std::unordered_map<std::string, std::vector<LoadCallback>> m_pending;
-    // 生命周期令牌：异步回调晚于 destroy 时不再访问 this
-    std::shared_ptr<char> m_lifeToken;
+    // 当前等待队列的令牌，关闭会话或销毁缓存均使已取出的回调失效。
+    std::shared_ptr<char> m_pendingToken;
 
     static SpineSkeletonCache* s_instance;
 };

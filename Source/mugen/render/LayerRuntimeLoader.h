@@ -19,6 +19,7 @@ struct LayerResourceList
     std::vector<std::string> textures;                        // Sprite(sourceType=Texture) 的 imagePath
     std::vector<std::string> spriteFrames;                    // Sprite(sourceType=SpriteFrame) 的 atlasPath（plist）
     int32_t soundId = 0;                                      // meta.soundId，背景音乐
+    bool valid = false;  // 读取、解析和根对象校验均成功，允许没有依赖的地图。
 };
 
 class LayerRuntimeLoader

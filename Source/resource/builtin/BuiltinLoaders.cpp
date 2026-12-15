@@ -243,6 +243,11 @@ void registerMap(ResourceLoaderRegistry& registry)
         task->runOnWorker([layerFile, resources]() {
             *resources = mugen::LayerRuntimeLoader::collectResources(layerFile);
         }, [task, resources]() {
+            if (!resources->valid)
+            {
+                task->fail("failed to read or parse map layer");
+                return;
+            }
             for (const auto& [skeleton, atlas] : resources->spines)
                 task->spawn<SpineResource>(skeleton, std::vector<std::string>{atlas}, 1.0f);
             for (const auto& texture : resources->textures)

@@ -12,6 +12,7 @@
 #    include <cmath>
 #    include <cstring>
 #    include <set>
+#    include <utility>
 
 NS_MG_BEGIN
 
@@ -37,16 +38,27 @@ SpineSkeletonCache* SpineSkeletonCache::getInstance()
 
 void SpineSkeletonCache::destroy()
 {
-    delete s_instance;
-    s_instance = nullptr;
+    delete std::exchange(s_instance, nullptr);
 }
 
-SpineSkeletonCache::SpineSkeletonCache() : m_lifeToken(std::make_shared<char>(0)) {}
+void SpineSkeletonCache::cancelPending()
+{
+    if (!s_instance)
+        return;
+    s_instance->m_pendingToken.reset();
+    // 捕获对象析构可能重入缓存，先摘下整个旧队列。
+    decltype(m_pending) cancelled;
+    cancelled.swap(s_instance->m_pending);
+}
+
+SpineSkeletonCache::SpineSkeletonCache() = default;
 
 SpineSkeletonCache::~SpineSkeletonCache()
 {
-    m_lifeToken.reset();
-    clear();
+    m_pendingToken.reset();
+    // 引擎关闭后只让成员自然析构，不能通过 clear 重新获取 Director。
+    if (MgSpineLoadPipeline::isActive())
+        clear();
 }
 
 std::string SpineSkeletonCache::makeKey(std::string_view skeletonFile,
@@ -128,6 +140,11 @@ void SpineSkeletonCache::loadAsync(std::string_view skeletonFile,
                                    float scale,
                                    LoadCallback onDone)
 {
+    if (!MgSpineLoadPipeline::isActive())
+    {
+        onDone(nullptr);
+        return;
+    }
     if (skeletonFile.empty())
     {
         MG_LOG_E("SpineSkeletonCache::loadAsync: empty skeleton path");
@@ -154,7 +171,9 @@ void SpineSkeletonCache::loadAsync(std::string_view skeletonFile,
     if (inFlight)
         return;
 
-    std::weak_ptr<char> token = m_lifeToken;
+    if (!m_pendingToken)
+        m_pendingToken = std::make_shared<char>(0);
+    std::weak_ptr<char> token = m_pendingToken;
     MgSpineLoadPipeline::start(skeletonFile, atlases, scale, false,
                                [this, token, key, atlases](MgSkeletonDataPtr data) {
         if (token.expired())
@@ -172,12 +191,22 @@ void SpineSkeletonCache::loadAsync(std::string_view skeletonFile,
         auto callbacks = std::move(it->second);
         m_pending.erase(it);
         for (auto& callback : callbacks)
+        {
+            // 前一个等待者可能同步销毁缓存或关闭并重启管线。
+            if (token.expired())
+                break;
             callback(data);
+        }
     });
 }
 
 void SpineSkeletonCache::loadAsync(int32_t resSpineId, LoadCallback onDone)
 {
+    if (!MgSpineLoadPipeline::isActive())
+    {
+        onDone(nullptr);
+        return;
+    }
     const auto* cfg = conf::Config::instance().find<conf::ResSpineConfig>(resSpineId);
     if (!cfg || cfg->fileName.empty())
     {

@@ -187,6 +187,80 @@ void checkArmorTeardown(Teardown teardown)
 
 TEST_SUITE("AvatarVisualEffectsLifecycle")
 {
+    TEST_CASE("frozen armor captures once on growth and retains its replacement material without resampling")
+    {
+        REQUIRE(ensureGraphics());
+        CaptureLifetime lifetime;
+        int oldDestroyed = 0;
+        ax::AutoreleasePool pool;
+        ax::Node parent;
+        mugen::AvatarVisualEffects effects;
+        auto* renderer = ax::Director::getInstance()->getRenderer();
+        REQUIRE(renderer);
+        auto* source = new CaptureSource(lifetime);
+        REQUIRE(source->init());
+        parent.addChild(source);
+        source->release();
+        auto* geometry = ax::DrawNode::create();
+        REQUIRE(geometry);
+        geometry->drawSolidRect(ax::Vec2::ZERO, ax::Vec2(16, 16), ax::Color4F::WHITE);
+        observeRelease(*geometry, lifetime.childrenDestroyed);
+        source->addChild(geometry);
+
+        constexpr uint32_t entity = 1;
+        const ax::Rect small(0, 0, 16, 16);
+        const ax::Rect large(0, 0, 32, 32);
+        effects.setProtectionOutline(entity, {mugen::sim::ProtectionOutlineKind::SuperArmor, 1, 1, false, {1}});
+        effects.present(entity, *source, small, {}, false, 0.0f);
+        renderFrame(*renderer);
+        pool.clear();
+        REQUIRE_EQ(lifetime.capturesExecuted, 1);
+        auto* original = findCanvas(parent);
+        REQUIRE(original);
+        observeRelease(*original, oldDestroyed);
+        auto* material = original->getSprite()->getProgramState();
+        REQUIRE(material);
+        effects.present(entity, *source, small, {}, true, 0.1f);
+        renderer->render();
+        pool.clear();
+        CHECK_EQ(lifetime.capturesExecuted, 1);
+        REQUIRE_EQ(oldDestroyed, 0);
+        REQUIRE(findCanvas(parent) == original);
+        CHECK(original->getSprite()->getProgramState() == material);
+
+        // 旧画布可立即释放，保留材质用于区分新旧实例，避免分配器复用地址。
+        ax::RefPtr<ax::backend::ProgramState> previous(material);
+        effects.present(entity, *source, large, {}, true, 0.1f);
+        CHECK_EQ(oldDestroyed, 1);
+        auto* replacement = findCanvas(parent);
+        REQUIRE(replacement);
+        observeRelease(*replacement, lifetime.canvasesDestroyed);
+        auto* current = replacement->getSprite()->getProgramState();
+        REQUIRE(current);
+        CHECK(current != previous.get());
+        CHECK(current->getProgram() == previous->getProgram());
+        CHECK_EQ(replacement->getReferenceCount(), 3U);
+        CHECK(pool.contains(source));
+        renderFrame(*renderer);
+        pool.clear();
+        REQUIRE_EQ(lifetime.capturesExecuted, 2);
+        REQUIRE_EQ(lifetime.canvasesDestroyed, 0);
+        REQUIRE_EQ(replacement->getReferenceCount(), 1U);
+        CHECK_EQ(source->getReferenceCount(), 1U);
+        effects.present(entity, *source, large, {}, true, 0.1f);
+        renderer->render();
+        pool.clear();
+        CHECK_EQ(lifetime.capturesExecuted, 2);
+        REQUIRE_EQ(lifetime.canvasesDestroyed, 0);
+        REQUIRE(findCanvas(parent) == replacement);
+        CHECK(replacement->getSprite()->getProgramState() == current);
+        effects.clear();
+        source->removeFromParent();
+        CHECK_EQ(lifetime.canvasesDestroyed, 1);
+        CHECK_EQ(lifetime.sourcesDestroyed, 1);
+        CHECK_EQ(lifetime.childrenDestroyed, 1);
+    }
+
     TEST_CASE("clear keeps queued armor capture and source subtree alive until frame pool drain")
     {
         checkArmorTeardown(Teardown::Clear);

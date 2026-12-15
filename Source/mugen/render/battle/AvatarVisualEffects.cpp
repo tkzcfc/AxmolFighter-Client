@@ -18,9 +18,23 @@ void setMaterial(ax::Sprite& sprite, const char* fragment)
 }
 }  // namespace
 
+void AvatarVisualEffects::takeGhostPhaseFrom(uint32_t entity, const AvatarVisualEffects& source)
+{
+    const auto it = source.m_states.find(entity);
+    if (it == source.m_states.end() || !it->second.ghostActive)
+        return;
+    auto& state = m_states[entity];
+    state.ghostInterval = it->second.ghostInterval;
+    state.ghostPhasePending = true;
+}
+
 void AvatarVisualEffects::setGhostActive(uint32_t entity, bool active)
 {
-    m_states[entity].ghostActive = active;
+    auto& state = m_states[entity];
+    if (state.ghostPhasePending && !active)
+        state.ghostInterval = 0.0f;
+    state.ghostPhasePending = false;
+    state.ghostActive = active;
 }
 
 void AvatarVisualEffects::setGhostColor(uint32_t entity, const ax::Color3B& color)

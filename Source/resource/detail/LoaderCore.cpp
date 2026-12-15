@@ -112,16 +112,22 @@ void LoaderCore::cancel()
         return;
     m_cancelled = true;
     m_pending.clear();
+    // 先发布整个批次的终态，再销毁可能持有加载器的回调。整批取消不通知父项。
+    for (auto& e : m_entries)
+    {
+        releaseSlot(e.get());
+        if (!e->isFinished())
+        {
+            e->status = EntryStatus::Cancelled;
+            ++m_finishedEntries;
+            e->resource->markCancelled();
+        }
+    }
     m_mainThreadJobs.clear();
     m_onProgress = nullptr;
     m_onComplete = nullptr;
     for (auto& e : m_entries)
-    {
-        releaseSlot(e.get());
         e->onChildrenDoneFn = nullptr;
-        if (!e->isFinished())
-            e->resource->markCancelled();
-    }
 }
 
 bool LoaderCore::canStartEntry() const
@@ -180,6 +186,7 @@ void LoaderCore::startEntry(Entry* e)
     }
 
     auto task = std::shared_ptr<LoadTask>(new LoadTask(weak_from_this(), e));
+    e->dispatched = true;
     (*loaderFn)(e->resource, task);
 }
 
@@ -310,7 +317,7 @@ std::vector<ResourcePtr> LoaderCore::collectHeldResources() const
     std::vector<ResourcePtr> result;
     for (auto& e : m_entries)
     {
-        if (e->isStarted())
+        if (e->dispatched)
             result.push_back(e->resource);
     }
     return result;

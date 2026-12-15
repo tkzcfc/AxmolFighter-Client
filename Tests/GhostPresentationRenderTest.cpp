@@ -610,6 +610,91 @@ TEST_SUITE("GhostPresentationRender")
         checkTint(fixture.lastCanvas(), ax::Color3B(0, 47, 127));
     }
 
+    TEST_CASE("WorldPresenter carries only the Ghost phase across forward room entries for the same identity")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        PresentationFixture fixture;
+        fixture.clip(true);
+        auto& world = fixture.world();
+        auto& frame = world.ecs().singleton<sim::WorldClock>().frame;
+        frame = 10;
+        ax::Node root;
+        WorldPresenter presenter(root);
+        presenter.setFollowEntity(fixture.entity());
+        const auto publish = [&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            for (;;)
+            {
+                const auto status = presenter.presentEvents({}, world, 1.0f, 0.0f);
+                renderFrame();
+                if (status == PresentationStatus::Presented)
+                    break;
+                REQUIRE(status == PresentationStatus::Preparing);
+                REQUIRE(std::chrono::steady_clock::now() < deadline);
+                ax::Director::getInstance()->getScheduler()->update(0.0f);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            REQUIRE(presenter.publishedIdentity() == sim::view::readMapPresentation(world));
+        };
+        const auto advance = [&](float delta) {
+            const auto status = presenter.presentEvents({}, world, 1.0f, delta);
+            renderFrame();
+            REQUIRE(status == PresentationStatus::Presented);
+        };
+        publish();
+        const auto initial = canvases(root);
+        REQUIRE_EQ(initial.size(), 1U);
+        ax::RefPtr<ax::RenderTexture> old(initial.front());
+        advance(0.050f);
+        REQUIRE(canvases(root) == initial);
+        const auto revision = presenter.publishedRevision();
+
+        // 只组装目标快照，候选创建、时钟交接与旧树清理均由正式表现入口执行。
+        const auto enter = [&](bool sameKey) {
+            const auto before = sim::view::readMapPresentation(world);
+            const auto& rooms = conf::Config::instance().table<conf::RoomConfig>();
+            const auto target = std::find_if(rooms.begin(), rooms.end(), [&](const auto& room) {
+                return room.id != before.roomId && !room.mapKey.empty() && (room.mapKey == before.mapKey) == sameKey;
+            });
+            REQUIRE(target != rooms.end());
+            auto& region = world.ecs().singleton<sim::MapRegion>();
+            region.mapKey = target->mapKey;
+            REQUIRE(region.load(target->mapKey.ends_with(".layer") ? target->mapKey
+                                                                   : "/mugen/map/" + target->mapKey + ".layer"));
+            region.enteredFrame = ++frame;
+            world.ecs().singleton<sim::RoomState>().roomId = target->id;
+        };
+        bool continuous = false;
+        SUBCASE("forward same map") { enter(true); continuous = true; }
+        SUBCASE("forward different map") { enter(false); continuous = true; }
+        SUBCASE("rewound world frame") { --frame; }
+        SUBCASE("explicit same frame resync") { presenter.resetPortalDeniedPresentation(); }
+        SUBCASE("forward same handle with a different role")
+        {
+            enter(true);
+            const auto replacement = character_class::defaultRoleId(CharacterClass::kRanger);
+            REQUIRE(replacement.has_value());
+            world.ecs().get<sim::IdentityComponent>(fixture.entity()).configId = *replacement;
+        }
+        REQUIRE(fixture.visual().ghostActive);
+        publish();
+        REQUIRE_EQ(presenter.publishedRevision(), revision + 1);
+        CHECK(old->getParent() == nullptr);
+        if (continuous)
+        {
+            CHECK(canvases(root).empty());
+            advance(0.069f);
+            CHECK(canvases(root).empty());
+            advance(0.002f);
+        }
+        const auto fresh = canvases(root);
+        REQUIRE_EQ(fresh.size(), 1U);
+        CHECK(fresh.front() != old.get());
+        CHECK_EQ(fresh.front()->getSprite()->getOpacity(), 255);
+        checkTint(*fresh.front(), authoredColor(world.ecs().get<sim::IdentityComponent>(fixture.entity()).configId));
+    }
+
     TEST_CASE("empty event batches restore Ghost from clones and backwards snapshots without replaying facts")
     {
         REQUIRE(ensureResources());

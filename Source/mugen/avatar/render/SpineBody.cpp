@@ -166,42 +166,89 @@ void SpineBody::syncLook()
 
     // 任何新请求都使在途的 atlas 加载失效
     const uint32_t seq = ++m_lookSeq;
+    m_pendingAtlas.reset();
     if (m_requested.atlases == m_applied.atlases)
     {
-        applySkin(m_requested.skin);
+        commitLook();
         return;
     }
 
     std::weak_ptr<char> token = m_token;
-    const Look look           = m_requested;
     auto request = std::make_shared<BodyResourceRequest>();
-    MgSpineLoadPipeline::loadAtlas(m_node->skeletonData()->runtime(), look.atlases,
-                                   [this, token, seq, look, request](MgAtlasHandlePtr atlas) {
+    MgSpineLoadPipeline::loadAtlas(m_node->skeletonData()->runtime(), m_requested.atlases,
+                                   [this, token, seq, request](MgAtlasHandlePtr atlas) {
         if (token.expired() || seq != m_lookSeq)
             return;
-        if (!atlas || !m_node->replaceAtlas(std::move(atlas)))
+        if (!atlas)
+        {
+            m_lookFailed = true;
+            MG_LOG_W("SpineBody: atlas swap failed '{}'", m_skeleton);
+        }
+        else
+        {
+            m_pendingAtlas = std::move(atlas);
+            commitLook();
+        }
+        if (m_onAtlas)
+            m_onAtlas();
+    });
+}
+
+void SpineBody::cancelPendingLook()
+{
+    // 先使在途回调失效，解除阻塞时也不能提交已到达的候选图集。
+    ++m_lookSeq;
+    m_pendingAtlas.reset();
+    m_requested = m_applied;
+    m_lookFailed = false;
+    m_lookBlocked = false;
+}
+
+void SpineBody::setLookBlocked(bool blocked)
+{
+    if (m_lookBlocked == blocked)
+        return;
+    m_lookBlocked = blocked;
+    if (!blocked && m_node)
+        commitLook();
+}
+
+void SpineBody::commitLook()
+{
+    if (m_lookBlocked || m_lookFailed)
+        return;
+    const auto& skin = m_requested.skin;
+    const bool validSkin = skin.empty() || m_node->skeletonData()->hasSkin(skin.c_str());
+    const bool changeAtlas = m_requested.atlases != m_applied.atlases;
+    // 首次加载期间被改写的请求仍需完成图集初始化；已有外观则在替换前校验皮肤。
+    if (changeAtlas && (validSkin || !m_hasAppliedLook))
+    {
+        if (!m_pendingAtlas)
+            return;
+        if (!m_node->replaceAtlas(std::move(m_pendingAtlas)))
         {
             m_lookFailed = true;
             MG_LOG_W("SpineBody: atlas swap failed '{}'", m_skeleton);
             return;
         }
-        m_applied.atlases = look.atlases;
-        applySkin(look.skin);
-    });
-}
-
-// 在当前图集上应用请求的皮肤。
-void SpineBody::applySkin(const std::string& skin)
-{
-    if (!skin.empty() && !m_node->skeletonData()->hasSkin(skin.c_str()))
+        m_applied.atlases = m_requested.atlases;
+    }
+    if (!validSkin)
     {
+        m_pendingAtlas.reset();
         m_lookFailed = true;
         MG_LOG_W("SpineBody: skin not found '{}' in '{}'", skin, m_skeleton);
         return;
     }
-    if (!skin.empty() && skin != m_applied.skin)
+    m_hasAppliedLook = true;
+    if (skin == m_applied.skin && !changeAtlas)
+        return;
+    if (skin != m_applied.skin)
+    {
+        // 空字符串也交给运行时，清除命名皮肤并恢复默认槽位后重新嫁接。
         m_node->setSkin(skin);
-    m_applied.skin = skin;
+        m_applied.skin = skin;
+    }
     applyPose();
 }
 

@@ -30,6 +30,8 @@ public:
     // 整体更新外观（仅 kAsyncExclusive）：与当前外观对比，身体 atlas/皮肤走换装，挂件按 id 增删；
     // 骨架变化（换角色）则整体重建
     bool setAppearance(const FashionAppearance& appearance);
+    // 废弃已显示角色尚未提交的换装，不重新加载或重建当前外观。
+    void cancelPendingAppearance();
     // 关闭动态装饰时释放光环，武器与翅膀仍按完整外观保留。
     void setDecorationsEnabled(bool enabled);
     // 休眠时禁止身体求姿态和异步就绪后的浮现。
@@ -62,7 +64,7 @@ public:
     // 身体/当前外观或必需挂件已结算失败；在途异步不算失败。
     bool hasSettledFailure() const;
 
-    // 暴露当前已解析的幻影描述，表现层不再重复解析外观。
+    // 换装期间仍使用已显示外观的幻影。
     const std::optional<AvatarPhantomDesc>& phantomDesc() const { return m_desc.phantom; }
     // 相同幻影描述也可能经历一次整体换装，表现层据此清理旧实例。
     uint64_t appearanceRevision() const { return m_appearanceRevision; }
@@ -100,15 +102,16 @@ private:
 
     // 按 desc 重建身体与全部挂件（隐藏直到就绪）；.motion 不存在时失败且保持原状
     bool rebuild(const AvatarDesc& desc);
-    // 按 m_desc 增删挂件（id 未变的保留）
-    void syncAccessories();
-    void createAccessory(AvatarAccessorySlot slot);
+    // 先准备全部槽位，再按更新来源启动身体与挂件加载。
+    enum class AppearanceUpdate { Rebuild, Outfit, Decorations };
+    void syncAccessories(AppearanceUpdate update);
+    // 复核本批挂件和身体，全部可用才替换已显示的部件。
+    void tryCommitAppearance();
     // 装饰策略过滤后的挂件资源，原始外观描述保持完整。
     int32_t accessoryId(AvatarAccessorySlot slot) const;
 
     // 处理身体和挂件的加载完成通知。
     void onBodyLoaded();
-    void onAccessorySettled(AvatarAccessory* accessory);
     // 把武器/翅膀的数据嫁接到身体（仅 exclusive）
     void syncGrafts();
     // 在初始资源全部完成后显示节点。
@@ -121,6 +124,7 @@ private:
 
     // 当前资源描述和加载方式。
     AvatarDesc m_desc;
+    std::optional<AvatarDesc> m_pendingDesc;  // 已浮现后才暂存候选，整套就绪前保留原描述。
     AvatarLoadMode m_mode = AvatarLoadMode::kSyncShared;
     // 每次成功提交外观递增，包括重建以及幻影资源未变的换装。
     uint64_t m_appearanceRevision = 0;
@@ -135,7 +139,9 @@ private:
 
     // 身体骨架和各挂件控制对象。
     std::unique_ptr<SpineBody> m_body;
-    std::array<std::unique_ptr<AvatarAccessory>, static_cast<size_t>(AvatarAccessorySlot::kCount)> m_accessories;
+    using Accessories = std::array<std::unique_ptr<AvatarAccessory>, static_cast<size_t>(AvatarAccessorySlot::kCount)>;
+    Accessories m_accessories;         // 当前显示或首次加载的挂件。
+    Accessories m_pendingAccessories;  // 仅暂存换装时发生变化的非空槽位。
 
     // 初始资源是否已显示，以及自动播放的余量。
     bool m_revealed       = false;

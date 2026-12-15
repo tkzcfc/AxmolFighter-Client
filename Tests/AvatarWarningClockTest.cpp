@@ -13,10 +13,14 @@
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/render/spine/InnerSpine34Animation.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
+#    include "spine_3_4/SkeletonAnimation.h"
 
 #    include <algorithm>
 #    include <chrono>
 #    include <cmath>
+#    include <memory>
+#    include <optional>
+#    include <string_view>
 #    include <thread>
 
 namespace
@@ -270,10 +274,377 @@ private:
     AvatarPresenter m_presenter;   // 正式生产表现入口。
     int m_nextX = 200;             // 夹具分配的显示坐标。
 };
+
+// 只排空身体资源回调，不调用 present。超时仅用于防止资源故障挂住测试。
+void drainBodyRequests()
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (SpineBody::pendingResourceRequests() && std::chrono::steady_clock::now() < deadline)
+    {
+        ax::Director::getInstance()->getScheduler()->update(0.0f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE_EQ(SpineBody::pendingResourceRequests(), 0U);
+}
+
+// 与真实换装就绪用例共用剑士帽子，改变身体图集，挂件保持不变。
+FashionAppearance swordLook(bool custom)
+{
+    FashionAppearance look;
+    look.roleId = *character_class::defaultRoleId(CharacterClass::kSwordman);
+    if (custom)
+        look.baseFashion[FashionPosition::kHat] = 101011;
+    return look;
+}
+
+// 从实际绑定的身体页确认换装落地，排除仅修改请求描述的情况。
+bool hasBodyPage(Avatar& avatar, std::string_view path)
+{
+    auto* body = avatarPart(avatar, AvatarAccessoryRules::kBodyZOrder);
+    REQUIRE(body);
+    auto* atlas = static_cast<spAtlas*>(body->skeletonData()->nativeAtlas());
+    REQUIRE(atlas);
+    for (auto* page = atlas->pages; page; page = page->next)
+    {
+        REQUIRE(page->texturePath);
+        if (std::string_view(page->texturePath) == path)
+            return true;
+    }
+    return false;
+}
+
+bool wearsCustomHat(Avatar& avatar)
+{
+    return hasBodyPage(avatar, "/mugen/spine/fashion/shenyue/rw_sy_taozhuang_heizhishi_cap.png");
+}
+
+// 先登记全体预算。已有壳全部就绪并不能证明后排已创建。
+std::vector<Entity> addRemotes(ClockFixture& fixture, size_t count)
+{
+    std::vector<Entity> roles;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const Entity role = fixture.addRole(false);
+        fixture.presenter().setTownRemotePresentation(role, {TownRemoteDetail::Full, true});
+        roles.push_back(role);
+    }
+    return roles;
+}
+
+// 仅计复合角色的身体，排除未实体化的壳、独立挂件和直接 Spine。
+size_t compositeBodies(ClockFixture& fixture)
+{
+    const auto tier = conf::Config::instance().get<conf::battle::RoleDef>(swordLook(false).roleId).tier;
+    size_t bodies = 0;
+    for (auto* child : fixture.presenter().sharedTierLayer(tier).getChildren())
+        if (auto* avatar = dynamic_cast<Avatar*>(child); avatar && avatarPart(*avatar, AvatarAccessoryRules::kBodyZOrder))
+            ++bodies;
+    return bodies;
+}
+
+// 从实体的最终坐标取得已就绪的复合角色。
+Avatar& readyAvatar(ClockFixture& fixture, Entity role)
+{
+    auto* avatar = dynamic_cast<Avatar*>(&fixture.body(role));
+    REQUIRE(avatar);
+    REQUIRE(avatar->currentAppearanceReady());
+    return *avatar;
+}
 }  // namespace
 
 TEST_SUITE("AvatarWarningClock")
 {
+    TEST_CASE("remote requests and materialization are independent of ordinary roles and local rejection feedback")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        ClockFixture fixture;
+        fixture.setWarning(false);
+        const auto roles = addRemotes(fixture, 3);
+        const Entity ordinary = fixture.addRole(true);
+        const Entity self = fixture.addRole(true);
+        fixture.world().ecs().add(self, sim::RoleStateComponent{});
+        auto& presenter = fixture.presenter();
+        presenter.setFollowEntity(self);
+        drainBodyRequests();
+        fixture.present(0.0f);
+        CHECK_EQ(SpineBody::pendingResourceRequests(), 1U);
+        REQUIRE(presenter.presentationReady());
+        CHECK_FALSE(presenter.hasSettledFailure());
+        CHECK(fixture.body(ordinary).isVisible());
+        auto& local = fixture.body(self);
+        const float x = local.getPositionX();
+        REQUIRE(visual(fixture.world(), self).roleActivity == sim::VisualRoleActivity::Idle);
+        sim::PresentationEvent rejected;
+        rejected.entity = self;
+        rejected.payload = sim::CastRejected{sim::InputKey::Attack};
+        presenter.consumeVisualEffect(rejected);
+        fixture.present(0.02f);
+        CHECK_EQ(local.getPositionX(), doctest::Approx(x - 4.0f));
+        CHECK_EQ(SpineBody::pendingResourceRequests(), 2U);
+        fixture.present(0.0f);
+        CHECK_EQ(SpineBody::pendingResourceRequests(), roles.size());
+
+        // 同批数据全部回投，允许挂件尚未就绪，直接计数新挂载的身体骨架。
+        drainBodyRequests();
+        for (size_t expected = 0; expected <= roles.size(); ++expected)
+        {
+            if (expected != 0)
+                fixture.present(0.0f);
+            CHECK_EQ(compositeBodies(fixture), expected);
+            CHECK(presenter.presentationReady());
+        }
+        fixture.ready(roles.back());
+    }
+
+    TEST_CASE("remote refits and first appearances share one request while a pending body can materialize")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        ClockFixture fixture;
+        const auto existing = addRemotes(fixture, 2);
+        fixture.present(0.0f);
+        fixture.present(0.0f);
+        fixture.ready(existing.back());
+        const Entity pending = addRemotes(fixture, 1).front();
+        fixture.present(0.0f);
+        drainBodyRequests();
+        const Entity newcomer = addRemotes(fixture, 1).front();
+        for (const Entity role : existing)
+            REQUIRE(fixture.presenter().setEntityAppearance(role.value, swordLook(true)));
+
+        // 已回投的壳可消耗实体化额度，同时两个换装与一个新壳竞争请求额度。
+        REQUIRE_EQ(compositeBodies(fixture), existing.size());
+        for (size_t pass = 1; pass <= 3; ++pass)
+        {
+            fixture.present(0.0f);
+            CHECK_EQ(SpineBody::pendingResourceRequests(), pass);
+            CHECK_EQ(compositeBodies(fixture), existing.size() + 1);
+        }
+        fixture.ready(newcomer);
+        CHECK_FALSE(wearsCustomHat(readyAvatar(fixture, pending)));
+        for (const Entity role : existing)
+            CHECK(wearsCustomHat(readyAvatar(fixture, role)));
+    }
+
+    TEST_CASE("simultaneous remote refits share the request budget and keep old bodies following the world")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        ClockFixture fixture;
+        fixture.setWarning(false);
+        const auto roles = addRemotes(fixture, 3);
+        for (size_t i = 0; i < roles.size(); ++i)
+            fixture.present(0.0f);
+        fixture.ready(roles.back());
+        drainBodyRequests();
+        std::vector<Avatar*> avatars;
+        std::vector<ax::Vec2> positions;
+        for (const Entity role : roles)
+        {
+            auto& avatar = readyAvatar(fixture, role);
+            REQUIRE_FALSE(wearsCustomHat(avatar));
+            avatars.push_back(&avatar);
+            positions.push_back(avatar.getPosition());
+            REQUIRE(fixture.presenter().setEntityAppearance(role.value, swordLook(true)));
+            auto& position = fixture.world().ecs().get<sim::TransformComponent>(role).position;
+            position.x += Fixed::fromInt(40);
+            position.z += Fixed::fromInt(20);
+        }
+        CHECK_EQ(SpineBody::pendingResourceRequests(), 0U);
+        fixture.setFrame(sim::view::worldFrame(fixture.world()) + 1);
+        // 不泵调度器，使每次提交的在途增量与本次 present 一一对应。
+        for (size_t pass = 1; pass <= roles.size(); ++pass)
+        {
+            fixture.present(0.0f);
+            CHECK_EQ(SpineBody::pendingResourceRequests(), pass);
+            CHECK(fixture.presenter().presentationReady());
+            for (size_t i = 0; i < roles.size(); ++i)
+            {
+                auto& avatar = *avatars[i];
+                REQUIRE(avatar.getParent());
+                CHECK(avatar.isVisible());
+                auto* body = avatarPart(avatar, AvatarAccessoryRules::kBodyZOrder);
+                REQUIRE(body);
+                CHECK(body->isVisible());
+                CHECK_FALSE(wearsCustomHat(avatar));
+                CHECK_EQ(avatar.getPositionX(), doctest::Approx(positions[i].x + 40.0f));
+                CHECK_EQ(avatar.getPositionY(), doctest::Approx(positions[i].y + 20.0f));
+            }
+        }
+        drainBodyRequests();
+        for (size_t i = 0; i < roles.size(); ++i)
+            fixture.present(0.0f);
+        for (const Entity role : roles)
+            CHECK(wearsCustomHat(readyAvatar(fixture, role)));
+    }
+
+    TEST_CASE("G6-B1 superseded remote B cannot publish while the next request belongs to another remote")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        const auto a = swordLook(false);
+        const auto b = swordLook(true);
+        auto firstB = b;
+        int32_t wing = 0;
+        SUBCASE("late successful atlas") {}
+        SUBCASE("late failed atlas")
+        {
+            // 只保留配置中缺文件的帽子。合并图集允许跳过缺页，不能混入有效的默认页。
+            for (auto slot : {FashionPosition::kBody, FashionPosition::kClothes, FashionPosition::kSkin,
+                              FashionPosition::kHair, FashionPosition::kFace})
+                firstB.baseFashion[slot] = 0;
+            firstB.baseFashion[FashionPosition::kHat] = 104031;
+            // 对照请求必须先在途、后失败，避免资源补齐后把成功路径当成失败覆盖。
+            ClockFixture control;
+            const Entity role = addRemotes(control, 1).front();
+            control.ready(role);
+            drainBodyRequests();
+            auto& avatar = readyAvatar(control, role);
+            REQUIRE(control.presenter().setEntityAppearance(role.value, firstB));
+            control.present(0.0f);
+            REQUIRE_EQ(SpineBody::pendingResourceRequests(), 1U);
+            REQUIRE_FALSE(avatar.hasSettledFailure());
+            drainBodyRequests();
+            REQUIRE(avatar.hasSettledFailure());
+        }
+        SUBCASE("late last accessory with body already applied")
+        {
+            // R1 的 B 只增加一件翅膀，使它必然是最后一个部件，无需猜测两个工作线程的顺序。
+            firstB = a;
+            wing = wingResource();
+            firstB.baseFashion[FashionPosition::kWing] = wing;
+            SpineSkeletonCache::getInstance()->purgeUnused();
+        }
+
+        ClockFixture fixture;
+        const auto roles = addRemotes(fixture, 2);
+        fixture.present(0.0f);
+        fixture.present(0.0f);
+        fixture.ready(roles.back());
+        drainBodyRequests();
+        auto& first = readyAvatar(fixture, roles.front());
+        auto& second = readyAvatar(fixture, roles.back());
+        REQUIRE(hasBodyPage(second, "/mugen/spine/fashion/shenyue/rw_sy_taozhuang_chushi_cap.png"));
+        REQUIRE_FALSE(wearsCustomHat(second));
+        const auto checkA = [&] {
+            REQUIRE(first.getParent());
+            CHECK(first.isVisible());
+            auto* body = avatarPart(first, AvatarAccessoryRules::kBodyZOrder);
+            REQUIRE(body);
+            CHECK(body->isVisible());
+            CHECK(hasBodyPage(first, "/mugen/spine/fashion/shenyue/rw_sy_taozhuang_chushi_cap.png"));
+            CHECK_FALSE(wearsCustomHat(first));
+            CHECK_FALSE(first.hasSettledFailure());
+            CHECK_EQ(compositeBodies(fixture), 2U);
+        };
+        checkA();
+        auto& presenter = fixture.presenter();
+        REQUIRE(presenter.setEntityAppearance(roles.front().value, firstB));
+        fixture.present(0.0f);
+        const size_t firstRequests = wing ? 0U : 1U;
+        REQUIRE_EQ(SpineBody::pendingResourceRequests(), firstRequests);
+        REQUIRE_FALSE(first.currentAppearanceReady());
+        REQUIRE(second.currentAppearanceReady());
+        checkA();
+
+        // 同键等待者在 Avatar 的挂件回调之后执行。同步命中缓存无法证明迟到，必须拒绝。
+        auto wingResult = std::make_shared<std::optional<MgSkeletonDataPtr>>();
+        if (wing)
+        {
+            SpineSkeletonCache::getInstance()->loadAsync(wing, [wingResult](MgSkeletonDataPtr data) {
+                *wingResult = std::move(data);
+            });
+            REQUIRE_FALSE(wingResult->has_value());
+        }
+        REQUIRE(presenter.setEntityAppearance(roles.front().value, a));
+        REQUIRE(presenter.setEntityAppearance(roles.back().value, b));
+        REQUIRE_EQ(SpineBody::pendingResourceRequests(), firstRequests);
+        fixture.present(0.0f);
+        REQUIRE_EQ(SpineBody::pendingResourceRequests(), firstRequests + 1);
+        REQUIRE_FALSE(second.currentAppearanceReady());
+        checkA();
+
+        // 第三次 present 会处理 R1 的 A，可能掩盖旧 B 的短暂提交。这里只泵回调。
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while ((SpineBody::pendingResourceRequests() || (wing && !wingResult->has_value())) &&
+               std::chrono::steady_clock::now() < deadline)
+        {
+            ax::Director::getInstance()->getScheduler()->update(0.0f);
+            checkA();
+            if (wingResult->has_value())
+            {
+                REQUIRE(wingResult->value());
+                for (auto* child : first.getChildren())
+                    if (auto* part = dynamic_cast<MgSkeletonAnimation*>(child))
+                        if (part->skeletonDataPtr() == wingResult->value())
+                            CHECK_FALSE(part->isVisible());
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE_EQ(SpineBody::pendingResourceRequests(), 0U);
+        if (wing)
+            REQUIRE(wingResult->has_value());
+        CHECK(second.currentAppearanceReady());
+        CHECK(wearsCustomHat(second));
+        fixture.present(0.0f);
+        CHECK_EQ(SpineBody::pendingResourceRequests(), 0U);
+        checkA();
+        CHECK(first.currentAppearanceReady());
+        if (wing)
+            CHECK(avatarAccessory(first, wing) == nullptr);
+        CHECK(wearsCustomHat(readyAvatar(fixture, roles.back())));
+    }
+
+    TEST_CASE("continuous front refits cannot starve a queued rear outfit")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        ClockFixture fixture;
+        const auto roles = addRemotes(fixture, 3);
+        for (size_t i = 0; i < roles.size(); ++i)
+            fixture.present(0.0f);
+        fixture.ready(roles.back());
+        auto& rear = readyAvatar(fixture, roles.back());
+        REQUIRE_FALSE(wearsCustomHat(rear));
+        // 前两名持续交替提交，覆盖两轮请求与实体化机会。每轮先等上一批资源返回。
+        for (size_t pass = 0; pass < 2 * roles.size(); ++pass)
+        {
+            drainBodyRequests();
+            for (size_t i = 0; i + 1 < roles.size(); ++i)
+                REQUIRE(fixture.presenter().setEntityAppearance(roles[i].value, swordLook(pass % 2 == 0)));
+            if (pass == 0)
+                REQUIRE(fixture.presenter().setEntityAppearance(roles.back().value, swordLook(true)));
+            fixture.present(0.0f);
+            CHECK_LE(SpineBody::pendingResourceRequests(), 1U);
+        }
+        CHECK(wearsCustomHat(readyAvatar(fixture, roles.back())));
+    }
+
+    TEST_CASE("stale nonzero role appearance cannot replace a known identity or its queued look")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        ClockFixture fixture;
+        const Entity role = fixture.addRole(false);
+        SUBCASE("remote") { fixture.presenter().setTownRemotePresentation(role, {TownRemoteDetail::Full, true}); }
+        SUBCASE("ordinary") {}
+        fixture.ready(role);
+        auto& avatar = readyAvatar(fixture, role);
+        auto* body = avatarPart(avatar, AvatarAccessoryRules::kBodyZOrder);
+        REQUIRE(body);
+        auto stale = swordLook(false);
+        stale.roleId = *character_class::defaultRoleId(CharacterClass::kRanger);
+        REQUIRE_GT(stale.roleId, 0);
+        REQUIRE_NE(stale.roleId, visual(fixture.world(), role).configId);
+        REQUIRE(fixture.presenter().setEntityAppearance(role.value, swordLook(true)));
+        (void)fixture.presenter().setEntityAppearance(role.value, stale);
+        fixture.present(0.0f);
+        CHECK(avatarPart(avatar, AvatarAccessoryRules::kBodyZOrder) == body);
+        fixture.ready(role);
+        CHECK(wearsCustomHat(readyAvatar(fixture, role)));
+    }
+
     TEST_CASE("role bodies advance once while world time is frozen and effects retain their own clocks")
     {
         bool raw = false;

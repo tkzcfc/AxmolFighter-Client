@@ -793,7 +793,7 @@ TEST_SUITE("StealthOpacityRender")
         CHECK_EQ(rowCount(fixture.presenter()), 0U);
     }
 
-    TEST_CASE("null viewer preserves ordinary projection and eager pet setup")
+    TEST_CASE("null viewer preserves ordinary projection and attaches the requested pet once the body is ready")
     {
         REQUIRE_MESSAGE(kUnit1Capability, "Missing combined real viewer, typed const HP rows, and pet presentation capability");
         REQUIRE(ensureResources());
@@ -806,12 +806,16 @@ TEST_SUITE("StealthOpacityRender")
         fixture.presenter().setFollowEntity(entity);
         const auto& pet = petRow();
         fixture.presenter().setPet(pet.id, pet.spineId);
-        auto& eager = petNode(fixture.root(), pet);
-        CHECK(eager.isVisible());
-        CHECK_EQ(eager.getOpacity(), 255);
+        const auto petData = SpineSkeletonCache::getInstance()->getOrCreate(pet.spineId);
+        REQUIRE(petData);
+        REQUIRE(fixture.find(entity) == nullptr);
+        CHECK(matching(fixture.root(), petData).empty());
         REQUIRE(projected(fixture.world(), entity)->hostileToViewer == std::nullopt);
         viewer(fixture.presenter(), std::nullopt);
         fixture.ready(entity);
+        auto& attached = petNode(fixture.root(), pet);
+        CHECK(attached.isVisible());
+        CHECK_EQ(attached.getOpacity(), 255);
         alpha(fixture.node(entity), 255);
         CHECK(hasRow(fixture.presenter(), entity));
         const auto& effects = conf::Config::instance().table<conf::battle::EffectDef>();
@@ -821,7 +825,7 @@ TEST_SUITE("StealthOpacityRender")
         fixture.presenter().prewarmEffects({found->id});
         unchanged(fixture.world(), before);
         fixture.present();
-        CHECK(&petNode(fixture.root(), pet) == &eager);
+        CHECK(&petNode(fixture.root(), pet) == &attached);
         alpha(fixture.node(entity), 255);
     }
 

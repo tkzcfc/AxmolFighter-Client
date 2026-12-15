@@ -573,6 +573,10 @@ TEST_SUITE("AvatarAppearanceReadiness")
         bool refreshSession = false;
         bool followMonster = false;
         bool updateWhileAway = false;
+        bool pendingOutfit = false;
+        bool foreignOutfit = false;
+        SUBCASE("pending same-role outfit preserves the published body") { pendingOutfit = true; }
+        SUBCASE("a live hero rejects another role's resolved outfit") { foreignOutfit = true; }
         SUBCASE("refresh while following the inactive original") { refreshSession = true; }
         SUBCASE("refresh while following the active monster and then the inactive intermediate")
         {
@@ -717,6 +721,48 @@ TEST_SUITE("AvatarAppearanceReadiness")
         };
 
         const auto source = show(hero, heroId, {}, nullptr);
+        if (pendingOutfit || foreignOutfit)
+        {
+            auto* avatar = dynamic_cast<Avatar*>(source->getParent());
+            REQUIRE(avatar);
+            const auto revision = avatar->appearanceRevision();
+            const auto oldBody = displayFacts(*source.get());
+            VisualPos offset;
+            if (foreignOutfit)
+            {
+                FashionAppearance other;
+                other.roleId = 102;
+                AvatarDesc resolved;
+                REQUIRE(FashionResolver::resolve(other, resolved));
+                REQUIRE(resolved.skeleton != kHeroSkeleton);
+                CHECK_FALSE(presenter.setEntityAppearance(hero.value, other));
+                CHECK_EQ(avatar->appearanceRevision(), revision);
+            }
+            else
+            {
+                REQUIRE(presenter.setEntityAppearance(hero.value, appearance()));
+                CHECK_GT(avatar->appearanceRevision(), revision);
+                CHECK_FALSE(appearanceReady(*avatar));
+                CHECK_FALSE(presenter.hasSettledFailure());
+            }
+            presenter.present(world, 1.0f, 0.0f);
+            CHECK(source->getParent() == avatar);
+            CHECK(avatar->isVisible());
+            CHECK(source->isVisible());
+            CHECK(displayFacts(*source.get()) == oldBody);
+            CHECK(atlasPages(*source.get()) == customPages);
+            if (pendingOutfit)
+            {
+                CHECK_FALSE(presenter.renderOffset(hero.value, 1.0f, &offset));
+                CHECK_FALSE(presenter.presentationReady());
+                customPages = kFashionPages;
+                const auto updated = show(hero, heroId, {}, nullptr);
+                CHECK(updated.get() == source.get());
+            }
+            presenter.clear();
+            root.onExit();
+            return;
+        }
         const Entity target = transform(hero, targetId);
         const auto transformed = show(target, targetId, hero, source.get());
         REQUIRE(transformed->skeletonData() != source->skeletonData());
@@ -786,6 +832,149 @@ TEST_SUITE("AvatarAppearanceReadiness")
             checkGraft(body.node(), donor, AvatarAccessorySlot::kWeapon);
             CHECK(lookReady(body.body()));
         }
+    }
+
+    TEST_CASE("synchronous weapon and wing both settle before creation returns")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        const auto desc = descriptor();
+        AvatarFixture fixture(desc, AvatarLoadMode::kSyncShared);
+        REQUIRE(fixture.avatar().isReady());
+        REQUIRE(appearanceReady(fixture.avatar()));
+        CHECK(fixture.body().isVisible());
+        CHECK_EQ(fixture.avatar().getChildrenCount(), 3U);
+        for (const auto slot : {AvatarAccessorySlot::kWeapon, AvatarAccessorySlot::kWing})
+        {
+            const auto donor = SpineSkeletonCache::getInstance()->getOrCreate(desc.accessory(slot));
+            REQUIRE(donor);
+            auto* node = donorNode(fixture.avatar(), donor);
+            REQUIRE(node);
+            CHECK(node->isValid());
+        }
+    }
+
+    TEST_CASE("first reveal follows the last outstanding accessory after body materialization")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        const auto desc = descriptor();
+        auto withoutWing = appearance();
+        withoutWing.baseFashion.erase(FashionPosition::kWing);
+        AvatarDesc initial;
+        REQUIRE(FashionResolver::resolve(withoutWing, initial));
+        REQUIRE((initial.accessories == std::array<int32_t, 4>{14001, 0, 0, 0}));
+        REQUIRE(initial.atlases == desc.atlases);
+        REQUIRE(initial.skin == desc.skin);
+
+        auto* cache = SpineSkeletonCache::getInstance();
+        cache->clear();
+        const auto weapon = cache->getOrCreate(initial.accessory(AvatarAccessorySlot::kWeapon));
+        REQUIRE(weapon);
+        AvatarFixture fixture(withoutWing, true, true);
+        auto& avatar = fixture.avatar();
+        REQUIRE(donorNode(avatar, weapon));
+        until([] { return SpineBody::pendingResourceRequests() == 0; });
+        REQUIRE_FALSE(bodyNode(avatar));
+        // 身体数据已到，插入冷缓存翅膀后不推进调度器，先落地身体。
+        REQUIRE(avatar.setAppearance(appearance()));
+        auto completed = std::make_shared<MgSkeletonDataPtr>();
+        cache->loadAsync(desc.accessory(AvatarAccessorySlot::kWing),
+                         [completed](MgSkeletonDataPtr data) { *completed = std::move(data); });
+        REQUIRE_FALSE(*completed);
+        REQUIRE(avatar.materializePendingBody());
+        auto* body = &fixture.body();
+        REQUIRE(body->isValid());
+        REQUIRE_FALSE(body->isVisible());
+        REQUIRE_FALSE(avatar.isReady());
+        REQUIRE_FALSE(appearanceReady(avatar));
+        checkGraft(*body, weapon, AvatarAccessorySlot::kWeapon);
+
+        bool removed = false;
+        SUBCASE("removing the last pending donor reveals immediately")
+        {
+            removed = true;
+            REQUIRE(avatar.setAppearance(withoutWing));
+            CHECK(avatar.isReady());
+            CHECK(body->isVisible());
+            CHECK(appearanceReady(avatar));
+        }
+        SUBCASE("keeping the pending donor waits for its graft") {}
+        // 同一在途队列中排在挂件之后的观察者，确保取消后的回调也已交付。
+        until([&] { return static_cast<bool>(*completed); });
+        REQUIRE(&fixture.body() == body);
+        CHECK(avatar.isReady());
+        CHECK(body->isVisible());
+        CHECK(appearanceReady(avatar));
+        CHECK_FALSE(avatar.hasSettledFailure());
+        CHECK_EQ(avatar.getChildrenCount(), removed ? 2U : 3U);
+        CHECK((donorNode(avatar, *completed) != nullptr) == !removed);
+        checkGraft(*body, weapon, AvatarAccessorySlot::kWeapon);
+        if (!removed)
+            checkGraft(*body, *completed, AvatarAccessorySlot::kWing);
+    }
+
+    TEST_CASE("clearing a named skin restores the original empty skin slot attachments")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        auto desc = descriptor();
+        const auto named = std::exchange(desc.skin, std::string{});
+        BodyFixture body(desc);
+        body.load();
+        body.loaded();
+        auto* skeleton = native(body.node()).getSkeleton();
+        const auto* emptySkin = skeleton->skin;
+        auto attachments = [&] {
+            std::vector<const spAttachment*> result;
+            for (int i = 0; i < skeleton->slotsCount; ++i)
+                result.push_back(skeleton->slots[i]->attachment);
+            return result;
+        };
+        const auto emptySlots = attachments();
+        body.body().setLook(desc.atlases, named);
+        selectedSkin(body.node(), named);
+        REQUIRE(attachments() != emptySlots);
+        body.body().setLook(desc.atlases, "");
+        REQUIRE(native(body.node()).getSkeleton() == skeleton);
+        CHECK(skeleton->skin == emptySkin);
+        CHECK(attachments() == emptySlots);
+        CHECK(lookReady(body.body()));
+    }
+
+    TEST_CASE("returning to applied A ignores late success and failure of B")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        const auto a = descriptor();
+        auto b = originalAtlasDescriptor();
+        SUBCASE("valid superseded atlas") {}
+        SUBCASE("missing superseded atlas")
+        {
+            REQUIRE_FALSE(ax::FileUtils::getInstance()->isFileExist(kMissingAtlas));
+            b.atlases = {kMissingAtlas};
+        }
+        BodyFixture body(a);
+        body.load();
+        body.loaded();
+        body.body().setVisible(true);
+        poseBody(body, a);
+        until([] { return SpineBody::pendingResourceRequests() == 0; });
+        const auto displayed = displayFacts(body.root());
+        body.body().setLook(b.atlases, b.skin);
+        REQUIRE_GT(SpineBody::pendingResourceRequests(), 0U);
+        CHECK_FALSE(lookReady(body.body()));
+        CHECK(displayFacts(body.root()) == displayed);
+        body.body().setLook(a.atlases, a.skin);
+        REQUIRE(lookReady(body.body()));
+        const auto restored = displayFacts(body.root());
+        until([] { return SpineBody::pendingResourceRequests() == 0; });
+        CHECK_FALSE(body.body().hasSettledFailure());
+        CHECK(lookReady(body.body()));
+        CHECK(displayFacts(body.root()) == restored);
+        CHECK(atlasPages(body.node()) == kFashionPages);
+        selectedSkin(body.node(), a.skin);
+        CHECK_EQ(body.callbacks(), 1);
     }
 
     TEST_CASE("same skeleton atlas replacement is ready only after application")

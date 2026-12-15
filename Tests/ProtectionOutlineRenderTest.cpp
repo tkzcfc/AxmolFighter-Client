@@ -9,6 +9,7 @@
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/render/battle/WorldPresenter.h"
+#    include "support/SyntheticPresentationFixture.h"
 #    include "mugen/render/spine/SpineSkeletonCache.h"
 #    include "mugen/sim/buff/BuffRules.h"
 #    if MG_SPINE_USE_3_4
@@ -890,36 +891,34 @@ TEST_SUITE("ProtectionOutlineRender")
             FashionAppearance look;
             look.roleId = 101;
             REQUIRE(presenter->setEntityAppearance(entity, look));
-            const auto present = [&] {
-                if (emptyBatch)
-                    presenter->presentEvents({}, world, 1, 0);
-                else
-                    presenter->present(world, 1, 0);
+            const std::vector<PresentationEvent> events;
+            const auto present = [&]() -> Avatar& {
+                mugen::test::finishPresentationLoads([&] {
+                    const auto status = emptyBatch ? presenter->presentEvents(events, world, 1, 0)
+                                                   : presenter->present(world, 1, 0);
+                    REQUIRE_MESSAGE(status != PresentationStatus::Failed, "Outline presentation failed");
+                    return status == PresentationStatus::Presented;
+                });
+                REQUIRE(presenter->lastDelivery() == PresentationStatus::Presented);
+                // 准备时旧树仍可见，提交后才查询当前身体。
+                auto* avatar = findAvatar(root);
+                REQUIRE(avatar);
+                REQUIRE(avatar->isReady());
+                return *avatar;
             };
-            const auto ready = [&]() -> Avatar& {
-                present();
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                while (!findAvatar(root) || !findAvatar(root)->isReady())
-                {
-                    REQUIRE(std::chrono::steady_clock::now() < deadline);
-                    ax::Director::getInstance()->getScheduler()->update(0);
-                    present();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-                return *findAvatar(root);
-            };
-            auto& initial = ready();
+            auto& initial = present();
             auto* initialCanvas = findOutline(*initial.getParent());
             REQUIRE(initialCanvas);
             CHECK_GT(colorPixels(shadedPixels(*initialCanvas), ax::Color3B::WHITE), 64U);
             world.ecs().singleton<WorldClock>().frame = 20;
             buff::rules::remove(world, entity, 159);
             world.ecs().singleton<PresentationEvents>().events.clear();
-            present();
+            auto& removed = present();
+            REQUIRE(findOutline(*removed.getParent()) == initialCanvas);
             CHECK_FALSE(initialCanvas->isVisible());
             REQUIRE(world.deserialize(snapshot));
             const auto restoredHash = world.hash();
-            auto& restored = ready();
+            auto& restored = present();
             auto* restoredCanvas = findOutline(*restored.getParent());
             REQUIRE(restoredCanvas);
             CHECK(restoredCanvas->isVisible());
@@ -928,7 +927,8 @@ TEST_SUITE("ProtectionOutlineRender")
             // 在身份替换前排队正式捕获；旧身体与旧画布必须继续活到 GPU 提交。
             renderPixels();
             pool.clear();
-            present();
+            auto& queued = present();
+            REQUIRE(findOutline(*queued.getParent()) == restoredCanvas);
             World replacement;
             WorldSetup replacementSetup;
             replacementSetup.mode = WorldMode::Town;
@@ -950,7 +950,7 @@ TEST_SUITE("ProtectionOutlineRender")
             world.ecs().singleton<PresentationEvents>().events.clear();
             // 替换者是非跟随角色，按实际职业默认外观创建，不需要测试进程的会话上下文。
             presenter->setFollowEntity(Entity{});
-            auto& changed = ready();
+            auto& changed = present();
             CHECK(findOutline(*changed.getParent()) == nullptr);
             CHECK(restoredCanvas->getParent() == nullptr);
             CHECK_GT(renderPixels(restoredCanvas).size(), 0U);

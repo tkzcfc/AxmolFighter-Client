@@ -423,29 +423,80 @@ public:
         REQUIRE(node);
         return *node;
     }
-    void empty(World& world, float delta = 0.0f) { m_presenter->presentEvents({}, world, 1.0f, delta); }
+    void local(World& world)
+    {
+        complete(world, [&] { return m_presenter->present(world, 1.0f, 0.0f); });
+    }
+    void deliver(World& world, const std::vector<PresentationEvent>& events, float delta = 0.0f)
+    {
+        complete(world, [&] { return m_presenter->presentEvents(events, world, 1.0f, delta); });
+    }
+    void empty(World& world, float delta = 0.0f) { deliver(world, {}, delta); }
+    void resync(World& world)
+    {
+        m_presenter->resetPortalDeniedPresentation();
+        complete(world, [&] { return m_presenter->presentEvents({}, world, 1.0f, 0.0f); }, true);
+    }
     // 显式销毁拥有者时仍让根树和待执行的捕获命令存活。
     void destroyPresenter() { m_presenter.reset(); }
-    // 让真实异步资源到达主线程，既不推进模拟也不重放旧事件。
+    // 远端身体不阻塞入口发布；发布后只用新的空批次等待其装配。
     Avatar* settle(World& world, Entity player)
     {
+        empty(world);
+        return readyBody(world, player);
+    }
+    Avatar* readyBody(World& world, Entity player)
+    {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        Avatar* body = nullptr;
-        do
+        for (;;)
         {
-            ax::Director::getInstance()->getScheduler()->update(1.0f / 60.0f);
-            empty(world);
-            body = playerAvatar(m_root, world, player);
+            auto* body = playerAvatar(m_root, world, player);
             if (body && body->isReady())
                 return body;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        } while (std::chrono::steady_clock::now() < deadline);
-        REQUIRE(body);
-        REQUIRE(body->isReady());
-        return body;
+            pump(deadline);
+            empty(world);
+        }
     }
 
 private:
+    // 旧树的捕获命令和帧池必须原样留给用例检查。
+    static void pump(std::chrono::steady_clock::time_point deadline)
+    {
+        REQUIRE_MESSAGE(std::chrono::steady_clock::now() < deadline, "Presentation load deadline exceeded");
+        ax::Director::getInstance()->getScheduler()->update(0.0f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    template <typename Attempt>
+    void complete(World& world, Attempt attempt, bool reset = false)
+    {
+        const auto identity = view::readMapPresentation(world);
+        const auto frame = world.frame();
+        const auto previous = m_presenter->publishedIdentity();
+        const auto revision = m_presenter->publishedRevision();
+        const bool publish = reset || previous != identity || frame < m_lastFrame;
+        INFO("room=" << identity.roomId << " frame=" << frame << " revision=" << revision);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (;;)
+        {
+            const auto status = attempt();
+            REQUIRE(status != PresentationStatus::Failed);
+            REQUIRE_EQ(world.frame(), frame);
+            if (status == PresentationStatus::Presented)
+                break;
+            REQUIRE(status == PresentationStatus::Preparing);
+            REQUIRE(m_presenter->publishedIdentity() == previous);
+            REQUIRE_EQ(m_presenter->publishedRevision(), revision);
+            pump(deadline);
+        }
+        REQUIRE(m_presenter->lastDelivery() == PresentationStatus::Presented);
+        REQUIRE(m_presenter->publishedIdentity() == identity);
+        REQUIRE_EQ(m_presenter->publishedRevision(), revision + (publish ? 1U : 0U));
+        REQUIRE_FALSE(m_presenter->hasPending());
+        m_lastFrame = frame;
+    }
+
+    uint64_t m_lastFrame = 0;                      // 同一入口内的时钟回退也必须重新发布。
     ax::Node m_root;                               // 独立显示树，不接管共享 Director 的场景。
     std::unique_ptr<WorldPresenter> m_presenter;    // 可在帧池排空前显式销毁节点拥有者。
 };
@@ -473,7 +524,7 @@ void checkSnappedCamera(SceneFixture& scene, const World& world, Entity player)
 
 TEST_SUITE("WorldPresenter.MapLifecycle")
 {
-    TEST_CASE("initial matching preload adopts prewarm pet appearance and live town NPCs")
+    TEST_CASE("initial matching preload adopts prewarm pet and appearance intents and rebuilds town NPCs")
     {
         REQUIRE(ensureResources());
         std::vector<std::string> releases;
@@ -500,15 +551,19 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         auto* npc = findNode(scene.root(), fmt::format("town_npc_{}", town.npcSlots.front()));
         REQUIRE(npc);
         observeRelease(*npc, releases, "npc");
+        observeRelease(*npc->getParent(), releases, "tier");
+        const auto preloadTargets = scene.presenter().townNpcTargets();
+        REQUIRE_EQ(preloadTargets.size(), town.npcSlots.size());
+        REQUIRE_FALSE(preloadTargets.empty());
+        const auto epoch = scene.presenter().textEpoch();
         auto* map = mapNode(scene.root());
         REQUIRE(map);
         const auto& pet = petConfig();
         auto petData = SpineSkeletonCache::getInstance()->getOrCreate(pet.spineId);
         REQUIRE(petData);
         scene.presenter().setPet(pet.id);
-        auto* petNode = findSkeleton(scene.root(), petData.get());
-        REQUIRE(petNode);
-        observeRelease(*petNode, releases, "pet");
+        // 预载阶段还没有合格的跟随身体，只登记宠物意图。
+        REQUIRE(findSkeleton(scene.root(), petData.get()) == nullptr);
 
         const auto effects = present::collectBattleEffectIds(battleSetup());
         const auto effect = std::find_if(effects.begin(), effects.end(), [](int32_t id) {
@@ -524,16 +579,28 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         const auto prewarmed = effectData.use_count();
         REQUIRE_GT(prewarmed, beforePrewarm);
         const auto hash = world.hash();
-        SUBCASE("local entry") { scene.presenter().present(world, 1.0f, 0.0f); }
+        SUBCASE("local entry") { scene.local(world); }
         SUBCASE("empty network entry") { scene.empty(world); }
-        auto* body = scene.settle(world, player);
+        CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
+        auto* body = scene.readyBody(world, player);
         REQUIRE(body->phantomDesc().has_value());
         CHECK_EQ(body->phantomDesc()->resourceId, 17101);
         pool.clear();
         CHECK(mapNode(scene.root()) == map);
-        CHECK(findNode(scene.root(), fmt::format("town_npc_{}", town.npcSlots.front())) == npc);
+        checkReleasedBefore(releases, "npc", "tier");
+        CHECK_EQ(scene.presenter().townNpcTargets().size(), town.npcSlots.size());
+        for (const auto& target : preloadTargets)
+        {
+            CHECK(target.handle.occurrence.expired());
+            CHECK_FALSE(scene.presenter().queryTownNpc(target.handle).has_value());
+            CHECK_EQ(countNamed(scene.root(), fmt::format("town_npc_{}", target.handle.placementSlot)), 1U);
+        }
+        auto* petNode = findSkeleton(scene.root(), petData.get());
+        REQUIRE(petNode);
+        observeRelease(*petNode, releases, "pet");
+        scene.empty(world);
         CHECK(findSkeleton(scene.root(), petData.get()) == petNode);
-        CHECK(releases.empty());
+        CHECK(std::find(releases.begin(), releases.end(), "pet") == releases.end());
         CHECK_GE(effectData.use_count(), prewarmed);
         CHECK(scene.presenter().presentationReady());
         CHECK_EQ(world.hash(), hash);
@@ -566,7 +633,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         observeRelease(*tier, releases, "tier");
         auto* map = mapNode(scene.root());
         pool.clear();
-        SUBCASE("local entry") { scene.presenter().present(world, 1.0f, 0.0f); }
+        SUBCASE("local entry") { scene.local(world); }
         SUBCASE("empty network entry") { scene.empty(world); }
         checkReleasedBefore(releases, "npc", "tier");
         CHECK(mapNode(scene.root()) == map);
@@ -631,7 +698,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         const char* petTierName = oldPet->getParent() == oldTier ? "bodyTier" : "petTier";
         if (oldPet->getParent() != oldTier)
             observeRelease(*oldPet->getParent(), releases, petTierName);
-        scene.presenter().presentEvents(continuousEvents(world, player, world.frame()), world, 1.0f, 0.0f);
+        scene.deliver(world, continuousEvents(world, player, world.frame()));
         scene.empty(world);
         auto* renderer = ax::Director::getInstance()->getRenderer();
         renderer->render();
@@ -653,6 +720,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         bindGhost(world, player);
         const auto hash = world.hash();
         scene.empty(world);
+        REQUIRE_EQ(capturesExecuted, 0);
         checkReleasedBefore(releases, "buff", "front");
         checkReleasedBefore(releases, "front", "bodyTier");
         checkReleasedBefore(releases, "back", "bodyTier");
@@ -808,7 +876,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         shake.payload = CameraShake{{}, {}, camera->id};
         // 增长曲线从零开始；先推进到首个周期的八分之一，再采样非零位移。
         const float shakeStep = static_cast<float>(camera->duration) / (8.0f * camera->times * 1000.0f);
-        scene.presenter().presentEvents({shake}, world, 1.0f, shakeStep);
+        scene.deliver(world, {shake}, shakeStep);
         scene.empty(world);
         const ax::Vec2 shaken = plane->getPosition();
         CHECK(shaken != beforeShake);
@@ -867,7 +935,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
             CHECK_EQ(countNumber(scene.overlay(), damageByTick[i]), 0U);
         }
 
-        scene.presenter().presentEvents(batch.events(), world, 1.0f, 0.0f);
+        scene.deliver(world, batch.events());
         for (int i = 0; i < tickCount; ++i)
             CHECK_EQ(countNumber(scene.overlay(), damageByTick[i]), 1U);
         batch.clear();
@@ -876,7 +944,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         // 零 delta 保持已显示实例存活；零 tick 的空批次不得重复增加实例。
         for (int render = 0; render < 3; ++render)
         {
-            scene.presenter().presentEvents(batch.events(), world, 1.0f, 0.0f);
+            scene.deliver(world, batch.events());
             CHECK_EQ(world.frame(), static_cast<uint64_t>(tickCount));
             for (int i = 0; i < tickCount; ++i)
                 CHECK_EQ(countNumber(scene.overlay(), damageByTick[i]), 1U);
@@ -894,12 +962,12 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
         auto& events = world.ecs().singleton<PresentationEvents>().events;
         events = {numberEvent(player, 0, 0, 8100), numberEvent(player, 1, 1, 8101)};
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8100), 1U);
         CHECK_EQ(countNumber(scene.overlay(), 8101), 0U);
         tick(world);
         events = {numberEvent(player, 1, 1, 8102), numberEvent(player, 1, 2, 8103)};
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8102), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8103), 1U);
         const auto entry = transfer(world, world.setup().roomId);
@@ -910,27 +978,27 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
                   numberEvent(player, entry.enteredFrame, 11, 8201),
                   numberEvent(player, entry.enteredFrame + 1, 12, 8202),
                   numberEvent(player, now, 13, 8203), numberEvent(player, now + 1, 14, 8204)};
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8100), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8200), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8201), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8202), 1U);
         CHECK_EQ(countNumber(scene.overlay(), 8203), 1U);
         CHECK_EQ(countNumber(scene.overlay(), 8204), 0U);
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8202), 1U);
         tick(world);
         events = {numberEvent(player, world.frame(), 14, 8205), numberEvent(player, world.frame(), 15, 8206)};
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8205), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8206), 1U);
 
         // 会话负责联机稳定键去重；Presenter 不得再次以 seq 排除合法回滚批次。
-        scene.presenter().presentEvents({numberEvent(player, entry.enteredFrame, 90, 8300),
-                                         numberEvent(player, world.frame() + 1, 91, 8301),
-                                         numberEvent(player, entry.enteredFrame + 1, 0, 8302),
-                                         numberEvent(player, world.frame(), 0, 8303),
-                                         numberEvent(player, world.frame(), 0, 8304)}, world, 1.0f, 0.0f);
+        scene.deliver(world, {numberEvent(player, entry.enteredFrame, 90, 8300),
+                              numberEvent(player, world.frame() + 1, 91, 8301),
+                              numberEvent(player, entry.enteredFrame + 1, 0, 8302),
+                              numberEvent(player, world.frame(), 0, 8303),
+                              numberEvent(player, world.frame(), 0, 8304)});
         CHECK_EQ(countNumber(scene.overlay(), 8300), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8301), 0U);
         CHECK_EQ(countNumber(scene.overlay(), 8302), 1U);
@@ -972,9 +1040,9 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
                 world.ecs().singleton<PresentationEvents>().events = batch;
             const auto hash = world.hash();
             if (liveWorld)
-                scene.presenter().present(world, 1.0f, 0.0f);
+                scene.local(world);
             else
-                scene.presenter().presentEvents(batch, world, 1.0f, 0.0f);
+                scene.deliver(world, batch);
             CHECK_EQ(world.hash(), hash);
         };
         present();
@@ -1012,18 +1080,18 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         if (localPath)
         {
             world.ecs().singleton<PresentationEvents>().events = batch;
-            scene.presenter().present(world, 1.0f, 0.0f);
-            scene.presenter().present(world, 1.0f, 0.0f);
+            scene.local(world);
+            scene.local(world);
         }
         else
         {
             for (auto& event : batch)
                 event.seq = 0;
-            scene.presenter().presentEvents(batch, world, 1.0f, 0.0f);
+            scene.deliver(world, batch);
         }
         scene.empty(world);
         scene.empty(world);
-        CHECK_EQ(scene.presenter().textEpoch(), epoch);
+        CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
         const auto delivered = scene.presenter().takeTextBatch();
         REQUIRE_EQ(delivered.size(), 3U);
         CHECK_EQ(std::get<SceneTitle>(delivered[0].payload).nameTextId, 101);
@@ -1035,7 +1103,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         CHECK_EQ(delivered[1].ordinal, batch[2].ordinal);
         scene.empty(world);
         if (localPath)
-            scene.presenter().present(world, 1.0f, 0.0f);
+            scene.local(world);
         CHECK(scene.presenter().takeTextBatch().empty());
         // 用例结束前等待异步骨架装配完成，避免工作线程在全局析构后仍向调度器回投。
         scene.settle(world, player);
@@ -1112,7 +1180,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         denial.frame = world.frame();
         denial.payload = PortalDenied{PortalDenialReason::KeyShortage, deniedRow.closeSystemPx[1],
                                       deniedView->entity};
-        scene.presenter().presentEvents({denial}, world, 1.0f, 0.0f);
+        scene.deliver(world, {denial});
         const auto deniedTrack = deniedNode->getCurrent();
         REQUIRE(deniedTrack.valid());
         CHECK_EQ(std::string(deniedTrack.animationName()), deniedName);
@@ -1123,7 +1191,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         CHECK_NE(std::string(nearestTrack.animationName()), deniedName);
 
         // 重复送达不重置覆盖；空批次重播也不得把覆盖清回基础动作。
-        scene.presenter().presentEvents({denial}, world, 1.0f, 0.0f);
+        scene.deliver(world, {denial});
         CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedName);
         scene.empty(world);
         CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedName);
@@ -1147,10 +1215,14 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         CHECK_EQ(std::string(nearestNode->getCurrent().animationName()), nearestOpened.motionName);
 
         // 覆盖可重新建立；显式重同步入口清覆盖后，一次呈现恢复基础动作。
-        scene.presenter().presentEvents({denial}, world, 1.0f, 0.0f);
+        scene.deliver(world, {denial});
         CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedName);
-        scene.presenter().resetPortalDeniedPresentation();
-        scene.empty(world);
+        scene.resync(world);
+        deniedNode = portalNodeAt(scene.root(), deniedOpened.position);
+        nearestNode = portalNodeAt(scene.root(), nearestOpened.position);
+        REQUIRE(deniedNode);
+        REQUIRE(nearestNode);
+        REQUIRE(deniedNode != nearestNode);
         CHECK_EQ(std::string(deniedNode->getCurrent().animationName()), deniedOpened.motionName);
         CHECK_EQ(std::string(nearestNode->getCurrent().animationName()), nearestOpened.motionName);
     }
@@ -1167,7 +1239,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         scene.empty(world);
         ByteBuffer earlier;
         world.serialize(earlier);
-        scene.presenter().presentEvents({{0, player, 0, 0, FightTip{201}}}, world, 1.0f, 0.0f);
+        scene.deliver(world, {{0, player, 0, 0, FightTip{201}}});
         auto epoch = scene.presenter().textEpoch();
         int32_t destination = world.setup().roomId;
         SUBCASE("same-map entry") {}
@@ -1175,15 +1247,16 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         const auto entry = transfer(world, destination);
         tick(world);
         // 入口前、入口帧及未来事件均不能污染新入口唯一有效的文本。
-        scene.presenter().presentEvents({{entry.enteredFrame - 1, player, 0, 0, FightTip{202}},
-                                         {entry.enteredFrame, player, 1, 0, SceneTitle{203}},
-                                         {world.frame() + 1, player, 2, 0, FightTip{204}},
-                                         {world.frame(), player, 3, 0, SceneTitle{205}}}, world, 1.0f, 0.0f);
+        scene.deliver(world, {{entry.enteredFrame - 1, player, 0, 0, FightTip{202}},
+                              {entry.enteredFrame, player, 1, 0, SceneTitle{203}},
+                              {world.frame() + 1, player, 2, 0, FightTip{204}},
+                              {world.frame(), player, 3, 0, SceneTitle{205}}});
         CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
         const auto delivered = scene.presenter().takeTextBatch();
         REQUIRE_EQ(delivered.size(), 1U);
         CHECK_EQ(std::get<SceneTitle>(delivered.front().payload).nameTextId, 205);
-        scene.presenter().presentEvents({delivered.front()}, world, 1.0f, 0.0f);
+        // 留下独立的新文本，验证回退会丢弃尚未提取的批次。
+        scene.deliver(world, {{world.frame(), player, 4, 0, FightTip{207}}});
         epoch = scene.presenter().textEpoch();
         earlier.resetPosition();
         REQUIRE(world.deserialize(earlier));
@@ -1198,7 +1271,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
                 tick(world);
             scene.empty(world);
             CHECK_EQ(scene.presenter().textEpoch(), epoch);
-            scene.presenter().presentEvents({{world.frame(), player, 0, 0, FightTip{206}}}, world, 1.0f, 0.0f);
+            scene.deliver(world, {{world.frame(), player, 0, 0, FightTip{206}}});
             scene.presenter().resetTextPresentation();
             CHECK_EQ(scene.presenter().textEpoch(), epoch + 1);
             CHECK(scene.presenter().takeTextBatch().empty());
@@ -1230,7 +1303,7 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         REQUIRE(scene.presenter().setEntityAppearance(player, baseFashionAppearance()));
         auto* body = scene.settle(world, player);
         observeRelease(*body->getParent(), releases, "tier");
-        scene.presenter().presentEvents(continuousEvents(world, player, world.frame()), world, 1.0f, 0.0f);
+        scene.deliver(world, continuousEvents(world, player, world.frame()));
         scene.empty(world);
         std::vector<ax::RenderTexture*> canvases;
         collectCanvases(scene.root(), canvases);
@@ -1240,13 +1313,13 @@ TEST_SUITE("WorldPresenter.MapLifecycle")
         ax::Director::getInstance()->getRenderer()->render();
         pool.clear();
         world.ecs().singleton<PresentationEvents>().events = {numberEvent(player, world.frame(), 100, 8400)};
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8400), 1U);
         earlier.resetPosition();
         REQUIRE(world.deserialize(earlier));
         REQUIRE(view::readMapPresentation(world) == earlyEntry);
         world.ecs().singleton<PresentationEvents>().events = {numberEvent(player, world.frame(), 1, 8401)};
-        scene.presenter().present(world, 1.0f, 0.0f);
+        scene.local(world);
         CHECK_EQ(countNumber(scene.overlay(), 8401), 1U);
         std::vector<ax::RenderTexture*> after;
         collectCanvases(scene.root(), after);

@@ -792,6 +792,38 @@ TEST_SUITE("ScreenNavigation")
         CHECK(loading.revealed == 0);
     }
 
+    TEST_CASE("a borrowed batch cancelled before dispatch cannot strand the screen in Loading")
+    {
+        Trace base, top;
+        top.loading = true;
+        top.releases = std::make_shared<int>(0);
+        NavigationFixture fixture;
+        auto& screens = fixture.screens();
+        auto& original = fixture.push(base);
+        fixture.push(top);
+        auto owner = top.loader.lock();
+        REQUIRE(owner);
+        REQUIRE_FALSE(owner->isStarted());
+        owner->start(nullptr, [](const auto&) { FAIL("cancelled batch completed"); });
+        screens.update(kStep);
+        REQUIRE(screens.isLoading());
+        REQUIRE_FALSE(owner->isFinished());
+        owner->cancel();
+        CHECK(owner->isFinished());
+        fixture.finishLoad();
+        CHECK(top.failures <= 1);
+        CHECK(top.created == 0);
+        CHECK(top.entered == 0);
+        CHECK(top.revealed == 0);
+        CHECK(top.destroyed == 1);
+        REQUIRE(screens.getCurrentScreen() == &original);
+        CHECK(original.getContent()->isVisible());
+        owner.reset();
+        CHECK(top.loader.expired());
+        ax::Director::getInstance()->getScheduler()->update(kStep);
+        CHECK(*top.releases == 0);
+    }
+
     TEST_CASE("resource failure returns to the previous page without creating content")
     {
         Trace base, top;

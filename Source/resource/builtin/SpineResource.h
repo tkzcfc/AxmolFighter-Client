@@ -5,6 +5,7 @@
 #include "mugen/render/spine/MgSkeletonData.h"
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -32,10 +33,14 @@ public:
         if (m_resSpineId > 0)
             return "res:" + std::to_string(m_resSpineId);
 
-        std::string key = m_skeletonFile;
+        // 缩放按位区分相邻浮点值，路径按字节长度分段，避免路径内的分隔符混淆图集边界。
+        static_assert(sizeof(float) == sizeof(uint32_t));
+        uint32_t scaleBits = 0;
+        std::memcpy(&scaleBits, &m_scale, sizeof(scaleBits));
+        std::string key = "file:" + std::to_string(scaleBits) + ":";
+        key += std::to_string(m_skeletonFile.size()) + ":" + m_skeletonFile;
         for (const auto& atlas : m_atlasFiles)
-            key += "|" + atlas;
-        key += "|" + std::to_string(m_scale);
+            key += std::to_string(atlas.size()) + ":" + atlas;
         return key;
     }
 

@@ -26,6 +26,7 @@
 #include "AppDelegate.h"
 #include "MainScene.h"
 #include "io/VfsFileUtils.h"
+#include "mugen/render/spine/MgSpineLoadPipeline.h"
 #include "ui/input/InputFocus.h"
 
 #define USE_AUDIO_ENGINE 1
@@ -42,9 +43,21 @@ using namespace ax;
 
 static ax::Size designResolutionSize = ax::Size(1136, 640);
 
+// reset 会移除自定义监听。仅随引擎启动注册，手动切换加载会话复用同一监听。
+static void initializeSpineLoading()
+{
+    Director::getInstance()->getEventDispatcher()->addCustomEventListener(
+        Director::EVENT_RESET, [](EventCustom*) { mugen::MgSpineLoadPipeline::shutdown(); });
+    mugen::MgSpineLoadPipeline::initialize();
+}
+
 AppDelegate::AppDelegate() {}
 
-AppDelegate::~AppDelegate() {}
+AppDelegate::~AppDelegate()
+{
+    // 直接返回时，基类析构会销毁 Director，可能没有经过 reset。
+    mugen::MgSpineLoadPipeline::shutdown();
+}
 
 // if you want a different context, modify the value of gfxContextAttrs
 // it will affect all platforms
@@ -96,6 +109,7 @@ bool AppDelegate::applicationDidFinishLaunching()
     renderView->setDesignResolutionSize(designResolutionSize.width, designResolutionSize.height,
                                         ResolutionPolicy::SHOW_ALL);
 
+    initializeSpineLoading();
 #if !_AX_TESTS
     // create a scene. it's an autorelease object
     auto scene = utils::createInstance<MainScene>();
@@ -134,7 +148,15 @@ void AppDelegate::applicationWillEnterForeground()
 #endif
 }
 
-void AppDelegate::applicationWillQuit() {}
+void AppDelegate::applicationWillQuit()
+{
+    mugen::MgSpineLoadPipeline::shutdown();
+}
+
+void AppDelegate::applicationRestartFinish()
+{
+    initializeSpineLoading();
+}
 
 #if _AX_TESTS
 int AppDelegate::run(int argc, char** argv)
@@ -155,6 +177,7 @@ int AppDelegate::run(int argc, char** argv)
     fflush(stdout);
 
     ax::Director::getInstance()->init();
+    initializeSpineLoading();
 
     doctest::Context context;
 
@@ -169,6 +192,7 @@ int AppDelegate::run(int argc, char** argv)
     context.setOption("no-breaks", true);  // don't break in the debugger when assertions fail
 
     int res = context.run();  // run
+    mugen::MgSpineLoadPipeline::shutdown();
     return res;
 }
 #endif

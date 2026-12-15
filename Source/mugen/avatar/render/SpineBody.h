@@ -59,6 +59,12 @@ public:
 
     // 换装（仅 exclusive）：atlas 列表变化时异步加载新 atlas 后应用；多次调用最新优先；未就绪时暂存
     void setLook(const std::vector<std::string>& atlases, const std::string& skin);
+    // 挂件未齐时只准备图集，解除后在原节点上提交。
+    void setLookBlocked(bool blocked);
+    // 废弃尚未发布的图集和皮肤请求，保留已应用的节点状态。
+    void cancelPendingLook();
+    // 图集异步结算后通知宿主复核整套外观，独立于首次加载通知。
+    void setAtlasCallback(LoadedCallback callback) { m_onAtlas = std::move(callback); }
 
     // 设置挂件嫁接（仅 exclusive）：donor 为空表示撤销；未就绪时暂存
     void setGraft(AvatarAccessorySlot slot, MgSkeletonDataPtr donor, const std::vector<std::string>* slotNames);
@@ -99,7 +105,8 @@ private:
     void onLoaded(MgSkeletonAnimation* node);
     // 同步请求的外观与嫁接数据。
     void syncLook();
-    void applySkin(const std::string& skin);
+    // 图集与挂件均就绪后应用当前请求。
+    void commitLook();
     void syncGrafts();
     // 以当前轨道时间重新摆 pose（setup pose 被重置后调用）
     void applyPose();
@@ -110,6 +117,7 @@ private:
     std::string m_skeleton;
     float m_scale;
     LoadedCallback m_onLoaded;
+    LoadedCallback m_onAtlas;  // 图集结算通知。
 
     // 已创建的身体 Spine 节点。
     MgSkeletonAnimation* m_node = nullptr;
@@ -128,6 +136,9 @@ private:
     Look m_requested;
     // 当前应用的外观
     Look m_applied;
+    MgAtlasHandlePtr m_pendingAtlas;  // 尚未替换到骨架上的图集。
+    bool m_lookBlocked = false;       // 等待同批挂件。
+    bool m_hasAppliedLook = false;    // 已有完整外观时，皮肤失败也必须保留原图集。
     // 期望的外观序列号（每次 setLook 递增）
     uint32_t m_lookSeq = 0;
 

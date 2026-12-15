@@ -21,6 +21,8 @@ struct GhostPlacement
 class AvatarVisualEffects
 {
 public:
+    // 同身份前向换房时暂存采样相位，等候选首次核对残影开关。
+    void takeGhostPhaseFrom(uint32_t entity, const AvatarVisualEffects& source);
     // 核对权威开关；关闭和再次开启均保留距下一次采样的相位。
     void setGhostActive(uint32_t entity, bool active);
     // 设置后续残影的 0–255 RGB；未提供时使用白色，已发射画布保持生成时颜色。
@@ -49,6 +51,8 @@ private:
     {
         // 当前公开视图要求残影持续开启。
         bool ghostActive = false;
+        // 交接早于候选视图，首次核对时若未开启则丢弃旧相位。
+        bool ghostPhasePending = false;
         // 距下一次采样的秒数。
         float ghostInterval = 0.0f;
         // 下一次采样使用的颜色，只在新画布创建时复制到独占材质。

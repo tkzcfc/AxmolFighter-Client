@@ -4,24 +4,38 @@
 
 #    include "mugen/render/spine/MgSpineBackend.h"
 #    include "mugen/render/spine/MgSpineUtils.h"
+#    include "mugen/render/spine/SpineSkeletonCache.h"
 
 #    include <algorithm>
+#    include <cstdlib>
+#    include <mutex>
 #    include <optional>
+#    include <shared_mutex>
+#    include <unordered_set>
+#    include <utility>
 
 NS_MG_BEGIN
 
 namespace
 {
 
-inline void runOnMain(std::function<void()> fn)
+// 每次启动独立的解析屏障。排队中的任务可晚于 reset 出队，但不能再访问引擎。
+struct ParseBarrier
 {
-    ax::Director::getInstance()->getScheduler()->runOnAxmolThread(std::move(fn));
-}
+    std::shared_mutex gate;  // 读锁覆盖解析和投递，写锁等待二者结束
+    bool closed = false;     // 仅在锁内访问
+};
 
-inline void runAsync(std::function<void()> fn)
+// 会话仅由主线程管理，关停时只允许屏障随队列中的任务存活。
+struct ParseSession
 {
-    ax::Director::getInstance()->getJobSystem()->enqueue(std::move(fn));
-}
+    std::shared_ptr<ParseBarrier> barrier = std::make_shared<ParseBarrier>();  // 本次启动的屏障
+    std::unordered_set<std::shared_ptr<MgSpineLoadPipeline>> pending;  // 主线程持有至完成或取消
+};
+
+// 某些平台在静态析构期才销毁 AppDelegate，关闭入口不能依赖静态对象析构顺序。
+ParseSession* activeSession = nullptr;
+bool closingSession = false;  // 释放旧回调期间禁止重入启动
 
 // 读文件头部一小段做版本探测（主线程可承受的小读）；文件打不开返回 std::nullopt
 std::optional<MgSpineRuntime> probeSpineRuntime(std::string_view skeletonFile)
@@ -45,13 +59,48 @@ std::optional<MgSpineRuntime> probeSpineRuntime(std::string_view skeletonFile)
 
 }  // namespace
 
+void MgSpineLoadPipeline::initialize()
+{
+    if (activeSession || closingSession)
+        return;
+    // std::exit 不展开栈上的 AppDelegate，须在静态资源析构前关闭。
+    static const int registered = std::atexit(&MgSpineLoadPipeline::shutdown);
+    if (registered != 0)
+    {
+        MG_LOG_E("MgSpineLoadPipeline: failed to register exit handler");
+        return;
+    }
+    activeSession = new ParseSession();
+}
+
+bool MgSpineLoadPipeline::isActive()
+{
+    return activeSession != nullptr;
+}
+
+void MgSpineLoadPipeline::shutdown()
+{
+    std::unique_ptr<ParseSession> session(std::exchange(activeSession, nullptr));
+    if (!session)
+        return;
+    closingSession = true;
+    {
+        std::unique_lock lock(session->barrier->gate);
+        session->barrier->closed = true;
+    }
+    // 先使缓存等待者失效，再在锁外释放管线持有的业务回调。
+    SpineSkeletonCache::cancelPending();
+    session.reset();
+    closingSession = false;
+}
+
 void MgSpineLoadPipeline::start(std::string_view skeletonFile,
                                 std::vector<std::string> atlasFiles,
                                 float scale,
                                 bool exclusive,
                                 SkeletonCallback onDone)
 {
-    if (skeletonFile.empty())
+    if (!activeSession || skeletonFile.empty())
     {
         onDone(nullptr);
         return;
@@ -79,7 +128,7 @@ void MgSpineLoadPipeline::start(std::string_view skeletonFile,
 void MgSpineLoadPipeline::loadAtlas(MgSpineRuntime runtime, std::vector<std::string> atlasFiles, AtlasCallback onDone)
 {
     atlasFiles.erase(std::remove(atlasFiles.begin(), atlasFiles.end(), std::string()), atlasFiles.end());
-    if (atlasFiles.empty())
+    if (!activeSession || atlasFiles.empty())
     {
         onDone(nullptr);
         return;
@@ -97,20 +146,34 @@ MgSpineLoadPipeline::~MgSpineLoadPipeline() = default;
 
 void MgSpineLoadPipeline::run(float scale)
 {
-    // —— 以下在主线程 ——
-    auto self = shared_from_this();
+    activeSession->pending.insert(shared_from_this());
+    auto weak = weak_from_this();
+    prewarmTexturesOnMain(collectTexturePaths(m_atlasFiles), [weak]() {
+        if (auto self = weak.lock())
+            self->notifyTexturesReady();
+    });
 
-    // 纹理解码任务
-    prewarmTexturesOnMain(collectTexturePaths(m_atlasFiles), [self]() { self->notifyTexturesReady(); });
-
-    // atlas 文本 / 骨架解析任务
-    runAsync([self, scale]() { self->parseOnWorker(scale); });
+    auto* director = ax::Director::getInstance();
+    auto barrier = activeSession->barrier;
+    director->getJobSystem()->enqueue([barrier, scheduler = director->getScheduler(), weak, scale]() {
+        std::shared_lock lock(barrier->gate);
+        if (barrier->closed)
+            return;
+        if (auto self = weak.lock())
+        {
+            self->parseOnWorker(scale);
+            // 投递后主线程可能立即完成并移除 pending，最后一份引用须留在主线程。
+            self.reset();
+            scheduler->runOnAxmolThread([weak]() {
+                if (auto pipeline = weak.lock())
+                    pipeline->notifyParseDone();
+            });
+        }
+    });
 }
 
 void MgSpineLoadPipeline::parseOnWorker(float scale)
 {
-    auto self = shared_from_this();
-
     // 不建纹理（纯文本解析），纹理在主线程收尾时绑定
     if (void* native = m_backend->createAtlasHandle(m_atlasFiles))
         m_atlas = std::make_unique<MgAtlasHandle>(m_runtime, native);
@@ -132,8 +195,6 @@ void MgSpineLoadPipeline::parseOnWorker(float scale)
             m_atlas.reset();
         }
     }
-
-    runOnMain([self]() { self->notifyParseDone(); });
 }
 
 void MgSpineLoadPipeline::notifyTexturesReady()
@@ -153,6 +214,7 @@ void MgSpineLoadPipeline::tryFinish()
     if (m_finished || !m_parseDone || !m_texturesReady)
         return;
     m_finished = true;
+    activeSession->pending.erase(shared_from_this());
 
     if (m_onSkeleton)
     {

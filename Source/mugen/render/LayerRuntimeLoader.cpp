@@ -583,6 +583,7 @@ LayerResourceList LayerRuntimeLoader::collectResources(const std::string& layerF
         }
     }
 
+    result.valid = true;
     return result;
 }
 

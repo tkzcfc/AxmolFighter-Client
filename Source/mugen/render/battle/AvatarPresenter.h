@@ -182,6 +182,8 @@ private:
         std::shared_ptr<const FashionAppearance> overrideAppearance;
         // 仅缓存本次还原使用的不可变外观，原实体换装或回滚后重新核对。
         std::shared_ptr<const FashionAppearance> inheritedAppearance;
+        // 原形首次下发装备时可能尚无共享外观，用完整句柄定位正在继承的角色。
+        Entity appearanceSource{};
         // 上次呈现是否属于变身后的新形态，回滚脱离组时需撤销会话继承。
         bool transformed = false;
         // 仅属于当前角色身份的颜色覆盖，不改写已发出的残影。
@@ -194,6 +196,8 @@ private:
         bool creationFailed = false;
         // 本次投影中的当前根已附着、可见、活动且资源就绪，不能由旧轨迹推断。
         bool currentEligible = false;
+        // 同身份仍在排队或加载，可接收命中时钟，但不能提供当前外观的姿态。
+        bool waitingForAppearance = false;
         // 公开视图决定的可见非敌对隐身，只在根节点合成一次透明度。
         bool translucent = false;
         // 是否正在呈现，以及下次求姿态是否必须直接定位到最新模拟时间。
@@ -268,6 +272,12 @@ private:
 
     // 未登记实体保留原有完整表现。
     TownRemotePresentation presentationFor(uint32_t entityValue) const;
+    // 在本帧已核对身份的远端中轮转请求和实体化，返回获准提交请求的句柄。
+    Entity scheduleRemoteAppearance();
+    // 同身份等待只撤销依赖就绪身体的表现，保留位置和命中时钟。
+    void waitForAppearance(uint32_t entityValue, AvatarState& state);
+    // 撤销依赖当前身体的行和附属节点。
+    void clearBodyDependents(uint32_t entityValue, AvatarState& state);
     // 撤销当前资格及其附属资源，但不修改显式装备意图或身体加载策略。
     void invalidateEligibility(uint32_t entityValue, AvatarState& state);
     // 过滤遗漏只停止并释放本轮显示，保留身份绑定的外观和宠物意图。
@@ -338,6 +348,8 @@ private:
     bool samplePose(uint32_t entityValue, float alpha, RenderPose* out) const;
     // 仅原形可借用原始实体的换装或会话意图。
     void reconcileTransformAppearance(const sim::VisualEntityView& view, AvatarState& state);
+    // 立即撤销过期换装的提交权，新意图仍在普通调度入口申请资源。
+    void queueRemoteAppearance(uint32_t entityValue, AvatarState& state);
     // 按缓存角色信息构造当前应应用的外观。
     static FashionAppearance buildRoleAppearance(const AvatarState& state);
     // 身体只由一个时钟驱动；角色警告不向冻结的逻辑时间纠偏，重建或回退则重新锚定。
@@ -383,6 +395,10 @@ private:
     std::map<uint32_t, PetIntent> m_petIntents;
     // 只有显式登记的远端实体才使用城镇表现预算。
     std::map<uint32_t, TownRemotePresentation> m_townRemotes;
+    // 两个额度各自从上次成功调度的句柄之后继续，删除实体不影响轮转。
+    Entity m_lastRemoteRequest{};
+    // 异步资源返回顺序与请求顺序无关。
+    Entity m_lastRemoteBody{};
     // 真实传送门句柄与当前重要交互对象，均由城镇名单入口维护。
     std::vector<Entity> m_townHotspots;
     Entity m_townImportantEntity{};

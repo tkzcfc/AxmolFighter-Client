@@ -249,10 +249,9 @@ void checkWorldPath(bool eventBatch)
     WorldPresenter presenter(root);
     auto present = [&]() {
         const auto hash = world.hash();
-        if (eventBatch)
-            presenter.presentEvents({}, world, 1.0f, 20.0f);
-        else
-            presenter.present(world, 1.0f, 20.0f);
+        const auto status = eventBatch ? presenter.presentEvents({}, world, 1.0f, 20.0f)
+                                       : presenter.present(world, 1.0f, 20.0f);
+        REQUIRE(status == PresentationStatus::Presented);
         CHECK_EQ(world.hash(), hash);
     };
     present();
@@ -279,13 +278,29 @@ void checkWorldPath(bool eventBatch)
     CHECK(track(root, "boss_warning_back").isVisible());
     checkTime(track(root, "boss_warning_back"), 0.5f);
     CHECK_EQ(findNode(root, "overlay"), debugOverlay);
-    presenter.loadMap(sim::view::readMapPresentation(world).mapKey);
-    CHECK(findNode(root, "boss_warning_back") == nullptr);
+    const auto published = sim::view::readMapPresentation(world);
+    ax::RefPtr<MgSkeletonAnimation> restoredBack = &track(root, "boss_warning_back");
+    ax::RefPtr<MgSkeletonAnimation> restoredBoss = &track(root, "boss_warning_boss");
+    ax::RefPtr<MgSkeletonAnimation> restoredFront = &track(root, "boss_warning_front");
+    const auto checkRetained = [&] {
+        REQUIRE(&track(root, "boss_warning_back") == restoredBack.get());
+        REQUIRE(&track(root, "boss_warning_boss") == restoredBoss.get());
+        REQUIRE(&track(root, "boss_warning_front") == restoredFront.get());
+        for (auto* node : {restoredBack.get(), restoredBoss.get(), restoredFront.get()})
+        {
+            CHECK(node->isVisible());
+            checkTime(*node, 0.5f);
+        }
+    };
+    presenter.loadMap(published.mapKey);
+    checkRetained();
     present();
-    REQUIRE(findNode(root, "boss_warning_back"));
-    checkTime(track(root, "boss_warning_back"), 0.5f);
+    checkRetained();
+    const auto warningFrame = world.frame();
     const auto setup = world.setup();
     REQUIRE(world.init(setup));
+    REQUIRE(world.frame() < warningFrame);
+    REQUIRE(sim::view::readMapPresentation(world).mapKey == published.mapKey);
     REQUIRE_FALSE(sim::view::readBossWarning(world).present);
     present();
     CHECK(findNode(root, "boss_warning_back") == nullptr);

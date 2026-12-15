@@ -1,6 +1,8 @@
 #include "doctest/doctest.h"
 #include "WidgetTestContext.h"
 #include "mugen/core/io/FileUtils.h"
+#include "mugen/render/spine/MgSpineLoadPipeline.h"
+#include "mugen/render/spine/SpineSkeletonCache.h"
 #include "vfs/VirtualFileSystem.h"
 #include "ui/widgets/common/MessageDialog.h"
 
@@ -10,13 +12,18 @@
 #include "resource/ResourceLoader.h"
 #include "resource/detail/LoaderCore.h"
 #include "resource/builtin/FguiPackageResource.h"
+#include "resource/builtin/MapResource.h"
+#include "resource/builtin/SpineResource.h"
 #include "ui/core/FGUIPackageManager.h"
 #include "FairyGUI.h"
 #include "axmol.h"
 
+#include <chrono>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace gameres;
@@ -99,17 +106,17 @@ ResourcePtr makeFake(ResourceType type, std::string key)
 
 constexpr const char* kBuffDescriptor = "UI/Res_BuffIcons/Res_BuffIcons.fui";
 
-class BuffDescriptorOverlay final
+class MemoryFileOverlay final
 {
 public:
-    explicit BuffDescriptorOverlay(const std::string& bytes)
+    MemoryFileOverlay(const char* path, std::string_view bytes)
     {
         auto memory = vfs::MemoryBackend::create();
-        REQUIRE(memory->addFile(kBuffDescriptor, std::string_view(bytes)) == vfs::Error::OK);
+        REQUIRE(memory->addFile(path, bytes) == vfs::Error::OK);
         m_mount = mugen::io::vfs()->mount("/", memory, {100, vfs::MountFlags::ReadOnly});
         REQUIRE(m_mount != 0);
     }
-    ~BuffDescriptorOverlay() { CHECK(mugen::io::vfs()->unmount(m_mount) == vfs::Error::OK); }
+    ~MemoryFileOverlay() { CHECK(mugen::io::vfs()->unmount(m_mount) == vfs::Error::OK); }
 
 private:
     vfs::MountId m_mount = 0;
@@ -236,6 +243,52 @@ TEST_SUITE("ResourceLoader.Core")
             CHECK(failed == std::vector<ResourcePtr>{a});
         else
             CHECK(failed.empty());
+    }
+
+    TEST_CASE("shared batch cancellation is terminal and releases only dispatched resources")
+    {
+        constexpr auto type = customType(53);
+        auto queue = std::make_shared<AsyncQueue>();
+        ResourceLoaderRegistry::getInstance().registerType<FakeResource>(
+            type, [pending = std::weak_ptr<AsyncQueue>(queue)](FakePtr, const LoadTaskPtr& task) {
+                if (auto active = pending.lock())
+                    active->tasks.push_back(task);
+            });
+        int reports = 0;
+        auto owner = std::make_shared<ResourceLoader>();
+        auto borrower = owner;
+        owner->setMaxConcurrent(1);
+        auto running = owner->add<FakeResource>(type, "running");
+        auto queued = owner->add<FakeResource>(type, "queued");
+        owner->start([&](const LoadProgress&) { ++reports; }, [](const auto&) { FAIL("unexpected completion"); });
+        auto* scheduler = ax::Director::getInstance()->getScheduler();
+        for (int frame = 0; frame < 8 && queue->tasks.empty(); ++frame)
+            scheduler->update(0.0f);
+        REQUIRE(queue->tasks.size() == 1);
+        REQUIRE(running->getState() == ResourceState::Loading);
+        REQUIRE_FALSE(borrower->isFinished());
+        const int beforeCancel = reports;
+        owner->cancel();
+        owner.reset();
+        CHECK(borrower->isFinished());
+        CHECK(running->getState() == ResourceState::Cancelled);
+        CHECK(queued->getState() == ResourceState::Cancelled);
+        const auto failed = borrower->getFailedResources();
+        auto late = queue->tasks.front();
+        CHECK_FALSE(late->isActive());
+        late->complete();
+        late->fail("late failure");
+        scheduler->update(0.0f);
+        CHECK(borrower->isFinished());
+        CHECK(borrower->getFailedResources() == failed);
+        CHECK(running->getState() == ResourceState::Cancelled);
+        CHECK(queued->getState() == ResourceState::Cancelled);
+        CHECK(queue->tasks.size() == 1);
+        CHECK(reports == beforeCancel);
+        CHECK(running->releases() == 0);
+        borrower.reset();
+        CHECK(running->releases() == 1);
+        CHECK(queued->releases() == 0);
     }
 
     TEST_CASE("cancel during loading suppresses progress and completion")
@@ -374,7 +427,7 @@ TEST_SUITE("ResourceLoader.Core")
             SUBCASE("truncated name payload") { bytes.resize(idOffset + idSize + 3); }
             SUBCASE("unsupported compression flag") { bytes[8] = 1; }
             {
-                BuffDescriptorOverlay overlay(bytes);
+                MemoryFileOverlay overlay(kBuffDescriptor, bytes);
                 const bool loaded = manager.load({"UI/Common_Base", "UI/Res_BuffIcons"});
                 if (loaded)
                     manager.unload({"UI/Res_BuffIcons", "UI/Common_Base"});
@@ -468,6 +521,122 @@ TEST_SUITE("ResourceLoader.Core")
         core->start(nullptr, nullptr);
         core->tick(0.0f);
         CHECK_EQ(callCount, 1);
+    }
+
+    TEST_CASE("Spine deduplication preserves adjacent float scales for the same skeleton and atlas")
+    {
+        ResourceLoader loader;
+        const std::vector<std::string> atlases{"hero.atlas"};
+        const float adjacent = std::nextafter(1.0f, 2.0f);
+        auto first = loader.add<SpineResource>("hero.skel", atlases, 1.0f);
+        auto second = loader.add<SpineResource>("hero.skel", atlases, adjacent);
+        CHECK(first->getKey() != second->getKey());
+        CHECK(first != second);
+        CHECK(loader.add<SpineResource>("hero.skel", atlases, 1.0f) == first);
+        CHECK(loader.add<SpineResource>("hero.skel", atlases, adjacent) == second);
+    }
+
+    TEST_CASE("Spine cache drops all pending waiters on shutdown and delivers the same key once after restart")
+    {
+        using mugen::MgSpineLoadPipeline;
+        using mugen::SpineSkeletonCache;
+        auto* director = ax::Director::getInstance();
+        if (!director->getRenderView())
+        {
+            auto* view = ax::RenderViewImpl::createWithRect("SpineCacheRestart", ax::Rect(0, 0, 1136, 640));
+            REQUIRE(view);
+            director->setRenderView(view);
+            view->setDesignResolutionSize(1136, 640, ResolutionPolicy::SHOW_ALL);
+        }
+
+        struct Deliveries
+        {
+            int oldCalls = 0;
+            int newCalls = 0;
+            mugen::MgSkeletonDataPtr data;
+        };
+        auto deliveries = std::make_shared<Deliveries>();
+        constexpr auto skeleton = "/mugen/spine/effect/tx_lilimu_pugong.skel";
+        const std::vector<std::string> atlases{"/mugen/spine/effect/tx_lilimu_pugong.atlas"};
+        // 用独立缩放避开其他用例的热缓存，关闭前不泵主线程交付。
+        constexpr float scale = 0.812375f;
+        MgSpineLoadPipeline::initialize();
+        std::weak_ptr<int> captures[2];
+        for (auto& capture : captures)
+        {
+            auto held = std::make_shared<int>(0);
+            capture = held;
+            SpineSkeletonCache::getInstance()->loadAsync(skeleton, atlases, scale, [deliveries, held](mugen::MgSkeletonDataPtr) {
+                ++*held;
+                ++deliveries->oldCalls;
+            });
+        }
+        REQUIRE(deliveries->oldCalls == 0);
+        for (const auto& capture : captures)
+            REQUIRE_FALSE(capture.expired());
+        {
+            class ScopedShutdown final
+            {
+            public:
+                ScopedShutdown() { MgSpineLoadPipeline::shutdown(); }
+                ~ScopedShutdown() { MgSpineLoadPipeline::initialize(); }
+            } shutdown;
+            CHECK(deliveries->oldCalls == 0);
+            for (const auto& capture : captures)
+                CHECK(capture.expired());
+        }
+
+        auto* cache = SpineSkeletonCache::getInstance();
+        cache->loadAsync(skeleton, atlases, scale, [deliveries](mugen::MgSkeletonDataPtr data) {
+            ++deliveries->newCalls;
+            deliveries->data = std::move(data);
+        });
+        CHECK(deliveries->newCalls == 0);
+        auto* scheduler = director->getScheduler();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (deliveries->newCalls == 0 && std::chrono::steady_clock::now() < deadline)
+        {
+            scheduler->update(1.0f / 60.0f);
+            std::this_thread::yield();
+        }
+        // 再处理已排队的投递，旧代不能触发回调或覆盖新代的缓存项。
+        const auto first = deliveries->data;
+        for (int frame = 0; frame < 8; ++frame)
+            scheduler->update(1.0f / 60.0f);
+        CHECK(deliveries->oldCalls == 0);
+        CHECK(deliveries->newCalls == 1);
+        REQUIRE(first);
+        CHECK(cache->getOrCreate(skeleton, atlases, scale) == first);
+    }
+
+    TEST_CASE("map preloading distinguishes invalid documents and missing files from an empty manifest")
+    {
+        constexpr auto path = "ResourceLoaderTest/fixture.layer";
+        const char* requested = path;
+        std::string_view bytes = R"({"root":{}})";
+        bool valid = false;
+        SUBCASE("missing path") { requested = "ResourceLoaderTest/missing.layer"; }
+        SUBCASE("malformed JSON") { bytes = "{"; }
+        SUBCASE("invalid root") { bytes = R"({"root":[]})"; }
+        SUBCASE("valid root without dependencies") { valid = true; }
+
+        MemoryFileOverlay overlay(path, bytes);
+        ResourceLoader loader;
+        auto map = loader.add<MapResource>(requested);
+        loader.start(nullptr, nullptr);
+        auto* scheduler = ax::Director::getInstance()->getScheduler();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!loader.isFinished() && std::chrono::steady_clock::now() < deadline)
+        {
+            scheduler->update(0.0f);
+            std::this_thread::yield();
+        }
+        REQUIRE(loader.isFinished());
+        CHECK(map->getState() == (valid ? ResourceState::Loaded : ResourceState::Failed));
+        if (valid)
+            CHECK(loader.getFailedResources().empty());
+        else
+            CHECK(loader.getFailedResources() == std::vector<ResourcePtr>{map});
     }
 
     TEST_CASE("root weight comes from the registry")
