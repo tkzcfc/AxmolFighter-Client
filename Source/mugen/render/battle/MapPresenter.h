@@ -33,6 +33,7 @@ public:
         explicit operator bool() const noexcept { return m_map != nullptr; }
         bool readFailed() const noexcept { return m_readFailed; }
         const std::string& mapKey() const { return m_mapKey; }
+        int32_t soundId() const { return m_soundId; }
         // 仅在布尔值为真时有效；发布前不挂在 world 下。
         ax::Node& entityLayer() const { return *m_entityLayer; }
         VirtualCamera* camera() const { return m_camera.get(); }
@@ -46,6 +47,8 @@ public:
         std::unique_ptr<VirtualCamera> m_camera;
         std::string m_mapKey;
         ax::Size m_mapSize;
+        // 仅随成功地图元数据发布，预加载不触发音频。
+        int32_t m_soundId = 0;
     };
 
     // 同步离线装配节点、entity、独立读取的元数据与相机；失败返回空句柄并保留已发布状态。
@@ -56,6 +59,7 @@ public:
     void load(const std::string& mapKey);
     // 地图树是加载键的唯一拥有者，房间入口身份由上层另行核对。
     const std::string& loadedKey() const { return m_mapKey; }
+    int32_t soundId() const { return m_soundId; }
     // 不重载背景，重新建立视口、地图边界和相机状态。
     void resetCamera();
     void update(float delta);
@@ -77,6 +81,8 @@ private:
     std::string m_mapKey;
     // 由当前地图解析得到，供同图重入恢复相机边界。
     ax::Size m_mapSize;
+    // 当前已发布地图的背景音乐；零表示静音地图。
+    int32_t m_soundId = 0;
 };
 
 NS_MG_END

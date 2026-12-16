@@ -1,6 +1,7 @@
 #include "ConfigSemantics.h"
 
 #include "mugen/conf/ConfigFormat.h"
+#include "mugen/conf/HotbarLimits.h"
 #include "mugen/conf/battle/AiTreeDef.h"
 
 #include <algorithm>
@@ -69,7 +70,9 @@ bool targets(const std::vector<sim::SkillEntryKey>& keys, const char* table, int
         switch (key.kind)
         {
         case sim::SkillEntryKind::BasicAction: valid = key.value >= 1 && key.value <= 4; break;
-        case sim::SkillEntryKind::Hotbar: valid = key.value >= 1 && key.value <= 12; break;
+        case sim::SkillEntryKind::Hotbar:
+            valid = key.value >= 1 && key.value <= static_cast<int32_t>(kHotbarSlotCapacity);
+            break;
         case sim::SkillEntryKind::Command: valid = key.value >= 0; break;
         case sim::SkillEntryKind::Monster: valid = key.value >= 0; break;
         case sim::SkillEntryKind::MonsterSpecial: valid = key.value >= 1 && key.value <= 3; break;

@@ -84,12 +84,12 @@ TEST_CASE("HudPaging groups rows by config page and maps keys")
     CHECK(pager.currentPageIndex() == 0);
 }
 
-TEST_CASE("HudPaging maps all twelve global keys on one page including empty slots")
+TEST_CASE("HudPaging maps all sixteen global keys on one page including empty slots")
 {
     std::vector<HotbarRow> rows;
     rows.reserve(mugen::sim::kHotbarKeyCount);
     for (int32_t id = 1; id <= static_cast<int32_t>(mugen::sim::kHotbarKeyCount); ++id)
-        rows.push_back((id == 8 || id == 9 || id == 11 || id == 12) ? emptyRow(id, 1) : filledRow(id, 1));
+        rows.push_back((id == 8 || id == 9 || id == 11 || id >= 12) ? emptyRow(id, 1) : filledRow(id, 1));
 
     HotbarPager pager;
     pager.reset(rows);
@@ -108,11 +108,14 @@ TEST_CASE("HudPaging maps all twelve global keys on one page including empty slo
     CHECK(pager.currentEntries()[9].row.entry.has_value());
     CHECK(!pager.currentEntries()[10].row.entry.has_value());
     CHECK(!pager.currentEntries()[11].row.entry.has_value());
+    for (size_t i = 12; i < mugen::sim::kHotbarKeyCount; ++i)
+        CHECK_FALSE(pager.currentEntries()[i].row.entry.has_value());
+    CHECK(pager.currentEntries()[15].key == mugen::sim::InputKey::Hotbar16);
     CHECK(pager.switchToNextPage().empty());
     CHECK(pager.currentPageIndex() == 0);
 }
 
-TEST_CASE("HudPaging releases held keys when switching an 8+4 page split")
+TEST_CASE("HudPaging releases held keys when switching an 8+8 page split")
 {
     std::vector<HotbarRow> rows;
     rows.reserve(mugen::sim::kHotbarKeyCount);
@@ -143,7 +146,7 @@ TEST_CASE("HudPaging releases held keys when switching an 8+4 page split")
     CHECK(released[1] == hotbarKey(7));
     CHECK(pager.currentPageIndex() == 1);
     CHECK(pager.currentPageNumber() == 2);
-    REQUIRE(pager.currentEntries().size() == 4);
+    REQUIRE(pager.currentEntries().size() == 8);
     CHECK(pager.currentEntries()[0].hotbarIndex == 8);
     CHECK(pager.currentEntries()[0].key == hotbarKey(8));
     CHECK(!pager.currentEntries()[2].row.entry.has_value());
@@ -154,11 +157,11 @@ TEST_CASE("HudPaging releases held keys when switching an 8+4 page split")
     CHECK_FALSE(pager.setHeld(hotbarKey(0), false));
 
     // 新页按住后在销毁时统一释放。
-    CHECK(pager.setHeld(hotbarKey(8), true));
+    CHECK(pager.setHeld(hotbarKey(15), true));
     const auto destroyed = pager.releaseAllHeld();
     REQUIRE(destroyed.size() == 1);
-    CHECK(destroyed[0] == hotbarKey(8));
-    CHECK_FALSE(pager.isHeld(hotbarKey(8)));
+    CHECK(destroyed[0] == mugen::sim::InputKey::Hotbar16);
+    CHECK_FALSE(pager.isHeld(hotbarKey(15)));
 }
 
 TEST_CASE("HudPaging single page does not switch or release")
@@ -175,7 +178,7 @@ TEST_CASE("HudPaging single page does not switch or release")
     CHECK(pager.isHeld(hotbarKey(0)));
 }
 
-TEST_CASE("HudPaging mage default loadout keeps all twelve slots on one page")
+TEST_CASE("HudPaging mage default loadout keeps all sixteen slots on one page")
 {
     loadConfig();
     mugen::sim::World world;
@@ -213,5 +216,11 @@ TEST_CASE("HudPaging mage default loadout keeps all twelve slots on one page")
     CHECK(pager.currentEntries()[9].row.entry.has_value());
     CHECK(!pager.currentEntries()[10].row.entry.has_value());
     CHECK(!pager.currentEntries()[11].row.entry.has_value());
+    for (size_t i = 12; i < mugen::sim::kHotbarKeyCount; ++i)
+    {
+        CHECK(rows[i].leafId == SkillLeafId::None);
+        CHECK_FALSE(rows[i].entry.has_value());
+        CHECK(rows[i].skillId == -1);
+    }
     CHECK(pager.switchToNextPage().empty());
 }

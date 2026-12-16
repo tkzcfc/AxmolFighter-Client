@@ -3,8 +3,11 @@
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
+#include "mugen/conf/ProfessionRules.h"
 #include "mugen/conf/tables/ArmamentTables.h"
 #include "ui/widgets/weapon/WeaponLocalState.h"
+
+#include <utility>
 
 namespace gameui
 {
@@ -56,52 +59,72 @@ mugen::FashionAppearance fashionAppearanceFromTown(const PB::Types::TownAppearan
     return fa;
 }
 
-mugen::FashionAppearance buildSessionFashionAppearance()
+mugen::FashionAppearance buildCharacterFashionAppearance(
+    const game::model::CharacterModel& character, const CharacterFashionOptions& options)
 {
     mugen::FashionAppearance appearance;
-    auto* session = AppContext::get().gameSession();
-    if (!session || session->selectedCharacter.characterID == 0)
-        return appearance;
-
-    const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID);
+    const auto cls = mugen::character_class::fromId(character.classID);
     if (!cls)
     {
-        AXLOGE("buildSessionFashionAppearance: selected class is invalid");
+        AXLOGE("buildCharacterFashionAppearance: character class is invalid");
         return {};
     }
     const auto roleId = mugen::character_class::defaultRoleId(*cls);
     if (!roleId)
     {
-        AXLOGE("buildSessionFashionAppearance: selected class has no default role");
+        AXLOGE("buildCharacterFashionAppearance: character class has no default role");
         return {};
     }
     appearance.roleId = *roleId;
 
-    for (const auto& skin : session->selectedCharacter.defaultSkins)
+    for (const auto& skin : character.defaultSkins)
     {
         if (skin.resFashionId <= 0)
             continue;
         appearance.baseFashion[static_cast<mugen::FashionPosition>(skin.position)] = skin.resFashionId;
     }
-    for (const auto& f : session->selectedCharacter.fashions)
+    auto baseFashion = mugen::profession::resolveBaseFashion(
+        *cls, static_cast<mugen::conf::ProfessionId>(character.professionId), appearance.baseFashion);
+    if (!baseFashion)
+    {
+        AXLOGE("buildCharacterFashionAppearance: profession {} does not match class {}", character.professionId,
+               character.classID);
+        return {};
+    }
+    appearance.baseFashion = std::move(*baseFashion);
+    for (const auto& f : character.fashions)
     {
         if (!f.worn || f.configID <= 0)
             continue;
         appearance.equipFashion[static_cast<mugen::FashionPosition>(f.position)] = f.configID;
     }
 
-    auto* weapons = AppContext::get().weaponLocalState();
-    if (weapons)
+    if (options.costumeDraft)
+        appearance.equipFashion = *options.costumeDraft;
+
+    const int32_t weapon = armamentWeaponSpineId(
+        options.armamentAppearanceId.value_or(character.armamentAppearanceId), *cls);
+    if (weapon > 0)
+        appearance.baseFashion[mugen::FashionPosition::kWeapon] = weapon;
+    if (options.suppressWeapon)
     {
-        const int32_t appId = weapons->appearanceId();
-        if (appId > 0)
-        {
-            const int32_t weapon = armamentWeaponSpineId(appId, *cls);
-            if (weapon > 0)
-                appearance.baseFashion[mugen::FashionPosition::kWeapon] = weapon;
-        }
+        appearance.baseFashion[mugen::FashionPosition::kWeapon] = 0;
+        appearance.equipFashion.erase(mugen::FashionPosition::kWeapon);
     }
     return appearance;
+}
+
+mugen::FashionAppearance buildSessionFashionAppearance(CharacterFashionOptions options)
+{
+    auto* session = AppContext::get().gameSession();
+    if (!session || session->selectedCharacter.characterID == 0)
+        return {};
+    if (!options.armamentAppearanceId)
+    {
+        if (auto* weapons = AppContext::get().weaponLocalState())
+            options.armamentAppearanceId = weapons->appearanceId();
+    }
+    return buildCharacterFashionAppearance(session->selectedCharacter, options);
 }
 
 }  // namespace gameui

@@ -21,7 +21,7 @@ struct FightTipTextRecord
     std::int32_t priority;
     // 有限 binary64 时间；存储层不解释为某种动画时长。
     double time;
-    // 正值指向本表后继，非正值保留为终止元数据。
+    // 正值为作者后继 ID，可因源文案缺失而未物化，由实际消费方诊断；非正值为终止元数据。
     std::int32_t nextTips;
     // 整数零表示无图片；字符串保留作者给出的原始内容。
     std::variant<std::int32_t, std::string> image;

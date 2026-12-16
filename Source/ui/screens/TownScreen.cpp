@@ -475,7 +475,7 @@ void TownScreen::bindMainMenuFeatureButtons()
         addClickListener(dungeonButton, [this, active](EventContext*) {
             if (!active())
                 return;
-            // 菜单入口不带门上下文：Stage 全量可见目录；返城来源取当前站位。
+            // 菜单默认选中主线；统一选关页可切换目录，返城来源取当前站位。
             openDungeonSelect(DungeonEntryCategory::Stage);
             closeMainMenu();
         });
@@ -776,6 +776,7 @@ void TownScreen::subscribeAppearanceEvents()
         return;
     auto refresh = [this]() { refreshLocalAppearance(); };
     ed->subscribe(game::GameEvent::FashionWornChanged, this, refresh);
+    ed->subscribe(game::GameEvent::ProfessionAppearanceChanged, this, refresh);
     ed->subscribe(game::GameEvent::ArmamentAppearanceChanged, this, refresh);
     ed->subscribe(game::GameEvent::PetFollowChanged, this, [this]() { refreshLocalPet(); });
 }
@@ -1220,26 +1221,15 @@ void TownScreen::onPortalTriggered(const TownPortal& portal)
 
     if (portal.destType == kDestTypeFunction)
     {
-        // 源功能码解码只有 dungeonCategoryFromFunctionCode 一个入口（14=Stage、19=Nest）。
+        // 源功能码统一解码，目录的开放状态与玩法限制由选关页展示。
         const auto category = dungeonCategoryFromFunctionCode(portal.destTownId);
         if (!category)
         {
             AXLOGI("TownScreen: unsupported portal function code {}", portal.destTownId);
             return;
         }
-        switch (*category)
-        {
-        case DungeonEntryCategory::Stage:
-            openDungeonSelect(DungeonEntryCategory::Stage);
-            return;
-        case DungeonEntryCategory::Nest:
-            // 巢穴未接通：固定文案反馈，不开页面、不回退 Stage。
-            AXLOGI("TownScreen: nest portal is not open, portal={}", portal.portalId);
-            m_joystick.release();
-            InputFocus::releaseHeld();
-            MessageDialog::show("巢穴暂未开放");
-            return;
-        }
+        openDungeonSelect(*category);
+        return;
     }
 
     AXLOGI("TownScreen: unsupported portal destType={}", portal.destType);

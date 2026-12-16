@@ -53,6 +53,31 @@ public:
         AppContext::bind(&context);
         artifact_test::cache = {};
         context.set(&session, &skills, &artifact);
+        // 保存状态机使用完整的作者星级元数据，避免只验证协议形状。
+        auto& armaments = const_cast<std::vector<mugen::conf::ArmamentConfig>&>(
+            mugen::conf::Config::instance().table<mugen::conf::ArmamentConfig>());
+        auto& artifacts = const_cast<std::vector<mugen::conf::ArtifactConfig>&>(
+            mugen::conf::Config::instance().table<mugen::conf::ArtifactConfig>());
+        for (const int32_t id : {141002, 141003})
+            for (const int32_t occupation : {1, 2})
+            {
+                mugen::conf::ArmamentConfig armament;
+                armament.id = id;
+                armament.occupation = occupation;
+                armaments.push_back(armament);
+                for (int32_t star = 1; star <= 4; ++star)
+                {
+                    mugen::conf::ArtifactConfig artifact;
+                    artifact.id = static_cast<int32_t>(artifacts.size() + 1);
+                    artifact.armamentId = id;
+                    artifact.occupation = occupation;
+                    artifact.star = star;
+                    artifact.skillIdPresent = true;
+                    artifact.skillId = 30010;
+                    artifact.skill.metadataFound = true;
+                    artifacts.push_back(artifact);
+                }
+            }
         login();
         select(makeCharacter(2001));
         REQUIRE(net::NetAgent::pending.empty());
@@ -138,6 +163,7 @@ public:
         CHECK(session.selectedCharacter.professionId == profession);
     }
 
+    mugen::test::ScopedSkillClientConfig config;
     AppContext context;
     game::model::GameSessionModel session;
     gameui::SkillLocalState skills;
@@ -678,7 +704,7 @@ TEST_CASE("Feature artifact releasing the observation token stops further notifi
 TEST_CASE("Feature artifact slot two alone keeps its position in the request and sparse confirmation")
 {
     Fixture f;
-    f.artifact.submit({{}, {141003, 2, 3}});
+    f.artifact.submit({{}, {141003, 1, 3}});
     REQUIRE(net::NetAgent::pending.size() == 1);
     const auto request = net::NetAgent::take();
     CHECK(request.messageId == 1514);
@@ -691,7 +717,7 @@ TEST_CASE("Feature artifact slot two alone keeps its position in the request and
     CHECK(payload.slots(0).star() == 0);
     CHECK(payload.slots(1).slot() == 2);
     CHECK(payload.slots(1).armament_id() == 141003);
-    CHECK(payload.slots(1).occupation() == 2);
+    CHECK(payload.slots(1).occupation() == 1);
     CHECK(payload.slots(1).star() == 3);
     PB::Game::ArtifactSlotSyncResp response;
     response.set_character_id(2001);
@@ -702,8 +728,90 @@ TEST_CASE("Feature artifact slot two alone keeps its position in the request and
     REQUIRE(confirmed->size() == 2);
     CHECK(confirmed->front().armamentId == 0);
     CHECK(confirmed->back().armamentId == 141003);
-    CHECK(confirmed->back().occupation == 2);
+    CHECK(confirmed->back().occupation == 1);
     CHECK(confirmed->back().star == 3);
+    CHECK(net::NetAgent::pending.empty());
+}
+
+TEST_CASE("Feature artifact accepts two current-class slots and rejects either cross-class slot before sending")
+{
+    Fixture f;
+    f.artifact.submit({{141002, 1, 1}, {141003, 1, 3}});
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    const auto request = net::NetAgent::take();
+    PB::Game::ArtifactSlotSyncReq payload;
+    REQUIRE(payload.ParseFromString(request.payload));
+    REQUIRE(payload.slots_size() == 2);
+    PB::Game::ArtifactSlotSyncResp response;
+    response.set_character_id(2001);
+    for (const auto& slot : payload.slots())
+        *response.add_confirmed_slots() = slot;
+    net::NetAgent::respond(request, response);
+    REQUIRE(f.artifact.confirmed());
+    CHECK(f.artifact.confirmed()->size() == 2);
+    const int writes = artifact_test::cache.attempts;
+    for (size_t index = 0; index < 2; ++index)
+    {
+        auto slots = *f.artifact.confirmed();
+        slots[index].occupation = 2;
+        int failures = 0;
+        f.artifact.submit(slots, [&](bool ok, std::string_view error) {
+            CHECK_FALSE(ok);
+            CHECK(error.find("current profession base class") != std::string_view::npos);
+            ++failures;
+        });
+        CHECK(failures == 1);
+        CHECK(f.artifact.state() == ArtifactState::NotSent);
+        CHECK(net::NetAgent::pending.empty());
+        CHECK(artifact_test::cache.attempts == writes);
+        REQUIRE(f.artifact.confirmed());
+        CHECK(f.artifact.confirmed()->at(index).occupation == 1);
+    }
+}
+
+TEST_CASE("Feature artifact rejects cross-class hydration and confirmation without replacing the cache")
+{
+    Fixture f;
+    f.artifact.submit({{141002, 1, 1}});
+    confirmNextArtifact(1);
+    const int writes = artifact_test::cache.attempts;
+
+    auto character = makeCharacter(2001);
+    auto* slot = character.add_artifact_slots();
+    slot->set_slot(1);
+    slot->set_armament_id(141002);
+    slot->set_occupation(2);
+    slot->set_star(1);
+    f.artifact.hydrateFromCharacter(character);
+    checkConfirmedArtifact(f, 1);
+    CHECK(artifact_test::cache.attempts == writes);
+
+    f.artifact.submit({{141002, 1, 2}});
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    const auto request = net::NetAgent::take();
+    PB::Game::ArtifactSlotSyncResp response;
+    response.set_character_id(2001);
+    *response.add_confirmed_slots() = *slot;
+    net::NetAgent::respond(request, response);
+    CHECK(f.artifact.state() == ArtifactState::Unknown);
+    checkConfirmedArtifact(f, 1);
+    CHECK(artifact_test::cache.attempts == writes);
+}
+
+TEST_CASE("Feature artifact rejects missing authored star metadata before sending")
+{
+    Fixture f;
+    for (const int32_t star : {5, 25})
+    {
+        f.artifact.submit({{141002, 1, star}});
+        CHECK(f.artifact.state() == ArtifactState::NotSent);
+        CHECK(net::NetAgent::pending.empty());
+    }
+    auto& rows = const_cast<std::vector<mugen::conf::ArtifactConfig>&>(
+        mugen::conf::Config::instance().table<mugen::conf::ArtifactConfig>());
+    rows.front().skill.metadataFound = false;
+    f.artifact.submit({{141002, 1, 1}});
+    CHECK(f.artifact.state() == ArtifactState::NotSent);
     CHECK(net::NetAgent::pending.empty());
 }
 
@@ -1221,7 +1329,14 @@ TEST_CASE("Skill client does not adopt malformed stale level responses")
 
 TEST_CASE("Skill client profession RPC retains saved levels and blocks progress mutations while pending")
 {
+    int appearanceRefreshes = 0;
     Fixture f;
+    f.context.eventDispatcher()->subscribe(game::GameEvent::ProfessionAppearanceChanged, &f, [&] {
+        ++appearanceRefreshes;
+        CHECK(f.session.selectedCharacter.professionId == 1);
+        CHECK(f.session.findCharacter(2001)->professionId == 1);
+        CHECK(f.skills.professionId() == 1);
+    });
     const auto leafId = f.upgradeable();
     auto character = makeCharacter(2001);
     auto* saved = character.add_skill_levels();
@@ -1243,11 +1358,41 @@ TEST_CASE("Skill client profession RPC retains saved levels and blocks progress 
     const auto target = makeCharacter(2001, 1);
     for (const auto& slot : target.skill_slots())
         *response.add_slots() = slot;
+    CHECK(appearanceRefreshes == 0);
     net::NetAgent::respond(request, response);
     CHECK(calls == 1);
     CHECK(f.skills.professionId() == 1);
     CHECK(f.session.selectedCharacter.skillLevels.at(leafId) == 3);
     CHECK(f.skills.findLeaf(leafId)->level == 3);
+    CHECK(appearanceRefreshes == 1);
+    net::NetAgent::respond(request, response);
+    CHECK(appearanceRefreshes == 1);
+    f.skills.changeProfession(1, [](bool ok, std::string_view) { CHECK(ok); });
+    CHECK(appearanceRefreshes == 1);
+    CHECK(net::NetAgent::pending.empty());
+}
+
+TEST_CASE("Skill client rejected or unsent profession changes do not refresh appearance before retry confirmation")
+{
+    int appearanceRefreshes = 0;
+    Fixture f;
+    f.context.eventDispatcher()->subscribe(game::GameEvent::ProfessionAppearanceChanged, &f,
+                                           [&] { ++appearanceRefreshes; });
+    f.skills.changeProfession(1, [](bool ok, std::string_view) { CHECK_FALSE(ok); });
+    REQUIRE(net::NetAgent::pending.size() == 1);
+    const auto request = net::NetAgent::take();
+    SUBCASE("server rejection")
+    {
+        PB::Game::ProfessionChangeResp response;
+        response.set_code(1);
+        net::NetAgent::respond(request, response);
+    }
+    SUBCASE("definitely not sent") { request.deliver(nullptr, net::NET_ERR_NOT_SENT); }
+    CHECK(appearanceRefreshes == 0);
+    CHECK(f.session.selectedCharacter.professionId == 11);
+    CHECK(f.session.findCharacter(2001)->professionId == 11);
+    f.changeAndConfirm(1);
+    CHECK(appearanceRefreshes == 1);
 }
 
 TEST_CASE("Skill client slot writes and upgrade or profession requests exclude one another")
@@ -1296,7 +1441,10 @@ TEST_CASE("Skill client slot writes and upgrade or profession requests exclude o
 TEST_CASE("Skill client uncertain profession change cannot be retried before authoritative selection")
 {
     int calls = 0;
+    int appearanceRefreshes = 0;
     Fixture f;
+    f.context.eventDispatcher()->subscribe(game::GameEvent::ProfessionAppearanceChanged, &f,
+                                           [&] { ++appearanceRefreshes; });
     const auto before = f.session.selectedCharacter.skillSlots;
     auto failed = [&](bool ok, std::string_view reason) {
         CHECK_FALSE(ok);
@@ -1319,6 +1467,7 @@ TEST_CASE("Skill client uncertain profession change cannot be retried before aut
     CHECK(calls == 1);
     CHECK_FALSE(f.skills.saving());
     CHECK(f.skills.resultUnknown());
+    CHECK(appearanceRefreshes == 0);
     CHECK_FALSE(f.skills.saveMessage().empty());
     f.skills.changeProfession(1, failed);
     CHECK(calls == 2);
@@ -1326,6 +1475,7 @@ TEST_CASE("Skill client uncertain profession change cannot be retried before aut
     f.skills.retryDraft();
     CHECK(net::NetAgent::pending.empty());
     CHECK(f.skills.professionId() == 11);
+    CHECK(appearanceRefreshes == 0);
     checkSlotsEqual(f.session.selectedCharacter.skillSlots, before);
     f.select(makeCharacter(2001, 1));
     CHECK_FALSE(f.skills.resultUnknown());

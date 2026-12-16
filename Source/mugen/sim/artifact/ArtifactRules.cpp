@@ -12,16 +12,6 @@
 
 namespace mugen::sim::artifact::rules
 {
-// 武装、职业和星级共同确定神器技能配置。
-const conf::ArtifactConfig* findStarRow(int32_t armamentId, int32_t occupation, int32_t star)
-{
-    const auto& rows = conf::Config::instance().table<conf::ArtifactConfig>();
-    const auto found = std::find_if(rows.begin(), rows.end(), [&](const conf::ArtifactConfig& row) {
-        return row.armamentId == armamentId && row.occupation == occupation && row.star == star;
-    });
-    return found == rows.end() ? nullptr : &*found;
-}
-
 // 只准入监听按钮的可执行能力，其他事件的能力不随按键进入角色列表。
 std::vector<int32_t> buttonAbilityIds(const conf::ArtifactConfig& row)
 {

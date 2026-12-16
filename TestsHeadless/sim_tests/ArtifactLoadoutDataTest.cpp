@@ -169,13 +169,18 @@ TEST_CASE("ArtifactLoadoutData: three slots are rejected with a size-specific er
     CHECK(error == "Artifact slots text has more than two slots");
 }
 
-TEST_CASE("ArtifactLoadoutData: two occupied slots of the same occupation are rejected")
+TEST_CASE("ArtifactLoadoutData: shape permits same occupation and repeated armament without class context")
 {
     std::string error;
-    CHECK_FALSE(decodeArtifactSlotsText("141002:1:1,141003:1:2", error).has_value());
-    CHECK(error == "Artifact slots equip two slots of the same occupation");
-    CHECK_FALSE(decodeArtifactSlotsText("141002:4:25,141003:4:25", error).has_value());
-    CHECK(error == "Artifact slots equip two slots of the same occupation");
+    for (const std::string text : {"141002:1:1,141003:1:2", "141002:4:25,141002:4:25"})
+    {
+        const auto slots = decodeArtifactSlotsText(text, error);
+        REQUIRE(slots);
+        const auto encoded = encodeArtifactSlots(*slots, error);
+        REQUIRE(encoded);
+        CHECK(*encoded == text);
+        CHECK(error.empty());
+    }
 }
 
 TEST_CASE("ArtifactLoadoutData: encode rejects illegal shapes")
@@ -185,12 +190,6 @@ TEST_CASE("ArtifactLoadoutData: encode rejects illegal shapes")
     const std::vector<ArtifactSlotSetup> three{ArtifactSlotSetup{1, 1, 1}, ArtifactSlotSetup{2, 2, 2},
                                                ArtifactSlotSetup{3, 3, 3}};
     CHECK_FALSE(encodeArtifactSlots(three, error).has_value());
-    CHECK(error == "Invalid artifact slots");
-
-    // 两个占用槽职业重复。
-    const std::vector<ArtifactSlotSetup> duplicateOccupation{ArtifactSlotSetup{141002, 1, 1},
-                                                             ArtifactSlotSetup{141003, 1, 2}};
-    CHECK_FALSE(encodeArtifactSlots(duplicateOccupation, error).has_value());
     CHECK(error == "Invalid artifact slots");
 
     // 空槽带非零职业或星级。

@@ -1,8 +1,8 @@
 #include "CharacterLobbyScreen.h"
 
 #include "AppContext.h"
+#include "core/event/EventDispatcher.h"
 #include "mugen/avatar/render/Avatar.h"
-#include "mugen/conf/CharacterClassRules.h"
 #include "ui/progress/SessionFashionAppearance.h"
 #include "ui/widgets/character_lobby/CharacterCreationPanel.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -48,6 +48,10 @@ struct CharacterLobbyScreen::CallbackSource
 
 void CharacterLobbyScreen::onEnter()
 {
+    auto* events = AppContext::get().eventDispatcher();
+    for (const auto event : {game::GameEvent::ProfessionAppearanceChanged, game::GameEvent::FashionWornChanged,
+                             game::GameEvent::ArmamentAppearanceChanged})
+        events->subscribe(event, this, [this] { updateCharacterList(); });
     const auto& session = *AppContext::get().gameSession();
     m_source = std::make_shared<CallbackSource>(*this, session.account.playerID, session.party.identity());
     auto startGameBtn    = this->getChild<GButton>("startGameBtn");
@@ -75,6 +79,7 @@ void CharacterLobbyScreen::onDeactivate()
 
 void CharacterLobbyScreen::onExit()
 {
+    AppContext::get().eventDispatcher()->unsubscribeAll(this);
     m_source.reset();
     cancelSelection();
     m_startGameBtn->getTransition("t_click")->stop(false, false);
@@ -177,37 +182,12 @@ void CharacterLobbyScreen::updateCharacterList()
 
         nameText->setText(fmt::format("Lv{} {}", c.level, c.name));
 
-        const auto cls = mugen::character_class::fromId(c.classID);
-        if (!cls)
+        const auto appearance = buildCharacterFashionAppearance(c);
+        if (appearance.roleId <= 0)
         {
-            AXLOGE("CharacterLobbyScreen: character {} has invalid class {}", c.characterID, c.classID);
             avatarLoader->setContent(nullptr);
             continue;
         }
-        mugen::FashionAppearance appearance;
-        const auto roleId = mugen::character_class::defaultRoleId(*cls);
-        if (!roleId)
-        {
-            AXLOGE("CharacterLobbyScreen: character {} has no default role", c.characterID);
-            avatarLoader->setContent(nullptr);
-            continue;
-        }
-        appearance.roleId = *roleId;
-        for (const auto& skin : c.defaultSkins)
-        {
-            if (skin.resFashionId <= 0)
-                continue;
-            appearance.baseFashion[static_cast<mugen::FashionPosition>(skin.position)] = skin.resFashionId;
-        }
-        for (const auto& f : c.fashions)
-        {
-            if (f.worn && f.configID > 0)
-                appearance.equipFashion[static_cast<mugen::FashionPosition>(f.position)] = f.configID;
-        }
-        // 与城镇 / 副本相同：武装外观覆盖职业默认武器挂件。
-        const int32_t weapon = armamentWeaponSpineId(c.armamentAppearanceId, *cls);
-        if (weapon > 0)
-            appearance.baseFashion[mugen::FashionPosition::kWeapon] = weapon;
 
         // 外观驱动创建（骨架异步装配，就绪自动浮现）
         auto* previewAvatar = mugen::Avatar::create(appearance);

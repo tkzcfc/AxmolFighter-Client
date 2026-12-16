@@ -12,6 +12,7 @@ enum class GameEvent : int32_t
     FashionWornChanged = 1,
     ArmamentAppearanceChanged,
     PetFollowChanged,
+    ProfessionAppearanceChanged,
 };
 
 }  // namespace game

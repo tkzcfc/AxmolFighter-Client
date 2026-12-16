@@ -336,7 +336,7 @@ TEST_CASE("HudView kit cooldown buffs and battle room combo")
     CHECK(basic.front().entry == basicActionKey(conf::EnumBasicAction::Attack));
     CHECK(basic.front().skillId > 0);
     const auto hotbar = hotbarRows(world, player);
-    REQUIRE(hotbar.size() == 12);
+    REQUIRE(hotbar.size() == kHotbarKeyCount);
     CHECK(hotbar.front().page == 1);
     CHECK(hotbar.front().entry == SkillEntryKey{SkillEntryKind::Hotbar, 1});
     CHECK(hotbar.front().skillId > 0);

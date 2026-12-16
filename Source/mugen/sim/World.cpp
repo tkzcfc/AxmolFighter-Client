@@ -2,9 +2,44 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/core/MacroDefinition.h"
 #include "mugen/sim/Schedule.h"
+#include "mugen/sim/artifact/ArtifactRules.h"
 
 namespace mugen::sim
 {
+namespace
+{
+// 变身旧形态仍保留槽位，按玩家身份校验；只比较出生身份，不重建运行时计时和计数。
+bool validateRestoredArtifactSlots(const WorldSetup& setup, const WorldECS& ecs)
+{
+    bool valid = true;
+    ecs.each<ArtifactSlotsComponent>([&](Entity entity, const ArtifactSlotsComponent& actual) {
+        const auto* identity = ecs.tryGet<IdentityComponent>(entity);
+        const auto* control = ecs.tryGet<PlayerControlComponent>(entity);
+        std::optional<uint32_t> playerSlot = identity ? identity->playerSlot : std::nullopt;
+        if (control)
+        {
+            if (playerSlot && *playerSlot != control->slot)
+            {
+                valid = false;
+                return;
+            }
+            playerSlot = control->slot;
+        }
+        const auto* player = playerSlot ? findPlayerSetup(setup, *playerSlot) : nullptr;
+        const auto expected = player ? artifact::rules::buildSlots(*player) : ArtifactSlotsComponent{};
+        for (size_t i = 0; i < kArtifactSlotCount; ++i)
+        {
+            const auto& source = expected.slots[i];
+            const auto& slot = actual.slots[i];
+            if (slot.armamentId != source.armamentId || slot.occupation != source.occupation ||
+                slot.star != source.star || slot.skillId != source.skillId)
+                valid = false;
+        }
+    });
+    return valid;
+}
+}  // namespace
+
 // 重置 ECS 并按配置初始化本场世界。
 bool World::init(const WorldSetup& setup)
 {
@@ -82,7 +117,8 @@ bool World::deserialize(ByteBuffer& buffer)
         return false;
     std::string mapKey;
     std::string setupError;
-    if (!validateWorldSetup(restored.m_setup, setupError))
+    if (!validateWorldSetup(restored.m_setup, setupError) ||
+        !validateRestoredArtifactSlots(restored.m_setup, restored.m_ecs))
         return false;
     if (restored.m_initialized)
     {

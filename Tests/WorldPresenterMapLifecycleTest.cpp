@@ -7,6 +7,7 @@
 #ifdef RUNTIME_IN_AXMOL
 
 #    include "FairyGUI.h"
+#    include "AudioTestBackend.h"
 #    include "mugen/avatar/AvatarAccessoryRules.h"
 #    include "mugen/avatar/AvatarPaths.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
@@ -414,6 +415,7 @@ class SceneFixture
 {
 public:
     SceneFixture() : m_presenter(std::make_unique<WorldPresenter>(m_root)) {}
+    explicit SceneFixture(game::AudioManager& audio) : m_presenter(std::make_unique<WorldPresenter>(m_root, audio)) {}
     ~SceneFixture() { ax::Director::getInstance()->getRenderer()->render(); }
     ax::Node& root() { return m_root; }
     WorldPresenter& presenter() { return *m_presenter; }
@@ -524,6 +526,69 @@ void checkSnappedCamera(SceneFixture& scene, const World& world, Entity player)
 
 TEST_SUITE("WorldPresenter.MapLifecycle")
 {
+    TEST_CASE("map music starts only on commit and old world teardown preserves a newer owner")
+    {
+        REQUIRE(ensureResources());
+        ax::AutoreleasePool pool;
+        AudioTestBackend backend;
+        game::AudioManager audio(backend);
+        audio.playBGM("previous.mp3");
+        const int previous = backend.nextId;
+        World world;
+        WorldSetup setup;
+        setup.mode = WorldMode::Town;
+        setup.roomId = 41;
+        PlayerSetup playerSetup;
+        playerSetup.slot = 0;
+        playerSetup.roleId = 101;
+        playerSetup.level = 1;
+        setup.players.push_back(playerSetup);
+        REQUIRE(world.init(setup));
+        const auto player = town::spawnTownRole(world, 101, 1, {Fixed::fromInt(700), {}, Fixed::fromInt(210)}, 1, 0);
+        const auto& town = conf::Config::instance().get<conf::TownConfig>(41);
+        const auto metadata = LayerLoader::load(town.mapKey.ends_with(".layer") ? town.mapKey :
+                                                "/mugen/map/" + town.mapKey + ".layer");
+        REQUIRE(metadata.status == LayerLoadStatus::Success);
+        REQUIRE_GT(metadata.soundId, 0);
+        SceneFixture first(audio);
+        first.presenter().loadMap(town.mapKey);
+        CHECK_EQ(backend.starts, 1);
+        CHECK(backend.playing.contains(previous));
+        first.presenter().setFollowEntity(player);
+        REQUIRE(first.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        first.empty(world);
+        CHECK_EQ(backend.starts, 2);
+        const int music = backend.nextId;
+        CHECK_FALSE(backend.playing.contains(previous));
+        const auto& sound = conf::Config::instance().get<conf::ResSoundConfig>(metadata.soundId);
+        CHECK_EQ(backend.playing.at(music).path, sound.fileName);
+        CHECK_EQ(backend.playing.at(music).volume, sound.volume.toFloatForRender());
+        first.empty(world);
+        CHECK_EQ(backend.starts, 2);
+
+        // 失败候选既不能接管音乐，也不能清除已发布地图的所有权。
+        auto& region = world.ecs().singleton<MapRegion>();
+        const auto goodKey = region.mapKey;
+        region.mapKey = "/missing-audio-map.layer";
+        CHECK(first.presenter().presentEvents({}, world, 1.0f, 0.0f) == PresentationStatus::Failed);
+        CHECK_EQ(backend.starts, 2);
+        CHECK(backend.playing.contains(music));
+        region.mapKey = goodKey;
+        first.empty(world);
+
+        SceneFixture second(audio);
+        second.presenter().loadMap(town.mapKey);
+        CHECK_EQ(backend.starts, 2);
+        second.presenter().setFollowEntity(player);
+        REQUIRE(second.presenter().setEntityAppearance(player, baseFashionAppearance()));
+        second.empty(world);
+        CHECK_EQ(backend.starts, 2);
+        first.destroyPresenter();
+        CHECK(backend.playing.contains(music));
+        second.destroyPresenter();
+        CHECK(backend.playing.empty());
+    }
+
     TEST_CASE("initial matching preload adopts prewarm pet and appearance intents and rebuilds town NPCs")
     {
         REQUIRE(ensureResources());

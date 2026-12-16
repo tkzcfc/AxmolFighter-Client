@@ -1,6 +1,7 @@
 #include "ui/widgets/settings/ClickRunModePanel.h"
 
 #include "AppContext.h"
+#include "core/audio/AudioManager.h"
 #include "ui/input/ClickRunModeStore.h"
 #include "ui/input/InputFocus.h"
 #include "ui/widgets/common/MessageDialog.h"
@@ -58,6 +59,10 @@ void ClickRunModePanel::onCreate()
     AXASSERT(m_mode, "ClickRunModePanel requires the mode controller");
     m_runChoice = getChild<GButton>("runChoice");
     m_walkThenRunChoice = getChild<GButton>("walkThenRunChoice");
+    m_bgmButton = getChild<GButton>("bgmButton");
+    m_sfxButton = getChild<GButton>("sfxButton");
+    m_bgmStatusText = getChild<GTextField>("bgmStatusText");
+    m_sfxStatusText = getChild<GTextField>("sfxStatusText");
     m_saveButton = getChild<GButton>("saveButton");
     m_cancelButton = getChild<GButton>("cancelButton");
     m_closeButton = getChild<GButton>("closeButton");
@@ -65,6 +70,8 @@ void ClickRunModePanel::onCreate()
 
     addClickListener(m_runChoice, [this](EventContext*) { chooseMode(mugen::sim::ClickRunMode::Run); });
     addClickListener(m_walkThenRunChoice, [this](EventContext*) { chooseMode(mugen::sim::ClickRunMode::WalkThenRun); });
+    addClickListener(m_bgmButton, [this](EventContext*) { toggleBGM(); });
+    addClickListener(m_sfxButton, [this](EventContext*) { toggleSFX(); });
     addClickListener(m_saveButton, [this](EventContext*) { saveDraft(); });
     addClickListener(m_cancelButton, [this](EventContext*) { discardAndClose(); });
     addClickListener(m_closeButton, [this](EventContext*) { discardAndClose(); });
@@ -72,6 +79,7 @@ void ClickRunModePanel::onCreate()
     // 创建阶段尚未注册到管理器；只读取一次存储并绘制，不在此查询管理器或关闭控件。
     m_draft = loadClickRunModeForCharacter(m_characterId);
     paintDraft();
+    paintAudio();
     if (m_characterId <= 0)
         setStatus("无法读取角色信息，请关闭后重试。", true);
     else if (!m_draft)
@@ -91,6 +99,8 @@ bool ClickRunModePanel::canAcceptInput() const
 void ClickRunModePanel::setAcceptsInput(bool acceptsInput)
 {
     m_acceptsInput = acceptsInput;
+    m_bgmButton->setTouchable(acceptsInput);
+    m_sfxButton->setTouchable(acceptsInput);
     const bool canChoose = acceptsInput && m_characterId > 0;
     m_runChoice->setTouchable(canChoose);
     m_walkThenRunChoice->setTouchable(canChoose);
@@ -122,6 +132,37 @@ void ClickRunModePanel::setStatus(const std::string& text, bool error)
 {
     m_statusText->setText(text);
     m_statusText->setColor(error ? ax::Color3B(255, 183, 169) : ax::Color3B(230, 214, 170));
+}
+
+void ClickRunModePanel::paintAudio()
+{
+    const auto* audio = game::AudioManager::getInstance();
+    const auto paint = [](GButton* button, GTextField* status, bool enabled, const char* enableText, const char* disableText)
+    {
+        button->setTitle(enabled ? disableText : enableText);
+        status->setText(enabled ? "已开启" : "已关闭");
+        status->setColor(enabled ? ax::Color3B(230, 214, 170) : ax::Color3B(166, 177, 190));
+    };
+    paint(m_bgmButton, m_bgmStatusText, audio->musicEnabled(), "开启音乐", "关闭音乐");
+    paint(m_sfxButton, m_sfxStatusText, audio->effectsEnabled(), "开启音效", "关闭音效");
+}
+
+void ClickRunModePanel::toggleBGM()
+{
+    if (!canAcceptInput())
+        return;
+    auto* audio = game::AudioManager::getInstance();
+    audio->setMusicEnabled(!audio->musicEnabled());
+    paintAudio();
+}
+
+void ClickRunModePanel::toggleSFX()
+{
+    if (!canAcceptInput())
+        return;
+    auto* audio = game::AudioManager::getInstance();
+    audio->setEffectsEnabled(!audio->effectsEnabled());
+    paintAudio();
 }
 
 void ClickRunModePanel::chooseMode(mugen::sim::ClickRunMode mode)
@@ -160,6 +201,7 @@ void ClickRunModePanel::discardAndClose()
 void ClickRunModePanel::onShow()
 {
     InputFocus::releaseHeld();
+    paintAudio();
     setAcceptsInput(true);
 }
 
@@ -183,12 +225,16 @@ void ClickRunModePanel::onStopAnimations()
 void ClickRunModePanel::onDestroy()
 {
     setAcceptsInput(false);
-    for (auto* button : {m_runChoice, m_walkThenRunChoice, m_saveButton, m_cancelButton, m_closeButton})
+    for (auto* button : {m_runChoice, m_walkThenRunChoice, m_bgmButton, m_sfxButton, m_saveButton, m_cancelButton, m_closeButton})
         button->removeEventListener(UIEventType::Click);
     m_draft.reset();
     m_mode = nullptr;
     m_runChoice = nullptr;
     m_walkThenRunChoice = nullptr;
+    m_bgmButton = nullptr;
+    m_sfxButton = nullptr;
+    m_bgmStatusText = nullptr;
+    m_sfxStatusText = nullptr;
     m_saveButton = nullptr;
     m_cancelButton = nullptr;
     m_closeButton = nullptr;

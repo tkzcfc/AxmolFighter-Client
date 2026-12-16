@@ -9,7 +9,9 @@ add_executable(skill_client_state_tests
     SkillClientStateTest.cpp
     PartyWireTest.cpp
     "${CLIENT_SOURCE_DIR}/model/GameSessionModel.cpp"
+    "${CLIENT_SOURCE_DIR}/core/event/EventDispatcher.cpp"
     "${CLIENT_SOURCE_DIR}/ui/input/ArtifactLoadoutData.cpp"
+    "${CLIENT_SOURCE_DIR}/mugen/sim/input/ArtifactLoadoutRules.cpp"
     ArtifactLoadoutStoreStub.cpp
     "${CLIENT_SOURCE_DIR}/ui/party/PartyStore.cpp"
     "${CLIENT_SOURCE_DIR}/ui/party/PartySession.cpp"

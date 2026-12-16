@@ -6,11 +6,12 @@ namespace mugen::sim::input::history
 namespace
 {
 // 同一步内按键位顺序记入历史，包含不生成施法请求的预留键。
-constexpr std::array<InputKey, 20> kHistoryKeyOrder = {
+constexpr std::array<InputKey, kHotbarKeyCount + 8> kHistoryKeyOrder = {
     InputKey::Attack,  InputKey::Jump,    InputKey::Skill,    InputKey::Dodge,    InputKey::Crazy,    InputKey::Awaken,
     InputKey::Artifact1, InputKey::Artifact2,
     InputKey::Hotbar1, InputKey::Hotbar2, InputKey::Hotbar3,  InputKey::Hotbar4,  InputKey::Hotbar5,  InputKey::Hotbar6,
     InputKey::Hotbar7, InputKey::Hotbar8, InputKey::Hotbar9,  InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12,
+    InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16,
 };
 }  // namespace
 

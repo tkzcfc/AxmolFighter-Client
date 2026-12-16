@@ -108,7 +108,7 @@ private:
     int32_t m_selectedId      = 0;
     int32_t m_previewSpineId  = 0;
     std::vector<int32_t> m_listIds;
-    // 列表行自身的职业（指派列表含其他职业行），与 m_listIds 同序。
+    // 列表行的基础职业，与 m_listIds 同序。
     std::vector<int32_t> m_listOccupations;
 };
 

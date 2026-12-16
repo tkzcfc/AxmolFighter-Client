@@ -339,6 +339,8 @@ std::optional<InputKey> parseKeyName(const std::string& name)
         {"Hotbar4", InputKey::Hotbar4},   {"Hotbar5", InputKey::Hotbar5},   {"Hotbar6", InputKey::Hotbar6},
         {"Hotbar7", InputKey::Hotbar7},   {"Hotbar8", InputKey::Hotbar8},   {"Hotbar9", InputKey::Hotbar9},
         {"Hotbar10", InputKey::Hotbar10}, {"Hotbar11", InputKey::Hotbar11}, {"Hotbar12", InputKey::Hotbar12},
+        {"Hotbar13", InputKey::Hotbar13}, {"Hotbar14", InputKey::Hotbar14},
+        {"Hotbar15", InputKey::Hotbar15}, {"Hotbar16", InputKey::Hotbar16},
     };
     const auto it = kKeys.find(name);
     if (it == kKeys.end())

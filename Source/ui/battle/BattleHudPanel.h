@@ -81,6 +81,8 @@ private:
     };
 
     void bindSkillButtons();
+    // 控件以安全区域底边定位，较小安全区等比缩放，保留摇杆、武装和技能区之间的空隙。
+    void layoutTouchControls();
     void bindFixedButton(size_t buttonIndex);
     void bindSkillButton(size_t skillIndex);
     // 绑定神器活动槽两格按钮；独立于固定/装配栏按钮，不参与翻页，装配栏为空时仍会执行。
@@ -152,6 +154,8 @@ private:
     std::vector<SkillButtonBinding> m_skillButtons;
     // 神器活动槽两格绑定；与固定/装配栏按钮相互独立，entry 恒为空，键固定为 Artifact1/Artifact2。
     std::array<SkillButtonBinding, 2> m_artifactButtons{};
+    // 上次应用的安全区边界；尺寸不变时保留按钮自身的按下缩放效果。
+    std::optional<std::array<float, 4>> m_touchLayoutBounds;
     // 借用 battleText 节点的文本表现；先于 UIWidget 节点/包释放。
     std::unique_ptr<BattleTextPresentation> m_textPresentation;
     // 最近一次排空文本时采用的渲染时代次。

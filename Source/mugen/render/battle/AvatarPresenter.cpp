@@ -208,6 +208,10 @@ bool isMappedSkillKey(sim::InputKey key)
     case sim::InputKey::Hotbar10:
     case sim::InputKey::Hotbar11:
     case sim::InputKey::Hotbar12:
+    case sim::InputKey::Hotbar13:
+    case sim::InputKey::Hotbar14:
+    case sim::InputKey::Hotbar15:
+    case sim::InputKey::Hotbar16:
         return true;
     case sim::InputKey::None:
     case sim::InputKey::Awaken:

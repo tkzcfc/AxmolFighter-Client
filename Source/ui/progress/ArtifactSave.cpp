@@ -4,6 +4,8 @@
 #include "model/GameSessionModel.h"
 #include "net/client_game.pb.h"
 #include "ui/input/ArtifactLoadoutStore.h"
+#include "mugen/conf/CharacterClassRules.h"
+#include "mugen/sim/input/ArtifactLoadoutRules.h"
 
 #include <string>
 #include <utility>
@@ -20,6 +22,20 @@ bool current(PartySessionIdentity identity)
     auto* session = AppContext::get().gameSession();
     return session && identity.characterId > 0 && session->selectedCharacterID == identity.characterId &&
            session->selectedCharacter.characterID == identity.characterId && session->party.matches(identity);
+}
+
+// 形状解码不具备角色上下文；发送及接纳确认时统一校验当前职业的基础职业。
+bool eligible(const ArtifactSave::Slots& slots, int32_t classId, int32_t professionId, std::string& error)
+{
+    const auto creationClass = mugen::character_class::fromId(classId).value_or(mugen::CharacterClass::kUnknown);
+    return mugen::sim::artifact::rules::validateSlots(creationClass, mugen::conf::ProfessionId{professionId}, slots,
+                                                   error);
+}
+
+bool eligibleForSelected(const ArtifactSave::Slots& slots, std::string& error)
+{
+    const auto& selected = AppContext::get().gameSession()->selectedCharacter;
+    return eligible(slots, selected.classID, selected.professionId, error);
 }
 
 std::optional<ArtifactSave::Slots> compactSlots(
@@ -152,6 +168,9 @@ void ArtifactSave::hydrateFromCharacter(const PB::Types::CharacterInfo& characte
     auto next = std::make_shared<Session>();
     next->identity = identity;
     next->confirmed = compactSlots(character.artifact_slots());
+    std::string error;
+    if (next->confirmed && !eligible(*next->confirmed, character.class_id(), character.profession_id(), error))
+        next->confirmed.reset();
     if (!next->confirmed)
     {
         AXLOGE("Invalid artifact slots for character {}", identity.characterId);
@@ -252,7 +271,7 @@ void ArtifactSave::sendQueued()
     m_session->state = State::Saving;
     const auto& slots = m_session->sent->slots;
     std::string error;
-    if (!encodeArtifactSlots(slots, error))
+    if (!encodeArtifactSlots(slots, error) || !eligibleForSelected(slots, error))
     {
         finish(State::NotSent, error);
         return;
@@ -291,6 +310,9 @@ void ArtifactSave::sendQueued()
         auto confirmed = compactSlots(resp->confirmed_slots());
         if (!confirmed)
             return finish(State::Unknown, "artifact slot confirmation has invalid shape");
+        std::string admissionError;
+        if (!eligibleForSelected(*confirmed, admissionError))
+            return finish(State::Unknown, admissionError);
         // 确认值立即可用于入战，缓存写失败只影响本地持久化。
         m_session->confirmed = std::move(confirmed);
         m_session->cacheDirty = !saveArtifactSlotsForCharacter(characterId, *m_session->confirmed);

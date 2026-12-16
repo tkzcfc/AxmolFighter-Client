@@ -35,6 +35,7 @@ private:
     GLoader3D* m_avatarLoader                 = nullptr;
     mugen::Avatar* m_avatar                   = nullptr;
     mugen::MgSkeletonAnimation* m_artifactSpine = nullptr;
+    uint64_t m_previewRevision = 0;
 };
 
 }  // namespace gameui

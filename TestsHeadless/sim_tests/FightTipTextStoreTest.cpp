@@ -342,7 +342,7 @@ TEST_CASE("FightTipTextStore: signed metadata preserves endpoints and rejects no
 #endif
 }
 
-TEST_CASE("FightTipTextStore: only positive next edges resolve within the same artifact")
+TEST_CASE("FightTipTextStore: next edges preserve cycles and missing targets without rejecting parents")
 {
     requireFightTipStoreCapability();
 #if V1_HAS_FIGHT_TIP_TEXT_STORE
@@ -364,8 +364,25 @@ TEST_CASE("FightTipTextStore: only positive next edges resolve within the same a
         CHECK(record->textContentId == 700001);
     }
     CHECK(store.find(700001) == nullptr);
-    requireFightRejected(fightDocument(fightRow("nextTips", "999")));
-    requireFightRejected("{\"999\":" + fightRow() + ",\"7\":" + fightRow("nextTips", "1000") + "}");
+    for (const auto missing : {999, 1000})
+    {
+        CAPTURE(missing);
+        std::string json = "{\"7\":" + fightRow("nextTips", std::to_string(missing));
+        if (missing == 1000)
+            json += ",\"999\":" + fightRow();
+        json += '}';
+        REQUIRE(store.load(json, error));
+        CHECK(store.loaded());
+        CHECK(error.empty());
+        const auto* parent = store.find(7);
+        REQUIRE(parent != nullptr);
+        CHECK(parent->nextTips == missing);
+        CHECK(parent->textContentId == 700001);
+        CHECK(parent->text == "Fixture text");
+        CHECK(store.find(missing) == nullptr);
+        if (missing == 1000)
+            CHECK(store.find(999) != nullptr);
+    }
 #endif
 }
 
@@ -461,7 +478,7 @@ TEST_CASE("FightTipTextStore: failed reload clears prior and partial rows and la
     FightTipTextStore store;
     std::string error;
     REQUIRE(store.load(fightSeed(), error));
-    const std::string broken = "{\"999\":" + fightRow() + ",\"10\":" + fightRow("nextTips", "123") + "}";
+    const std::string broken = "{\"999\":" + fightRow() + ",\"10\":" + fightRow("nextTips", "123.0") + "}";
     CHECK_FALSE(store.load(broken, error));
     CHECK_FALSE(error.empty());
     CHECK_FALSE(store.loaded());

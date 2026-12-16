@@ -45,6 +45,7 @@ constexpr std::string_view kFightTips = R"json({
     "24":{"textContentId":301,"text":"4","type":2,"priority":-5,"time":0,"nextTips":0,"image":0},
     "31":{"textContentId":301,"text":"3","type":1,"priority":-4,"time":-0.0,"nextTips":32,"image":0},
     "32":{"textContentId":301,"text":"4","type":2,"priority":-4,"time":0,"nextTips":31,"image":0},
+    "33":{"textContentId":301,"text":"3","type":1,"priority":-4,"time":0,"nextTips":34,"image":0},
     "41":{"textContentId":301,"text":"5","type":1,"priority":-4,"time":1.7976931348623157e308,"nextTips":0,"image":0}
 })json";
 constexpr std::string_view kSceneNames = R"json({"301":"12","302":"23"})json";
@@ -63,7 +64,7 @@ bool ensureGraphics()
     return true;
 }
 
-// 只挂载这三个精确路径；空域允许真实的缺失文件结果，不创建正式 JSON。
+// 只覆盖这三个精确路径；不可用域用空文件遮蔽下层资源，走正式加载器的空字节分支。
 class ScopedTextFiles final
 {
 public:
@@ -75,11 +76,7 @@ public:
             {"UI/fight_tips.json", fight}, {"UI/scene_names.json", scene}, {"UI/content_text.json", content}}};
         auto backend = std::make_shared<vfs::MemoryBackend>();
         for (const auto& [path, bytes] : files)
-        {
-            REQUIRE_FALSE(mugen::io::vfs()->exists(std::string("/") + path));
-            if (bytes)
-                REQUIRE(backend->addFile(path, *bytes) == vfs::Error::OK);
-        }
+            REQUIRE(backend->addFile(path, bytes.value_or(std::string_view{})) == vfs::Error::OK);
         m_mount = mugen::io::vfs()->mount("/", std::move(backend), vfs::MountOptions{100, 0});
         REQUIRE_NE(m_mount, 0U);
     }
@@ -230,7 +227,7 @@ TEST_SUITE("BattleTextPresentation")
         bool sceneAvailable = true;
         bool contentAvailable = true;
         SUBCASE("valid fixture domains") {}
-        SUBCASE("all live domains absent")
+        SUBCASE("all fixture domains unavailable through empty bytes")
         {
             fight.reset();
             scene.reset();
@@ -242,7 +239,12 @@ TEST_SUITE("BattleTextPresentation")
             fight = "{";
             fightAvailable = false;
         }
-        SUBCASE("absent scene domain leaves tip and denial available")
+        SUBCASE("empty fight domain leaves title and denial available")
+        {
+            fight.reset();
+            fightAvailable = false;
+        }
+        SUBCASE("empty scene domain leaves tip and denial available")
         {
             scene.reset();
             sceneAvailable = false;
@@ -250,6 +252,11 @@ TEST_SUITE("BattleTextPresentation")
         SUBCASE("invalid content domain leaves tip and title available")
         {
             content = "[]";
+            contentAvailable = false;
+        }
+        SUBCASE("empty content domain leaves tip and title available")
+        {
+            content.reset();
             contentAvailable = false;
         }
         ScopedTextFiles files(fight, scene, content);
@@ -418,6 +425,26 @@ TEST_SUITE("BattleTextPresentation")
             CHECK(fixture.small().getText() == "3");
             CHECK(fixture.small().isVisible());
             CHECK_EQ(fixture.small().getAlpha(), doctest::Approx(0.0f));
+        }
+        SUBCASE("missing successor preserves the parent and lets queued and later tips continue")
+        {
+            fixture.accept({textEvent(FightTip{33}), textEvent(FightTip{12})});
+            CHECK(fixture.small().getText() == "3");
+            CHECK(fixture.small().isVisible());
+            fixture.widget().update(0.1);
+            CHECK_EQ(fixture.small().getAlpha(), doctest::Approx(0.5f));
+            fixture.widget().update(1.0);
+            checkHidden(fixture.small());
+            fixture.widget().update(0.0);
+            CHECK(fixture.small().getText() == "2");
+            CHECK(fixture.small().isVisible());
+            finishZeroHold(fixture);
+            checkHidden(fixture.small());
+            fixture.accept({textEvent(FightTip{13})});
+            CHECK(fixture.small().getText() == "3");
+            CHECK(fixture.small().isVisible());
+            finishZeroHold(fixture);
+            checkHidden(fixture.small());
         }
         SUBCASE("finite maximum hold survives a huge partial delta and still completes without float infinity")
         {

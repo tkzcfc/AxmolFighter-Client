@@ -121,17 +121,6 @@ std::optional<std::vector<mugen::sim::ArtifactSlotSetup>> decodeArtifactSlotsTex
         error = "Artifact slots text has more than two slots";
         return std::nullopt;
     }
-    // 两个占用槽不得重复职业。
-    if (slots.size() == kMaxArtifactSlots)
-    {
-        const auto& first = slots[0];
-        const auto& second = slots[1];
-        if (first.armamentId != 0 && second.armamentId != 0 && first.occupation == second.occupation)
-        {
-            error = "Artifact slots equip two slots of the same occupation";
-            return std::nullopt;
-        }
-    }
     return slots;
 }
 
@@ -144,8 +133,6 @@ std::optional<std::string> encodeArtifactSlots(const std::vector<mugen::sim::Art
         error = "Invalid artifact slots";
         return std::nullopt;
     }
-    bool occupied[kMaxArtifactSlots] = {};
-    int64_t occupations[kMaxArtifactSlots] = {};
     std::string text;
     for (size_t i = 0; i < slots.size(); ++i)
     {
@@ -155,8 +142,6 @@ std::optional<std::string> encodeArtifactSlots(const std::vector<mugen::sim::Art
             error = "Invalid artifact slots";
             return std::nullopt;
         }
-        occupied[i] = slot.armamentId != 0;
-        occupations[i] = slot.occupation;
         if (i > 0)
             text += ',';
         text += std::to_string(slot.armamentId);
@@ -164,12 +149,6 @@ std::optional<std::string> encodeArtifactSlots(const std::vector<mugen::sim::Art
         text += std::to_string(slot.occupation);
         text += ':';
         text += std::to_string(slot.star);
-    }
-    // 两个占用槽不得重复职业。
-    if (occupied[0] && occupied[1] && occupations[0] == occupations[1])
-    {
-        error = "Invalid artifact slots";
-        return std::nullopt;
     }
     return text;
 }

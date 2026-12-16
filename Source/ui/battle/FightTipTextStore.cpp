@@ -259,16 +259,6 @@ bool FightTipTextStore::load(std::string_view json, std::string& error)
         ++tokenMember;
         ++memberIndex;
     }
-    // 只验证正向引用是否存在，不沿图递归；共享、自环和循环都是有效数据。
-    for (const auto& [id, row] : candidate)
-    {
-        if (row.nextTips > 0 && !candidate.contains(row.nextTips))
-        {
-            error = std::string(kSource) + "[" + std::to_string(id) + "].nextTips references missing record " +
-                    std::to_string(row.nextTips);
-            return false;
-        }
-    }
     m_records = std::move(candidate);
     m_loaded = true;
     return true;

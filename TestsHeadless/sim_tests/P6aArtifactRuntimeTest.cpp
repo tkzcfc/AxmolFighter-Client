@@ -1,6 +1,7 @@
 #include "doctest.h"
 #include "../support/ContentVfs.h"
 #include "../support/AdmittedTransfer.h"
+#include "../support/SkillClientConfig.h"
 #include "mugen/avatar/data/AvatarAssetCache.h"
 #include "mugen/sim/BattleBootstrap.h"
 #include "mugen/sim/input/InputSampler.h"
@@ -20,6 +21,7 @@
 #include "mugen/sim/buff/AbilityRules.h"
 #include "mugen/sim/buff/BuffRules.h"
 #include "mugen/sim/input/FrameInput.h"
+#include "mugen/sim/net/NetCodec.h"
 
 #include <algorithm>
 
@@ -300,13 +302,13 @@ struct ArtifactWorld
         armamentOne = nextTestArmamentId();
         armamentTwo = nextTestArmamentId();
         armaments.add(armamentOne, 1);
-        armaments.add(armamentTwo, 2);
+        armaments.add(armamentTwo, 1);
         skillOne = nextTestSkillId();
         skillTwo = nextTestSkillId();
         conf::ArtifactConfig one = makeStarRow(armamentOne, 1, 3, skillOne);
         one.skill.skillCd         = std::move(skillCdOne);
         one.skill.delay           = std::move(delayOne);
-        conf::ArtifactConfig two = makeStarRow(armamentTwo, 2, 5, skillTwo);
+        conf::ArtifactConfig two = makeStarRow(armamentTwo, 1, 5, skillTwo);
         two.skill.skillCd       = std::move(skillCdTwo);
         two.skill.delay         = std::move(delayTwo);
         artifacts.add(std::move(one));
@@ -315,7 +317,7 @@ struct ArtifactWorld
         PlayerSetup setup;
         setup.slot = 0;
         setup.artifactSlots.push_back({armamentOne, 1, 3});
-        setup.artifactSlots.push_back({armamentTwo, 2, 5});
+        setup.artifactSlots.push_back({armamentTwo, 1, 5});
         world.ecs().get<ArtifactSlotsComponent>(player) = artifact::rules::buildSlots(setup);
     }
 
@@ -324,6 +326,27 @@ struct ArtifactWorld
         return world.ecs().get<ArtifactSlotsComponent>(player).slots[static_cast<size_t>(index - 1)];
     }
 };
+
+// 恢复测试保留真实 setup 边界；合成实体的控制槽和身份归属保持一致。
+void configureArtifactRestoreWorld(ArtifactWorld& h, size_t occupiedSlots = 2)
+{
+    auto& creationRows = const_cast<std::vector<conf::CreateRoleConfig>&>(
+        conf::Config::instance().table<conf::CreateRoleConfig>());
+    creationRows.front().roleId = 777;
+    WorldSetup setup;
+    setup.seed = 31;
+    setup.aiEnabled = false;
+    PlayerSetup player;
+    player.roleId = 777;
+    player.professionId = conf::ProfessionId{11};
+    player.artifactSlots = {{h.armamentOne, 1, 3}, {h.armamentTwo, 1, 5}};
+    player.artifactSlots.resize(occupiedSlots);
+    setup.players.push_back(player);
+    REQUIRE(h.world.init(setup));
+    h.player = spawnPlayer(h.world);
+    h.world.ecs().get<IdentityComponent>(h.player).playerSlot = player.slot;
+    h.world.ecs().get<ArtifactSlotsComponent>(h.player) = artifact::rules::buildSlots(player);
+}
 }  // namespace
 
 TEST_CASE("P6aArtifact absent slots keep zero identities and artifact keys do nothing")
@@ -372,12 +395,12 @@ TEST_CASE("P6aArtifact one and two authored slots build identities and admit aut
     const int32_t skillOne    = nextTestSkillId();
     const int32_t skillTwo    = nextTestSkillId();
     armaments.add(armamentOne, 1);
-    armaments.add(armamentTwo, 3);
+    armaments.add(armamentTwo, 1);
 
     conf::ArtifactConfig one = makeStarRow(armamentOne, 1, 3, skillOne);
     const int32_t authoredBuff = nextTestBuffId();
     one.skill.buffIds        = {authoredBuff};
-    conf::ArtifactConfig two = makeStarRow(armamentTwo, 3, 5, skillTwo);
+    conf::ArtifactConfig two = makeStarRow(armamentTwo, 1, 5, skillTwo);
     artifacts.add(std::move(one));
     artifacts.add(std::move(two));
 
@@ -391,7 +414,7 @@ TEST_CASE("P6aArtifact one and two authored slots build identities and admit aut
     PlayerSetup setup;
     setup.slot = 0;
     setup.artifactSlots.push_back({armamentOne, 1, 3});
-    setup.artifactSlots.push_back({armamentTwo, 3, 5});
+    setup.artifactSlots.push_back({armamentTwo, 1, 5});
     const auto slots = artifact::rules::buildSlots(setup);
     CHECK(slots.slots[0].armamentId == armamentOne);
     CHECK(slots.slots[0].occupation == 1);
@@ -413,6 +436,16 @@ TEST_CASE("P6aArtifact one and two authored slots build identities and admit aut
 
 TEST_CASE("P6aArtifact validateWorldSetup rejects invalid, pvp and town artifact slots")
 {
+    test::ScopedSkillClientConfig configGuard;
+    auto& creationRows = const_cast<std::vector<conf::CreateRoleConfig>&>(
+        conf::Config::instance().table<conf::CreateRoleConfig>());
+    creationRows.front().roleId = 777;
+    auto& professions = const_cast<std::vector<conf::ProfessionConfig>&>(
+        conf::Config::instance().table<conf::ProfessionConfig>());
+    auto descendant = professions.back();
+    descendant.id = conf::ProfessionId{902};
+    descendant.parentProfessionId = conf::ProfessionId{11};
+    professions.push_back(descendant);
     ArmamentGuard armaments;
     ArtifactGuard artifacts;
     BuffGuard buffs;
@@ -430,6 +463,8 @@ TEST_CASE("P6aArtifact validateWorldSetup rejects invalid, pvp and town artifact
         setup.mode = WorldMode::Battle;
         PlayerSetup player;
         player.slot = 0;
+        player.roleId = 777;
+        player.professionId = conf::ProfessionId{902};
         player.artifactSlots.push_back({armament, 1, 3});
         setup.players.push_back(player);
         return setup;
@@ -473,44 +508,78 @@ TEST_CASE("P6aArtifact validateWorldSetup rejects invalid, pvp and town artifact
 
     WorldSetup overflow = localPveSetup();
     overflow.players[0].artifactSlots.push_back({armament, 1, 3});
+    CHECK(validateWorldSetup(overflow, error));
+    overflow.players[0].artifactSlots.push_back({armament, 1, 3});
     CHECK_FALSE(validateWorldSetup(overflow, error));
 
-    // 同职业双占用槽拒绝。
+    // 同职业的两个不同武装与相同武装均可准入。
     WorldSetup duplicate = localPveSetup();
     const int32_t sameOccupation = nextTestArmamentId();
     armaments.add(sameOccupation, 1);
     conf::ArtifactConfig second = makeStarRow(sameOccupation, 1, 5, nextTestSkillId());
     artifacts.add(std::move(second));
     duplicate.players[0].artifactSlots.push_back({sameOccupation, 1, 5});
+    CHECK(validateWorldSetup(duplicate, error));
+    WorldSetup decoded;
+    REQUIRE(mugen::sim::net::decodeWorldSetup(mugen::sim::net::encodeWorldSetup(duplicate), decoded));
+    REQUIRE(decoded.players.size() == 1);
+    REQUIRE(decoded.players[0].artifactSlots.size() == 2);
+    CHECK(decoded.players[0].artifactSlots[1].occupation == 1);
+
+    const int32_t crossClassArmament = nextTestArmamentId();
+    armaments.add(crossClassArmament, 2);
+    artifacts.add(makeStarRow(crossClassArmament, 2, 1, nextTestSkillId()));
+    for (size_t index = 0; index < 2; ++index)
+    {
+        auto crossClass = duplicate;
+        crossClass.players[0].artifactSlots[index] = {crossClassArmament, 2, 1};
+        CHECK_FALSE(validateWorldSetup(crossClass, error));
+        CHECK(error.find("current profession base class") != std::string::npos);
+        CHECK_FALSE(mugen::sim::net::decodeWorldSetup(mugen::sim::net::encodeWorldSetup(crossClass), decoded));
+        CHECK(decoded.players[0].artifactSlots[index].occupation == 1);
+    }
+    auto wrongLineage = duplicate;
+    professions.back().baseClassId = CharacterClass::kUnknown;
+    CHECK_FALSE(validateWorldSetup(wrongLineage, error));
+    professions.back().baseClassId = CharacterClass::kSwordman;
+
+    // 同一非数字谱系职业映射到游侠时，两个游侠槽合法，剑士槽不合法。
+    auto ranger = duplicate;
+    creationRows.front().id = static_cast<int32_t>(CharacterClass::kRanger);
+    professions.back().baseClassId = CharacterClass::kRanger;
+    ranger.players[0].artifactSlots = {{crossClassArmament, 2, 1}, {crossClassArmament, 2, 1}};
+    CHECK(validateWorldSetup(ranger, error));
     CHECK_FALSE(validateWorldSetup(duplicate, error));
+    creationRows.front().id = static_cast<int32_t>(CharacterClass::kSwordman);
+    professions.back().baseClassId = CharacterClass::kSwordman;
 
     // 元数据缺失与悬空 buff 引用拒绝。
     const int32_t noMetadataArmament = nextTestArmamentId();
-    armaments.add(noMetadataArmament, 2);
-    conf::ArtifactConfig noMetadata = makeStarRow(noMetadataArmament, 2, 1, nextTestSkillId());
+    armaments.add(noMetadataArmament, 1);
+    conf::ArtifactConfig noMetadata = makeStarRow(noMetadataArmament, 1, 1, nextTestSkillId());
     noMetadata.skill.metadataFound   = false;
     artifacts.add(std::move(noMetadata));
     WorldSetup dangling = localPveSetup();
-    dangling.players[0].artifactSlots[0] = {noMetadataArmament, 2, 1};
+    dangling.players[0].artifactSlots[0] = {noMetadataArmament, 1, 1};
     CHECK_FALSE(validateWorldSetup(dangling, error));
 
     // 星级行未带正数技能元数据标识时拒绝。
     const int32_t noSkillArmament = nextTestArmamentId();
-    armaments.add(noSkillArmament, 2);
-    conf::ArtifactConfig noSkill = makeStarRow(noSkillArmament, 2, 2, 0);
+    armaments.add(noSkillArmament, 1);
+    conf::ArtifactConfig noSkill = makeStarRow(noSkillArmament, 1, 2, 0);
     noSkill.skillIdPresent       = false;
     artifacts.add(std::move(noSkill));
     WorldSetup noSkillSetup = localPveSetup();
-    noSkillSetup.players[0].artifactSlots[0] = {noSkillArmament, 2, 2};
+    noSkillSetup.players[0].artifactSlots[0] = {noSkillArmament, 1, 2};
     CHECK_FALSE(validateWorldSetup(noSkillSetup, error));
 
     const int32_t danglingBuffArmament = nextTestArmamentId();
-    armaments.add(danglingBuffArmament, 4);
-    conf::ArtifactConfig danglingBuff = makeStarRow(danglingBuffArmament, 4, 1, nextTestSkillId());
+    armaments.add(danglingBuffArmament, 1);
+    conf::ArtifactConfig danglingBuff = makeStarRow(danglingBuffArmament, 1, 1, nextTestSkillId());
     danglingBuff.skill.buffIds        = {999999999};
     artifacts.add(std::move(danglingBuff));
     WorldSetup danglingBuffSetup = localPveSetup();
-    danglingBuffSetup.players[0].artifactSlots[0] = {danglingBuffArmament, 4, 1};
+    danglingBuffSetup.players[0].artifactSlots[0] = {danglingBuffArmament, 1, 1};
     CHECK_FALSE(validateWorldSetup(danglingBuffSetup, error));
 }
 
@@ -611,7 +680,7 @@ Entity equipArtifacts(World& world, int32_t secondArmament = 141002)
     player.level = 1;
     player.camp = static_cast<int32_t>(EntityCamp::Our);
     REQUIRE(player.artifactSlots.empty());
-    player.artifactSlots = {{141007, 1, 1}, {secondArmament, 2, 1}};
+    player.artifactSlots = {{141007, 1, 1}, {secondArmament, 1, 1}};
     setup.players.push_back(player);
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
     const auto& room = world.ecs().singleton<mugen::sim::RoomState>();
@@ -989,7 +1058,9 @@ TEST_CASE("P6aArtifact and ordinary skill taps observe different cooldown and hi
 
 TEST_CASE("P6aArtifact slot fields participate in clone, snapshot and hash")
 {
+    test::ScopedSkillClientConfig configGuard;
     ArtifactWorld h;
+    configureArtifactRestoreWorld(h);
     h.slot(1).cdLeft    = "3.5"_fx;
     h.slot(1).delayLeft = "1.25"_fx;
     h.slot(1).uses      = 4;
@@ -1021,8 +1092,137 @@ TEST_CASE("P6aArtifact slot fields participate in clone, snapshot and hash")
     const Entity restoredPlayer = restored.ecs().singleton<PlayerSlots>().entities.at(0);
     const auto& restoredSlots    = restored.ecs().get<ArtifactSlotsComponent>(restoredPlayer);
     CHECK(restoredSlots.slots[0].cdLeft == "3.5"_fx);
+    CHECK(restoredSlots.slots[0].delayLeft == "1.25"_fx);
     CHECK(restoredSlots.slots[0].uses == 4);
     CHECK(restoredSlots.slots[1].disabled);
+    CHECK(restored.hash() == h.world.hash());
+}
+
+TEST_CASE("P6aArtifact restore rejects runtime identities outside the validated setup atomically")
+{
+    test::ScopedSkillClientConfig configGuard;
+    ArtifactWorld h;
+    configureArtifactRestoreWorld(h);
+    World destination = h.world.clone();
+    const auto before = destination.hash();
+    const int32_t foreignArmament = nextTestArmamentId();
+    const int32_t foreignSkill = nextTestSkillId();
+    h.armaments.add(foreignArmament, 2);
+    h.artifacts.add(makeStarRow(foreignArmament, 2, 1, foreignSkill));
+    SUBCASE("current controlled entity") {}
+    SUBCASE("inactive old transformation retains its identity")
+    {
+        h.world.ecs().remove<PlayerControlComponent>(h.player);
+        h.world.ecs().remove<PlayerInputStateComponent>(h.player);
+        h.world.ecs().add(h.player, InactiveComponent{});
+    }
+
+    for (size_t index = 0; index < kArtifactSlotCount; ++index)
+    {
+        CAPTURE(index);
+        auto& slots = h.world.ecs().get<ArtifactSlotsComponent>(h.player);
+        const auto authored = artifact::rules::buildSlots(h.world.setup().players.front());
+        std::array<ArtifactSlotState, 6> corruptions;
+        corruptions.fill(authored.slots[index]);
+        corruptions[0] = authored.slots[1 - index]; // 同职业另一个合法武装。
+        corruptions[1] = {foreignArmament, 2, 1, foreignSkill, {}, {}, false, 0}; // 作者配置中完整合法的跨职业身份。
+        corruptions[2].occupation = 2;
+        ++corruptions[3].star;
+        corruptions[4].skillId = foreignSkill;
+        corruptions[5] = {};
+        for (size_t mutation = 0; mutation < corruptions.size(); ++mutation)
+        {
+            CAPTURE(mutation);
+            slots = authored;
+            slots.slots[index] = corruptions[mutation];
+            std::string error;
+            REQUIRE(validateWorldSetup(h.world.setup(), error));
+            ByteBuffer buffer;
+            h.world.serialize(buffer);
+            buffer.resetPosition();
+            CHECK_FALSE(destination.deserialize(buffer));
+            CHECK(destination.hash() == before);
+        }
+    }
+}
+
+TEST_CASE("P6aArtifact restore rejects occupied runtime slots without a matching setup slot")
+{
+    test::ScopedSkillClientConfig configGuard;
+    ArtifactWorld h;
+    SUBCASE("setup has no player for the runtime control slot") {}
+    SUBCASE("setup second slot is empty")
+    {
+        configureArtifactRestoreWorld(h, 1);
+        h.slot(2) = h.slot(1);
+    }
+    ByteBuffer buffer;
+    h.world.serialize(buffer);
+    buffer.resetPosition();
+    World restored;
+    CHECK_FALSE(restored.deserialize(buffer));
+    CHECK_FALSE(restored.initialized());
+}
+
+TEST_CASE("P6aArtifact restore retains dead heroes and inactive transformation slot state")
+{
+    test::ScopedSkillClientConfig configGuard;
+    ArtifactWorld h;
+    configureArtifactRestoreWorld(h);
+    SUBCASE("dead hero remains a participant")
+    {
+        h.world.ecs().get<HealthComponent>(h.player).dead = true;
+        auto& state = h.world.ecs().get<RoleStateComponent>(h.player);
+        state.state = RoleStateId::Death;
+        state.deathCompleted = true;
+    }
+    SUBCASE("inactive old transformation no longer has control")
+    {
+        const Entity old = h.player;
+        const Entity current = spawnPlayer(h.world);
+        h.world.ecs().get<IdentityComponent>(current).playerSlot = 0;
+        h.world.ecs().get<ArtifactSlotsComponent>(current) = artifact::rules::buildSlots(h.world.setup().players.front());
+        h.world.ecs().remove<PlayerControlComponent>(old);
+        h.world.ecs().remove<PlayerInputStateComponent>(old);
+        h.world.ecs().add(old, InactiveComponent{});
+    }
+    h.slot(1).cdLeft = "3.5"_fx;
+    h.slot(1).delayLeft = "1.25"_fx;
+    h.slot(1).uses = 4;
+    h.slot(2).disabled = true;
+    ByteBuffer buffer;
+    h.world.serialize(buffer);
+    buffer.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(buffer));
+    CHECK(restored.hash() == h.world.hash());
+}
+
+TEST_CASE("P6aArtifact restore permits setup players not yet spawned or already removed")
+{
+    test::ScopedSkillClientConfig configGuard;
+    ArtifactWorld h;
+    configureArtifactRestoreWorld(h);
+    SUBCASE("initialized before materialization")
+    {
+        const WorldSetup setup = h.world.setup();
+        REQUIRE(h.world.init(setup));
+    }
+    SUBCASE("participant removal through the authority command")
+    {
+        FrameInput input;
+        input.frame = h.world.frame() + 1;
+        input.systemCommands.push_back(RemoveParticipantCommand{0});
+        REQUIRE(h.world.tick(input));
+        REQUIRE_FALSE(h.world.ecs().alive(h.player));
+    }
+    REQUIRE(h.world.ecs().singleton<PlayerSlots>().entities.empty());
+    REQUIRE(h.world.setup().players.size() == 1);
+    ByteBuffer buffer;
+    h.world.serialize(buffer);
+    buffer.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(buffer));
     CHECK(restored.hash() == h.world.hash());
 }
 
@@ -1043,7 +1243,7 @@ TEST_CASE("P6aArtifact authored rows on a mounted pack validate the real star ch
 
     WorldSetup setup;
     setup.mode = WorldMode::Battle;
-    PlayerSetup player;
+    PlayerSetup player = loadout::defaultSetup(101);
     player.slot = 0;
     player.artifactSlots.push_back({141002, 1, 1});
     setup.players.push_back(player);

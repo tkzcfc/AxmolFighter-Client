@@ -7,6 +7,7 @@
 
 #ifdef RUNTIME_IN_AXMOL
 
+#    include "core/audio/AudioManager.h"
 #    include "mugen/render/battle/AvatarPresenter.h"
 #    include "mugen/render/battle/BossWarningPresenter.h"
 #    include "mugen/render/battle/CameraDirector.h"
@@ -41,6 +42,8 @@ class WorldPresenter
 {
 public:
     explicit WorldPresenter(ax::Node& root);
+    // 音频拥有者可由宿主注入，默认共享设备级管理器。
+    WorldPresenter(ax::Node& root, game::AudioManager& audio);
     ~WorldPresenter();
 
     // 同步预加载：空键 no-op；已发布同键 no-op。先 prepare 成功再拆除已发布房间并 publish。
@@ -191,6 +194,9 @@ private:
     OverheadHpPresenter m_overheadHp;
     CameraDirector m_camera;
     SoundPlayer m_sound;
+    // 地图提交拥有一个全局音乐代次，旧世界退出不能清除新世界的音乐。
+    game::AudioManager& m_audio;
+    game::AudioManager::BgmOwnership m_mapMusic;
     HurtNumber m_hurtNumbers;
     RoleBubble m_roleBubbles;
     DebugDraw m_debugDraw;

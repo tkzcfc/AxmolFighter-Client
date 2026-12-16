@@ -33,7 +33,7 @@ TEST_CASE("KeyBindingsTest: defaults retain all movement, action and hotbar bind
     std::string error;
     CHECK(validateKeyBindings(defaults, error));
     CHECK(error.empty());
-    REQUIRE(defaults.size() == 24);
+    REQUIRE(defaults.size() == 28);
     CHECK(defaults.at("KEY_LEFT_ARROW").isDirection);
     CHECK(defaults.at("KEY_LEFT_ARROW").direction == DirectionKey::Left);
     CHECK(defaults.at("KEY_RIGHT_ARROW").direction == DirectionKey::Right);
@@ -45,8 +45,9 @@ TEST_CASE("KeyBindingsTest: defaults retain all movement, action and hotbar bind
     CHECK(defaults.at("KEY_Z").key == InputKey::Dodge);
     CHECK(defaults.at("KEY_V").key == InputKey::Crazy);
     CHECK(defaults.at("KEY_B").key == InputKey::Awaken);
-    constexpr std::array<std::string_view, 12> hotbar = {
-        "KEY_A", "KEY_S", "KEY_D", "KEY_F", "KEY_G", "KEY_H", "KEY_Q", "KEY_W", "KEY_E", "KEY_R", "KEY_T", "KEY_Y"};
+    constexpr std::array<std::string_view, mugen::sim::kHotbarKeyCount> hotbar = {
+        "KEY_A", "KEY_S", "KEY_D", "KEY_F", "KEY_G", "KEY_H", "KEY_Q", "KEY_W",
+        "KEY_E", "KEY_R", "KEY_T", "KEY_Y", "KEY_U", "KEY_I", "KEY_O", "KEY_P"};
     for (size_t index = 0; index < hotbar.size(); ++index)
     {
         const auto it = defaults.find(hotbar[index]);
@@ -120,7 +121,7 @@ TEST_CASE("KeyBindingsTest: unknown logical inputs and invalid enum values are r
     CHECK(error == "Unknown physical key: KEY_UNKNOWN");
 }
 
-TEST_CASE("KeyBindingsTest: missing direction or Attack/Skill rejects the whole set")
+TEST_CASE("KeyBindingsTest: every logical input is required in a saved full set")
 {
     auto withoutAttack = defaultKeyBindings();
     withoutAttack.erase("KEY_X");
@@ -128,19 +129,50 @@ TEST_CASE("KeyBindingsTest: missing direction or Attack/Skill rejects the whole 
     CHECK_FALSE(validateKeyBindings(withoutAttack, error));
     CHECK(error == "Missing required binding: Attack");
 
-    const auto missingSkill = parseKeyBindings(
-        "KEY_LEFT_ARROW=Left\nKEY_RIGHT_ARROW=Right\nKEY_UP_ARROW=Up\nKEY_DOWN_ARROW=Down\nKEY_X=Attack\n");
+    auto withoutSkill = defaultKeyBindings();
+    withoutSkill.erase("KEY_SPACE");
+    CHECK_FALSE(validateKeyBindings(withoutSkill, error));
+    CHECK(error == "Missing required binding: Skill");
+    // 合法完整集逐项删除后，解析器必须拒绝并返回整套默认值。
+    std::string serializeError;
+    const auto text = serializeKeyBindings(defaultKeyBindings(), serializeError);
+    REQUIRE(text.has_value());
+    for (const auto& [physical, input] : defaultKeyBindings())
+    {
+        auto incomplete = *text;
+        const auto begin = incomplete.find(physical + '=');
+        REQUIRE(begin != std::string::npos);
+        incomplete.erase(begin, incomplete.find('\n', begin) - begin + 1);
+        const auto loaded = parseKeyBindings(incomplete);
+        CHECK_FALSE(loaded.error.empty());
+        checkBindings(loaded.bindings, defaultKeyBindings());
+    }
+    auto missingSkillText = *text;
+    const auto skillBegin = missingSkillText.find("KEY_SPACE=");
+    missingSkillText.erase(skillBegin, missingSkillText.find('\n', skillBegin) - skillBegin + 1);
+    const auto missingSkill = parseKeyBindings(missingSkillText);
     CHECK(missingSkill.error == "Missing required binding: Skill");
     checkBindings(missingSkill.bindings, defaultKeyBindings());
 
-    const auto missingLeft = parseKeyBindings(
-        "KEY_RIGHT_ARROW=Right\nKEY_UP_ARROW=Up\nKEY_DOWN_ARROW=Down\nKEY_X=Attack\nKEY_SPACE=Skill\n");
-    CHECK(missingLeft.error == "Missing required binding: Left");
-    checkBindings(missingLeft.bindings, defaultKeyBindings());
-
     const auto partial = parseKeyBindings("KEY_F1=Attack");
-    CHECK(partial.error == "Missing required binding: Left, Right, Up, Down, Skill");
+    CHECK(partial.error.starts_with("Missing required binding: Left, Right, Up, Down, Jump, Skill"));
     checkBindings(partial.bindings, defaultKeyBindings());
+}
+
+TEST_CASE("KeyBindingsTest: twelve-slot saved sets are rejected and rebuilt without merging")
+{
+    std::string error;
+    auto text = serializeKeyBindings(defaultKeyBindings(), error);
+    REQUIRE(text.has_value());
+    for (const auto* physical : {"KEY_U", "KEY_I", "KEY_O", "KEY_P"})
+    {
+        const auto begin = text->find(std::string(physical) + '=');
+        REQUIRE(begin != std::string::npos);
+        text->erase(begin, text->find('\n', begin) - begin + 1);
+    }
+    const auto loaded = parseKeyBindings(*text);
+    CHECK(loaded.error == "Missing required binding: Hotbar13, Hotbar14, Hotbar15, Hotbar16");
+    checkBindings(loaded.bindings, defaultKeyBindings());
 }
 
 TEST_CASE("KeyBindingsTest: empty and malformed stored data reset to the complete defaults")

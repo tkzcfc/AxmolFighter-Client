@@ -51,7 +51,7 @@ TEST_CASE("SkillEntryKey snapshot v30 preserves every entry category and cast id
     World world;
     const Entity entity = world.ecs().create();
     SkillBookComponent book;
-    book.entries = {basicActionKey(conf::EnumBasicAction::Attack), {SkillEntryKind::Hotbar, 12},
+    book.entries = {basicActionKey(conf::EnumBasicAction::Attack), {SkillEntryKind::Hotbar, 16},
                     {SkillEntryKind::Command, 11012}, {SkillEntryKind::Monster, 0},
                     monsterSpecialKey(EnumMonsterSpecialSkill::Wake), monsterSpecialKey(EnumMonsterSpecialSkill::Backup),
                      monsterSpecialKey(EnumMonsterSpecialSkill::Idle)};
@@ -77,9 +77,9 @@ TEST_CASE("SkillEntryKey snapshot v30 preserves every entry category and cast id
     CHECK(restored.hash() != world.hash());
 }
 
-TEST_CASE("SkillEntryKey replay v25 roundtrips the world hash")
+TEST_CASE("SkillEntryKey replay v26 roundtrips the world hash")
 {
-    CHECK(kReplayVersion == 25);
+    CHECK(kReplayVersion == 26);
     Replay replay;
     replay.configSchemaHash = 37;
     replay.finalWorldHash = 1234;

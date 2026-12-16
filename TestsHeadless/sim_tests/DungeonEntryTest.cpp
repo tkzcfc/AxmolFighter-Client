@@ -1,300 +1,268 @@
 #include "doctest.h"
 
 #include "ui/dungeon/DungeonEntry.h"
-
-#include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/tables/MapTables.h"
 #include "mugen/core/serialize/BinaryArchive.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <utility>
-#include <vector>
 
 using namespace mugen;
-using gameui::DungeonEntryCategory;
+using namespace gameui;
 
 namespace
 {
-// 读取 Content/mugen/config/config.bin 的原始字节。
-std::vector<uint8_t> readConfigBytes()
+std::string readContent(const char* relative)
 {
-    const std::string path = std::string(MUGEN_CONTENT_DIR) + "/mugen/config/config.bin";
-    std::ifstream in(path, std::ios::binary);
-    REQUIRE(in.good());
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::ifstream input(std::string(MUGEN_CONTENT_DIR) + relative, std::ios::binary);
+    REQUIRE(input.good());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
-// 从已加载配置复制全部表，构造可追加行的测试归档。
-conf::ConfigArchive archiveOf(const conf::Config& base)
+bool loadArchive(conf::Config& config, const conf::ConfigArchive& archive)
 {
-    conf::ConfigArchive result;
-#define MG_COPY_DUNGEON_TABLE(kind, Type, Key) result.kind = base.table<conf::Type>();
-    MG_CONFIG_TABLES(MG_COPY_DUNGEON_TABLE)
-#undef MG_COPY_DUNGEON_TABLE
-    return result;
-}
-
-// 用与生产一致的文件头、模式哈希把归档加载进独立配置实例。
-bool loadArchive(conf::Config& target, const conf::ConfigArchive& archive)
-{
-    ByteBuffer buffer;
-    for (const auto value : conf::kConfigMagic)
-        buffer.writeByte(value);
-    buffer.writeUint32(conf::kConfigVersion);
-    buffer.writeUint64(conf::configSchemaHash());
-    BinaryWriter writer(buffer);
+    ByteBuffer bytes;
+    for (auto value : conf::kConfigMagic)
+        bytes.writeByte(value);
+    bytes.writeUint32(conf::kConfigVersion);
+    bytes.writeUint64(conf::configSchemaHash());
+    BinaryWriter writer(bytes);
     if (!writer.write(archive))
         return false;
     writer.finish();
-    return target.loadBytes(std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.len()));
+    return config.loadBytes(std::vector<uint8_t>(bytes.data(), bytes.data() + bytes.len()));
 }
 
-// 门的功能码提取方式与城镇一致：真实房间 id 优先，缺失时回退房间 id 列表首项。
-std::optional<int32_t> townFunctionCode(const conf::Config& config, int32_t townId, int32_t portalId)
+conf::ConfigArchive archiveOf(const conf::Config& config)
 {
-    const auto* town = config.find<conf::TownConfig>(townId);
-    if (!town)
-        return std::nullopt;
-    const auto found = std::find(town->portalIds.begin(), town->portalIds.end(), portalId);
-    if (found == town->portalIds.end())
-        return std::nullopt;
-    const auto index = static_cast<size_t>(found - town->portalIds.begin());
-    if (index >= town->portalDestType.size() || town->portalDestType[index] != 1)
-        return std::nullopt;
-    if (index < town->portalDestRealRoomIds.size() && !town->portalDestRealRoomIds[index].empty() &&
-        town->portalDestRealRoomIds[index].front() > 0)
-        return town->portalDestRealRoomIds[index].front();
-    if (index < town->portalDestRoomIds.size() && !town->portalDestRoomIds[index].empty())
-        return town->portalDestRoomIds[index].front();
-    return std::nullopt;
+    conf::ConfigArchive archive;
+#define MG_COPY_DUNGEON_TABLE(kind, Type, Key) archive.kind = config.table<conf::Type>();
+    MG_CONFIG_TABLES(MG_COPY_DUNGEON_TABLE)
+#undef MG_COPY_DUNGEON_TABLE
+    return archive;
 }
 
-// 构造一行指定字段的副本/关卡/房间测试行；id 均取在现有表 id 之上，保持按键有序。
-conf::CopyConfig syntheticCopy(int32_t id, int32_t stageId, int32_t recommendFighting)
+std::string fixtureEntry(std::string_view identity,
+                         std::string_view kind,
+                         std::string_view category,
+                         int level   = 1,
+                         int chapter = 0,
+                         int copy    = 0,
+                         int stage   = 0,
+                         int room    = 0)
 {
-    conf::CopyConfig copy;
-    copy.id                = id;
-    copy.stageId           = stageId;
-    copy.recommendFighting = recommendFighting;
-    return copy;
+    return "{\"entryId\":\"" + std::string(identity) +
+           "\",\"name\":\"Source name\",\"groupName\":\"Source group\",\"source\":\"source[1]\","
+           "\"category\":\"" +
+           std::string(category) + "\",\"kind\":\"" + std::string(kind) +
+           "\",\"reason\":\"Local room practice without mode, progress or rewards\",\"systemId\":19,\"openLevel\":" +
+           std::to_string(level) + ",\"chapterId\":" + std::to_string(chapter) + ",\"copyId\":" + std::to_string(copy) +
+           ",\"stageId\":" + std::to_string(stage) + ",\"roomId\":" + std::to_string(room) +
+           ",\"recommendFighting\":0}";
 }
 
-conf::StageConfig syntheticStage(int32_t id, int32_t roomId)
+DungeonEntryStore loadStore(const std::string& entries)
 {
-    conf::StageConfig stage;
-    stage.id     = id;
-    stage.roomId = roomId;
-    return stage;
+    DungeonEntryStore store;
+    std::string error;
+    REQUIRE(store.load("catalog", "{\"version\":1,\"entries\":[" + entries + "]}", error));
+    CHECK(error.empty());
+    return store;
 }
 
-conf::RoomConfig syntheticRoom(int32_t id)
+const DungeonCopyEntry& entryById(const DungeonCatalog& catalog, const std::string& identity)
 {
-    conf::RoomConfig room;
-    room.id     = id;
-    room.mapKey = "synthetic_room";
-    return room;
+    const auto found = std::find_if(catalog.entries.begin(), catalog.entries.end(),
+                                    [&](const auto& entry) { return entry.entryId == identity; });
+    REQUIRE(found != catalog.entries.end());
+    return *found;
 }
 
-conf::ChapterConfig syntheticChapter(int32_t id, int32_t isHide, std::vector<int32_t> mainCopys)
+void loadLiveConfig(conf::Config& config)
 {
-    conf::ChapterConfig chapter;
-    chapter.id        = id;
-    chapter.isHide    = isHide;
-    chapter.mainCopys = std::move(mainCopys);
-    return chapter;
+    const auto bytes = readContent("/mugen/config/config.bin");
+    REQUIRE(config.loadBytes(std::vector<uint8_t>(bytes.begin(), bytes.end())));
 }
 }  // namespace
 
-TEST_CASE("DungeonEntry: function codes decode only 14 to Stage and 19 to Nest")
+TEST_CASE("DungeonEntry: explicit function categories reject unknown codes")
 {
-    CHECK(gameui::dungeonCategoryFromFunctionCode(14) == DungeonEntryCategory::Stage);
-    CHECK(gameui::dungeonCategoryFromFunctionCode(19) == DungeonEntryCategory::Nest);
-    for (const auto code : {0, 1, 5, 13, 15, 18, 20, 100, -14, -19, std::numeric_limits<int32_t>::min(),
-                            std::numeric_limits<int32_t>::max()})
+    CHECK(dungeonCategoryFromFunctionCode(14) == DungeonEntryCategory::Stage);
+    CHECK(dungeonCategoryFromFunctionCode(19) == DungeonEntryCategory::Nest);
+    CHECK(dungeonCategoryFromFunctionCode(152) == DungeonEntryCategory::Explore);
+    CHECK(dungeonCategoryFromFunctionCode(52) == DungeonEntryCategory::Explore);
+    for (const int code : {15, 16, 124, 182, 184, 82, 83, 84, 170})
+        CHECK(dungeonCategoryFromFunctionCode(code) == DungeonEntryCategory::Challenge);
+    for (const int code : {228, 237, 239})
+        CHECK(dungeonCategoryFromFunctionCode(code) == DungeonEntryCategory::Activity);
+    for (const int code : {0, -14, 1, 13, 18, 20, 999})
+        CHECK_FALSE(dungeonCategoryFromFunctionCode(code));
+}
+
+TEST_CASE("DungeonEntry: live mainline preserves membership and special practice never claims Copy")
+{
+    conf::Config config;
+    loadLiveConfig(config);
+    DungeonEntryStore store;
+    std::string error;
+    REQUIRE(store.load("/UI/dungeon_entries.json", readContent("/UI/dungeon_entries.json"), error));
+    const auto mainline = resolveDungeonCatalog(config, store, DungeonEntryCategory::Stage, 99);
+    REQUIRE(mainline.entries.size() == 640);
+    CHECK(mainline.entries.front().copyId == 101);
+    CHECK(mainline.entries.front().groupName == "初次登场");
+    CHECK(std::none_of(mainline.entries.begin(), mainline.entries.end(),
+                       [](const auto& entry) { return entry.copyId == 106; }));
+    for (const auto& entry : mainline.entries)
     {
-        CAPTURE(code);
-        CHECK_FALSE(gameui::dungeonCategoryFromFunctionCode(code).has_value());
+        CHECK(entry.kind == DungeonEntryKind::Copy);
+        REQUIRE(entry.status == DungeonEntryStatus::Ready);
+        CHECK(findRunnableEntry(config, store, DungeonEntryCategory::Stage, entry.entryId, 99));
+        const auto* chapter = config.find<conf::ChapterConfig>(entry.chapterId);
+        REQUIRE(chapter);
+        CHECK(std::find(chapter->mainCopys.begin(), chapter->mainCopys.end(), entry.copyId) !=
+              chapter->mainCopys.end());
+    }
+    const auto nest      = resolveDungeonCatalog(config, store, DungeonEntryCategory::Nest, 50);
+    const auto& practice = entryById(nest, "Nest:19:other_nest:0:slot:1:practice");
+    CHECK(practice.kind == DungeonEntryKind::PracticeRoom);
+    CHECK_FALSE(practice.groupName.empty());
+    CHECK(practice.status == DungeonEntryStatus::Ready);
+    CHECK(practice.stageId == 3011);
+    CHECK(practice.roomId == 48001);
+    CHECK(practice.copyId == 0);
+    CHECK_FALSE(findRunnableEntry(config, store, DungeonEntryCategory::Nest, "Nest:19:other_nest:0:formal", 99));
+    CHECK_FALSE(findRunnableEntry(config, store, DungeonEntryCategory::Stage, practice.entryId, 99));
+    CHECK_FALSE(findRunnableEntry(config, store, DungeonEntryCategory::Nest, practice.entryId, 49));
+    CHECK(entryById(resolveDungeonCatalog(config, store, DungeonEntryCategory::Nest, 49), practice.entryId).status ==
+          DungeonEntryStatus::LevelLocked);
+    for (auto category : {DungeonEntryCategory::Explore, DungeonEntryCategory::Challenge, DungeonEntryCategory::Nest,
+                          DungeonEntryCategory::Activity})
+    {
+        for (const auto& entry : resolveDungeonCatalog(config, store, category, 999).entries)
+        {
+            CHECK(entry.copyId == 0);
+            if (entry.openLevel == 0)
+                CHECK(entry.status == DungeonEntryStatus::Disabled);
+            if (entry.kind == DungeonEntryKind::Unavailable)
+                CHECK_FALSE(findRunnableEntry(config, store, category, entry.entryId, 999));
+        }
     }
 }
 
-TEST_CASE("DungeonEntry: live stage catalog holds 640 runnable copies in authored order")
+TEST_CASE("DungeonEntry: launch rechecks current chapter Copy Stage Room and map chain")
+{
+    conf::Config live;
+    loadLiveConfig(live);
+    const auto* copy = live.find<conf::CopyConfig>(101);
+    REQUIRE(copy);
+    const auto* stage = live.find<conf::StageConfig>(copy->stageId);
+    REQUIRE(stage);
+    const auto store = loadStore(fixtureEntry("copy", "Copy", "Stage", 1, 1, 101, stage->id, stage->roomId) + "," +
+                                 fixtureEntry("practice", "PracticeRoom", "Nest", 50, 0, 0, stage->id, stage->roomId));
+    REQUIRE(findRunnableEntry(live, store, DungeonEntryCategory::Stage, "copy", 99));
+    REQUIRE(findRunnableEntry(live, store, DungeonEntryCategory::Nest, "practice", 99));
+    auto archive                 = archiveOf(live);
+    bool practiceResourceChanged = false;
+    SUBCASE("hidden chapter")
+    {
+        archive.chapter.front().isHide = 1;
+    }
+    SUBCASE("removed mainCopys membership")
+    {
+        archive.chapter.front().mainCopys.clear();
+    }
+    SUBCASE("Copy points to another Stage")
+    {
+        const auto found =
+            std::find_if(archive.copy.begin(), archive.copy.end(), [](const auto& row) { return row.id == 101; });
+        REQUIRE(found != archive.copy.end());
+        found->stageId = 0;
+    }
+    SUBCASE("Room map no longer available")
+    {
+        const auto found = std::find_if(archive.room.begin(), archive.room.end(),
+                                        [&](const auto& row) { return row.id == stage->roomId; });
+        REQUIRE(found != archive.room.end());
+        found->mapKey.clear();
+        practiceResourceChanged = true;
+    }
+    SUBCASE("Stage room chain changed")
+    {
+        const auto found = std::find_if(archive.stage.begin(), archive.stage.end(),
+                                        [&](const auto& row) { return row.id == stage->id; });
+        REQUIRE(found != archive.stage.end());
+        found->roomId           = 0;
+        practiceResourceChanged = true;
+    }
+    conf::Config changed;
+    REQUIRE(loadArchive(changed, archive));
+    CHECK_FALSE(findRunnableEntry(changed, store, DungeonEntryCategory::Stage, "copy", 99));
+    CHECK(entryById(resolveDungeonCatalog(changed, store, DungeonEntryCategory::Stage, 99), "copy").status ==
+          DungeonEntryStatus::MissingResource);
+    CHECK(findRunnableEntry(changed, store, DungeonEntryCategory::Nest, "practice", 99).has_value() ==
+          !practiceResourceChanged);
+}
+
+TEST_CASE("DungeonEntry: closed and unsupported entries remain closed at any level")
 {
     conf::Config config;
-    REQUIRE(config.loadBytes(readConfigBytes()));
+    const auto store   = loadStore(fixtureEntry("closed", "PracticeRoom", "Nest", 0, 0, 0, 0, 20) + "," +
+                                   fixtureEntry("formal", "Unavailable", "Nest", 1) + "," +
+                                   fixtureEntry("missing", "PracticeRoom", "Nest", 1, 0, 0, 10, 20));
+    const auto catalog = resolveDungeonCatalog(config, store, DungeonEntryCategory::Nest, 999);
+    CHECK(entryById(catalog, "closed").status == DungeonEntryStatus::Disabled);
+    CHECK(entryById(catalog, "formal").status == DungeonEntryStatus::Unsupported);
+    CHECK(entryById(catalog, "missing").status == DungeonEntryStatus::MissingResource);
+    for (const auto* id : {"closed", "formal", "missing", "absent"})
+        CHECK_FALSE(findRunnableEntry(config, store, DungeonEntryCategory::Nest, id, 999));
+}
 
-    const auto nest = gameui::resolveDungeonCatalog(config, DungeonEntryCategory::Nest);
-    CHECK(nest.entries.empty());
-
-    const auto catalog = gameui::resolveDungeonCatalog(config, DungeonEntryCategory::Stage);
-    REQUIRE(catalog.entries.size() == 640);
-
-    // 章节升序、副本 id 不重复；条目顺序即目录顺序。
-    bool chapterAscending = true;
-    std::vector<int32_t> copyIds;
-    copyIds.reserve(catalog.entries.size());
-    for (size_t index = 0; index < catalog.entries.size(); ++index)
+TEST_CASE("DungeonEntry: malformed catalog fails closed and clears previous publication")
+{
+    const auto valid = fixtureEntry("practice", "PracticeRoom", "Nest", 50, 0, 0, 0, 20);
+    auto store       = loadStore(valid);
+    std::string error;
+    for (const auto& invalid :
+         {std::string("{}"), std::string("{\"version\":2,\"entries\":[]}"),
+          std::string("{\"version\":1,\"entries\":[") + valid + "," + valid + "]}",
+          std::string("{\"version\":1,\"entries\":[") + fixtureEntry("bad", "PracticeRoom", "Unknown", 1, 0, 0, 0, 20) +
+              "]}",
+          std::string("{\"version\":1,\"entries\":[") + fixtureEntry("bad", "PracticeRoom", "Nest", 1, 0, 123, 0, 20) +
+              "]}",
+          std::string("{\"version\":1,\"entries\":[") + fixtureEntry("bad", "Copy", "Nest", 1, 1, 123, 20, 30) + "]}"})
     {
-        const auto& entry = catalog.entries[index];
-        if (index > 0 && entry.chapterId < catalog.entries[index - 1].chapterId)
-            chapterAscending = false;
-        copyIds.push_back(entry.copyId);
-    }
-    CHECK(chapterAscending);
-    const auto uniqueEnd = std::unique(copyIds.begin(), copyIds.end());
-    CHECK(uniqueEnd == copyIds.end());
-
-    // 每条目录事实都能复核回自身，推荐战力取自 copy 行原值。
-    for (const auto& entry : catalog.entries)
-    {
-        CAPTURE(entry.copyId);
-        const auto* copy = config.find<conf::CopyConfig>(entry.copyId);
-        REQUIRE(copy != nullptr);
-        CHECK(entry.recommendFighting == copy->recommendFighting);
-        const auto recheck = gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, entry.copyId);
-        REQUIRE(recheck.has_value());
-        CHECK(recheck->chapterId == entry.chapterId);
-        CHECK(recheck->copyId == entry.copyId);
-        CHECK(recheck->recommendFighting == entry.recommendFighting);
+        CHECK_FALSE(store.load("bad-catalog", invalid, error));
+        CHECK_FALSE(error.empty());
+        CHECK_FALSE(store.loaded());
+        CHECK(store.entries().empty());
+        conf::Config config;
+        CHECK(resolveDungeonCatalog(config, store, DungeonEntryCategory::Nest, 99).entries.empty());
+        CHECK_FALSE(findRunnableEntry(config, store, DungeonEntryCategory::Nest, "practice", 99));
     }
 }
 
-TEST_CASE("DungeonEntry: live function gates decode Stage for 41#140 23#172 43#148 and Nest for 44#150")
+TEST_CASE("DungeonEntry: catalog rejects duplicate fields invalid Unicode and invalid scalar values")
 {
-    conf::Config config;
-    REQUIRE(config.loadBytes(readConfigBytes()));
-
-    const struct
+    const auto valid = fixtureEntry("practice", "PracticeRoom", "Nest", 50, 0, 0, 0, 20);
+    for (const auto& mutation : {std::pair<std::string, std::string>{"\"openLevel\":50", "\"openLevel\":-1"},
+                                 {"\"openLevel\":50", "\"openLevel\":50.0"},
+                                 {"\"roomId\":20", "\"roomId\":0"},
+                                 {"\"kind\":\"PracticeRoom\"", "\"kind\":\"FormalMode\""},
+                                 {"\"entryId\":\"practice\"", "\"entryId\":\"\\ud800\""},
+                                 {"\"entryId\":\"practice\"", "\"entryId\":\"a\\u0000b\""},
+                                 {"\"groupName\":\"Source group\"", "\"groupName\":\"\""},
+                                 {"\"groupName\":\"Source group\"", "\"group\":\"Source group\""},
+                                 {"\"groupName\":\"Source group\"", "\"groupName\":\"\\ud800\""},
+                                 {"\"source\":\"source[1]\"", "\"name\":\"duplicate\""}})
     {
-        int32_t townId;
-        int32_t portalId;
-        DungeonEntryCategory expected;
-    } gates[] = {
-        {41, 140, DungeonEntryCategory::Stage},
-        {23, 172, DungeonEntryCategory::Stage},
-        {43, 148, DungeonEntryCategory::Stage},
-        {44, 150, DungeonEntryCategory::Nest},
-    };
-    for (const auto& gate : gates)
-    {
-        CAPTURE(gate.townId);
-        CAPTURE(gate.portalId);
-        const auto code = townFunctionCode(config, gate.townId, gate.portalId);
-        REQUIRE(code.has_value());
-        const auto category = gameui::dungeonCategoryFromFunctionCode(*code);
-        REQUIRE(category.has_value());
-        CHECK(*category == gate.expected);
+        auto entry          = valid;
+        const auto position = entry.find(mutation.first);
+        REQUIRE(position != std::string::npos);
+        entry.replace(position, mutation.first.size(), mutation.second);
+        DungeonEntryStore store;
+        std::string error;
+        CHECK_FALSE(store.load("invalid", "{\"version\":1,\"entries\":[" + entry + "]}", error));
+        CHECK_FALSE(store.loaded());
     }
-    // 城镇门不在功能类别码空间内，不能经解码入口得到类别。
-    for (const auto& [townId, portalId] : std::initializer_list<std::pair<int32_t, int32_t>>{{41, 106}, {44, 101}})
-    {
-        CAPTURE(townId);
-        CAPTURE(portalId);
-        CHECK_FALSE(townFunctionCode(config, townId, portalId).has_value());
-    }
-}
-
-TEST_CASE("DungeonEntry: Copy 106 stays outside the stage catalog despite a valid chain")
-{
-    conf::Config config;
-    REQUIRE(config.loadBytes(readConfigBytes()));
-
-    // Copy 106 的链路本身可走通：排除只能来自 mainCopys 归属，而不是链路损坏。
-    const auto* copy = config.find<conf::CopyConfig>(106);
-    REQUIRE(copy != nullptr);
-    const auto* stage = config.find<conf::StageConfig>(copy->stageId);
-    REQUIRE(stage != nullptr);
-    CHECK(stage->roomId > 0);
-    REQUIRE(config.find<conf::RoomConfig>(stage->roomId) != nullptr);
-
-    const auto catalog = gameui::resolveDungeonCatalog(config, DungeonEntryCategory::Stage);
-    CHECK(std::none_of(catalog.entries.begin(), catalog.entries.end(),
-                       [](const gameui::DungeonCopyEntry& entry) { return entry.copyId == 106; }));
-    CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, 106).has_value());
-}
-
-TEST_CASE("DungeonEntry: findRunnableCopy accepts catalog members and rejects the others")
-{
-    conf::Config config;
-    REQUIRE(config.loadBytes(readConfigBytes()));
-
-    const auto catalog = gameui::resolveDungeonCatalog(config, DungeonEntryCategory::Stage);
-    REQUIRE_FALSE(catalog.entries.empty());
-
-    // 正例：目录首条副本可复核。
-    const auto& first = catalog.entries.front();
-    const auto entry  = gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, first.copyId);
-    REQUIRE(entry.has_value());
-    CHECK(entry->chapterId == first.chapterId);
-    CHECK(entry->copyId == first.copyId);
-    CHECK(entry->recommendFighting == first.recommendFighting);
-
-    // 负例：不存在的副本 id。
-    CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, 99999999).has_value());
-    CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, 0).has_value());
-    CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, -1).has_value());
-
-    // 类别错配：可运行的 Stage 副本不属于空的 Nest 目录。
-    CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Nest, first.copyId).has_value());
-}
-
-TEST_CASE("DungeonEntry: broken stage chains and hidden chapters stay out of the synthetic catalog")
-{
-    conf::Config base;
-    REQUIRE(base.loadBytes(readConfigBytes()));
-    auto archive = archiveOf(base);
-
-    // 追加行 id 均大于现有表 id，保持各表按键有序。
-    constexpr int32_t kChapter = 990001;
-    constexpr int32_t kCopyNoRoomStage = 991001;   // 指向 roomId<=0 的关卡。
-    constexpr int32_t kCopyMissingRoom = 991002;  // 指向存在但房间表缺失的房间。
-    constexpr int32_t kCopyRunnable = 991003;     // 链路完整可走通。
-    constexpr int32_t kCopyMissingStage = 991004; // 指向不存在的关卡行。
-    constexpr int32_t kCopyHiddenChapter = 991005; // 只被隐藏章节引用的完整链路副本。
-
-    archive.copy.push_back(syntheticCopy(kCopyNoRoomStage, 992001, 10));
-    archive.copy.push_back(syntheticCopy(kCopyMissingRoom, 992002, 20));
-    archive.copy.push_back(syntheticCopy(kCopyRunnable, 992003, 30));
-    archive.copy.push_back(syntheticCopy(kCopyMissingStage, 992999, 40));
-    archive.copy.push_back(syntheticCopy(kCopyHiddenChapter, 992004, 50));
-
-    archive.stage.push_back(syntheticStage(992001, 0));
-    archive.stage.push_back(syntheticStage(992002, 90000002));
-    archive.stage.push_back(syntheticStage(992003, 90000003));
-    archive.stage.push_back(syntheticStage(992004, 90000004));
-
-    archive.room.push_back(syntheticRoom(90000003));
-    archive.room.push_back(syntheticRoom(90000004));
-
-    archive.chapter.push_back(syntheticChapter(kChapter, 0, {kCopyNoRoomStage, kCopyMissingRoom, kCopyRunnable,
-                                                             kCopyMissingStage}));
-    archive.chapter.push_back(syntheticChapter(990002, 1, {kCopyHiddenChapter}));
-
-    conf::Config config;
-    REQUIRE(loadArchive(config, archive));
-
-    const auto catalog = gameui::resolveDungeonCatalog(config, DungeonEntryCategory::Stage);
-    // 原有 640 条全部保留，新增章节只贡献链路完整的那一条。
-    REQUIRE(catalog.entries.size() == 641);
-    const auto synthetic = std::find_if(catalog.entries.begin(), catalog.entries.end(),
-                                        [](const gameui::DungeonCopyEntry& entry) {
-                                            return entry.copyId == kCopyRunnable;
-                                        });
-    REQUIRE(synthetic != catalog.entries.end());
-    CHECK(synthetic->chapterId == kChapter);
-    CHECK(synthetic->recommendFighting == 30);
-
-    // roomId<=0、房间缺失、关卡行缺失、隐藏章节引用的副本都被目录拒绝。
-    for (const auto copyId : {kCopyNoRoomStage, kCopyMissingRoom, kCopyMissingStage, kCopyHiddenChapter})
-    {
-        CAPTURE(copyId);
-        CHECK(std::none_of(catalog.entries.begin(), catalog.entries.end(),
-                           [copyId](const gameui::DungeonCopyEntry& entry) { return entry.copyId == copyId; }));
-        CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, copyId).has_value());
-    }
-    CHECK(gameui::findRunnableCopy(config, DungeonEntryCategory::Stage, kCopyRunnable).has_value());
-    CHECK_FALSE(gameui::findRunnableCopy(config, DungeonEntryCategory::Nest, kCopyRunnable).has_value());
 }

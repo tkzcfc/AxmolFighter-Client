@@ -44,6 +44,9 @@ public:
     bool isPartyBattle(std::uint32_t battleId) const;
     // 断线时页面可能还在预加载，不能等到创建模式或切屏才停用旧入口。
     void invalidateBattleSession();
+#if _AX_TESTS
+    const LocalBattleParams* localParamsForTest() const { return m_local ? &*m_local : nullptr; }
+#endif
 
     void onKeyPressed(ax::EventKeyboard::KeyCode code, ax::Event* event);
     void onKeyReleased(ax::EventKeyboard::KeyCode code, ax::Event* event);

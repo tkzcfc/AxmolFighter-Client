@@ -1,6 +1,8 @@
 #include "WeaponFormPreviewDialog.h"
 
 #include "AppContext.h"
+#include "core/event/EventDispatcher.h"
+#include "ui/progress/SessionFashionAppearance.h"
 #include "mugen/avatar/AvatarAccessoryRules.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/GameDef.h"
@@ -32,6 +34,9 @@ GComponent* WeaponFormPreviewDialog::onCreateContent()
 
 void WeaponFormPreviewDialog::onCreate()
 {
+    auto* events = AppContext::get().eventDispatcher();
+    for (const auto event : {game::GameEvent::ProfessionAppearanceChanged, game::GameEvent::FashionWornChanged})
+        events->subscribe(event, this, [this] { refreshPreview(); });
     addClickListener(FGUIUtils::findChild<GButton>(m_content, "btnClose"),
                      AX_CALLBACK_1(WeaponFormPreviewDialog::onClickClose, this));
     m_avatarLoader = getChild<GLoader3D>("loaderAvatar");
@@ -44,12 +49,14 @@ void WeaponFormPreviewDialog::onShow()
 
 void WeaponFormPreviewDialog::onDestroy()
 {
+    AppContext::get().eventDispatcher()->unsubscribeAll(this);
     clearPreview();
     m_avatarLoader = nullptr;
 }
 
 void WeaponFormPreviewDialog::clearPreview()
 {
+    ++m_previewRevision;
     if (m_avatarLoader)
         m_avatarLoader->setContent(nullptr);
     m_avatar        = nullptr;
@@ -70,34 +77,11 @@ void WeaponFormPreviewDialog::refreshPreview()
         AXLOGE("WeaponFormPreviewDialog: selected class is invalid");
         return;
     }
-    const auto roleId = mugen::character_class::defaultRoleId(*cls);
-    if (!roleId)
-    {
-        AXLOGE("WeaponFormPreviewDialog: selected class has no default role");
+    CharacterFashionOptions options;
+    options.suppressWeapon = true;
+    const auto appearance = buildCharacterFashionAppearance(session->selectedCharacter, options);
+    if (appearance.roleId <= 0)
         return;
-    }
-
-    // Body fashion only — force occupational hand-weapon off (0).
-    mugen::FashionAppearance appearance;
-    appearance.roleId = *roleId;
-    for (const auto& skin : session->selectedCharacter.defaultSkins)
-    {
-        const auto pos = static_cast<mugen::FashionPosition>(skin.position);
-        if (pos == mugen::FashionPosition::kWeapon)
-            continue;
-        appearance.baseFashion[pos] = skin.resFashionId;
-    }
-    for (const auto& f : session->selectedCharacter.fashions)
-    {
-        if (!f.worn || f.configID <= 0)
-            continue;
-        const auto pos = static_cast<mugen::FashionPosition>(f.position);
-        if (pos == mugen::FashionPosition::kWeapon)
-            continue;
-        appearance.equipFashion[pos] = f.configID;
-    }
-    appearance.baseFashion[mugen::FashionPosition::kWeapon] = 0;
-    appearance.equipFashion.erase(mugen::FashionPosition::kWeapon);
 
     auto* avatar = mugen::Avatar::create(appearance);
     if (!avatar)
@@ -125,15 +109,16 @@ void WeaponFormPreviewDialog::refreshPreview()
     const std::string anim  = m_spineAnim;
     const int zOrder = mugen::AvatarAccessoryRules::rule(mugen::AvatarAccessorySlot::kWeapon, *cls).zOrder;
     auto weakThis           = weak_from_this();
+    const auto revision = m_previewRevision;
 
     mugen::MgSkeletonAnimation::createFromCacheAsync(
-        spineId, [weakThis, this, spineId, anim, zOrder](mugen::MgSkeletonAnimation* skel) {
+        spineId, [weakThis, this, spineId, anim, zOrder, revision](mugen::MgSkeletonAnimation* skel) {
             if (!skel)
             {
                 AXLOGW("WeaponFormPreviewDialog: artifact spine load failed id={}", spineId);
                 return;
             }
-            if (weakThis.expired() || !m_avatar || m_armamentSpineId != spineId)
+            if (weakThis.expired() || revision != m_previewRevision || !m_avatar || m_armamentSpineId != spineId)
                 return;
 
             skel->setAnimation(0, anim, true);

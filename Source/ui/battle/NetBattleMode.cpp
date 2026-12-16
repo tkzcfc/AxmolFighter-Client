@@ -1243,6 +1243,7 @@ void NetBattleMode::subscribeAppearanceEvents()
         return;
     auto refresh = [this]() { refreshLocalAppearance(); };
     ed->subscribe(game::GameEvent::FashionWornChanged, this, refresh);
+    ed->subscribe(game::GameEvent::ProfessionAppearanceChanged, this, refresh);
     ed->subscribe(game::GameEvent::ArmamentAppearanceChanged, this, refresh);
 }
 

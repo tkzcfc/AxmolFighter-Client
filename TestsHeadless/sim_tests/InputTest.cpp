@@ -130,12 +130,12 @@ TEST_CASE("Reserved commands fail codec and replay validation without replacing 
               std::vector<uint8_t>(before.data(), before.data() + before.len()));
     }
     CHECK(kWorldSnapshotVersion == 30);
-    CHECK(kReplayVersion == 25);
+    CHECK(kReplayVersion == 26);
     CHECK(net::kWorldSetupCodecVersion == 3);
     replay.frames = {supported};
     ByteBuffer oldVersion;
     replay.serialize(oldVersion);
-    oldVersion.data()[7] = 24;
+    oldVersion.data()[7] = 25;
     const auto oldSentinel = loaded.finalWorldHash;
     CHECK_FALSE(loaded.deserialize(oldVersion, 123, error));
     CHECK(loaded.finalWorldHash == oldSentinel);
@@ -207,7 +207,7 @@ TEST_CASE("Input codec round-trips PlayerInput and rejects invalid edges")
     PlayerInput in;
     in.slot      = 2;
     in.direction = InputDirection::DownLeft;
-    in.held      = InputKey::Hotbar12 | InputKey::Dodge;
+    in.held      = InputKey::Hotbar16 | InputKey::Dodge;
     in.pressed   = InputKey::Dodge | InputKey::Attack;
     in.released  = InputKey::Attack;
     PlayerInput out;
@@ -227,9 +227,9 @@ TEST_CASE("Input codec round-trips PlayerInput and rejects invalid edges")
     releasedHeld.held     = InputKey::Jump;
     releasedHeld.released = InputKey::Jump;
     CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(releasedHeld), out));
-    // 未知键位（位 20 及以上不在合法键集内）。
+    // 未知键位（位 24 及以上不在合法键集内）。
     PlayerInput unknown;
-    unknown.held = static_cast<InputKey>(1u << 20);
+    unknown.held = static_cast<InputKey>(1u << 24);
     CHECK_FALSE(net::decodePlayerInput(net::encodePlayerInput(unknown), out));
     // 非法方向。
     PlayerInput badDirection;
@@ -241,6 +241,30 @@ TEST_CASE("Input codec round-trips PlayerInput and rejects invalid edges")
     frame.players.push_back(pressedNotHeld);
     FrameInput frameOut;
     CHECK_FALSE(net::decodeFrameInput(net::encodeFrameInput(frame), frameOut));
+}
+
+TEST_CASE("Hotbar13 through Hotbar16 preserve independent sampler and codec edges")
+{
+    InputSampler sampler;
+    const InputKey keys[] = {InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16};
+    InputKeyMask held = InputKey::None;
+    for (const auto key : keys)
+    {
+        sampler.setKey(key, true);
+        held |= key;
+        PlayerInput decoded;
+        REQUIRE(net::decodePlayerInput(net::encodePlayerInput(sampler.sample(0)), decoded));
+        CHECK(decoded.held == held);
+        CHECK(decoded.pressed == key);
+        CHECK(decoded.released == InputKey::None);
+        CHECK(hasAny(InputKey::HotbarAll, key));
+    }
+    sampler.releaseAll();
+    FrameInput decoded;
+    REQUIRE(net::decodeFrameInput(net::encodeFrameInput(inputtest::frameWith(1, sampler.sample(0))), decoded));
+    CHECK(decoded.players.front().held == InputKey::None);
+    CHECK(decoded.players.front().pressed == InputKey::None);
+    CHECK(decoded.players.front().released == held);
 }
 
 TEST_CASE("InputSampler reports press/release edges and same-frame taps")
@@ -309,6 +333,11 @@ TEST_CASE("Direction aim matches the legacy quadrant/angle encoding")
     CHECK(aimOf(InputDirection::Neutral).quadrant == ControlQuadrant::None);
     CHECK(hotbarKey(0) == InputKey::Hotbar1);
     CHECK(hotbarKey(11) == InputKey::Hotbar12);
+    CHECK(hotbarKey(12) == InputKey::Hotbar13);
+    CHECK(hotbarKey(13) == InputKey::Hotbar14);
+    CHECK(hotbarKey(14) == InputKey::Hotbar15);
+    CHECK(hotbarKey(15) == InputKey::Hotbar16);
+    CHECK(hotbarIndex(InputKey::Hotbar16) == 15u);
     CHECK(hotbarIndex(InputKey::Hotbar7) == 6u);
     CHECK_FALSE(hotbarIndex(InputKey::Attack).has_value());
 }
@@ -561,11 +590,12 @@ TEST_CASE("Input history wrap preserves ordered late-step serials across restore
         InputKey::Artifact1, InputKey::Artifact2,
         InputKey::Hotbar1, InputKey::Hotbar2, InputKey::Hotbar3, InputKey::Hotbar4, InputKey::Hotbar5, InputKey::Hotbar6,
         InputKey::Hotbar7, InputKey::Hotbar8, InputKey::Hotbar9, InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12,
+        InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16,
     };
     InputKeyMask allKeys = InputKey::None;
     for (const auto key : orderedKeys)
         allKeys |= key;
-    auto input = inputtest::tapInput(0, InputKey::Attack | InputKey::Hotbar12, InputDirection::Right);
+    auto input = inputtest::tapInput(0, InputKey::Attack | InputKey::Hotbar16, InputDirection::Right);
     input.lateSteps = {{InputDirection::Down, allKeys, allKeys},
                        {InputDirection::Up, InputKey::Skill, InputKey::Skill}};
 
@@ -579,7 +609,7 @@ TEST_CASE("Input history wrap preserves ordered late-step serials across restore
         expected.push_back({frame, InputDirection::Up, InputKey::Skill, facing});
         expected.push_back({frame, InputDirection::Right, InputKey::None, facing});
         expected.push_back({frame, InputDirection::Right, InputKey::Attack, facing});
-        expected.push_back({frame, InputDirection::Right, InputKey::Hotbar12, facing});
+        expected.push_back({frame, InputDirection::Right, InputKey::Hotbar16, facing});
     };
     const auto checkHistory = [&](World& current) {
         const auto h = hero(current);
@@ -602,7 +632,7 @@ TEST_CASE("Input history wrap preserves ordered late-step serials across restore
         }
         // 主体的最后一个按下请求必须指向绕回后仍单调递增的历史序号。
         const auto& pending = current.ecs().get<PlayerControlComponent>(h).pending;
-        CHECK(pending.key == InputKey::Hotbar12);
+        CHECK(pending.key == InputKey::Hotbar16);
         CHECK(pending.edge == KeyEdge::Pressed);
         CHECK(pending.historySerial == expected.size());
     };
@@ -614,7 +644,7 @@ TEST_CASE("Input history wrap preserves ordered late-step serials across restore
         world.tick(inputtest::frameWith(frame, input));
         recordFrame(frame, facing);
     }
-    REQUIRE(expected.size() == 52);
+    REQUIRE(expected.size() == 60);
     checkHistory(world);
     ByteBuffer bytes;
     world.serialize(bytes);
@@ -886,9 +916,9 @@ TEST_CASE("PlayerInputState is part of the snapshot and hash")
     }
 }
 
-TEST_CASE("Replay version is 25")
+TEST_CASE("Replay version is 26")
 {
-    CHECK(kReplayVersion == 25);
+    CHECK(kReplayVersion == 26);
 }
 
 TEST_CASE("InputSampler resetBaseline retains physical keys and discards disconnected edges")
@@ -989,7 +1019,7 @@ TEST_CASE("Input codec rejects invalid late steps without replacing the destinat
     SUBCASE("too many") { input.lateSteps.resize(kMaxLateCarryFrames + 1); }
     SUBCASE("direction") { input.lateSteps[0].direction = static_cast<InputDirection>(9); }
     SUBCASE("unknown press") { input.lateSteps[0].pressed = static_cast<InputKey>(1u << 31); }
-    SUBCASE("unknown release") { input.lateSteps[0].released = static_cast<InputKey>(1u << 20); }
+    SUBCASE("unknown release") { input.lateSteps[0].released = static_cast<InputKey>(1u << 24); }
     SUBCASE("press inconsistent with final held") { input.lateSteps[1].released = InputKey::None; }
     SUBCASE("release inconsistent with final held")
     {

@@ -1,6 +1,7 @@
 #pragma once
 #include "mugen/sim/artifact/ArtifactComponents.h"
 #include "mugen/sim/WorldSetup.h"
+#include "mugen/sim/input/ArtifactLoadoutRules.h"
 #include "mugen/conf/tables/ArtifactTables.h"
 #include "mugen/core/ecs/Entity.h"
 
@@ -9,9 +10,6 @@ namespace mugen::sim
 class World;
 namespace artifact::rules
 {
-// 按武装、职业和星级查找配置，缺行返回空。
-const conf::ArtifactConfig* findStarRow(int32_t armamentId, int32_t occupation, int32_t star);
-
 // 预加载和施放共用按配置顺序去重的按钮能力列表。
 std::vector<int32_t> buttonAbilityIds(const conf::ArtifactConfig& row);
 

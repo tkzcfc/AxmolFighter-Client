@@ -1,6 +1,7 @@
 #include "SkillSave.h"
 
 #include "AppContext.h"
+#include "core/event/EventDispatcher.h"
 #include "model/GameSessionModel.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
@@ -435,7 +436,14 @@ void SkillSave::changeProfession(int32_t target, Completion completion)
         m_confirmed = skill_local::snapshotSlots(m_owner.m_inv);
         m_draft.reset();
         m_slotState = {};
+        const bool professionChanged = AppContext::get().gameSession()->selectedCharacter.professionId != m_action.target;
         AppContext::get().gameSession()->applyConfirmedProfession(m_action.target, m_confirmed);
+        const std::weak_ptr alive = m_lifetime;
+        const auto operation = m_operation;
+        if (professionChanged)
+            AppContext::get().eventDispatcher()->dispatch(game::GameEvent::ProfessionAppearanceChanged);
+        if (alive.expired() || operation != m_operation)
+            return;
         finish(State::Ready, {});
     });
 }

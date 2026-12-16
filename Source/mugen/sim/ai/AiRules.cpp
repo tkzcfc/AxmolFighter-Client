@@ -167,7 +167,23 @@ bool hittable(World& world, Entity entity)
     if (world.ecs().has<HealthComponent>(entity) && !world.ecs().get<HealthComponent>(entity).beHitEnabled)
         return false;
     return !(world.ecs().has<StatusFlagsComponent>(entity) &&
-             world.ecs().get<StatusFlagsComponent>(entity).active(mugen::ExtraState::Stealth));
+              world.ecs().get<StatusFlagsComponent>(entity).active(mugen::ExtraState::Stealth));
+}
+// 普通索敌、旧目标保留与仇恨切换共用候选资格，避免自身哨兵被当作仍可命中的敌人。
+// 阵营组沿用原候选枚举的语义，不使用攻击掩码；嘲讽另有优先级与存活契约，不经过此入口。
+bool ordinaryTarget(World& world, Entity self, Entity target)
+{
+    if (target == self)
+        return false;
+    const auto* identity = world.ecs().tryGet<IdentityComponent>(target);
+    if (!identity || identity->kind != SpawnKind::Role || !world.ecs().has<HealthComponent>(target))
+        return false;
+    if (world.ecs().has<InactiveComponent>(target) || world.ecs().has<DespawningComponent>(target))
+        return false;
+    const EntityCamp camp = world.ecs().get<IdentityComponent>(self).camp;
+    if (camp == identity->camp || campGroup(camp) == 0 || campGroup(camp) == campGroup(identity->camp))
+        return false;
+    return hittable(world, target);
 }
 // 取正权重最高的嘲讽来源，同权取首个，存活由调用方判断。
 Entity sneerTarget(World& world, Entity self)
@@ -206,16 +222,9 @@ bool canAct(World& world, Entity self)
 std::vector<Entity> candidates(World& world, Entity self)
 {
     std::vector<Entity> result;
-    const EntityCamp camp = world.ecs().get<IdentityComponent>(self).camp;
     world.ecs().each<IdentityComponent, HealthComponent>(
-        [&](Entity other, const IdentityComponent& identity, const HealthComponent&) {
-        if (world.ecs().has<InactiveComponent>(other) || world.ecs().has<DespawningComponent>(other))
-            return;
-        if (identity.kind != SpawnKind::Role)
-            return;
-        if (camp == identity.camp || campGroup(camp) == 0 || campGroup(camp) == campGroup(identity.camp))
-            return;
-        if (hittable(world, other))
+        [&](Entity other, const IdentityComponent&, const HealthComponent&) {
+        if (ordinaryTarget(world, self, other))
             result.push_back(other);
     });
     return result;
@@ -225,10 +234,11 @@ Entity sightTarget(World& world, Entity self, const AiBrainComponent& brain, con
 {
     const FixedVec3 origin = world.ecs().get<TransformComponent>(self).position;
     const Entity locked    = brain.target;
-    if (const auto* other = world.ecs().tryGet<TransformComponent>(locked))
-        if (locked != self && contains(row.targetScopeX, origin.x - other->position.x) &&
-            contains(row.targetScopeZ, origin.z - other->position.z))
-            return locked;
+    if (ordinaryTarget(world, self, locked))
+        if (const auto* other = world.ecs().tryGet<TransformComponent>(locked))
+            if (contains(row.targetScopeX, origin.x - other->position.x) &&
+                contains(row.targetScopeZ, origin.z - other->position.z))
+                return locked;
     for (const Entity other : candidates(world, self))
     {
         const auto pos = world.ecs().get<TransformComponent>(other).position;
@@ -584,7 +594,7 @@ void selectTarget(World& world, Entity self, AiBrainComponent& brain, const conf
         brain.target = sightTarget(world, self, brain, row);
         return;
     }
-    if (hittable(world, brain.target))
+    if (ordinaryTarget(world, self, brain.target))
         return;
     const auto enemies = candidates(world, self);
     if (enemies.empty())
@@ -596,14 +606,14 @@ void selectTarget(World& world, Entity self, AiBrainComponent& brain, const conf
                                                             static_cast<int32_t>(enemies.size() - 1)))];
 }
 // 选择严格高于当前目标权重的有效攻击者，然后清空本周期记录。
-void changeTarget(World& world, AiBrainComponent& brain)
+void changeTarget(World& world, Entity self, AiBrainComponent& brain)
 {
     Fixed best;
     for (const auto& value : brain.threat)
-        if (value.source == brain.target)
+        if (value.source == brain.target && ordinaryTarget(world, self, value.source))
             best = value.damage;
     for (const auto& value : brain.threat)
-        if (value.damage > best && hittable(world, value.source))
+        if (value.damage > best && ordinaryTarget(world, self, value.source))
         {
             best            = value.damage;
             brain.target  = value.source;
@@ -827,7 +837,7 @@ private:
         if (elapsed >= Fixed::fromInt(10000))
         {
             elapsed -= Fixed::fromInt(10000);
-            changeTarget(m_world, brain());
+            changeTarget(m_world, m_self, brain());
         }
     }
 

@@ -48,6 +48,26 @@ const conf::ProfessionConfig& getProfession(const ProfessionTables& tables, conf
     return *row;
 }
 
+// 只按当前职业的显式覆盖重建，不继承上次外观或兄弟职业的覆盖。
+std::optional<BaseFashion> resolveBaseFashionIn(const ProfessionTables& tables, CharacterClass characterClass,
+                                              conf::ProfessionId professionId, const BaseFashion& creationFashion)
+{
+    if (characterClass != CharacterClass::kSwordman && characterClass != CharacterClass::kRanger &&
+        characterClass != CharacterClass::kMage)
+        return std::nullopt;
+    const auto* row = findProfession(tables, professionId);
+    if (!row || row->baseClassId != characterClass)
+        return std::nullopt;
+    auto result = creationFashion;
+    if (row->defaultHair > 0)
+        result[FashionPosition::kHair] = row->defaultHair;
+    if (row->defaultClothes > 0)
+        result[FashionPosition::kClothes] = row->defaultClothes;
+    if (row->defaultSkin > 0)
+        result[FashionPosition::kSkin] = row->defaultSkin;
+    return result;
+}
+
 // 从当前职业回溯到基础职业，返回基础职业在前的职业链。
 std::vector<conf::ProfessionId> chainFromBase(const ProfessionTables& tables, conf::ProfessionId professionId)
 {
@@ -100,6 +120,18 @@ std::vector<conf::SkillLeafId> learnedLeafIdsIn(const ProfessionTables& tables, 
     return leafIds;
 }
 }  // namespace
+
+std::optional<BaseFashion> resolveBaseFashion(CharacterClass characterClass, conf::ProfessionId professionId,
+                                            const BaseFashion& creationFashion)
+{
+    return resolveBaseFashionIn(loadedTables(), characterClass, professionId, creationFashion);
+}
+
+std::optional<BaseFashion> resolveBaseFashion(const conf::ConfigArchive& archive, CharacterClass characterClass,
+                                            conf::ProfessionId professionId, const BaseFashion& creationFashion)
+{
+    return resolveBaseFashionIn(archiveTables(archive), characterClass, professionId, creationFashion);
+}
 
 const conf::ProfessionConfig& baseProfession(CharacterClass characterClass)
 {

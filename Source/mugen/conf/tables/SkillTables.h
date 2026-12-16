@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/core/reflect/Reflect.h"
+#include "mugen/conf/HotbarLimits.h"
 #include "mugen/conf/SkillLeafId.h"
 #include "mugen/conf/tables/ProfessionTables.h"
 
@@ -29,8 +30,8 @@ enum class EnumSkillCastMode : int32_t
     HoldRelease = 2,  // 按住蓄力、松开释放；所指技能必须带松开动作序列。
 };
 
-// HUD 每页技能按钮节点数；装配栏键位固定 12 个（与 sim::kHotbarKeyCount 同值），一页超过该数无法绑定。
-inline constexpr int32_t kHotbarPageNodeCount = 12;
+// HUD 每页技能按钮节点数；当前一页容纳全部普通槽位，独立于全局槽位索引。
+inline constexpr int32_t kHotbarPageNodeCount = static_cast<int32_t>(kHotbarSlotCapacity);
 
 // 占用固定按键、不进装配栏的基础动作。
 enum class EnumBasicAction : int32_t

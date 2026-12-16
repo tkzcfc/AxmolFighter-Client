@@ -6,6 +6,7 @@
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/tables/LoadoutTables.h"
 #include "mugen/conf/tables/SkillTables.h"
+#include "mugen/sim/input/InputTypes.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 
 #include <string>
@@ -72,6 +73,24 @@ TEST_CASE("default setup uses the profession default loadout")
     CHECK(validateName(first) == "Ok");
     const auto base = loadout::defaultSetup(swordmanRole());
     CHECK(base.professionId == conf::ProfessionId{1});
+}
+
+TEST_CASE("all profession defaults preserve four new empty ordinary slots")
+{
+    loadConfig();
+    const auto& config = conf::Config::instance();
+    REQUIRE(config.table<conf::HotbarSlotConfig>().size() == sim::kHotbarKeyCount);
+    for (const auto& row : config.table<conf::DefaultLoadoutConfig>())
+    {
+        CAPTURE(static_cast<int32_t>(row.id));
+        const auto& profession = config.getById<conf::ProfessionConfig>(row.id);
+        const auto setup = loadout::defaultSetup(*character_class::defaultRoleId(profession.baseClassId), row.id);
+        REQUIRE(setup.hotbarLeafIds.size() == sim::kHotbarKeyCount);
+        CHECK(setup.hotbarLeafIds == row.hotbarLeafIds);
+        for (size_t i = 12; i < sim::kHotbarKeyCount; ++i)
+            CHECK(setup.hotbarLeafIds[i] == conf::SkillLeafId::None);
+        CHECK(validateName(setup) == "Ok");
+    }
 }
 
 TEST_CASE("loadout validate rejects an unknown profession")

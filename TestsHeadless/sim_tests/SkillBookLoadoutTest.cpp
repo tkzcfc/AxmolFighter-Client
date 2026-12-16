@@ -67,8 +67,9 @@ TEST_CASE("skill book follows an edited hotbar")
     player.camp        = 2;
     const auto moved = player.hotbarLeafIds[0];
     REQUIRE(moved != mugen::conf::SkillLeafId::None);
-    REQUIRE(player.hotbarLeafIds[7] == mugen::conf::SkillLeafId{0});
-    player.hotbarLeafIds[7] = moved;
+    REQUIRE(player.hotbarLeafIds.size() == kHotbarKeyCount);
+    REQUIRE(player.hotbarLeafIds[15] == mugen::conf::SkillLeafId{0});
+    player.hotbarLeafIds[15] = moved;
     player.hotbarLeafIds[0] = mugen::conf::SkillLeafId{0};
     REQUIRE(validateName(player) == "Ok");
 
@@ -77,8 +78,8 @@ TEST_CASE("skill book follows an edited hotbar")
     const auto& book  = world.ecs().get<SkillBookComponent>(hero);
     REQUIRE(book.hotbar.size() == player.hotbarLeafIds.size());
     CHECK(book.hotbar[0] == kNoSkill);
-    REQUIRE(book.hotbar[7] != kNoSkill);
-    CHECK(book.entries[static_cast<size_t>(book.hotbar[7])] == SkillEntryKey{SkillEntryKind::Hotbar, 8});
+    REQUIRE(book.hotbar[15] != kNoSkill);
+    CHECK(book.entries[static_cast<size_t>(book.hotbar[15])] == SkillEntryKey{SkillEntryKind::Hotbar, 16});
     // 同一条目换栏位后保留来源叶子和技能链。
     World reference;
     const Entity defaultHero = bootWithLoadout(
@@ -94,7 +95,7 @@ TEST_CASE("skill book follows an edited hotbar")
     std::vector<int32_t> movedChain;
     std::vector<int32_t> defaultChain;
     for (const auto& skill : book.skills)
-        if (skill.slot == book.hotbar[7])
+        if (skill.slot == book.hotbar[15])
         {
             CHECK(skill.leafId == moved);
             movedChain.push_back(skill.configId);

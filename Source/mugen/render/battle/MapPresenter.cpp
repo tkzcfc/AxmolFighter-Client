@@ -23,6 +23,7 @@ MapPresenter::Prepared& MapPresenter::Prepared::operator=(Prepared&& other) noex
     m_camera      = std::move(other.m_camera);
     m_mapKey      = std::move(other.m_mapKey);
     m_mapSize     = other.m_mapSize;
+    m_soundId     = std::exchange(other.m_soundId, 0);
     other.m_map         = nullptr;
     other.m_entityLayer = nullptr;
     other.m_mapKey.clear();
@@ -44,6 +45,7 @@ void MapPresenter::clearPublished()
     m_entityLayer = nullptr;
     m_camera.reset();
     m_mapSize = {};
+    m_soundId = 0;
     m_mapKey.clear();
 }
 
@@ -103,6 +105,7 @@ MapPresenter::Prepared MapPresenter::prepare(const std::string& mapKey)
     prepared.m_camera      = std::move(stagedCamera);
     prepared.m_mapKey      = mapKey;
     prepared.m_mapSize     = stagedSize;
+    prepared.m_soundId     = metadata.soundId;
     return prepared;
 }
 
@@ -117,6 +120,7 @@ void MapPresenter::publish(Prepared prepared)
     m_map         = prepared.m_map;
     m_entityLayer = prepared.m_entityLayer;
     m_mapSize     = prepared.m_mapSize;
+    m_soundId     = prepared.m_soundId;
     m_mapKey      = std::move(prepared.m_mapKey);
     bindCamera(std::move(prepared.m_camera));
     prepared.m_map->release();

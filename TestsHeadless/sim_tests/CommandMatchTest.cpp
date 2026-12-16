@@ -9,6 +9,10 @@
 #include "mugen/sim/Systems.h"
 #include "mugen/sim/skill/LoadoutRules.h"
 #include "mugen/sim/skill/SkillRules.h"
+#include "mugen/sim/net/NetCodec.h"
+#include "mugen/sim/input/InputSampler.h"
+#include "mugen/sim/replay/Replay.h"
+#include "mugen/sim/rollback/RollbackSession.h"
 
 using namespace mugen;
 using namespace mugen::sim;
@@ -76,7 +80,8 @@ private:
     std::vector<conf::battle::SkillDef> m_skills;
 };
 
-World makeWorld(bool advanced = false, bool pvp = false, bool offHotbar = false, bool relocateForbidden = false)
+World makeWorld(bool advanced = false, bool pvp = false, bool offHotbar = false, bool relocateForbidden = false,
+                size_t movedSlotIndex = 0)
 {
     WorldSetup setup;
     setup.seed = 31;
@@ -92,6 +97,7 @@ World makeWorld(bool advanced = false, bool pvp = false, bool offHotbar = false,
         player.hotbarLeafIds[0] = mugen::conf::SkillLeafId{0};
     if (relocateForbidden)
         std::swap(player.hotbarLeafIds[0], player.hotbarLeafIds[6]);
+    std::swap(player.hotbarLeafIds[0], player.hotbarLeafIds[movedSlotIndex]);
     setup.players = {player};
     World world;
     REQUIRE_FALSE(bootstrapBattle(world, setup).empty());
@@ -679,4 +685,81 @@ TEST_CASE("HoldReleaseTest: same-frame tap and buffered release enter release se
     const auto& def = conf::Config::instance().getById<conf::battle::SkillDef>(skillId);
     CHECK(castLeaf(world) == 10050);
     CHECK(world.ecs().get<ActionTimelineComponent>(entity).clips == def.releaseSequences.front());
+}
+
+TEST_CASE("HoldReleaseTest: slot16 casts and releases through codec snapshot replay and rollback")
+{
+    Definitions defs;
+    defs.holdRelease(10050);
+    auto world = makeWorld(false, false, false, false, 15);
+    rollback::RollbackSession session(0, 1);
+    session.setWorld(world.clone());
+    REQUIRE(session.advanceTo(3));
+    CHECK(session.world().ecs().get<SkillCastComponent>(hero(world)).skill == kNoSkill);
+
+    InputSampler sampler;
+    sampler.setKey(InputKey::Hotbar16, true);
+    PlayerInput press;
+    REQUIRE(net::decodePlayerInput(net::encodePlayerInput(sampler.sample(0)), press));
+    CHECK(press.held == InputKey::Hotbar16);
+    CHECK(press.pressed == InputKey::Hotbar16);
+    const auto first = inputtest::frameWith(1, press);
+    REQUIRE(world.tick(first));
+    REQUIRE(castLeaf(world) == 10050);
+    const auto entity = hero(world);
+    CHECK(world.ecs().get<SkillCastComponent>(entity).castKey == InputKey::Hotbar16);
+    const auto& book = world.ecs().get<SkillBookComponent>(entity);
+    REQUIRE(book.hotbar.size() == kHotbarKeyCount);
+    CHECK(book.hotbar[0] == kNoSkill);
+    REQUIRE(book.hotbar[15] != kNoSkill);
+    CHECK(book.entries[static_cast<size_t>(book.hotbar[15])] == SkillEntryKey{SkillEntryKind::Hotbar, 16});
+
+    ByteBuffer snapshot;
+    world.serialize(snapshot);
+    snapshot.resetPosition();
+    World restored;
+    REQUIRE(restored.deserialize(snapshot));
+    CHECK(restored.ecs().get<SkillCastComponent>(hero(restored)).castKey == InputKey::Hotbar16);
+
+    sampler.setKey(InputKey::Hotbar16, false);
+    FrameInput release;
+    REQUIRE(net::decodeFrameInput(net::encodeFrameInput(inputtest::frameWith(2, sampler.sample(0))), release));
+    CHECK(release.players.front().released == InputKey::Hotbar16);
+    const auto skillId = conf::Config::instance().getById<conf::SkillLeafConfig>(conf::SkillLeafId{10050}).skillId;
+    const auto& def = conf::Config::instance().getById<conf::battle::SkillDef>(skillId);
+    for (auto* current : {&world, &restored})
+    {
+        REQUIRE(current->tick(release));
+        CHECK(current->ecs().get<ActionTimelineComponent>(hero(*current)).clips == def.releaseSequences.front());
+        CHECK(current->ecs().get<SkillCastComponent>(hero(*current)).castKey == InputKey::None);
+        REQUIRE(current->tick(FrameInput{3, {}, {}, {}}));
+    }
+    CHECK(world.hash() == restored.hash());
+
+    session.addConfirmedInput(1, 0, press);
+    session.addConfirmedInput(2, 0, release.players.front());
+    REQUIRE(session.flushPendingRollback());
+    CHECK(session.stats().rollbacks == 1);
+    CHECK(session.hash() == world.hash());
+
+    Replay replay;
+    replay.configSchemaHash = 123;
+    replay.setup = world.setup();
+    replay.frames = {first, release, FrameInput{3, {}, {}, {}}};
+    replay.finalWorldHash = world.hash();
+    ByteBuffer replayBytes;
+    replay.serialize(replayBytes);
+    Replay decoded;
+    std::string error;
+    REQUIRE(decoded.deserialize(replayBytes, 123, error));
+    CHECK(decoded.frames.front().players.front().pressed == InputKey::Hotbar16);
+    CHECK(decoded.frames[1].players.front().released == InputKey::Hotbar16);
+    REQUIRE(decoded.setup.players.front().hotbarLeafIds.size() == kHotbarKeyCount);
+    CHECK(decoded.setup.players.front().hotbarLeafIds.back() == conf::SkillLeafId{10050});
+    World replayed;
+    REQUIRE_FALSE(bootstrapBattle(replayed, decoded.setup).empty());
+    replayed.ecs().get<TransformComponent>(hero(replayed)).towardX = 1;
+    for (const auto& frame : decoded.frames)
+        REQUIRE(replayed.tick(frame));
+    CHECK(replayed.hash() == decoded.finalWorldHash);
 }

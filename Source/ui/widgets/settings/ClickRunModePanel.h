@@ -12,7 +12,7 @@
 
 namespace gameui
 {
-// 以打开时的角色身份编辑草稿；只有显式保存才改写该角色的持久化选项。
+// 声音开关直接读写音频管理器；移动方式以打开时的角色身份编辑，显式保存后生效。
 class ClickRunModePanel : public Dialog
 {
 public:
@@ -33,6 +33,9 @@ private:
     bool canAcceptInput() const;
     void setAcceptsInput(bool acceptsInput);
     void paintDraft();
+    void paintAudio();
+    void toggleBGM();
+    void toggleSFX();
     void setStatus(const std::string& text, bool error);
     void chooseMode(mugen::sim::ClickRunMode mode);
     void saveDraft();
@@ -44,6 +47,10 @@ private:
     GController* m_mode = nullptr;
     GButton* m_runChoice = nullptr;
     GButton* m_walkThenRunChoice = nullptr;
+    GButton* m_bgmButton = nullptr;
+    GButton* m_sfxButton = nullptr;
+    GTextField* m_bgmStatusText = nullptr;
+    GTextField* m_sfxStatusText = nullptr;
     GButton* m_saveButton = nullptr;
     GButton* m_cancelButton = nullptr;
     GButton* m_closeButton = nullptr;

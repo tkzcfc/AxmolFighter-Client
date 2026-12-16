@@ -224,7 +224,7 @@ TEST_CASE("Packed semantics checks meaningful payloads in every operation vector
         op.when.kind = PredKind::Skill;
         op.when.subject = Subject::Applicator;
         op.when.subKind = static_cast<int32_t>(SkillCheck::OnCooldown);
-        op.when.targets = {{sim::SkillEntryKind::Command, 0}, {sim::SkillEntryKind::Hotbar, 12}};
+        op.when.targets = {{sim::SkillEntryKind::Command, 0}, {sim::SkillEntryKind::Hotbar, 16}};
         operationVector(valid, vector).push_back(op);
         Config config;
         REQUIRE(config.loadBytes(semanticBytes(valid)));
@@ -238,7 +238,7 @@ TEST_CASE("Packed semantics checks meaningful payloads in every operation vector
             {
             case 0: bad.stat = static_cast<BuffStat>(107); break;
             case 1: bad.when.subKind = 9; break;
-            case 2: bad.when.targets[1].value = 13; break;
+            case 2: bad.when.targets[1].value = 17; break;
             case 3: bad.value.res = ResourceId::None; break;
             case 4: bad.kind = static_cast<BuffOpKind>(29); break;
             case 5: bad.when.subject = static_cast<Subject>(3); break;

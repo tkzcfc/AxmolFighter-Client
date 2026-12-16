@@ -10,6 +10,7 @@
 #include "ui/widgets/common/MessageDialog.h"
 #include "mugen/conf/ReflectedConfig.h"
 #include "mugen/conf/CharacterClassRules.h"
+#include "mugen/sim/input/ArtifactLoadoutRules.h"
 #include "mugen/conf/GameDef.h"
 #include "mugen/render/spine/MgSkeletonAnimation.h"
 #include "fairygui/UIPackage.h"
@@ -26,9 +27,6 @@ const char* kItemUrl = "ui://Panel_Weapon/WeaponItem";
 
 // 神器活动槽的固定数量（槽位 1、2）。
 constexpr size_t kArtifactSlotCount = 2;
-// 指派候选的职业范围；0 表示全职业行，不进入指派列表。
-constexpr int32_t kAssignOccupationMin = 1;
-constexpr int32_t kAssignOccupationMax = 4;
 
 void setItemSelectedVisual(GComponent* item, bool selected)
 {
@@ -205,7 +203,6 @@ void WeaponMainPanel::bindArtifactSlots()
 
 void WeaponMainPanel::onShow()
 {
-    WeaponLocalState::instance().ensureUnlockedForOccupation(occupation());
     // 重新显示时退出指派模式，列表恢复本职业过滤。
     m_assignSlot = -1;
     rebuildList();
@@ -330,14 +327,15 @@ int32_t WeaponMainPanel::occupation() const
         return 0;
     }
 
-    if (const auto cls = mugen::character_class::fromId(session->selectedCharacter.classID))
+    const auto creationClass = mugen::character_class::fromId(session->selectedCharacter.classID)
+                                   .value_or(mugen::CharacterClass::kUnknown);
+    std::string error;
+    if (const auto cls = mugen::sim::artifact::rules::resolveBaseClass(
+            creationClass, mugen::conf::ProfessionId{session->selectedCharacter.professionId}, error))
         return static_cast<int32_t>(*cls);
-    if (const auto cls = mugen::character_class::fromRoleId(session->selectedCharacter.classID))
-        return static_cast<int32_t>(*cls);
-    {
-        AXLOGE("WeaponMainPanel: invalid selected class or role {}", session->selectedCharacter.classID);
-        return 0;
-    }
+    AXLOGE("WeaponMainPanel: invalid class {} or profession {}: {}", session->selectedCharacter.classID,
+           session->selectedCharacter.professionId, error);
+    return 0;
 }
 
 const mugen::conf::ArmamentConfig* WeaponMainPanel::findConfig(int32_t armamentId) const
@@ -348,34 +346,17 @@ const mugen::conf::ArmamentConfig* WeaponMainPanel::findConfig(int32_t armamentI
     return cfg;
 }
 
-// 按参数职业查武装行：主键查找加线性扫描兜底，职业严格匹配、绝不回退到其他职业的行。
-// 指派列表与槽位图标必须用行自身职业调用，而非面板当前职业。
+// 武装配置只通过权威联合键查找。
 const mugen::conf::ArmamentConfig* WeaponMainPanel::findConfigFor(int32_t armamentId, int32_t occ) const
 {
-    const auto* cfg =
-        mugen::conf::Config::instance().find<mugen::conf::ArmamentConfig>({armamentId, occ});
-    if (cfg && cfg->occupation == occ)
-        return cfg;
-
-    // Linear scan fallback if archive sort/lookup ever mismatches.
-    for (const auto& row : mugen::conf::Config::instance().table<mugen::conf::ArmamentConfig>())
-    {
-        if (row.id == armamentId && row.occupation == occ)
-            return &row;
-    }
-    return nullptr;
+    return mugen::conf::Config::instance().find<mugen::conf::ArmamentConfig>({armamentId, occ});
 }
 
 // 按（武装、职业、星级）联合查找作者星级行，扫描方式与世界校验同源。
 const mugen::conf::ArtifactConfig* WeaponMainPanel::findArtifactStarRow(int32_t armamentId, int32_t occ,
                                                                         int32_t star) const
 {
-    for (const auto& candidate : mugen::conf::Config::instance().table<mugen::conf::ArtifactConfig>())
-    {
-        if (candidate.armamentId == armamentId && candidate.occupation == occ && candidate.star == star)
-            return &candidate;
-    }
-    return nullptr;
+    return mugen::sim::artifact::rules::findStarRow(armamentId, occ, star);
 }
 
 void WeaponMainPanel::bindItem(GComponent* item, int32_t armamentId, bool selected, int32_t occ)
@@ -407,13 +388,21 @@ void WeaponMainPanel::rebuildList()
     m_itemList->getItemPool()->clear();
     m_itemList->setNumItems(0);
 
-    // 指派模式：候选来自全部职业 1..4 的武装行（0 为全职业行，不参与指派）。
+    // 指派候选只包含已拥有的本基础职业武装，并校验实例星级的作者技能。
     if (m_assignSlot >= 0)
     {
+        const auto occ = occupation();
+        const auto* session = AppContext::get().gameSession();
         const auto& table = mugen::conf::Config::instance().table<mugen::conf::ArmamentConfig>();
         for (const auto& row : table)
         {
-            if (row.occupation < kAssignOccupationMin || row.occupation > kAssignOccupationMax)
+            const auto* inst = state.find(row.id);
+            std::string error;
+            if (!session || row.occupation != occ || occ == 0 || !inst || !inst->unlocked ||
+                !mugen::sim::artifact::rules::validateSlots(
+                    static_cast<mugen::CharacterClass>(occ),
+                    mugen::conf::ProfessionId{session->selectedCharacter.professionId},
+                    {{row.id, occ, inst->star}}, error))
                 continue;
             m_listIds.push_back(row.id);
             m_listOccupations.push_back(row.occupation);
@@ -614,26 +603,28 @@ void WeaponMainPanel::onClickArtifactSlot(int32_t slotIndex)
         return;
     }
 
-    // 进入指派模式：候选列表换成全职业 1..4 的武装行。
+    // 进入指派模式，候选保持当前基础职业与已拥有实例过滤。
     m_assignSlot = slotIndex;
     rebuildList();
 }
 
-// 指派列表点击：按该行自身职业校验作者星级行、技能元数据与两槽职业唯一性，
+// 指派列表点击：重查实例归属、作者星级技能与两槽基础职业，
 // 校验未通过时保留当前草稿与指派模式。
 void WeaponMainPanel::tryAssignFromRow(int32_t armamentId, int32_t rowOccupation)
 {
     if (m_assignSlot < 0)
         return;
 
-    // 星级优先用本地实例星级（须存在同星级的作者行），否则退回 1 星作者行；
-    // 两者皆缺即无作者星级行，拒绝；实例星级绝不作为无作者行时的存储星级。
+    // 星级必须来自已拥有实例，不制造一星候选。
     const auto* inst    = WeaponLocalState::instance().find(armamentId);
+    if (!inst || !inst->unlocked || rowOccupation != occupation() || !findConfigFor(armamentId, rowOccupation))
+    {
+        MessageDialog::show("请选择已拥有的当前职业武装。");
+        return;
+    }
     const mugen::conf::ArtifactConfig* starRow = nullptr;
-    if (inst && inst->star >= 1 && inst->star <= WeaponLocalState::kMaxStar)
+    if (inst->star >= 1 && inst->star <= WeaponLocalState::kMaxStar)
         starRow = findArtifactStarRow(armamentId, rowOccupation, inst->star);
-    if (!starRow)
-        starRow = findArtifactStarRow(armamentId, rowOccupation, 1);
     if (!starRow)
     {
         AXLOGW("WeaponMainPanel: no authored artifact star row for armament={} occupation={}", armamentId,
@@ -655,19 +646,14 @@ void WeaponMainPanel::tryAssignFromRow(int32_t armamentId, int32_t rowOccupation
         MessageDialog::show("神器技能资料不完整，请选择其他武装。");
         return;
     }
-    // 两个占用槽不得同职业；不清空另一槽、不自动切职业。
-    const int32_t other = 1 - m_assignSlot;
-    if (m_artifactDraft[other].armamentId != 0 && m_artifactDraft[other].occupation == rowOccupation)
-    {
-        AXLOGW("WeaponMainPanel: artifact slot {} already equips occupation {}", other + 1, rowOccupation);
-        MessageDialog::show(fmt::format("槽位 {} 已装配同职业武装，请选择其他职业。", other + 1));
-        return;
-    }
-
     auto draft        = m_artifactDraft;
     draft[m_assignSlot] = {armamentId, rowOccupation, starRow->star};
     std::string encodeError;
-    if (!encodeArtifactSlots(buildArtifactSlotVector(draft), encodeError))
+    const auto* session = AppContext::get().gameSession();
+    if (!session || !mugen::sim::artifact::rules::validateSlots(
+                        static_cast<mugen::CharacterClass>(occupation()),
+                        mugen::conf::ProfessionId{session->selectedCharacter.professionId},
+                        buildArtifactSlotVector(draft), encodeError))
     {
         AXLOGW("WeaponMainPanel: artifact slots rejected before save: {}", encodeError);
         MessageDialog::show("神器槽位数据无效，请重新选择武装。");

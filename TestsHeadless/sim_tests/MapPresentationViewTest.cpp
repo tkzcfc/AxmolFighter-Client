@@ -292,9 +292,9 @@ TEST_CASE("MapPresentationView snapshot v30 roundtrips and rejects other version
     checkRejected(wrongKeySnapshot);
 }
 
-TEST_CASE("MapPresentationView replay v25 roundtrips and rejects v24 headers")
+TEST_CASE("MapPresentationView replay v26 roundtrips and rejects v25 headers")
 {
-    CHECK(kReplayVersion == 25);
+    CHECK(kReplayVersion == 26);
     World world = makeBattleWorld();
     Replay replay;
     replay.configSchemaHash = conf::configSchemaHash();
@@ -315,7 +315,7 @@ TEST_CASE("MapPresentationView replay v25 roundtrips and rejects v24 headers")
     BinaryReader header(bytes);
     uint32_t version = 0;
     REQUIRE(header.read(version));
-    CHECK(version == 25);
+    CHECK(version == 26);
     bytes.resetPosition();
     Replay restored;
     std::string error;
@@ -331,7 +331,7 @@ TEST_CASE("MapPresentationView replay v25 roundtrips and rejects v24 headers")
     CHECK(view::readMapPresentation(replayed) == view::readMapPresentation(world));
 
     bytes.resetPosition(4);
-    bytes.writeUint32(24);
+    bytes.writeUint32(25);
     bytes.resetPosition();
     CHECK_FALSE(restored.deserialize(bytes, replay.configSchemaHash, error));
     CHECK(error == "Unsupported or truncated replay header");

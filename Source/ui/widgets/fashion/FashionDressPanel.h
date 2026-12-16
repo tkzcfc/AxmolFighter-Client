@@ -66,7 +66,6 @@ private:
     void applySuit(int32_t suitId);
     void applyFashion(int32_t fashionId);
     int32_t occupation() const;
-    int32_t roleId() const;
     const mugen::conf::FashionConfig* findFashion(int32_t fashionId) const;
     std::vector<const mugen::conf::FashionConfig*> fashionsForPart(mugen::FashionPosition part) const;
     std::vector<const mugen::conf::FashionSuitConfig*> suitsForOccupation() const;

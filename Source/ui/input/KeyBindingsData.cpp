@@ -42,6 +42,10 @@ const std::pair<std::string_view, BoundInput> kInputNames[] = {
     {"Hotbar10", {false, DirectionKey::Left, InputKey::Hotbar10}},
     {"Hotbar11", {false, DirectionKey::Left, InputKey::Hotbar11}},
     {"Hotbar12", {false, DirectionKey::Left, InputKey::Hotbar12}},
+    {"Hotbar13", {false, DirectionKey::Left, InputKey::Hotbar13}},
+    {"Hotbar14", {false, DirectionKey::Left, InputKey::Hotbar14}},
+    {"Hotbar15", {false, DirectionKey::Left, InputKey::Hotbar15}},
+    {"Hotbar16", {false, DirectionKey::Left, InputKey::Hotbar16}},
     {"Artifact1", {false, DirectionKey::Left, InputKey::Artifact1}},
     {"Artifact2", {false, DirectionKey::Left, InputKey::Artifact2}},
 };
@@ -82,6 +86,10 @@ NamedKeyBindings defaultKeyBindings()
         {"KEY_R", {false, DirectionKey::Left, InputKey::Hotbar10}},
         {"KEY_T", {false, DirectionKey::Left, InputKey::Hotbar11}},
         {"KEY_Y", {false, DirectionKey::Left, InputKey::Hotbar12}},
+        {"KEY_U", {false, DirectionKey::Left, InputKey::Hotbar13}},
+        {"KEY_I", {false, DirectionKey::Left, InputKey::Hotbar14}},
+        {"KEY_O", {false, DirectionKey::Left, InputKey::Hotbar15}},
+        {"KEY_P", {false, DirectionKey::Left, InputKey::Hotbar16}},
         {"KEY_N", {false, DirectionKey::Left, InputKey::Artifact1}},
         {"KEY_M", {false, DirectionKey::Left, InputKey::Artifact2}},
     };
@@ -95,12 +103,6 @@ bool validateKeyBindings(const NamedKeyBindings& bindings, std::string& error)
         error = "Binding set is empty";
         return false;
     }
-    bool hasLeft   = false;
-    bool hasRight  = false;
-    bool hasUp     = false;
-    bool hasDown   = false;
-    bool hasAttack = false;
-    bool hasSkill  = false;
     for (const auto& [name, input] : bindings)
     {
         if (std::find(std::begin(kPhysicalKeyNames), std::end(kPhysicalKeyNames), name) == std::end(kPhysicalKeyNames))
@@ -113,43 +115,22 @@ bool validateKeyBindings(const NamedKeyBindings& bindings, std::string& error)
             error = "Unknown logical input for physical key: " + name;
             return false;
         }
-        if (input.isDirection)
-        {
-            switch (input.direction)
-            {
-            case DirectionKey::Left:
-                hasLeft = true;
-                break;
-            case DirectionKey::Right:
-                hasRight = true;
-                break;
-            case DirectionKey::Up:
-                hasUp = true;
-                break;
-            case DirectionKey::Down:
-                hasDown = true;
-                break;
-            }
-        }
-        else if (input.key == InputKey::Attack)
-            hasAttack = true;
-        else if (input.key == InputKey::Skill)
-            hasSkill = true;
     }
     std::string missing;
-    const auto appendMissing = [&](const char* name, bool present) {
+    // 持久化的是完整键位集；缺少任何动作都拒绝整份数据，交由存储适配层重建默认值。
+    for (const auto& [requiredName, requiredInput] : kInputNames)
+    {
+        const bool present = std::any_of(bindings.begin(), bindings.end(), [&](const auto& binding) {
+            const auto& input = binding.second;
+            return input.isDirection == requiredInput.isDirection &&
+                   (input.isDirection ? input.direction == requiredInput.direction : input.key == requiredInput.key);
+        });
         if (present)
-            return;
+            continue;
         if (!missing.empty())
             missing += ", ";
-        missing += name;
-    };
-    appendMissing("Left", hasLeft);
-    appendMissing("Right", hasRight);
-    appendMissing("Up", hasUp);
-    appendMissing("Down", hasDown);
-    appendMissing("Attack", hasAttack);
-    appendMissing("Skill", hasSkill);
+        missing += requiredName;
+    }
     if (!missing.empty())
     {
         error = "Missing required binding: " + missing;

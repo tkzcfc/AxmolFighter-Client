@@ -235,7 +235,7 @@ struct AutoFightWorld
         skillTwo = nextTestSkillId();
         conf::ArtifactConfig one = makeStarRow(armamentOne, 1, 3, skillOne);
         one.skill.skillAiAuto     = std::move(skillAiAutoOne);
-        conf::ArtifactConfig two = makeStarRow(armamentTwo, 2, 5, skillTwo);
+        conf::ArtifactConfig two = makeStarRow(armamentTwo, 1, 5, skillTwo);
         two.skill.skillAiAuto     = std::move(skillAiAutoTwo);
         artifacts.add(std::move(one));
         artifacts.add(std::move(two));
@@ -245,7 +245,7 @@ struct AutoFightWorld
             PlayerSetup setup;
             setup.slot = 0;
             setup.artifactSlots.push_back({armamentOne, 1, 3});
-            setup.artifactSlots.push_back({armamentTwo, 2, 5});
+            setup.artifactSlots.push_back({armamentTwo, 1, 5});
             world.ecs().get<ArtifactSlotsComponent>(player) = artifact::rules::buildSlots(setup);
         }
     }
@@ -796,7 +796,7 @@ TEST_CASE("LocalAutoFight")
         PlayerSetup setup;
         setup.slot = 0;
         setup.artifactSlots.push_back({h.armamentOne, 1, 3});
-        setup.artifactSlots.push_back({h.armamentTwo, 2, 5});
+        setup.artifactSlots.push_back({h.armamentTwo, 1, 5});
         h.world.ecs().get<ArtifactSlotsComponent>(h.player) = artifact::rules::buildSlots(setup);
         const auto rebuiltOne = sampleAuto(h, controller);
         REQUIRE(rebuiltOne.has_value());

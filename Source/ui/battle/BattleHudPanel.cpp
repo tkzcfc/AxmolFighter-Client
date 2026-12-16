@@ -4,6 +4,7 @@
 #include "axmol.h"
 #include "mugen/conf/CharacterClassRules.h"
 #include "mugen/conf/ReflectedConfig.h"
+#include "mugen/conf/tables/SkillTables.h"
 #include "mugen/sim/input/InputTypes.h"
 #include "mugen/sim/view/HudView.h"
 #include "rapidjson/document.h"
@@ -168,6 +169,7 @@ void BattleHudPanel::onCreate()
     bindArtifactButtons();
     bindPartyHud();
     bindJoystick();
+    layoutTouchControls();
     // 只在此处绑定一次 battleText；文本表现借用其子节点直到 onDestroy。
     m_textPresentation = std::make_unique<BattleTextPresentation>(*getChild<GComponent>("battleText"));
     m_textEpoch        = m_battle.textEpoch();
@@ -314,6 +316,8 @@ void BattleHudPanel::bindSkillButtons()
         m_skillButtons.push_back(binding);
         bindSkillButton(m_skillButtons.size() - 1);
     }
+    AXASSERT(m_skillButtons.size() == static_cast<size_t>(mugen::conf::kHotbarPageNodeCount),
+             "BattleHudPanel: published skill node count must match the hotbar page capacity");
     applyCurrentHotbarPage();
     if (const std::string_view pageArg = LaunchOptions::get("hud-page"); !pageArg.empty())
     {
@@ -330,6 +334,51 @@ void BattleHudPanel::bindSkillButtons()
             for (size_t step = 0; step < m_pager.pageCount() && m_pager.currentPageIndex() != wantedIndex; ++step)
                 onClickPageFlip(nullptr);
         }
+    }
+}
+
+void BattleHudPanel::layoutTouchControls()
+{
+    const auto safeArea = ax::Director::getInstance()->getSafeAreaRect();
+    auto* uiRoot = GRoot::getInstance();
+    auto* content = getContent();
+    const auto topLeft = content->globalToLocal(uiRoot->worldToRoot({safeArea.getMinX(), safeArea.getMaxY()}));
+    const auto bottomRight = content->globalToLocal(uiRoot->worldToRoot({safeArea.getMaxX(), safeArea.getMinY()}));
+    const float left = std::max(0.0f, topLeft.x);
+    const float top = std::max(0.0f, topLeft.y);
+    const float right = std::min(content->getWidth(), bottomRight.x);
+    const float bottom = std::min(content->getHeight(), bottomRight.y);
+    const std::array<float, 4> bounds{left, top, right, bottom};
+    // 按下效果也会修改按钮缩放；安全区未变化时不覆盖其交互动画。
+    if (m_touchLayoutBounds.has_value() && *m_touchLayoutBounds == bounds)
+        return;
+    m_touchLayoutBounds = bounds;
+    const float scale = std::min({1.0f, (right - left) / 1280.0f, (bottom - top) / 720.0f});
+
+    auto* pad = getChild<GComponent>("skillPad");
+    pad->setScale(scale, scale);
+    pad->setPosition(right - (pad->getWidth() + 16.0f) * scale, bottom - (pad->getHeight() + 16.0f) * scale);
+    auto* joystick = getChild<GComponent>("joystick");
+    joystick->setScale(scale, scale);
+    joystick->setPosition(left + 16.0f * scale, bottom - (joystick->getHeight() + 16.0f) * scale);
+
+    const std::array<std::pair<GTextField*, float>, 3> comboRows = {
+        std::pair{m_comboCount, 60.0f}, std::pair{m_comboGrade, 100.0f}, std::pair{m_comboExperience, 128.0f}};
+    for (const auto& [text, y] : comboRows)
+    {
+        text->setScale(scale, scale);
+        text->setPosition(right - (text->getWidth() + 28.0f) * scale, top + y * scale);
+    }
+
+    const float center = (left + right) * 0.5f;
+    for (size_t i = 0; i < m_artifactButtons.size(); ++i)
+    {
+        auto* button = m_artifactButtons[i].button;
+        if (!button)
+            continue;
+        button->setScale(scale, scale);
+        button->setPosition(center + (i == 0 ? -100.0f : 12.0f) * scale,
+                            bottom - (button->getHeight() + 32.0f) * scale);
     }
 }
 
@@ -701,6 +750,7 @@ void BattleHudPanel::showTransition(bool visible)
 
 void BattleHudPanel::refreshHud(float dt)
 {
+    layoutTouchControls();
     // 纪元与文本交付先于玩家视图有效性判断：缺数据时仍须清空或推进已接受的文本。
     if (m_battle.textPresentationRevealed())
     {

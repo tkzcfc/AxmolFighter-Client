@@ -4,11 +4,12 @@
 
 #include "ui/utils/UiQualityRes.h"
 #include "ui/progress/FashionSave.h"
+#include "ui/progress/SessionFashionAppearance.h"
+#include "core/event/EventDispatcher.h"
 #include "ui/widgets/common/MessageDialog.h"
 
 #include "AppContext.h"
 #include "mugen/conf/ReflectedConfig.h"
-#include "mugen/conf/CharacterClassRules.h"
 #include "fairygui/GLoader3D.h"
 #include "fairygui/UIPackage.h"
 
@@ -75,6 +76,9 @@ GComponent* FashionDressPanel::container() const
 
 void FashionDressPanel::onCreate()
 {
+    auto* events = AppContext::get().eventDispatcher();
+    for (const auto event : {game::GameEvent::ProfessionAppearanceChanged, game::GameEvent::ArmamentAppearanceChanged})
+        events->subscribe(event, this, [this] { refreshAvatar(); });
     addClickListener(getChild<GButton>("btnBack"), [this](EventContext*) { onBack(); });
 
     auto* root     = container();
@@ -110,6 +114,7 @@ void FashionDressPanel::onHide()
 
 void FashionDressPanel::onDestroy()
 {
+    AppContext::get().eventDispatcher()->unsubscribeAll(this);
     if (m_avatarLoader)
         m_avatarLoader->setContent(nullptr);
     m_avatarLoader = nullptr;
@@ -215,23 +220,6 @@ int32_t FashionDressPanel::occupation() const
 {
     auto* session = AppContext::get().gameSession();
     return session ? session->selectedCharacter.classID : 0;
-}
-
-int32_t FashionDressPanel::roleId() const
-{
-    const auto cls = mugen::character_class::fromId(occupation());
-    if (!cls)
-    {
-        AXLOGE("FashionDressPanel: selected class is invalid");
-        return 0;
-    }
-    const auto roleId = mugen::character_class::defaultRoleId(*cls);
-    if (!roleId)
-    {
-        AXLOGE("FashionDressPanel: selected class has no default role");
-        return 0;
-    }
-    return *roleId;
 }
 
 const mugen::conf::FashionConfig* FashionDressPanel::findFashion(int32_t fashionId) const
@@ -497,14 +485,11 @@ void FashionDressPanel::refreshAvatar()
     if (!session || !m_avatarLoader)
         return;
 
-    mugen::FashionAppearance appearance;
-    appearance.roleId = roleId();
+    CharacterFashionOptions options;
+    options.costumeDraft = &m_draftEquip;
+    const auto appearance = buildSessionFashionAppearance(options);
     if (appearance.roleId <= 0)
         return;
-    for (const auto& skin : session->selectedCharacter.defaultSkins)
-        appearance.baseFashion[static_cast<mugen::FashionPosition>(skin.position)] = skin.resFashionId;
-    for (const auto& kv : m_draftEquip)
-        appearance.equipFashion[kv.first] = kv.second;
 
     // Reuse avatar via setAppearance — full create/rebuild each click freezes the UI.
     if (m_avatar)

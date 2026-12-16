@@ -87,7 +87,7 @@ TEST_CASE("Attribute curve typed lookup leaves config schema and archive bytes u
 {
     const auto archive = attributeFixture();
     const auto bytes = archiveBytes(archive);
-    CHECK(configSchemaHash() == 569515162425661917ULL);
+    CHECK(configSchemaHash() == 9982992328165368411ULL);
     CHECK(kConfigVersion == 1);
     Config config;
     REQUIRE(config.loadBytes(bytes));

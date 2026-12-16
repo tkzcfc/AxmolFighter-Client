@@ -47,6 +47,9 @@ void SkillConfigPanel::onCreate()
 
     auto* root      = container();
     m_skillPad      = root->getChild("skillPad")->as<GComponent>();
+    // 保留场景中的预览位置和 480 高度；父节点统一缩放，让槽位命中与拖放高亮使用同一变换。
+    const float skillPadScale = 480.0f / m_skillPad->getHeight();
+    m_skillPad->setScale(skillPadScale, skillPadScale);
     m_skillList     = root->getChild("skillList")->as<GList>();
     m_titleText     = root->getChild("titleText")->as<GTextField>();
     m_hintText      = root->getChild("hintText")->as<GTextField>();

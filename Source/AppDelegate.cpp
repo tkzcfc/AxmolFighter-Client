@@ -32,7 +32,7 @@
 #define USE_AUDIO_ENGINE 1
 
 #if USE_AUDIO_ENGINE
-#    include "audio/AudioEngine.h"
+#    include "core/audio/AudioManager.h"
 #endif
 
 #if _AX_TESTS
@@ -134,7 +134,7 @@ void AppDelegate::applicationDidEnterBackground()
     Director::getInstance()->stopAnimation();
 
 #if USE_AUDIO_ENGINE
-    AudioEngine::pauseAll();
+    game::AudioManager::getInstance()->setApplicationBackgrounded(true);
 #endif
 }
 
@@ -144,7 +144,7 @@ void AppDelegate::applicationWillEnterForeground()
     Director::getInstance()->startAnimation();
 
 #if USE_AUDIO_ENGINE
-    AudioEngine::resumeAll();
+    game::AudioManager::getInstance()->setApplicationBackgrounded(false);
 #endif
 }
 

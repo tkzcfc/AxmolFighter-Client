@@ -4,6 +4,8 @@
 #if defined(RUNTIME_IN_AXMOL) && _AX_TESTS
 #    include "NetRecoveryTransportTest.h"
 #    include "WidgetTestContext.h"
+#    include "../TestsHeadless/support/ScopedConfigOverride.h"
+#    include "core/event/EventDispatcher.h"
 #    include "audio/AudioEngine.h"
 #    include "model/GameSessionModel.h"
 #    include "mugen/conf/CharacterClassRules.h"
@@ -12,6 +14,7 @@
 #    include "mugen/conf/tables/LoadoutTables.h"
 #    include "mugen/conf/tables/ProfessionTables.h"
 #    include "net/client_game.pb.h"
+#    include "ui/progress/SessionFashionAppearance.h"
 #    include "ui/widgets/common/MessageDialog.h"
 #    include "ui/widgets/profession/ProfessionPanel.h"
 #    include "ui/widgets/skill/SkillLocalState.h"
@@ -65,6 +68,7 @@ public:
 
     ~ProfessionFixture()
     {
+        AppContext::get().eventDispatcher()->unsubscribeAll(this);
         manager().closeAll();
         client().invalidateSession();
         skills().resetSession();
@@ -80,6 +84,8 @@ public:
     SkillLocalState& skills() { return SkillLocalState::instance(); }
     game::model::GameSessionModel& session() { return *AppContext::get().gameSession(); }
     int32_t serial() { return Wire::lastSerial(client()); }
+    int appearanceRefreshes = 0;
+    mugen::FashionAppearance lastAppearance;
 
     void selectCharacter()
     {
@@ -108,6 +114,13 @@ public:
         REQUIRE(skills().characterId() == kCharacter);
         REQUIRE(skills().professionId() == character->profession_id());
         REQUIRE_FALSE(client().isBusy());
+        AppContext::get().eventDispatcher()->subscribe(game::GameEvent::ProfessionAppearanceChanged, this, [this] {
+            ++appearanceRefreshes;
+            lastAppearance = buildSessionFashionAppearance();
+            CHECK(session().selectedCharacter.professionId == skills().professionId());
+            if (auto* listed = session().findCharacter(kCharacter))
+                CHECK(listed->professionId == skills().professionId());
+        });
     }
 
     std::shared_ptr<ProfessionPanel> openPanel()
@@ -225,12 +238,19 @@ TEST_SUITE("ProfessionRetry")
         REQUIRE(target != rows.end());
         const auto targetId = static_cast<int32_t>(target->id);
         REQUIRE(targetId != skills().professionId());
+        mugen::test::ScopedConfigOverride<mugen::conf::ProfessionConfig> outfit(*target);
+        outfit.value().defaultHair = 101014;
+        outfit.value().defaultClothes = 101012;
+        outfit.value().defaultSkin = 101007;
+        session().selectedCharacter.defaultSkins = {{static_cast<int32_t>(mugen::FashionPosition::kHair), 101004}};
+        session().characters.push_back(session().selectedCharacter);
         click(a);
         REQUIRE(a.isSelected());
         REQUIRE_FALSE(b.isSelected());
         const auto before = serial();
         click(submit);
         failWrite(before);
+        CHECK(appearanceRefreshes == 0);
         checkProfessionRequest(1, targetId);
         const auto first = serial();
         // 即使卡已禁用，仍向真实监听器派发一次遗留点击。
@@ -249,6 +269,37 @@ TEST_SUITE("ProfessionRetry")
         acknowledge(first, reply);
         CHECK(skills().professionId() == targetId);
         CHECK(session().selectedCharacter.professionId == targetId);
+        CHECK(appearanceRefreshes == 1);
+        CHECK(lastAppearance.baseFashion.at(mugen::FashionPosition::kHair) == 101014);
+        CHECK(lastAppearance.baseFashion.at(mugen::FashionPosition::kClothes) == 101012);
+        CHECK(lastAppearance.baseFashion.at(mugen::FashionPosition::kSkin) == 101007);
+        CHECK(buildCharacterFashionAppearance(session().characters.front()).baseFashion == lastAppearance.baseFashion);
+        CHECK(session().selectedCharacter.defaultSkins.front().resFashionId == 101004);
+        skills().changeProfession(targetId, {});
+        CHECK(appearanceRefreshes == 1);
+    }
+
+    TEST_CASE_FIXTURE(ProfessionFixture, "failed profession confirmations never publish an appearance refresh")
+    {
+        selectCharacter();
+        session().characters.push_back(session().selectedCharacter);
+        const auto before = serial();
+        skills().changeProfession(12, {});
+        REQUIRE(serial() == before + 1);
+        PB::Game::ProfessionChangeResp reply;
+        reply.set_profession_id(12);
+        for (const auto& slot : mugen::conf::Config::instance().table<mugen::conf::HotbarSlotConfig>())
+            reply.add_slots()->set_slot(static_cast<int32_t>(slot.id));
+        SUBCASE("server rejection") { reply.set_code(1); }
+        SUBCASE("unexpected profession") { reply.set_profession_id(1); }
+        SUBCASE("incomplete authoritative slots") { reply.clear_slots(); }
+        SUBCASE("session replaced before confirmation") { session().selectedCharacterID = kCharacter + 1; }
+        Wire::sent(client(), serial());
+        Wire::receive(client(), kConnection, serial(), reply.SerializeAsString(), net::CMD_BUSINESS,
+                      static_cast<uint16_t>(PB::Game::ProfessionChangeResp::Id));
+        CHECK(appearanceRefreshes == 0);
+        CHECK(session().selectedCharacter.professionId == 11);
+        CHECK(session().characters.front().professionId == 11);
     }
 
     TEST_CASE_FIXTURE(ProfessionFixture, "profession controls cannot submit or discard an unsent skill upgrade")
@@ -292,6 +343,102 @@ TEST_SUITE("ProfessionRetry")
         acknowledge(first, reply);
         REQUIRE(skills().findLeaf(leaf->leafId));
         CHECK(skills().findLeaf(leaf->leafId)->level == reply.level());
+    }
+}
+
+TEST_SUITE("CharacterFashionAppearance")
+{
+    TEST_CASE("profession branches compose over creation choices and remain below worn costumes")
+    {
+        using namespace mugen;
+        auto& config = conf::Config::instance();
+        REQUIRE((config.loaded() || config.load("/mugen/config/config.bin")));
+        mugen::test::ScopedConfigOverride<conf::ProfessionConfig> branch(config.get<conf::ProfessionConfig>(11));
+        mugen::test::ScopedConfigOverride<conf::ProfessionConfig> sibling(config.get<conf::ProfessionConfig>(12));
+        branch.value().defaultHair = 101014;
+        branch.value().defaultClothes = 101012;
+        branch.value().defaultSkin = 101007;
+        sibling.value().defaultHair = 0;
+        sibling.value().defaultClothes = 101002;
+        sibling.value().defaultSkin = 0;
+
+        game::model::CharacterModel character;
+        character.characterID = kCharacter;
+        character.classID = 1;
+        character.professionId = 1;
+        character.defaultSkins = {{static_cast<int32_t>(FashionPosition::kHair), 101004},
+                                  {static_cast<int32_t>(FashionPosition::kClothes), 101022},
+                                  {static_cast<int32_t>(FashionPosition::kSkin), 101017},
+                                  {static_cast<int32_t>(FashionPosition::kHat), 101011}};
+        const auto creation = buildCharacterFashionAppearance(character);
+        REQUIRE(creation.roleId > 0);
+        CHECK(creation.baseFashion.at(FashionPosition::kClothes) == 101022);
+        character.professionId = 11;
+        const auto advanced = buildCharacterFashionAppearance(character);
+        CHECK(advanced.baseFashion.at(FashionPosition::kHair) == 101014);
+        CHECK(advanced.baseFashion.at(FashionPosition::kClothes) == 101012);
+        CHECK(advanced.baseFashion.at(FashionPosition::kSkin) == 101007);
+        CHECK(advanced.baseFashion.at(FashionPosition::kHat) == 101011);
+        character.professionId = 12;
+        const auto switched = buildCharacterFashionAppearance(character);
+        CHECK(switched.baseFashion.at(FashionPosition::kHair) == 101004);
+        CHECK(switched.baseFashion.at(FashionPosition::kClothes) == 101002);
+        CHECK(switched.baseFashion.at(FashionPosition::kSkin) == 101017);
+        character.professionId = 1;
+        CHECK(buildCharacterFashionAppearance(character).baseFashion == creation.baseFashion);
+        CHECK(character.defaultSkins[1].resFashionId == 101022);
+
+        character.professionId = 11;
+        const auto& fashions = config.table<conf::FashionConfig>();
+        const auto worn = std::find_if(fashions.begin(), fashions.end(), [](const auto& row) {
+            return row.occupation == 1 && row.position == static_cast<int32_t>(FashionPosition::kClothes) &&
+                   row.spineUiId > 0 && row.spineSkinUiId > 0;
+        });
+        REQUIRE(worn != fashions.end());
+        character.fashions = {{101, worn->id, worn->position, true},
+                              {102, 999999, static_cast<int32_t>(FashionPosition::kHair), false}};
+        const auto dressed = buildCharacterFashionAppearance(character);
+        CHECK(dressed.equipFashion.size() == 1);
+        AvatarDesc resolved;
+        REQUIRE(FashionResolver::resolve(dressed, resolved));
+        const auto& clothes = config.get<conf::ResFashionConfig>(worn->spineUiId);
+        REQUIRE(std::holds_alternative<std::string>(clothes.spine));
+        CHECK(std::find(resolved.atlases.begin(), resolved.atlases.end(), std::get<std::string>(clothes.spine)) !=
+              resolved.atlases.end());
+        const auto& skin = config.get<conf::ResFashionConfig>(worn->spineSkinUiId);
+        REQUIRE(std::holds_alternative<std::string>(skin.skinName));
+        CHECK(resolved.skin == std::get<std::string>(skin.skinName));
+
+        std::unordered_map<FashionPosition, int32_t> draft;
+        CharacterFashionOptions options;
+        options.costumeDraft = &draft;
+        const auto undressed = buildCharacterFashionAppearance(character, options);
+        CHECK(undressed.equipFashion.empty());
+        CHECK(undressed.baseFashion == advanced.baseFashion);
+        draft[FashionPosition::kWeapon] = 999999;
+        options.suppressWeapon = true;
+        const auto suppressed = buildCharacterFashionAppearance(character, options);
+        CHECK(suppressed.baseFashion.at(FashionPosition::kWeapon) == 0);
+        CHECK_FALSE(suppressed.equipFashion.contains(FashionPosition::kWeapon));
+        REQUIRE(FashionResolver::resolve(suppressed, resolved));
+        CHECK(resolved.accessory(AvatarAccessorySlot::kWeapon) == 0);
+    }
+
+    TEST_CASE("invalid professions and cross-class professions cannot publish partial character appearances")
+    {
+        auto& config = mugen::conf::Config::instance();
+        REQUIRE((config.loaded() || config.load("/mugen/config/config.bin")));
+        game::model::CharacterModel character;
+        character.classID = 1;
+        character.professionId = 11;
+        SUBCASE("unknown profession") { character.professionId = 999999; }
+        SUBCASE("missing profession") { character.professionId = 0; }
+        SUBCASE("cross-class profession") { character.professionId = 21; }
+        SUBCASE("invalid creation class") { character.classID = 999999; }
+        const auto appearance = buildCharacterFashionAppearance(character);
+        CHECK(appearance.roleId == 0);
+        CHECK(appearance.baseFashion.empty());
+        CHECK(appearance.equipFashion.empty());
     }
 }
 #endif

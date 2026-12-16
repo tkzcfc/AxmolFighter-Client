@@ -22,6 +22,8 @@
 #    include "mugen/conf/ReflectedConfig.h"
 #    include "mugen/conf/tables/MapTables.h"
 #    include "ui/core/Screen.h"
+#    include "ui/input/InputFocus.h"
+#    include "ui/battle/LocalRoleUtils.h"
 #    include "ui/party/PartyClient.h"
 #    include "ui/screens/TownScreen.h"
 #    include "ui/town/TownSync.h"
@@ -637,12 +639,12 @@ public:
     int32_t serial() { return StartWire::lastSerial(transport()); }
     std::uint64_t wideEnterId() const { return (std::uint64_t{1} << 32) + m_initialTownEnterId + 1; }
 
-    void openDungeon()
+    void openDungeon(gameui::DungeonSelectParams params = {})
     {
         auto& screens = m_scene.screens();
         m_town = dynamic_cast<gameui::TownScreen*>(screens.getCurrentScreen());
         REQUIRE(m_town);
-        const auto push = screens.pushFrom<gameui::DungeonSelectScreen>(*m_town, gameui::DungeonSelectParams{});
+        const auto push = screens.pushFrom<gameui::DungeonSelectScreen>(*m_town, std::move(params));
         m_scene.tick();
         REQUIRE(push.committed());
         m_scene.tick();
@@ -2118,6 +2120,301 @@ TEST_SUITE("DungeonPartyStart")
         checkWait(StartState::AwaitingEntry, "等待入场");
     }
 
+}
+
+namespace
+{
+// 只依赖导出节点名，允许详情区在界面调整时增加嵌套容器。
+template<class T>
+T* findDungeonNode(fairygui::GComponent& root, const char* name)
+{
+    for (int index = 0; index < root.numChildren(); ++index)
+    {
+        auto* child = root.getChildAt(index);
+        if (child->name == name)
+            return child->as<T>();
+        if (auto* component = dynamic_cast<fairygui::GComponent*>(child))
+        {
+            if (auto* found = findDungeonNode<T>(*component, name))
+                return found;
+        }
+    }
+    return nullptr;
+}
+
+// 点击实际目录行选择有怪物的副本，不能用空房间绕过本次回归条件。
+std::int32_t selectMonsterCopy(fairygui::GComponent& root)
+{
+    auto* chapters = findDungeonNode<fairygui::GList>(root, "chapterList");
+    auto* copies = findDungeonNode<fairygui::GList>(root, "copyList");
+    REQUIRE(chapters);
+    REQUIRE(copies);
+    const auto& config = mugen::conf::Config::instance();
+    gameui::DungeonEntryStore entries;
+    std::string error;
+    REQUIRE(entries.load("/UI/dungeon_entries.json",
+        ax::FileUtils::getInstance()->getStringFromFile("/UI/dungeon_entries.json"), error));
+    const auto catalog = gameui::resolveDungeonCatalog(config, entries, gameui::DungeonEntryCategory::Stage,
+        AppContext::get().gameSession()->selectedCharacter.level);
+    for (int chapterIndex = chapters->numChildren() - 1; chapterIndex >= 0; --chapterIndex)
+    {
+        chapters->getChildAt(chapterIndex)->dispatchEvent(fairygui::UIEventType::Click);
+        for (int copyIndex = copies->numChildren() - 1; copyIndex >= 0; --copyIndex)
+        {
+            auto* row = copies->getChildAt(copyIndex)->as<fairygui::GComponent>();
+            const auto entry = std::find_if(catalog.entries.begin(), catalog.entries.end(), [&](const auto& candidate) {
+                return candidate.entryId == row->name && candidate.status == gameui::DungeonEntryStatus::Ready;
+            });
+            if (entry == catalog.entries.end())
+                continue;
+            const auto copyId = static_cast<std::int32_t>(reinterpret_cast<intptr_t>(row->getData()));
+            const auto& copy = config.get<mugen::conf::CopyConfig>(copyId);
+            const auto& stage = config.get<mugen::conf::StageConfig>(copy.stageId);
+            const auto& room = config.get<mugen::conf::RoomConfig>(stage.roomId);
+            if (std::any_of(room.monsterIds.begin(), room.monsterIds.end(), [](auto id) { return id > 0; }))
+            {
+                row->dispatchEvent(fairygui::UIEventType::Click);
+                REQUIRE(row->getChild("selection")->isVisible());
+                return copyId;
+            }
+        }
+    }
+    FAIL("dungeon catalog must contain a selectable copy with monsters");
+    return 0;
+}
+
+// 出栈只恢复可见性；等城镇再次发布并揭盖后，真实菜单监听才允许接收点击。
+void awaitDungeonOriginTown(TransitionFixture& fixture, gameui::TownScreen& town)
+{
+    const auto identity = AppContext::get().gameSession()->party.identity();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    REQUIRE(fixture.screens().getCurrentScreen() == &town);
+    while ((!town.isActive() || town.isLoadingCovered() || !town.isReadyToReveal()) &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        ax::Director::getInstance()->getScheduler()->update(1.0f / 60);
+        fixture.frames(1);
+        REQUIRE(fixture.screens().getCurrentScreen() == &town);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    INFO("Town dungeon origin: active=", town.isActive(), ", loading=", town.isLoading(),
+         ", covered=", town.isLoadingCovered(), ", ready=", town.isReadyToReveal(),
+         ", leaving=", fixture.screens().isLeaving(town),
+         ", overlay=", fixture.screens().getUIManager()->hasRenderedWidget());
+    REQUIRE(AppContext::get().gameSession()->party.matches(identity));
+    REQUIRE(town.isActive());
+    REQUIRE_FALSE(town.isLoadingCovered());
+    REQUIRE(town.isReadyToReveal());
+    REQUIRE_FALSE(fixture.screens().isLeaving(town));
+    REQUIRE(town.getContent()->isVisible());
+    REQUIRE(fixture.townSync().isReady());
+    REQUIRE_FALSE(fixture.screens().getUIManager()->hasRenderedWidget());
+    REQUIRE(gameui::InputFocus::sampler());
+}
+
+void requireDungeonCategory(gameui::DungeonSelectScreen& page, gameui::DungeonEntryCategory category)
+{
+    auto* root = page.getChild<fairygui::GLoader>("container")->getComponent();
+    auto* copies = findDungeonNode<fairygui::GList>(*root, "copyList");
+    REQUIRE(copies);
+    REQUIRE(copies->numChildren() > 0);
+    gameui::DungeonEntryStore entries;
+    std::string error;
+    REQUIRE(entries.load("/UI/dungeon_entries.json",
+        ax::FileUtils::getInstance()->getStringFromFile("/UI/dungeon_entries.json"), error));
+    const auto catalog = gameui::resolveDungeonCatalog(mugen::conf::Config::instance(), entries, category,
+        AppContext::get().gameSession()->selectedCharacter.level);
+    for (int index = 0; index < copies->numChildren(); ++index)
+    {
+        const auto identity = copies->getChildAt(index)->name;
+        CHECK(std::any_of(catalog.entries.begin(), catalog.entries.end(), [&](const auto& entry) {
+            return entry.entryId == identity;
+        }));
+    }
+}
+}  // namespace
+
+TEST_SUITE("DungeonTownRouting")
+{
+    TEST_CASE_FIXTURE(DungeonStartFixture, "town menu opens the unified catalog on Stage with category tabs")
+    {
+        back(false);
+        awaitDungeonOriginTown(m_scene, *m_town);
+        m_town->getChild<fairygui::GComponent>("mainMenuButton")->dispatchEvent(fairygui::UIEventType::Click);
+        fairygui::GComponent* menu = nullptr;
+        for (auto* child : m_town->getContent()->getChildren())
+            if (auto* item = child->getPackageItem(); item && item->name == "MainMenu")
+                menu = child->as<fairygui::GComponent>();
+        REQUIRE(menu);
+        auto* opening = fairygui::GTween::getTween(menu, fairygui::TweenPropType::X);
+        REQUIRE(opening);
+        opening->kill(true);
+        auto* sampler = gameui::InputFocus::sampler();
+        REQUIRE(sampler);
+        sampler->setDirectionKey(mugen::sim::DirectionKey::Right, true);
+        menu->getChild("dungeonButton")->dispatchEvent(fairygui::UIEventType::Click);
+        REQUIRE(m_scene.screens().isLeaving(*m_town));
+        CHECK(sampler->direction() == mugen::sim::InputDirection::Neutral);
+        m_scene.tick();
+        requireDungeonCategory(page(), gameui::DungeonEntryCategory::Stage);
+        auto* categories = findDungeonNode<fairygui::GList>(*container(), "categoryList");
+        REQUIRE(categories);
+        CHECK(categories->numChildren() == 5);
+        fairygui::GComponent* nest = nullptr;
+        for (int index = 0; index < categories->numChildren(); ++index)
+        {
+            auto* tab = categories->getChildAt(index)->as<fairygui::GComponent>();
+            if (tab->getChild("label")->getText() == "狩猎")
+                nest = tab;
+        }
+        REQUIRE(nest);
+        nest->dispatchEvent(fairygui::UIEventType::Click);
+        requireDungeonCategory(page(), gameui::DungeonEntryCategory::Nest);
+        CHECK_FALSE(m_scene.screens().isLeaving(page()));
+        CHECK_FALSE(m_scene.screens().getUIManager()->hasRenderedWidget());
+    }
+
+    TEST_CASE("entering an authored Nest portal opens its catalog without the retired rejection")
+    {
+        TransitionFixture fixture;
+        fixture.finishLoading();
+        const auto& config = mugen::conf::Config::instance();
+        const mugen::conf::TownConfig* origin = nullptr;
+        size_t gateIndex = 0;
+        for (const auto& town : config.table<mugen::conf::TownConfig>())
+        {
+            for (size_t index = 0; index < town.portalIds.size(); ++index)
+            {
+                if (town.portalDestType.at(index) != 1 || town.portalDestRoomIds.at(index).empty())
+                    continue;
+                const auto& destinations = town.portalDestRealRoomIds.at(index);
+                const auto code = !destinations.empty() && destinations.front() > 0
+                    ? destinations.front() : town.portalDestRoomIds.at(index).front();
+                if (gameui::dungeonCategoryFromFunctionCode(code) == gameui::DungeonEntryCategory::Nest)
+                {
+                    origin = &town;
+                    gateIndex = index;
+                    break;
+                }
+            }
+            if (origin)
+                break;
+        }
+        REQUIRE(origin);
+        const auto roleId = gameui::resolveLocalPlayerRoleId();
+        REQUIRE(roleId);
+        const auto radius = config.get<mugen::conf::PortalConfig>(origin->portalIds.at(gateIndex)).radius +
+            config.getById<mugen::conf::battle::RoleDef>(*roleId).radius;
+        gameui::TownBootParams boot;
+        boot.townId = origin->id;
+        boot.spawnX = origin->portalPosX.at(gateIndex) + radius + 20;
+        boot.spawnZ = origin->portalPosZ.at(gateIndex);
+        boot.serverReturn.emplace().enterId = 71;
+        const auto returned = validReturn();
+        boot.serverReturn->players.assign(returned.players().begin(), returned.players().end());
+        const auto entry = fixture.screens().switchScreen<gameui::TownScreen>(boot);
+        fixture.tick();
+        REQUIRE(entry.committed());
+        fixture.finishLoading();
+        auto* town = dynamic_cast<gameui::TownScreen*>(fixture.screens().getCurrentScreen());
+        REQUIRE(town);
+        awaitDungeonOriginTown(fixture, *town);
+        auto* sampler = gameui::InputFocus::sampler();
+        REQUIRE(sampler);
+        sampler->setDirectionKey(mugen::sim::DirectionKey::Left, true);
+        for (int frame = 0; frame < 120 && fixture.screens().getCurrentScreen() == town; ++frame)
+            fixture.frames(1);
+        CHECK(sampler->direction() == mugen::sim::InputDirection::Neutral);
+        auto* dungeon = dynamic_cast<gameui::DungeonSelectScreen*>(fixture.screens().getCurrentScreen());
+        REQUIRE(dungeon);
+        requireDungeonCategory(*dungeon, gameui::DungeonEntryCategory::Nest);
+        CHECK_FALSE(fixture.screens().getUIManager()->hasRenderedWidget());
+    }
+}
+
+TEST_SUITE("DungeonPractice")
+{
+    TEST_CASE_FIXTURE(DungeonStartFixture, "offline button launches the selected monster copy through session PvE")
+    {
+        std::optional<gameui::TownReturnSource> origin;
+        SUBCASE("menu entry without a return source") {}
+        SUBCASE("town entry preserves its precise return source")
+        {
+            origin = gameui::TownReturnSource{mugen::Fixed::ratio(1285, 4), mugen::Fixed::ratio(287, 4), -1, 42};
+        }
+        back(false);
+        gameui::PartyState tombstone;
+        tombstone.partyId = client().session().state().partyId;
+        tombstone.revision = client().session().state().revision + 1;
+        pushPartyState(tombstone);
+        REQUIRE_FALSE(gameui::partyActive(client().session().state()));
+        gameui::DungeonSelectParams selection;
+        selection.returnSource = origin;
+        openDungeon(selection);
+        const auto copyId = selectMonsterCopy(*container());
+        const auto& config = mugen::conf::Config::instance();
+        const auto roomId = config.get<mugen::conf::StageConfig>(config.get<mugen::conf::CopyConfig>(copyId).stageId).roomId;
+        auto& source = page();
+        CHECK_FALSE(m_scene.screens().isLeaving(source));
+        auto* practice = findDungeonNode<fairygui::GButton>(*container(), "btnPractice");
+        REQUIRE(practice);
+        REQUIRE(practice->isVisible());
+        REQUIRE(practice->isTouchable());
+        const auto before = serial();
+        practice->dispatchEvent(fairygui::UIEventType::Click);
+        REQUIRE(m_scene.screens().isLeaving(source));
+        CHECK(serial() == before);
+        CHECK_FALSE(m_scene.screens().getUIManager()->hasRenderedWidget());
+
+        // 交付后只检查真实 GameScreen 保存的参数，不驱动战斗资源或模拟初始化。
+        m_scene.tick();
+        auto* battle = dynamic_cast<gameui::GameScreen*>(m_scene.screens().getCurrentScreen());
+        REQUIRE(battle);
+        REQUIRE(battle->isLoading());
+        const auto* launch = battle->localParamsForTest();
+        REQUIRE(launch);
+        CHECK(launch->copyId == copyId);
+        CHECK(launch->roomId == roomId);
+        CHECK_FALSE(launch->offlinePractice);
+        CHECK_FALSE(launch->offlineLaunch);
+        CHECK(launch->roleId == 0);
+        CHECK(launch->level == 0);
+        CHECK(launch->opponentRoleId == 0);
+        CHECK(launch->returnSource.has_value() == origin.has_value());
+        if (origin)
+        {
+            REQUIRE(launch->returnSource);
+            CHECK(launch->returnSource->townId == origin->townId);
+            CHECK(launch->returnSource->x.raw == origin->x.raw);
+            CHECK(launch->returnSource->z.raw == origin->z.raw);
+            CHECK(launch->returnSource->facing == origin->facing);
+        }
+        CHECK_FALSE(client().session().dungeonParticipation());
+        CHECK_FALSE(client().session().launchPending());
+        CHECK(serial() == before);
+    }
+
+    TEST_CASE_FIXTURE(DungeonStartFixture, "grouped offline clicks cannot launch locally or submit party Start")
+    {
+        SUBCASE("captain") {}
+        SUBCASE("member") { changeCaptain(gameui::PartyPlayerId{1002}); }
+        selectMonsterCopy(*container());
+        auto* practice = findDungeonNode<fairygui::GButton>(*container(), "btnPractice");
+        REQUIRE(practice);
+        CHECK_FALSE(practice->isTouchable());
+        const auto before = serial();
+        auto* source = &page();
+        // 直接派发还覆盖按钮不可触摸时的迟到事件，不能仅靠灰态阻止提交。
+        practice->dispatchEvent(fairygui::UIEventType::Click);
+        CHECK_FALSE(m_scene.screens().isLeaving(*source));
+        m_scene.tick();
+        CHECK(m_scene.screens().getCurrentScreen() == source);
+        CHECK(serial() == before);
+        CHECK(client().dungeonStartState() == StartState::Idle);
+        CHECK_FALSE(client().session().dungeonParticipation());
+        CHECK_FALSE(client().session().launchPending());
+        CHECK_FALSE(m_scene.screens().getUIManager()->hasRenderedWidget());
+    }
 }
 #endif
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mugen/conf/GameDef.h"
+#include "mugen/conf/HotbarLimits.h"
 #include "mugen/sim/input/ControlQuadrant.h"
 
 #include <cstddef>
@@ -49,15 +50,19 @@ enum class InputKey : uint32_t
     Hotbar10  = 1u << 17,   // 装配栏 10。
     Hotbar11  = 1u << 18,   // 装配栏 11。
     Hotbar12  = 1u << 19,   // 装配栏 12。
-    HotbarAll = 0x000FFF00u,  // 全部装配栏键。
-    Any       = 0x000FFFFFu,  // 全部合法键（位 0–19）；其余位一律非法。
+    Hotbar13  = 1u << 20,   // 装配栏 13。
+    Hotbar14  = 1u << 21,   // 装配栏 14。
+    Hotbar15  = 1u << 22,   // 装配栏 15。
+    Hotbar16  = 1u << 23,   // 装配栏 16。
+    HotbarAll = 0x00FFFF00u,  // 全部装配栏键。
+    Any       = 0x00FFFFFFu,  // 全部合法键（位 0–23）；其余位一律非法。
 };
 MG_ENUM_FLAGS(InputKey)
 // 按键位集；与单个 InputKey 同一类型，命名上区分“集合”。
 using InputKeyMask = InputKey;
 
-// 装配栏键位固定 12 个（位宽上限）；实际栏位数以 hotbar_slot 配置为准。
-inline constexpr size_t kHotbarKeyCount = 12;
+// 装配栏键位固定 16 个；实际栏位数以 hotbar_slot 配置为准。
+inline constexpr size_t kHotbarKeyCount = conf::kHotbarSlotCapacity;
 // 装配栏第一个键所在的位。
 inline constexpr uint32_t kHotbarFirstBit = 8;
 

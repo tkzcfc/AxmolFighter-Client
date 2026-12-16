@@ -173,6 +173,10 @@ bool WorldPresenter::refreshLocalPlayerAppearance(sim::World& world)
 }
 
 WorldPresenter::WorldPresenter(ax::Node& root)
+    : WorldPresenter(root, *game::AudioManager::getInstance())
+{}
+
+WorldPresenter::WorldPresenter(ax::Node& root, game::AudioManager& audio)
     : m_world(createNamedChild(root, "world"))
     , m_displaySpineRoot(createNamedChild(root, "displaySpineScreen", 1))
     , m_overlay(createNamedChild(m_world, "overlay", 1000))
@@ -181,6 +185,7 @@ WorldPresenter::WorldPresenter(ax::Node& root)
     , m_bossWarning(root)
     , m_map(m_world)
     , m_camera(m_map)
+    , m_audio(audio)
     , m_hurtNumbers(m_overlay)
     , m_roleBubbles(m_overlay)
     , m_debugDraw(m_overlay)
@@ -188,6 +193,7 @@ WorldPresenter::WorldPresenter(ax::Node& root)
 
 WorldPresenter::~WorldPresenter()
 {
+    m_audio.releaseMapBGM(m_mapMusic);
     dropPending();
     // 先移除头顶生命条节点；独立包占用随成员析构在这些节点消失后释放。
     m_overheadHp.clear();
@@ -408,6 +414,7 @@ void WorldPresenter::commitPending(sim::World& world)
     m_mapPresentation = m_pending->identity;
     m_lastWorldFrame = m_pending->lastFrame;
     ++m_publishedRevision;
+    m_mapMusic = m_audio.claimMapBGM(m_map.soundId());
     m_presented = false;
     m_pending.reset();
     reconcileTownNpcs(world);

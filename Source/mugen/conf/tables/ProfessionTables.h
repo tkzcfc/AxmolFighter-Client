@@ -19,6 +19,12 @@ struct ProfessionConfig
 {
     // 所属基础职业（创角职业），同一职业链上的各级职业取值相同。
     CharacterClass baseClassId = CharacterClass::kUnknown;
+    // 职业基础衣服的 ResFashion id；0 保留创角选择。
+    int32_t defaultClothes = 0;
+    // 职业基础头发的 ResFashion id；0 保留创角选择。
+    int32_t defaultHair = 0;
+    // 职业基础皮肤的 ResFashion id；0 保留创角选择。
+    int32_t defaultSkin = 0;
     // 界面展示用职业描述；不参与仿真。
     std::string description;
     // 职业 id。
@@ -28,6 +34,7 @@ struct ProfessionConfig
     // 上一级职业；基础职业为 None。
     ProfessionId parentProfessionId = ProfessionId::None;
 
-    MG_REFLECT(ProfessionConfig, baseClassId, description, id, name, parentProfessionId)
+    MG_REFLECT(ProfessionConfig, baseClassId, defaultClothes, defaultHair, defaultSkin, description, id, name,
+               parentProfessionId)
 };
 }  // namespace mugen::conf

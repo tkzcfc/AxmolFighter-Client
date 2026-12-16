@@ -608,6 +608,7 @@ TEST_SUITE("AvatarAppearanceReadiness")
             ScopedCharacter restore(character);
             character.characterID = 99;
             character.classID = static_cast<int32_t>(CharacterClass::kSwordman);
+            character.professionId = 1;
             world.ecs().singleton<mugen::sim::RoomState>().roomId = setup.roomId;
             ax::Node scene;
             WorldPresenter display(scene);

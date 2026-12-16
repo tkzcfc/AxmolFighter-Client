@@ -73,10 +73,12 @@ void applyPuppet(World& world, const PuppetUpdate& update)
 }
 
 // 同帧请求保留既定动作与装配栏优先级；Awaken 不生成请求。
-constexpr std::array<InputKey, 19> kRequestKeyOrder = {
+constexpr std::array<InputKey, kHotbarKeyCount + 7> kRequestKeyOrder = {
     InputKey::Attack,  InputKey::Hotbar1, InputKey::Hotbar2,  InputKey::Hotbar3,  InputKey::Crazy,    InputKey::Dodge,
     InputKey::Hotbar4, InputKey::Hotbar5, InputKey::Hotbar6,  InputKey::Hotbar7,  InputKey::Hotbar8,  InputKey::Hotbar9,
-    InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12, InputKey::Jump, InputKey::Skill,
+    InputKey::Hotbar10, InputKey::Hotbar11, InputKey::Hotbar12,
+    InputKey::Hotbar13, InputKey::Hotbar14, InputKey::Hotbar15, InputKey::Hotbar16,
+    InputKey::Jump, InputKey::Skill,
     InputKey::Artifact1, InputKey::Artifact2,
 };
 // 每步先记方向再记按下。角色受阻时仍同步电平，不发方向请求，也不记录指令历史。

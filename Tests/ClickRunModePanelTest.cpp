@@ -12,6 +12,7 @@
 #    include "ArtifactCacheGuard.h"
 #    include "GhostRenderScene.h"
 #    include "WidgetTestContext.h"
+#    include "core/audio/AudioManager.h"
 #    include "mugen/avatar/data/AvatarAssetCache.h"
 #    include "mugen/conf/CharacterClassRules.h"
 #    include "mugen/conf/ReflectedConfig.h"
@@ -32,6 +33,8 @@
 #    include <algorithm>
 #    include <chrono>
 #    include <cstdint>
+#    include <cstdlib>
+#    include <filesystem>
 #    include <memory>
 #    include <optional>
 #    include <string>
@@ -102,6 +105,39 @@ public:
 
 private:
     std::vector<std::pair<std::string, std::optional<std::string>>> m_entries;
+};
+
+// 音频开关是进程级状态；恢复管理器的值后，再恢复存储原文（包括缺键）。
+class AudioPreferenceGuard final
+{
+public:
+    AudioPreferenceGuard()
+    {
+        const auto* root = std::getenv("AXMOL_TEST_WRITABLE_ROOT");
+        REQUIRE(root);
+        const auto path = std::filesystem::u8path(root);
+        REQUIRE(path.is_absolute());
+        REQUIRE(std::filesystem::is_directory(path));
+        REQUIRE(std::filesystem::equivalent(
+            path, std::filesystem::u8path(ax::FileUtils::getInstance()->getNativeWritableAbsolutePath())));
+        m_keys.own("audio.musicEnabled");
+        m_keys.own("audio.effectsEnabled");
+        const auto* audio = game::AudioManager::getInstance();
+        m_musicEnabled = audio->musicEnabled();
+        m_effectsEnabled = audio->effectsEnabled();
+    }
+
+    ~AudioPreferenceGuard()
+    {
+        auto* audio = game::AudioManager::getInstance();
+        audio->setMusicEnabled(m_musicEnabled);
+        audio->setEffectsEnabled(m_effectsEnabled);
+    }
+
+private:
+    OwnedUserDefaultKeys m_keys;
+    bool m_musicEnabled = true;
+    bool m_effectsEnabled = true;
 };
 
 // 原始写入只用于准备存储前置条件；保存行为必须由正式按钮触发。
@@ -329,6 +365,27 @@ void click(ClickRunModePanel& panel, const std::string& name)
     REQUIRE(target.isVisible());
     REQUIRE(target.isTouchable());
     target.dispatchEvent(UIEventType::Click);
+}
+
+// 同时核对当前管理器、独立重载的偏好与真实控件；不启动音频播放。
+void checkAudioPreferences(ClickRunModePanel& panel, bool music, bool effects)
+{
+    const auto* audio = game::AudioManager::getInstance();
+    CHECK(audio->musicEnabled() == music);
+    CHECK(audio->effectsEnabled() == effects);
+    checkRaw("audio.musicEnabled", music ? "true" : "false");
+    checkRaw("audio.effectsEnabled", effects ? "true" : "false");
+    game::AudioManager reloaded;
+    CHECK(reloaded.musicEnabled() == music);
+    CHECK(reloaded.effectsEnabled() == effects);
+    CHECK(button(panel, "bgmButton").getTitle() == (music ? "关闭音乐" : "开启音乐"));
+    CHECK(button(panel, "sfxButton").getTitle() == (effects ? "关闭音效" : "开启音效"));
+    auto* musicStatus = panel.getChild<GTextField>("bgmStatusText");
+    auto* effectsStatus = panel.getChild<GTextField>("sfxStatusText");
+    REQUIRE(musicStatus);
+    REQUIRE(effectsStatus);
+    CHECK(musicStatus->getText() == (music ? "已开启" : "已关闭"));
+    CHECK(effectsStatus->getText() == (effects ? "已开启" : "已关闭"));
 }
 
 // 页面名来自发布契约，不把页面下标当作 ClickRunMode 枚举码。
@@ -759,12 +816,12 @@ TEST_SUITE("ClickRunModePanel")
         CHECK(item->name == "ClickRunModePanel");
         CHECK(item->owner->getId() == "iejdjmxg");
         CHECK(item->owner->getName() == "Screen_Town");
-        CHECK(published->getWidth() == 620);
-        CHECK(published->getHeight() == 420);
+        CHECK(published->getWidth() == 700);
+        CHECK(published->getHeight() == 640);
         CHECK(published->getOpaque());
         CHECK(published->getScrollPane() == nullptr);
         CHECK(published->getTransitions().empty());
-        CHECK(published->numChildren() == 13);
+        CHECK(published->numChildren() == 25);
         auto* mode = published->getController("mode");
         REQUIRE(mode);
         CHECK(mode->getPageCount() == 3);
@@ -783,19 +840,31 @@ TEST_SUITE("ClickRunModePanel")
             const char* text;
         };
         const PublishedNode nodes[] = {
-            {"n0_crm", "frame", 0, 0, 620, 420, nullptr},
-            {"n1_crm", "titleText", 32, 18, 480, 38, "移动方式"},
-            {"n2_crm", "closeButton", 544, 10, 60, 60, nullptr},
-            {"n3_crm", "runChoice", 36, 92, 170, 50, "直接跑动"},
-            {"n4_crm", "runDescription", 228, 88, 352, 52, "按住方向即可跑动。"},
-            {"n5_crm", "runSelected", 40, 144, 160, 20, "已选择"},
-            {"n6_crm", "walkThenRunChoice", 36, 174, 170, 50, "先走后跑"},
-            {"n7_crm", "walkDescription", 228, 170, 352, 58, "先行走，快速再按同一方向后跑动。"},
-            {"n8_crm", "walkSelected", 40, 226, 160, 20, "已选择"},
-            {"n9_crm", "applyNote", 36, 256, 548, 44, "保存后，下次进入城镇或本地战斗时生效。"},
-            {"n10_crm", "statusText", 36, 304, 548, 26, ""},
-            {"n11_crm", "cancelButton", 124, 350, 170, 50, "取消"},
-            {"n12_crm", "saveButton", 326, 350, 170, 50, "保存"},
+            {"n0_crm", "frame", 0, 0, 700, 640, nullptr},
+            {"n1_crm", "titleText", 32, 18, 560, 38, "设置"},
+            {"n2_crm", "closeButton", 624, 10, 60, 60, nullptr},
+            {"n13_crm", "audioHeading", 36, 82, 120, 30, "声音"},
+            {"n14_crm", "audioApplyNote", 230, 86, 434, 26, "立即生效并自动保存"},
+            {"n15_crm", "bgmLabel", 36, 130, 260, 30, "背景音乐"},
+            {"n16_crm", "bgmDescription", 36, 162, 306, 26, "城镇与战斗中的音乐"},
+            {"n17_crm", "bgmStatusText", 364, 140, 104, 28, ""},
+            {"n18_crm", "bgmButton", 494, 132, 170, 50, "关闭音乐"},
+            {"n19_crm", "sfxLabel", 36, 204, 260, 30, "音效"},
+            {"n20_crm", "sfxDescription", 36, 236, 306, 26, "战斗音效与按钮提示音"},
+            {"n21_crm", "sfxStatusText", 364, 214, 104, 28, ""},
+            {"n22_crm", "sfxButton", 494, 206, 170, 50, "关闭音效"},
+            {"n23_crm", "sectionDivider", 36, 280, 628, 1, nullptr},
+            {"n24_crm", "movementHeading", 36, 296, 628, 30, "移动方式"},
+            {"n3_crm", "runChoice", 36, 340, 170, 50, "直接跑动"},
+            {"n4_crm", "runDescription", 228, 346, 436, 42, "按住方向即可跑动。"},
+            {"n5_crm", "runSelected", 40, 392, 160, 22, "已选择"},
+            {"n6_crm", "walkThenRunChoice", 36, 420, 170, 50, "先走后跑"},
+            {"n7_crm", "walkDescription", 228, 424, 436, 46, "先行走，快速再按同一方向后跑动。"},
+            {"n8_crm", "walkSelected", 40, 472, 160, 22, "已选择"},
+            {"n9_crm", "applyNote", 36, 506, 628, 40, "仅当前角色；保存后，下次进入城镇或本地战斗时生效。"},
+            {"n10_crm", "statusText", 36, 546, 628, 26, ""},
+            {"n11_crm", "cancelButton", 164, 580, 170, 50, "不保存移动方式"},
+            {"n12_crm", "saveButton", 366, 580, 170, 50, "保存移动方式"},
         };
         for (const auto& expected : nodes)
         {
@@ -814,7 +883,7 @@ TEST_SUITE("ClickRunModePanel")
         CHECK(frame->getPackageItem()->id == "su8j1j");
         CHECK(frame->getPackageItem()->owner->getId() == "xsbz3guo");
         REQUIRE(frame->getPackageItem()->scale9Grid);
-        for (const char* name : {"runChoice", "walkThenRunChoice", "saveButton", "cancelButton", "closeButton"})
+        for (const char* name : {"runChoice", "walkThenRunChoice", "bgmButton", "sfxButton", "saveButton", "cancelButton", "closeButton"})
         {
             auto* control = published->getChild(name)->as<GButton>();
             REQUIRE(control);
@@ -825,11 +894,22 @@ TEST_SUITE("ClickRunModePanel")
                 REQUIRE(control->getChild("title"));
         }
         checkTextStyle(*published, "titleText", "font-title", 28, ax::Color3B(255, 242, 207));
+        for (const char* name : {"audioHeading", "movementHeading"})
+            checkTextStyle(*published, name, "font-title", 22, ax::Color3B(255, 242, 207));
+        for (const char* name : {"bgmLabel", "sfxLabel"})
+            checkTextStyle(*published, name, "font-normal", 22, ax::Color3B(217, 225, 234));
+        for (const char* name : {"bgmDescription", "sfxDescription"})
+            checkTextStyle(*published, name, "font-normal", 18, ax::Color3B(166, 177, 190));
+        for (const char* name : {"bgmStatusText", "sfxStatusText"})
+            checkTextStyle(*published, name, "font-normal", 20, ax::Color3B(230, 214, 170));
+        auto* divider = published->getChild("sectionDivider")->as<GGraph>();
+        REQUIRE(divider);
+        CHECK_FALSE(divider->isTouchable());
         for (const char* name : {"runDescription", "walkDescription"})
             checkTextStyle(*published, name, "font-normal", 20, ax::Color3B(217, 225, 234));
         for (const char* name : {"runSelected", "walkSelected"})
             checkTextStyle(*published, name, "font-normal", 18, ax::Color3B(255, 228, 160));
-        for (const char* name : {"applyNote", "statusText"})
+        for (const char* name : {"applyNote", "statusText", "audioApplyNote"})
             checkTextStyle(*published, name, "font-normal", 18, ax::Color3B(230, 214, 170));
         const std::pair<const char*, const char*> nativeFonts[] = {
             {"font-title", "fonts/font-title.ttf"},
@@ -843,11 +923,11 @@ TEST_SUITE("ClickRunModePanel")
             CHECK(isTTF);
             CHECK(ax::FileUtils::getInstance()->isFileExist(actualPath));
         }
-        published->setSize(660, 460);
-        checkGeometry(*frame, 0, 0, 660, 460);
-        CHECK(published->getChild("closeButton")->getX() == 584);
-        CHECK(published->getChild("saveButton")->getY() == 390);
-        CHECK(published->getChild("cancelButton")->getY() == 390);
+        published->setSize(740, 680);
+        checkGeometry(*frame, 0, 0, 740, 680);
+        CHECK(published->getChild("closeButton")->getX() == 664);
+        CHECK(published->getChild("saveButton")->getY() == 620);
+        CHECK(published->getChild("cancelButton")->getY() == 620);
         CHECK(panel->hasBackground());
         CHECK_FALSE(panel->isFullscreen());
         CHECK(panel->getRoot()->getOpaque());
@@ -861,8 +941,8 @@ TEST_SUITE("ClickRunModePanel")
             GRoot::getInstance()->setSize(size.width, size.height);
             CHECK(panel->getContent()->getX() == size.width / 2);
             CHECK(panel->getContent()->getY() == size.height / 2);
-            CHECK(panel->getContent()->getWidth() == 620);
-            CHECK(panel->getContent()->getHeight() == 420);
+            CHECK(panel->getContent()->getWidth() == 700);
+            CHECK(panel->getContent()->getHeight() == 640);
         }
         checkDraft(*panel, "run");
         click(*panel, "walkThenRunChoice");
@@ -875,6 +955,46 @@ TEST_SUITE("ClickRunModePanel")
         CHECK(malformed->getChild<GTextField>("statusText")->getColor() == ax::Color3B(255, 183, 169));
         fixture.close(*malformed);
         checkRaw(key, "abc");
+#endif
+    }
+
+    TEST_CASE("audio buttons persist independent preferences immediately across Cancel and reopen")
+    {
+        REQUIRE_MESSAGE(AF_TEST_HAS_CLICK_RUN_MODE_PANEL == 1,
+                        "Real production header ui/widgets/settings/ClickRunModePanel.h is required");
+#if AF_TEST_HAS_CLICK_RUN_MODE_PANEL
+        OwnedUserDefaultKeys keys;
+        const auto key = keys.character(kCharacterA);
+        AudioPreferenceGuard preferences;
+        seedRaw(key, std::string("2"));
+        auto* audio = game::AudioManager::getInstance();
+        audio->setMusicEnabled(false);
+        audio->setEffectsEnabled(true);
+        PanelFixture fixture;
+        auto panel = fixture.open(kCharacterA);
+        checkAudioPreferences(*panel, false, true);
+        click(*panel, "walkThenRunChoice");
+        click(*panel, "bgmButton");
+        checkAudioPreferences(*panel, true, true);
+        click(*panel, "sfxButton");
+        checkAudioPreferences(*panel, true, false);
+        checkDraft(*panel, "walkThenRun");
+        checkRaw(key, "2");
+        click(*panel, "cancelButton");
+        fixture.finishHide(*panel);
+        auto reopened = fixture.open(kCharacterA);
+        checkDraft(*reopened, "run");
+        checkAudioPreferences(*reopened, true, false);
+        click(*reopened, "bgmButton");
+        checkAudioPreferences(*reopened, false, false);
+        click(*reopened, "closeButton");
+        fixture.finishHide(*reopened);
+        auto retained = fixture.open(kCharacterA);
+        checkAudioPreferences(*retained, false, false);
+        click(*retained, "sfxButton");
+        checkAudioPreferences(*retained, false, true);
+        checkRaw(key, "2");
+        fixture.close(*retained);
 #endif
     }
 
