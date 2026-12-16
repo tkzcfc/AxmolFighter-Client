@@ -52,11 +52,16 @@ World makeBossWorld(uint32_t players = 1)
 Entity bossIn(World& world)
 {
     Entity boss;
+    int32_t count = 0;
     world.ecs().each<IdentityComponent>([&](Entity entity, const IdentityComponent& identity) {
-        if (identity.kind == SpawnKind::Role && identity.configId == 61220)
+        if (identity.kind == SpawnKind::Role && identity.roleType == EntityRoleType::kBoss)
+        {
             boss = entity;
+            ++count;
+        }
     });
-    REQUIRE(boss.value != 0);
+    REQUIRE(count == 1);
+    REQUIRE(world.ecs().get<IdentityComponent>(boss).configId == 61220);
     ai::rules::ensureBrain(world, boss, world.ecs().get<IdentityComponent>(boss).aiDifficulty);
     REQUIRE(world.ecs().get<AiBrainComponent>(boss).aiId == 90820);
     REQUIRE(conf::Config::instance().getById<conf::battle::AiDef>(90820).treeId == 1);
@@ -115,25 +120,31 @@ void reviveHero(World& world, Entity hero, uint32_t slot)
     input.systemCommands.push_back(ReviveCommand{slot});
     REQUIRE(world.tick(input));
     REQUIRE(world.ecs().get<RoleStateComponent>(hero).reviveRequested);
+    REQUIRE(world.ecs().singleton<CopyRunState>().usedRevives == 1);
+    REQUIRE_FALSE(world.ecs().singleton<sim::RoomState>().reviving);
     tickN(world);
     REQUIRE_FALSE(world.ecs().get<HealthComponent>(hero).dead);
     REQUIRE(world.ecs().get<HealthComponent>(hero).hp == world.ecs().get<HealthComponent>(hero).maxHp);
     REQUIRE(world.ecs().singleton<CopyRunState>().usedRevives == 1);
 }
 
-// 在原地图可行走矩形内选择最远横向落点，保留真实追击与地图约束。
+// 在包含 Boss 的同一可行走矩形内选远点，横向留出半径余量；纵深允许角色贴边。
 void placeFarAway(World& world, Entity hero, Entity boss)
 {
     const auto origin = world.ecs().get<TransformComponent>(boss).position;
-    const auto radius = world.ecs().get<HitboxesComponent>(hero).radius + "1"_fx;
+    const auto heroRadius = world.ecs().get<HitboxesComponent>(hero).radius;
+    const auto bossRadius = world.ecs().get<HitboxesComponent>(boss).radius;
+    const auto radius = heroRadius > bossRadius ? heroRadius : bossRadius;
+    const auto margin = radius + "1"_fx;
     Fixed distance;
     FixedVec3 chosen = origin;
     for (const auto& range : world.ecs().singleton<MapRegion>().moveRanges)
     {
-        if (range.width <= radius * "2"_fx || origin.z < range.y + radius ||
-            origin.z > range.y + range.height - radius)
+        if (range.width <= margin * "2"_fx || origin.z < range.y + radius ||
+            origin.z > range.y + range.height - radius || origin.x < range.x + bossRadius ||
+            origin.x > range.x + range.width - bossRadius)
             continue;
-        for (const Fixed x : {range.x + radius, range.x + range.width - radius})
+        for (const Fixed x : {range.x + margin, range.x + range.width - margin})
         {
             const Fixed dx = x - origin.x;
             const Fixed absolute = dx < Fixed{} ? -dx : dx;
@@ -185,7 +196,26 @@ TEST_CASE("ai target recovery: single boss reacquires a revived hero without new
     CHECK(world.ecs().get<IntentComponent>(boss).target == hero);
     CHECK(world.ecs().get<IntentComponent>(boss).move.mode == MoveMode::Walk);
     CHECK(world.ecs().get<AiBrainComponent>(boss).lastAction == ai::AiAction::Chase);
-    CHECK(world.ecs().get<TransformComponent>(boss).position.x != before.x);
+    // Idle→Walk 的 FSM 转换帧清速度，Locomotion 在 state != prev 时保留该速度；后续完整帧才驱动追击。
+    const auto firstState = world.ecs().get<RoleStateComponent>(boss).state;
+    const auto firstPrevious = world.ecs().get<RoleStateComponent>(boss).prev;
+    const auto firstX = world.ecs().get<TransformComponent>(boss).position.x;
+    int32_t movementWaitFrames = 0;
+    while (world.ecs().get<TransformComponent>(boss).position.x == before.x && movementWaitFrames < 3)
+    {
+        tickN(world);
+        ++movementWaitFrames;
+    }
+    const auto after = world.ecs().get<TransformComponent>(boss).position;
+    INFO("movement wait frames=" << movementWaitFrames << ", first state=" << static_cast<int32_t>(firstState)
+         << ", first previous=" << static_cast<int32_t>(firstPrevious) << ", before x=" << before.x.toInt()
+         << ", first x=" << firstX.toInt() << ", after x=" << after.x.toInt()
+         << ", hero x=" << world.ecs().get<TransformComponent>(hero).position.x.toInt());
+    CHECK(after.x != before.x);
+    const auto towardHero = world.ecs().get<TransformComponent>(hero).position.x - before.x;
+    CHECK((after.x - before.x) * towardHero > Fixed{});
+    CHECK_FALSE(world.ecs().get<DisplacementComponent>(boss).wall);
+    CHECK(world.ecs().get<AiBrainComponent>(boss).target == hero);
     CHECK(world.ecs().get<AiBrainComponent>(boss).threat.empty());
     CHECK(world.ecs().get<HealthComponent>(boss).hp == bossHp);
 }
@@ -235,13 +265,15 @@ TEST_CASE("ai target recovery: absent and stale targets reacquire an eligible en
 
 TEST_CASE("ai target recovery: ordinary selection and threat reject ineligible roles")
 {
-    World world = makeBossWorld();
+    World world = makeBossWorld(2);
     const Entity boss = bossIn(world);
     const Entity hero = world.ecs().singleton<PlayerSlots>().entities.at(0);
+    const Entity other = world.ecs().singleton<PlayerSlots>().entities.at(1);
     isolateTargetDecision(world, boss);
     world.ecs().get<IdentityComponent>(boss).camp = EntityCamp::Enemy;
     world.ecs().get<IdentityComponent>(hero).camp = EntityCamp::Our;
     world.ecs().get<TransformComponent>(hero).position = world.ecs().get<TransformComponent>(boss).position;
+    world.ecs().get<TransformComponent>(other).position = world.ecs().get<TransformComponent>(boss).position;
     SUBCASE("death flag") { world.ecs().get<HealthComponent>(hero).dead = true; }
     SUBCASE("death state") { world.ecs().get<RoleStateComponent>(hero).state = RoleStateId::Death; }
     SUBCASE("hit disabled") { world.ecs().get<HealthComponent>(hero).beHitEnabled = false; }
@@ -254,22 +286,48 @@ TEST_CASE("ai target recovery: ordinary selection and threat reject ineligible r
     SUBCASE("non-role identity") { world.ecs().get<IdentityComponent>(hero).kind = SpawnKind::Effect; }
     SUBCASE("missing health") { world.ecs().remove<HealthComponent>(hero); }
     auto& brain = world.ecs().get<AiBrainComponent>(boss);
-    // 同一无效实体依次经过已警戒保留、未警戒视野保留和周期仇恨三条入口。
+    // 两种警戒状态都必须舍弃旧目标，重新选择另一名有效敌人。
     for (const bool alerted : {true, false})
     {
         brain.alerted = alerted;
         brain.target = hero;
         ai::rules::updateAgent(world, boss);
-        CHECK(brain.target == boss);
-        CHECK(world.ecs().get<IntentComponent>(boss).target == boss);
+        CHECK(brain.target == other);
+        CHECK(world.ecs().get<IntentComponent>(boss).target == other);
     }
+    // 保留有效锁定后进入十秒结算；自身及无效来源即使权重更高也不能抢走目标。
     brain.alerted = true;
+    brain.target = other;
     brain.changeTargetMs = "10000"_fx - world.ecs().singleton<WorldClock>().dtMs;
+    ai::rules::addThreat(world, boss, other, "10"_fx);
     ai::rules::addThreat(world, boss, hero, "100"_fx);
+    ai::rules::addThreat(world, boss, boss, "200"_fx);
     ai::rules::updateAgent(world, boss);
-    CHECK(brain.target == boss);
+    CHECK(brain.target == other);
+    CHECK(world.ecs().get<IntentComponent>(boss).target == other);
     CHECK(brain.threat.empty());
     CHECK(brain.changeTargetMs == Fixed{});
+}
+
+TEST_CASE("ai target recovery: an eligible existing target keeps its lock without threat")
+{
+    World world = makeBossWorld(2);
+    const Entity boss = bossIn(world);
+    const Entity hero = world.ecs().singleton<PlayerSlots>().entities.at(0);
+    const Entity other = world.ecs().singleton<PlayerSlots>().entities.at(1);
+    isolateTargetDecision(world, boss);
+    const auto position = world.ecs().get<TransformComponent>(boss).position;
+    world.ecs().get<TransformComponent>(hero).position = position;
+    world.ecs().get<TransformComponent>(other).position = position;
+    auto& brain = world.ecs().get<AiBrainComponent>(boss);
+    SUBCASE("alerted") { brain.alerted = true; }
+    SUBCASE("unalerted in sight") { brain.alerted = false; }
+    // 较早生成的有效候选者也不能抢走已经合法锁定的后生成角色。
+    brain.target = other;
+    ai::rules::updateAgent(world, boss);
+    CHECK(brain.target == other);
+    CHECK(world.ecs().get<IntentComponent>(boss).target == other);
+    CHECK(brain.threat.empty());
 }
 
 TEST_CASE("ai target recovery: valid threat retains the ten second strict weight switch")
