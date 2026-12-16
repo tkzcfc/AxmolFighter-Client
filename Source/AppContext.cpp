@@ -28,7 +28,7 @@ using namespace fairygui;
 
 namespace
 {
-constexpr const char* kDefaultServerHost = "ngm.argc.online";
+constexpr const char* kDefaultServerHost = "alist.argc.online";
 constexpr int kDefaultServerPort         = 17000;
 
 template<class Response, class Request, class Callback>
