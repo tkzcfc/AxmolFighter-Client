@@ -1231,7 +1231,7 @@ Ghost 离屏捕获只遍历主身体（含嫁接槽），不包含独立挂件�
 | `HitDef` | `skill_hit.lua` | 字段原样，单位统一 |
 | `RoleDef` | `role.lua`（+ `attribute.lua` 引用、`ghost_color.lua` 显式绑定） | 物理参数、受击覆盖、阵营、死亡配置、默认 Buff、AI 引用；3D 体积字段 `depth`（`2 * radius`）；`roleTags` 由 `roleTypeSign`（1..13，`{-1}` 为无标记，越界报错）降为 `RoleTag` 位集；`crazyEpDecayPerMs` 为狂暴每毫秒 EP 衰减（转换器拒绝负值）；可选 `ghostColor` 持类型化 `GhostColor{RGB8}`；怪物按等级的属性插值仍在运行时做（等级来自房间） |
 | `AiDef` | `ai.lua` + `skill_ai.lua` | 必填的 `treeId`、技能组/槽、优先级、施放间隔、索敌/追击/巡逻范围、SkillAi 闸门 |
-| `AiTreeDef`（`battle_ai_tree`） | `ai_trees/*.btree` | 扩展名匹配不区分大小写，新建文件使用小写 `.btree`。每个文件以 JSON v1 保存一棵树，树 ID 为全表唯一的正 `int32`。转换器将 `rootId` 对应的节点放在下标 0，按 `children` 顺序把本树节点 ID 转为零基下标。树名、注释与坐标只供编辑时使用。转换器和归档语义校验共用 `conf/validation/AiTreeValidation.cpp` 的 `validateAiTree`，展开后每树最多 256 个节点、深度上限 16、根分支 1 到 32 个 |
+| `AiTreeDef`（`battle_ai_tree`） | `AxmolFighter-Editor/Assets/mugen/ai_trees/*.btree` | 扩展名匹配不区分大小写，新建文件使用小写 `.btree`。每个文件以 JSON v1 保存一棵树，树 ID 为全表唯一的正 `int32`。转换器将 `rootId` 对应的节点放在下标 0，按 `children` 顺序把本树节点 ID 转为零基下标。树名、注释与坐标只供编辑时使用。转换器和归档语义校验共用 `conf/validation/AiTreeValidation.cpp` 的 `validateAiTree`，展开后每树最多 256 个节点、深度上限 16、根分支 1 到 32 个 |
 | `DisplacementDef`、`CameraShakeDef` | `displacement.lua`、`camera.lua` | 原样 |
 | 房间、关卡、地图、外观、物品、音效等 | 不变 | 共享表，不降级 |
 
