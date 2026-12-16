@@ -15,7 +15,9 @@
 #    include "mugen/sim/intent/IntentComponents.h"
 #    include "mugen/sim/motion/MapRegion.h"
 #    include "mugen/sim/present/PresentationEvent.h"
+#    include "mugen/sim/view/AutoPortalView.h"
 #    include "ui/battle/LocalBattleMode.h"
+#    include "ui/battle/LocalLoadout.h"
 #    include "ui/battle/LocalPresentationBatch.h"
 
 #    include <algorithm>
@@ -90,8 +92,11 @@ class LocalFrameFixture
 {
 public:
     explicit LocalFrameFixture(int32_t target)
-        : m_mode(gameui::LocalBattleParams{.roomId = kBattleRoom, .roleId = 101, .petId = 17102, .autotestFrames = target})
+        : LocalFrameFixture(gameui::LocalBattleParams{
+              .roomId = kBattleRoom, .roleId = 101, .petId = 17102, .autotestFrames = target})
     {}
+
+    explicit LocalFrameFixture(gameui::LocalBattleParams params) : m_mode(std::move(params)) {}
 
     ~LocalFrameFixture()
     {
@@ -289,6 +294,119 @@ PresentationEvent hurt(uint64_t frame, mugen::Entity target)
 
 TEST_SUITE("BattlePresentationFlow")
 {
+TEST_CASE("LocalBattleMode explicit mine room publishes the player hostiles and ore as terminal local PvE")
+{
+    using namespace mugen;
+    using namespace mugen::sim;
+    ensureBattleResources();
+    const auto& room = conf::Config::instance().get<conf::RoomConfig>(44001);
+    REQUIRE(room.mapKey == "battle_mine_left1");
+    const auto defaultPlayer = gameui::makeExplicitOfflinePlayerSetup(101);
+    REQUIRE(defaultPlayer.has_value());
+    REQUIRE_FALSE(defaultPlayer->hotbarLeafIds.empty());
+
+    LocalBattleContext context;
+    // 显式房间仅启用普通本地 PvE；没有副本、活动或离线对手装配。
+    LocalFrameFixture fixture(gameui::LocalBattleParams{.roomId = room.id, .roleId = 101, .offlinePractice = false});
+    fixture.start(context.scene());
+    auto& mode = fixture.mode();
+    const auto& setup = mode.world().setup();
+    REQUIRE_FALSE(setup.pvp);
+    REQUIRE(setup.aiEnabled);
+    REQUIRE_EQ(setup.copyId, 0);
+    REQUIRE_EQ(setup.players.size(), 1U);
+    CHECK_EQ(setup.players.front().roleId, defaultPlayer->roleId);
+    CHECK(setup.players.front().professionId == defaultPlayer->professionId);
+    CHECK(setup.players.front().hotbarLeafIds == defaultPlayer->hotbarLeafIds);
+    CHECK(mode.isAutoFightSupported());
+    CHECK_FALSE(mode.isAutoFightEnabled());
+
+    mode.onUpdate(0.0f);
+    fixture.waitForPublication();
+    REQUIRE(mode.presentationReady());
+    size_t bodies = 0;
+    REQUIRE(presenter_fixture::appearancesReady(context.scene(), bodies));
+    REQUIRE_GE(bodies, 6U);
+    const auto published = view::readMapPresentation(mode.hudWorld());
+    CHECK_EQ(published.roomId, room.id);
+    CHECK(published.mapKey == room.mapKey);
+    CHECK_EQ(published.enteredFrame, 0U);
+
+    const auto checkPublishedRoles = [&] {
+        const auto& world = mode.hudWorld();
+        std::vector<VisualEntityView> visuals;
+        view::collectVisualEntities(world, visuals, mode.hudLocalPlayer());
+        std::vector<int32_t> roles;
+        size_t hostiles = 0;
+        size_t ores = 0;
+        for (const auto& visual : visuals)
+        {
+            if (visual.kind != VisualEntityKind::Role)
+                continue;
+            roles.push_back(visual.configId);
+            if (visual.configId == 301260)
+            {
+                ++ores;
+                CHECK(view::readEntityRoleInfo(world, visual.entity).roleType == EntityRoleType::kCopperOre);
+            }
+            else if (visual.entity != mode.hudLocalPlayer())
+            {
+                CHECK(visual.hostileToViewer == std::optional<bool>{true});
+                ++hostiles;
+            }
+        }
+        std::sort(roles.begin(), roles.end());
+        const std::vector<int32_t> expected{101, 301260, 330000, 330000, 330010, 330010};
+        CHECK(roles == expected);
+        CHECK_EQ(hostiles, 4U);
+        CHECK_EQ(ores, 1U);
+        const auto player = view::readPlayerHud(world, mode.hudLocalPlayer());
+        REQUIRE(player.valid);
+        CHECK_EQ(player.roleId, 101);
+        CHECK(player.maxHp > Fixed{});
+        const auto hotbar = view::hotbarRows(world, mode.hudLocalPlayer());
+        REQUIRE_EQ(hotbar.size(), defaultPlayer->hotbarLeafIds.size());
+        for (size_t i = 0; i < hotbar.size(); ++i)
+            CHECK(hotbar[i].leafId == defaultPlayer->hotbarLeafIds[i]);
+    };
+    checkPublishedRoles();
+    mode.onLoadingRevealed();
+    REQUIRE_FALSE(mode.gameplayControlsFrozen());
+
+    // 真正推进仿真和表现，不能用初始化成功代替矿场资源发布与单房间流程验证。
+    for (uint64_t frame = 1; frame <= 90; ++frame)
+    {
+        ax::AutoreleasePool callbacks("BattlePresentationFlow.mine");
+        ax::Director::getInstance()->getScheduler()->update(0.0f);
+        CHECK_FALSE(gameui::LocalBattleFrameTestAccess::update(mode, 1.0f / 30.0f));
+        REQUIRE_EQ(mode.world().frame(), frame);
+        REQUIRE(mode.lastPresentationAck() == PresentationAck::Presented);
+        CHECK(mode.presentationReady());
+        CHECK(view::readMapPresentation(mode.hudWorld()) == published);
+        CHECK_EQ(mode.hudWorld().frame(), frame);
+        const auto state = view::readBattleRoom(mode.hudWorld(), mode.hudLocalPlayer());
+        CHECK(state.enabled);
+        CHECK_EQ(state.roomId, room.id);
+        CHECK_FALSE(state.hasNextRoom);
+        CHECK_FALSE(state.returnToTown);
+        CHECK_FALSE(view::hasRoomExit(mode.world()));
+        CHECK_FALSE(view::readAutoPortal(mode.world(), mode.localPlayer()).has_value());
+        ax::Director::getInstance()->getRenderer()->render();
+    }
+    // pending 是房间导演的状态队列；入场阶段允许 Ready/Enter 等正常过渡。
+    const auto settled = view::readBattleRoom(mode.hudWorld(), mode.hudLocalPlayer());
+    CHECK(settled.state == mugen::RoomState::Process);
+    CHECK(settled.pendingEmpty);
+    CHECK_FALSE(settled.failure);
+    checkPublishedRoles();
+    bodies = 0;
+    CHECK(presenter_fixture::appearancesReady(context.scene(), bodies));
+    CHECK_GE(bodies, 6U);
+    std::printf("LocalBattleMode mine room=%d map=%s frame=%llu bodies=%zu pvp=%d nextRoom=%d\n", room.id,
+                published.mapKey.c_str(), static_cast<unsigned long long>(mode.hudWorld().frame()), bodies, setup.pvp,
+                view::hasRoomExit(mode.world()));
+}
+
 TEST_CASE("LocalBattleMode same-map transfer retains HUD and neutralizes submitted holds before reveal")
 {
     checkLocalTransfer(true, false);
