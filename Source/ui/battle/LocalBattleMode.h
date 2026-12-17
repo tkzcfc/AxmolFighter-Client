@@ -82,10 +82,10 @@ public:
     void setPaused(bool paused) override { m_debugPaused = paused; }
     // 练习模式只有对手使用独立的自动控制器，玩家始终手动操作。
     bool isAutoFightSupported() const override { return !m_offlinePractice; }
-    // 开启重新武装本地自动战斗；关闭立即交还控制权。
+    // 开启重新武装本地自动战斗；输入冻结只暂停采样，不改变开关状态。
     void setAutoFightEnabled(bool enabled) override
     {
-        if (enabled && isAutoFightSupported() && !gameplayControlsFrozen())
+        if (enabled && isAutoFightSupported())
             m_autoFight.reset();
         else
             m_autoFight.stop();
@@ -126,7 +126,7 @@ private:
     mugen::sim::World m_world;
     // 本地按键采样器。
     mugen::sim::InputSampler m_sampler;
-    // 本地客户端自动战斗；物理输入出现后立即交还控制权。
+    // 本地客户端自动战斗；物理输入可临时优先，控制冻结不关闭自动开关。
     LocalAutoFightController m_autoFight;
     mugen::sim::InputSampler m_opponentSampler;
     LocalAutoFightController m_opponentAutoFight;

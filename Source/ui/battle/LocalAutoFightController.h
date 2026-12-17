@@ -21,6 +21,9 @@ public:
     // 临时手动接管期间仍保持开启，允许玩家随时主动关闭。
     bool isActive() const { return m_active; }
 
+    // 同步房间与玩家状态；输入冻结时也要检查终止条件，避免漏掉短暂状态变化。
+    void observeWorld(const mugen::sim::World& world, mugen::Entity player);
+
     // 真实操作优先；松手后连续空采样满一秒，下一帧恢复自动输入。
     std::optional<mugen::sim::PlayerInput> sample(const mugen::sim::World& world,
                                                   mugen::Entity player,

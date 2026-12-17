@@ -216,6 +216,8 @@ void LocalBattleMode::setControlsBlocked(bool blocked)
 {
     const bool wasFrozen = gameplayControlsFrozen();
     m_controlsBlocked = blocked;
+    if (blocked)
+        m_autoFight.observeWorld(m_world, m_localPlayer);
     syncControlFreeze(wasFrozen);
 }
 
@@ -239,7 +241,7 @@ void LocalBattleMode::syncControlFreeze(bool wasFrozen)
         return;
     }
     m_inputBoundary.freeze(m_sampler, m_touchInput);
-    m_autoFight.stop();
+    // 冻结期间 updateFrame 不采样自动输入；保留开关状态，让临时冻结结束后继续自动战斗。
     // 剧情恢复与已确认的回城仍须由下一次逻辑步处理。
     std::erase_if(m_systemCommands, [](const auto& command) {
         return std::holds_alternative<mugen::sim::ReviveCommand>(command);
@@ -304,6 +306,8 @@ bool LocalBattleMode::updateFrame(float delta)
             AXLOGE("World rejected frame input");
             break;
         }
+        // 在输入采样与待提交 Neutral 分支之后观察新世界，避免中和帧错过状态变化。
+        m_autoFight.observeWorld(m_world, m_localPlayer);
         if (!input.players.empty() && input.players.front().slot == 0)
             m_inputBoundary.submitted(input.players.front());
         m_presentationBatch.collect(m_world);

@@ -87,6 +87,28 @@ void LocalAutoFightController::resetRoom()
     m_skills.reset();
 }
 
+void LocalAutoFightController::observeWorld(const mugen::sim::World& world, mugen::Entity player)
+{
+    if (!m_active)
+        return;
+
+    const auto room = view::readBattleRoom(world, player);
+    if (world.setup().mode == mugen::sim::WorldMode::Town || room.failure || room.reviving || room.returnToTown ||
+        (room.victory && !room.hasNextRoom) || !view::readTargetBar(world, player).valid)
+    {
+        stop();
+        return;
+    }
+
+    const auto map = view::readMapPresentation(world);
+    if (m_roomId != room.roomId || m_enteredFrame != map.enteredFrame)
+    {
+        m_roomId       = room.roomId;
+        m_enteredFrame = map.enteredFrame;
+        resetRoom();
+    }
+}
+
 std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
     const mugen::sim::World& world, mugen::Entity player, mugen::sim::InputSampler& sampler)
 {
@@ -101,21 +123,11 @@ std::optional<mugen::sim::PlayerInput> LocalAutoFightController::sample(
     if (!m_active)
         return physical;
 
-    const auto room = view::readBattleRoom(world, player);
-    if (world.setup().mode == mugen::sim::WorldMode::Town || room.failure || room.reviving || room.returnToTown ||
-        (room.victory && !room.hasNextRoom) || !view::readTargetBar(world, player).valid)
-    {
-        stop();
+    observeWorld(world, player);
+    if (!m_active)
         return physical;
-    }
 
-    const auto map = view::readMapPresentation(world);
-    if (m_roomId != room.roomId || m_enteredFrame != map.enteredFrame)
-    {
-        m_roomId       = room.roomId;
-        m_enteredFrame = map.enteredFrame;
-        resetRoom();
-    }
+    const auto room = view::readBattleRoom(world, player);
 
     mugen::sim::PlayerInput input;
     if (room.paused || view::readBossWarning(world).blocking || room.state == mugen::RoomState::StoryDoing)
