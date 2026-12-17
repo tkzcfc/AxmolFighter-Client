@@ -3,6 +3,7 @@
 #include "mugen/render/battle/WorldPresenter.h"
 #include "ui/battle/LocalPresentationBatch.h"
 
+#include <cstdlib>
 #include <optional>
 
 namespace gameui
@@ -19,6 +20,8 @@ inline PresentationAck mapPresentationAck(mugen::PresentationStatus status)
     case mugen::PresentationStatus::Failed:
         return PresentationAck::Failed;
     }
+    MG_LOG_E("Invalid presentation status: {}", static_cast<int>(status));
+    std::abort();
 }
 
 // 模式持有事件和 HUD 副本，只按 present 本次同步返回值发布和退役。
